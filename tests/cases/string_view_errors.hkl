@@ -1,0 +1,12 @@
+// A part of a `String` taken by range is a view of it: the string cannot be changed
+// while the view is in use.
+import std::io;
+import std::string;
+
+int main() {
+    mut String name = new String("hello world");
+    str first = name[0..5];
+    (borrow name).push_str("!");
+    println(ref first);
+    return 0;
+}

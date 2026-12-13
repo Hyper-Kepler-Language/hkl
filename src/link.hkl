@@ -1423,6 +1423,7 @@ private void link_expr(borrow Linker l, borrow Expr expr) {
             for (int i in 0..(ref parts).len()) {
                 switch by borrow parts[i] {
                     FormatPart::Value value => { link_expr(borrow l, borrow value); }
+                    FormatPart::Formed (value, form) => { link_expr(borrow l, borrow value); }
                     FormatPart::Text text => {}
                 }
             }

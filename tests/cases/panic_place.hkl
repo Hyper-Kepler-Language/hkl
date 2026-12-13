@@ -1,0 +1,17 @@
+// A `panic` says where it is written: the file, the line and the column.
+import std::io;
+
+void check(copy int n) {
+    assert(n < 10, "small numbers only");
+    if n == 3 {
+        panic("three is right out");
+    }
+}
+
+int main() {
+    check(1);
+    println("one is fine");
+    check(3);
+    println("never");
+    return 0;
+}

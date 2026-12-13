@@ -1,0 +1,77 @@
+// Iterators over what a container keeps: a list, a slice, a deque, a set and a map
+// hand out views of their elements, which stay where they are.
+import std::io;
+import std::list;
+import std::string;
+import std::container;
+import std::deque;
+import std::map;
+import std::set;
+
+int main() {
+    mut List<String> names = new List<String>();
+    (borrow names).push(new String("ada"));
+    (borrow names).push(new String("grace"));
+    (borrow names).push(new String("alan"));
+    (borrow names).push(new String("barbara"));
+
+    // The texts are not copied and not taken: the chain looks at them.
+    int with_a = (ref names).each().filter(function bool(ref View<String> name) { return (ref name.value).as_str().byte(0) == 'a'; }).count();
+    int letters = (ref names).each().fold(0, function int(move int sum, move View<String> name) { return sum + (ref name.value).len(); });
+    List<int> lengths = (ref names).each().map(function int(move View<String> name) { return (ref name.value).len(); }).collect();
+    println(ref format "start with a: {with_a}, letters: {letters}, lengths: {lengths[0]} {lengths[1]} {lengths[2]} {lengths[3]}, still {(ref names).len()} names");
+
+    // The longest name, found through its number: `(place, length)` of the best so far.
+    (int, int) start = (0, 0);
+    (int, int) longest = (ref names).each().enumerate().fold(copy start, function (int, int)(move (int, int) best, move (int, View<String>) pair) {
+        if (ref pair.1.value).len() > best.1 {
+            return (copy pair.0, (ref pair.1.value).len());
+        }
+        return best;
+    });
+    println(ref format "longest: {names[longest.0]}");
+
+    // Numbers: `copied` hands out the numbers themselves.
+    mut List<int> numbers = new List<int>();
+    for (int i in 1..11) {
+        (borrow numbers).push(copy i);
+    }
+    int? sum = total(copied((ref numbers).each()));
+    int? biggest = largest(copied((ref numbers).each()).filter(function bool(ref int n) { return n % 4 == 0; }));
+    println(ref format "sum {sum == 55} largest of the fours {biggest == 8}");
+
+    // A part of a list, as a slice.
+    int middle = each(numbers[2..5]).fold(0, function int(move int sum, move View<int> n) { return sum + n.value; });
+    int[4] few = [7, 8, 9, 10];
+    println(ref format "middle {middle} array {copied(each(few[0..4])).count()}");
+
+    // Two walks at once.
+    int same = copied((ref numbers).each()).zip(copied((ref numbers).each()).skip(1)).filter(function bool(ref (int, int) pair) { return pair.0 + 1 == pair.1; }).count();
+    println(ref format "neighbours that follow each other: {same}");
+
+    // A deque, front first.
+    mut Deque<int> line = new Deque<int>();
+    (borrow line).push_back(2);
+    (borrow line).push_back(3);
+    (borrow line).push_front(1);
+    List<int> doubled = (ref line).each().map(function int(move View<int> n) { return n.value * 2; }).collect();
+    println(ref format "deque {doubled[0]} {doubled[1]} {doubled[2]}, still {(ref line).len()}");
+
+    // A set, in the order its elements were added.
+    mut Set<str> seen = new Set<str>();
+    (borrow seen).insert("pear");
+    (borrow seen).insert("fig");
+    (borrow seen).insert("pear");
+    (borrow seen).insert("plum");
+    mut String fruit = new String("");
+    for (View<str> one in (ref seen).each()) {
+        (borrow fruit).push_str(ref one.value);
+        (borrow fruit).push_str(" ");
+    }
+    println(ref format "set {fruit}with p: {(ref seen).each().filter(function bool(ref View<str> one) { return (ref one.value).byte(0) == 'p'; }).count()}");
+
+    // Nothing to walk.
+    List<int> nothing = new List<int>();
+    println(ref format "empty {(ref nothing).each().count()} {total(copied((ref nothing).each())) == none}");
+    return 0;
+}

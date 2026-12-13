@@ -1,0 +1,15 @@
+// An `assert` that does not hold says where it is written; one that holds costs
+// nothing and says nothing. A `panic` inside the library names the library's file.
+import std::io;
+import std::list;
+import std::string;
+
+int main() {
+    mut List<int> numbers = new List<int>();
+    (borrow numbers).push(4);
+    assert((ref numbers).len() == 1, "one number");
+    println(ref format "{numbers[0]}");
+        assert((ref numbers).len() == 2, "two numbers");
+    println("never");
+    return 0;
+}

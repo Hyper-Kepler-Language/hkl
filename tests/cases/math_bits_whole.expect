@@ -1,0 +1,20 @@
+check: 0
+tests/cases/math_bits_whole.hkl: ok, 6 declarations
+--- messages
+--- run: 0
+add: -128 4 1 -9223372036854775808 0
+sub: 32767 255 18446744073709551615
+mul: -2 244 1 -2
+add: 127 none 255 none none none none 5
+sub: 127 none 0 none none none none
+mul: 100 none none none -128 0 none none none -20
+add: 127 -128 255 true true 5
+sub: 127 -128 0 true -1
+mul: 127 -128 127 255 true -20 0
+ones: 3 8 1 4 1 0 64
+leading: 3 0 8 31 0 16 63
+trailing: 1 7 4 63 32 3
+rotate: 97 11 22 97 1 2147483648 1 true
+byte_swap: 13330 2018915346 578437695752307201 22 true
+widths: 8 16 32 64, signs: true false
+--- messages

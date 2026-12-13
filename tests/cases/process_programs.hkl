@@ -1,0 +1,169 @@
+// Programs that are started with a list of arguments, with pipes to their streams,
+// in another directory and with other variables. The program that is started is this
+// test itself, with a word that says what it is to do: it is there on every system.
+import std::io;
+import std::list;
+import std::string;
+import std::text;
+import std::env;
+import std::fs;
+import std::process;
+
+// The variable the test hands to a program it starts, or a word that says it is not there.
+String greeting() {
+    return switch by env_var("HKL_TEST_GREETING") {
+        some value => value,
+        none => new String("not set"),
+    };
+}
+
+// What the test does when it is started by itself.
+int! child(ref str[] words) {
+    str what = copy words[1];
+    if what == "arguments" {
+        for (int i in 2..(ref words).len()) {
+            println(ref format "[{words[i]}]");
+        }
+        return 0;
+    }
+    if what == "code" {
+        return 7;
+    }
+    if what == "upper" {
+        // Every line of the input in capital letters, until the input ends.
+        mut int lines = 0;
+        mut bool more = true;
+        while more {
+            switch by read_line() {
+                some line => {
+                    println(ref to_upper(ref line));
+                    lines += 1;
+                }
+                none => { more = false; }
+            }
+        }
+        eprintln(ref format "{lines} lines");
+        return 0;
+    }
+    if what == "where" {
+        String here = current_dir()?;
+        println(ref format "in {path_name(ref here)}, GREETING is {greeting()}");
+        return 0;
+    }
+    if what == "wait" {
+        // Waits for an input that never comes.
+        String? never = read_line();
+        return 3;
+    }
+    if what == "much" {
+        mut Output out = standard_output();
+        mut uint8[1000] block = [0; 1000];
+        for (int i in 0..1000) {
+            block[i] = ('a' as uint8) + ((i % 26) as uint8);
+        }
+        for (int i in 0..300) {
+            (borrow out).write(ref block)?;
+        }
+        return 0;
+    }
+    return 99;
+}
+
+int! parent() {
+    String me = program_path()?;
+
+    // Arguments arrive as they are given: blanks, quotes, backslashes, nothing at all.
+    Finished listed = capture(ref me, ["arguments", "plain", "two words", "a \"quoted\" one", "back\\slash\\", "", "end\\\\"])?;
+    print(ref listed.output);
+    println(ref format "exit code {listed.code}");
+
+    // The exit code of a program.
+    mut Command coded = new Command(ref me);
+    (borrow coded).argument("code");
+    mut Process process = (ref coded).start()?;
+    println(ref format "exit code {(borrow process).join()?}, asked again {(borrow process).join()?}");
+
+    // Writing to its input and reading its output and its error output.
+    mut Command upper = new Command(ref me);
+    (borrow upper).argument("upper");
+    (borrow upper).input(Stream::Pipe);
+    (borrow upper).output(Stream::Pipe);
+    (borrow upper).error(Stream::Pipe);
+    mut Process shouting = (ref upper).start()?;
+    mut ProcessInput to = (borrow shouting).take_input()?;
+    mut ProcessOutput from = (borrow shouting).take_output()?;
+    mut ProcessOutput errors = (borrow shouting).take_error()?;
+    switch by (borrow shouting).take_input() {
+        ok again => { println("the same end twice"); }
+        error why => { println(ref format "the same end twice: InvalidArgument {why == Error::InvalidArgument}"); }
+    }
+    (borrow to).write_line("first line")?;
+    (borrow to).write_text("second ")?;
+    (borrow to).write_line("line")?;
+    (borrow to).close();
+    mut BufferedReader<ProcessOutput> lines = new BufferedReader<ProcessOutput>(move from);
+    for (String line in borrow lines) {
+        println(ref format "it says: {line}");
+    }
+    println(ref format "on its error output: {trim(ref (borrow errors).read_text()?)}, exit code {(borrow shouting).join()?}");
+
+    // Another directory and another variable.
+    create_dir_all("build/process_programs_home")?;
+    mut Command elsewhere = new Command(ref me);
+    (borrow elsewhere).argument("where");
+    (borrow elsewhere).directory("build/process_programs_home");
+    (borrow elsewhere).variable("HKL_TEST_GREETING", "hello from the parent");
+    (borrow elsewhere).output(Stream::Pipe);
+    mut Process there = (ref elsewhere).start()?;
+    mut ProcessOutput said = (borrow there).take_output()?;
+    print(ref (borrow said).read_text()?);
+    (borrow there).join()?;
+    remove_dir_all("build/process_programs_home")?;
+    println(ref format "here GREETING is {greeting()}");
+
+    // More output than a pipe holds at once.
+    Finished much = capture(ref me, ["much"])?;
+    println(ref format "{(ref much.output).len()} bytes of output, exit code {much.code}");
+
+    // Output that goes nowhere, and a program that is ended by force.
+    mut Command quiet = new Command(ref me);
+    (borrow quiet).argument("arguments");
+    (borrow quiet).argument("nobody sees this");
+    (borrow quiet).output(Stream::Discard);
+    mut Process silent = (ref quiet).start()?;
+    println(ref format "discarded, exit code {(borrow silent).join()?}");
+
+    mut Command waiting = new Command(ref me);
+    (borrow waiting).argument("wait");
+    (borrow waiting).input(Stream::Pipe);
+    mut Process stuck = (ref waiting).start()?;
+    ProcessInput held = (borrow stuck).take_input()?;
+    (ref stuck).kill()?;
+    println(ref format "killed, and it did not end by itself: {(borrow stuck).join()? != 3}");
+
+    // A program that is not there, and a directory that is not there.
+    switch by capture("no-such-program-of-hkl", ["x"]) {
+        ok found => { println("a program that is not there ran"); }
+        error why => { println(ref format "a program that is not there: NotFound {why == Error::NotFound}"); }
+    }
+    mut Command lost = new Command(ref me);
+    (borrow lost).argument("code");
+    (borrow lost).directory("build/no-such-directory-of-hkl");
+    switch by (ref lost).start() {
+        ok found => { println("started in a directory that is not there"); }
+        error why => { println(ref format "a directory that is not there: NotFound {why == Error::NotFound}"); }
+    }
+
+    // The old way still works: a command line for the shell.
+    println(ref format "run: {run("exit 5")}");
+    return 0;
+}
+
+int! main(copy str[] words) {
+    if (ref words).len() > 1 {
+        int code = child(ref words)?;
+        return code;
+    }
+    int code = parent()?;
+    return code;
+}

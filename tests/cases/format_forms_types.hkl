@@ -1,0 +1,27 @@
+// A base is for whole numbers, a precision for numbers with a fraction, a sign and
+// zeros for numbers: anything else is an error when the program is compiled.
+import std::io;
+import std::string;
+
+type Point {
+    int x;
+    int y;
+}
+
+extend Point with Show auto;
+
+int main() {
+    float share = 0.25;
+    int count = 3;
+    str word = "abc";
+    Point here = new Point(1, 2);
+    println(ref format "{share:x}");
+    println(ref format "{count:.2}");
+    println(ref format "{word:+}");
+    println(ref format "{word:08}");
+    println(ref format "{here:#b}");
+    println(ref format "{true:.1}");
+    // These are fine.
+    println(ref format "{share:+.2} {count:+05} {count:#x} {word:>5} {here:30}");
+    return 0;
+}

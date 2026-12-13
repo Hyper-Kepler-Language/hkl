@@ -1,0 +1,58 @@
+// `extend` can give methods to the shapes that are built in: a `T?`, a `T!E`, a
+// slice (and with it every array), and a tuple of a number of parts.
+import std::io;
+import std::string;
+
+interface Described {
+    String describe(ref self);
+}
+
+extend<T> T? {
+    int count(ref self) {
+        return switch by self {
+            some value => 1,
+            none => 0,
+        };
+    }
+}
+
+extend<T: Add> T[] {
+    // Every element added to `start`.
+    T total(ref self, copy T start) {
+        mut T sum = copy start;
+        for (int i in 0..(ref self).len()) {
+            sum = sum + self[i];
+        }
+        return sum;
+    }
+}
+
+extend<A, B> (A, B) {
+    // The two parts the other way round. They are copied, so this is for parts that
+    // can be.
+    (B, A) swapped(ref self) {
+        return (copy self.1, copy self.0);
+    }
+}
+
+extend<T: Show> T[] with Described {
+    String describe(ref self) {
+        return format "{(ref self).len()} elements, the first is {self[0]}";
+    }
+}
+
+String told<D: Described>(ref D thing) {
+    return (ref thing).describe();
+}
+
+int main() {
+    int? four = 4;
+    int? nothing = none;
+    int[4] numbers = [1, 2, 3, 4];
+    float[] part = [0.5, 1.5, 2.0][0..2];
+    (int, str) pair = (7, "seven");
+    (str, int) other = (ref pair).swapped();
+    println(ref format "{(ref four).count()} {(ref nothing).count()} {(ref numbers).total(0)} {(ref numbers[1..3]).total(10)} {(ref part).total(0.0)}");
+    println(ref format "{other.0} {other.1} {(ref numbers).describe()} {told(ref numbers[2..4])}");
+    return 0;
+}

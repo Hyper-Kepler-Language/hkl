@@ -300,6 +300,28 @@ extend<T: Real, const int size> Matrix<T, size> with Mul {
     }
 }
 
+// `a + b` and `a - b`: every number of one matrix with the number in the same place of
+// the other.
+extend<T: Real, const int size> Matrix<T, size> with Add {
+    Matrix<T, size> add(ref self, ref Matrix<T, size> other) {
+        mut Vector<T, size>[size] made = copy self.columns;
+        for (int c in 0..size) {
+            made[c] = made[c] + other.columns[c];
+        }
+        return new Matrix<T, size>(copy made);
+    }
+}
+
+extend<T: Real, const int size> Matrix<T, size> with Sub {
+    Matrix<T, size> sub(ref self, ref Matrix<T, size> other) {
+        mut Vector<T, size>[size] made = copy self.columns;
+        for (int c in 0..size) {
+            made[c] = made[c] - other.columns[c];
+        }
+        return new Matrix<T, size>(copy made);
+    }
+}
+
 // A matrix of 4 from its sixteen numbers, written row by row as on paper.
 private Matrix<T, 4> rows4<T: Real>(copy T[16] m) {
     mut Vector<T, 4>[4] made = [zeros::<T, 4>(); 4];

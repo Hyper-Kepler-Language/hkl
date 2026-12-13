@@ -1,0 +1,9 @@
+check: 0
+tests/cases/io_ref_self_fits_borrow.hkl: ok, 9 declarations
+--- messages
+--- run: 0
+1 7
+5 2 7 4 7
+13 23 3
+12 25
+--- messages

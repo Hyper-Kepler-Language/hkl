@@ -802,7 +802,11 @@ private Generated? compile(borrow Loaded loaded, copy BuildKind kind, copy bool 
             if kind == BuildKind::Debug {
                 debug = debug_files(ref loaded);
             }
-            GenOptions options = new GenOptions(copy opaque, kind == BuildKind::Release, move debug, false, replace(borrow loaded.units, no_units()), copy split, copy whole);
+            mut List<DebugFile> places = new List<DebugFile>();
+            for (int i in 0..(ref loaded.files).len()) {
+                (borrow places).push(place_file(ref loaded.files[i].name, ref loaded.files[0].name, copy loaded.files[i].start, ref loaded.files[i].text));
+            }
+            GenOptions options = new GenOptions(copy opaque, kind == BuildKind::Release, move debug, false, replace(borrow loaded.units, no_units()), copy split, copy whole, move places);
             mut Checked found = move checked;
             TypeInfo info = replace(borrow found.info, new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String("")));
             mut Generated made = generate(ref loaded.module, move info, ref found.block_modes, move options);
@@ -900,6 +904,9 @@ private void push_system_libraries(borrow List<String> words) {
     if !target_windows() {
         (borrow words).push(new String("-lm"));
         (borrow words).push(new String("-pthread"));
+        // `dlsym`, with which `std::env` finds the list of all variables on Linux: part
+        // of the C library on new systems, a library of its own on older ones.
+        (borrow words).push(new String("-ldl"));
         return;
     }
     // The main thread of a program gets 8 MB of stack on Windows too, as on the other
@@ -1479,9 +1486,14 @@ private bool cache_off(ref BuildSetup setup) {
 // belongs to the whole program, and so is a release build, so that a call from one
 // file into another can be put in line: between units nothing can.
 private bool build(ref str file, ref str exe, ref BuildSetup given) {
+    return build_with(ref file, ref exe, ref given, "");
+}
+
+// The same with `added` behind the text of the main file.
+private bool build_with(ref str file, ref str exe, ref BuildSetup given, ref str added) {
     mut BuildSetup setup = new BuildSetup(copy given.kind, copy given.shared_libc, copy given.keep, cache_off(ref given), copy given.verbose);
     int started = now_ms();
-    mut Loaded loaded = load(ref file);
+    mut Loaded loaded = load_with(ref file, ref added);
     bool whole_only = setup.kind == BuildKind::Debug || setup.kind == BuildKind::Release;
     Clang clang = ask_clang(!whole_only, !setup.no_cache);
     switch by compile(borrow loaded, copy setup.kind, copy clang.opaque, !whole_only, whole_only || setup.keep) {
@@ -1610,4 +1622,181 @@ public int run_command(ref str file, ref BuildSetup setup) {
         code = 255;
     }
     return code;
+}
+
+// ----- `hklc test` -----
+
+// What `hklc test` knows of one test: its name, and how its result is taken: 0 it
+// gives nothing back, 1 a `void!`, 2 a `T!` with a value.
+private type TestFn {
+    String name;
+    int result;
+}
+
+// The tests of the main file of a program: its functions without parameters whose
+// names start with `test_`. `has_main` says whether the file has a `main` of its own.
+private List<TestFn> tests_of(ref Loaded loaded, borrow bool has_main) {
+    mut List<TestFn> found = new List<TestFn>();
+    if (ref loaded.files).len() == 0 {
+        return found;
+    }
+    int from = copy loaded.files[0].start;
+    int to = from + (ref loaded.files[0].text).len();
+    for (int i in 0..(ref loaded.module.items).len()) {
+        ref Item item = ref loaded.module.items[i];
+        if item.span.start < from || item.span.start >= to {
+            continue;
+        }
+        switch by item.kind {
+            ItemKind::Fn decl => {
+                if (ref decl.name).equals("main") {
+                    has_main = true;
+                }
+                str name = (ref decl.name).as_str();
+                bool named = (ref name).len() > 5 && name[0..5] == "test_";
+                if !named || (ref decl.params).len() != 0 || (ref decl.generics).len() != 0 {
+                    continue;
+                }
+                mut int result = 0;
+                switch by decl.ret.ty.kind {
+                    TypeKind::Errorable (value, wrong) => {
+                        result = switch by value.kind {
+                            TypeKind::Primitive prim => if prim == Prim::Void { 1; } else { 2; },
+                            default => 2,
+                        };
+                    }
+                    default => {}
+                }
+                (borrow found).push(new TestFn(new String(ref name), copy result));
+            }
+            default => {}
+        }
+    }
+    return found;
+}
+
+// The `main` that runs the test named by the first argument of the program, and
+// gives 0 if it passed, 1 if a check failed and 3 if it handed back an error.
+private String test_main(ref List<TestFn> tests, copy bool counts_checks) {
+    mut String out = new String("\n\nint main(copy str[] args) {\n");
+    (borrow out).push_str("    str hkl_test_wanted = if (ref args).len() > 1 { copy args[1]; } else { \"\"; };\n");
+    (borrow out).push_str("    mut int hkl_test_wrong = 0;\n");
+    for (int i in 0..(ref tests).len()) {
+        ref String name = ref tests[i].name;
+        if tests[i].result == 0 {
+            (borrow out).push_str(ref format "    if hkl_test_wanted == \"{name}\" {{ {name}(); }}\n");
+        } else {
+            str taken = if tests[i].result == 1 { "ok"; } else { "ok hkl_test_value"; };
+            (borrow out).push_str(ref format "    if hkl_test_wanted == \"{name}\" {{ switch by {name}() {{ {taken} => {{}} error hkl_test_why => {{ hkl_test_wrong = 3; }} }} }}\n");
+        }
+    }
+    if counts_checks {
+        (borrow out).push_str("    if hkl_test_wrong == 0 && test_failures() > 0 { hkl_test_wrong = 1; }\n");
+    }
+    (borrow out).push_str("    return hkl_test_wrong;\n}\n");
+    return out;
+}
+
+// Whether a text ends with another.
+private bool text_ends(ref str text, ref str ending) {
+    int length = (ref text).len();
+    int tail = (ref ending).len();
+    return length >= tail && text[length - tail..length] == ending;
+}
+
+// Whether a text has another somewhere in it.
+private bool text_has(ref str text, ref str part) {
+    int length = (ref text).len();
+    int size = (ref part).len();
+    mut int at = 0;
+    while at + size <= length {
+        if text[at..at + size] == part {
+            return true;
+        }
+        at += 1;
+    }
+    return false;
+}
+
+// `test`: runs the tests of a file, or of every file below a directory whose name
+// ends in `_test.hkl`. Each test runs as a program of its own, so one that stops
+// hides no other. Gives 0 if all passed, 1 if not.
+public int test_command(ref str path, ref BuildSetup setup) {
+    if has_target() {
+        eprintln("`test` builds the tests for this machine and runs them: leave out `--target`");
+        return 2;
+    }
+    mut List<String> files = new List<String>();
+    if is_dir(ref path) {
+        switch by walk_dir(ref path) {
+            ok entries => {
+                for (int i in 0..(ref entries).len()) {
+                    if entries[i].kind == FileKind::File && text_ends(ref entries[i].name, "_test.hkl") {
+                        (borrow files).push(path_join(ref path, ref entries[i].name));
+                    }
+                }
+            }
+            error why => {}
+        }
+    } else {
+        (borrow files).push(new String(ref path));
+    }
+    if (ref files).len() == 0 {
+        eprintln(ref format "there are no tests below `{path}`: a file of tests has a name that ends in `_test.hkl`");
+        return 2;
+    }
+    str ending = if on_windows() { "tests.exe"; } else { "tests"; };
+    mut int ran = 0;
+    mut int failed = 0;
+    for (int f in 0..(ref files).len()) {
+        ref String file = ref files[f];
+        Loaded first = load(ref file);
+        mut bool has_main = false;
+        List<TestFn> tests = tests_of(ref first, borrow has_main);
+        if has_main {
+            eprintln(ref format "{file}: a file of tests has no `main`: `hklc test` writes the one that runs them");
+            failed += 1;
+            continue;
+        }
+        bool counts_checks = (ref first.files).len() > 0 && text_has(ref first.files[0].text, "import std::test");
+        String exe = temp_path(ref ending);
+        if !build_with(ref file, ref exe, ref setup, ref test_main(ref tests, copy counts_checks)) {
+            println(ref format "FAILED  {file}: it does not build");
+            failed += 1;
+            continue;
+        }
+        if (ref tests).len() == 0 {
+            println(ref format "{file}: no tests: a test is a function without parameters whose name starts with `test_`");
+        }
+        for (int t in 0..(ref tests).len()) {
+            ref String name = ref tests[t].name;
+            mut List<String> words = new List<String>();
+            (borrow words).push(new String(ref exe));
+            (borrow words).push(new String(ref name));
+            flush();
+            int code = run_words(ref words, "");
+            ran += 1;
+            if code == 0 {
+                println(ref format "ok      {file}: {name}");
+                continue;
+            }
+            failed += 1;
+            String why = switch by code {
+                1 => new String("a check failed"),
+                3 => new String("it handed back an error"),
+                101 => new String("it stopped the program"),
+                102 => new String("it did not free what it allocated"),
+                default => format "it ended with exit code {code}",
+            };
+            println(ref format "FAILED  {file}: {name}: {why}");
+        }
+        remove_file(ref exe);
+    }
+    str plural = if ran == 1 { "test"; } else { "tests"; };
+    if failed == 0 {
+        println(ref format "{ran} {plural}, all passed");
+        return 0;
+    }
+    println(ref format "{ran} {plural}, {failed} failed");
+    return 1;
 }

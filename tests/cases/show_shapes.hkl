@@ -1,0 +1,115 @@
+// What is built in can be written into a `format` text: arrays, slices, tuples,
+// values that may be missing, values or errors, the built-in errors, and the
+// containers of the library.
+import std::io;
+import std::list;
+import std::map;
+import std::set;
+import std::deque;
+import std::string;
+
+type Point {
+    int x;
+    int y;
+}
+
+extend Point with Show {
+    void show(ref self, borrow String out) {
+        (borrow out).push_str(ref format "<{self.x} {self.y}>");
+    }
+}
+
+enum Trouble {
+    Empty,
+    int TooLong,
+}
+
+extend Trouble with Show auto;
+
+int? half(copy int n) {
+    if n % 2 == 0 {
+        return n / 2;
+    }
+    return none;
+}
+
+int!Trouble checked(copy int n) {
+    if n > 5 {
+        return Trouble::TooLong(copy n);
+    }
+    return n;
+}
+
+String! named(copy bool there) {
+    if there {
+        return new String("ann");
+    }
+    return Error::NotFound;
+}
+
+// In generic code: what holds a `T` that can be shown can be shown.
+String both<T: Show>(ref T one, ref T[] many, ref T? maybe) {
+    return format "{one} {many} {maybe}";
+}
+
+int main() {
+    int[4] numbers = [1, 2, 3, 4];
+    int[] part = numbers[1..3];
+    float32[2] halves = [0.5, 1.5];
+    str[3] words = ["a", "b", "c"];
+    bool[0] nothing = [];
+    println(ref format "{numbers} {part} {halves} {words} {nothing}");
+
+    // Tuples, also inside each other.
+    (int, bool) pair = (5, true);
+    (str, int, float) three = ("x", 2, 2.5);
+    (int, (char, bool), str, uint8) nested = (1, ('q', false), "end", 7);
+    println(ref format "{pair} {three} {nested}");
+
+    // A value that may be missing, and a value or an error.
+    int? none_there = none;
+    println(ref format "{half(8)} {half(7)} {none_there} {checked(3)} {checked(9)} {named(true)} {named(false)}");
+    // The built-in errors by name.
+    println(ref format "{Error::NotFound} {Error::TimedOut} {Error::ConnectionRefused}");
+
+    // The containers.
+    mut List<int> list = new List<int>();
+    (borrow list).push(3);
+    (borrow list).push(1);
+    mut List<String> names = new List<String>();
+    (borrow names).push(new String("ann"));
+    (borrow names).push(new String("bo"));
+    mut Map<String, int> ages = new Map<String, int>();
+    (borrow ages).insert(new String("ann"), 30);
+    (borrow ages).insert(new String("bo"), 25);
+    mut Set<int> seen = new Set<int>();
+    (borrow seen).insert(7);
+    (borrow seen).insert(2);
+    (borrow seen).insert(7);
+    mut Deque<char> line = new Deque<char>();
+    (borrow line).push_back('b');
+    (borrow line).push_front('a');
+    println(ref format "{list} {names} {ages} {seen} {line} {new List<int>()} {new Map<int, int>()}");
+
+    // Shapes inside shapes, and types of your own inside them.
+    Point[2] corners = [new Point(0, 0), new Point(3, 4)];
+    (Point, int?) tagged = (new Point(1, 2), none);
+    mut List<(int, str)> pairs = new List<(int, str)>();
+    (borrow pairs).push((1, "one"));
+    (borrow pairs).push((2, "two"));
+    mut List<int?> gaps = new List<int?>();
+    (borrow gaps).push(4);
+    (borrow gaps).push(none);
+    int[2][2] grid = [[1, 2], [3, 4]];
+    heap<Point> boxed = heap new Point(9, 9);
+    println(ref format "{corners} {tagged} {pairs} {gaps} {grid} {boxed}");
+
+    // With a width, like anything that can be shown.
+    println(ref format "[{pair:>12}] [{half(7):6}] [{part:^10}] [{list:.<10}]");
+
+    // In generic code.
+    println(ref both(ref 4, ref part, ref half(4)));
+    str? no_word = none;
+    println(ref both(ref "s", ref words[0..2], ref no_word));
+    return 0;
+}

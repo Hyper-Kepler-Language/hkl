@@ -1,0 +1,52 @@
+// Sets made from two others, and walking a set.
+import std::io;
+import std::list;
+import std::string;
+import std::container;
+import std::set;
+
+String shown(ref Set<int> set) {
+    mut String out = new String("");
+    for (int n in ref set) {
+        if (ref out).len() > 0 {
+            (borrow out).push_str(" ");
+        }
+        (borrow out).push_int(copy n);
+    }
+    return out;
+}
+
+int main() {
+    mut Set<int> small = new Set<int>();
+    mut Set<int> even = new Set<int>();
+    for (int n in 1..7) {
+        (borrow small).insert(copy n);
+    }
+    for (int n in 0..6) {
+        (borrow even).insert(n * 2);
+    }
+    println(ref format "small: {shown(ref small)}");
+    println(ref format "even: {shown(ref even)}");
+    println(ref format "both: {shown(ref (ref small).both(ref even))}");
+    println(ref format "either: {shown(ref (ref small).either(ref even))}");
+    println(ref format "small without even: {shown(ref (ref small).without(ref even))}");
+    println(ref format "even without small: {shown(ref (ref even).without(ref small))}");
+    println(ref format "with itself: {(ref (ref small).both(ref small)).len()} {(ref (ref small).either(ref small)).len()} {(ref (ref small).without(ref small)).len()}");
+    println(ref format "the two are as they were: {(ref small).len()} {(ref even).len()}");
+
+    // Texts that own their memory are copied into the new set.
+    mut Set<String> one = new Set<String>();
+    mut Set<String> two = new Set<String>();
+    (borrow one).insert(new String("red"));
+    (borrow one).insert(new String("green"));
+    (borrow two).insert(new String("green"));
+    (borrow two).insert(new String("blue"));
+    Set<String> all = (ref one).either(ref two);
+    Set<String> shared = (ref one).both(ref two);
+    println(ref format "texts: {(ref all).len()} in either, {shared[0]} in both");
+
+    // A chain over a set.
+    int sum = (ref small).each().fold(0, function int(move int total, move View<int> n) { return total + n.value; });
+    println(ref format "sum {sum}");
+    return 0;
+}

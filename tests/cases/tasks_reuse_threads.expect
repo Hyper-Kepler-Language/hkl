@@ -1,0 +1,15 @@
+check: 0
+tests/cases/tasks_reuse_threads.hkl: ok, 5 declarations
+--- messages
+tests/cases/tasks_reuse_threads.hkl:15:5: warning: `calls` is a `mut` module-level variable, and every task has its own: what this routine does to it is not seen by other tasks
+    |
+ 15 |     calls += n;
+    |     ^^^^^
+
+--- run: 0
+2000 tasks in a row: 202000, each started fresh: true
+round 0: 8416
+round 1: 8416
+round 2: 8416
+handles: 880, a deep task: 2000, tasks run: 2200
+--- messages

@@ -50,11 +50,6 @@ tests/cases/declarations/main.hkl:10:42: error: `A` already has a function named
  10 | extend A { int f(ref self) { return 1; } int f(ref self) { return 2; } }
     |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-tests/cases/declarations/main.hkl:11:8: error: only a named type can be extended
-    |
- 11 | extend (int, int) { }
-    |        ^^^^^^^^^^
-
 tests/cases/declarations/main.hkl:12:11: error: a generic parameter cannot be extended; extend a concrete type
     |
  12 | extend<T> T { int k(ref self) { return 1; } }
@@ -125,4 +120,4 @@ tests/cases/declarations/main.hkl:22:62: error: a variable must be passed with a
  22 | extend E with From<int> { E from(move int n) { return E::Two(n); } }
     |                                                              ^
 
-25 errors
+24 errors

@@ -1,0 +1,8 @@
+check: 0
+tests/cases/panic_assert_place.hkl: ok, 1 declarations
+--- messages
+--- run: 101
+4
+--- messages
+hkl: two numbers
+  at panic_assert_place.hkl:12:9

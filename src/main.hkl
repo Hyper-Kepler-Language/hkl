@@ -17,6 +17,7 @@
 // is expected. The standard library is part of the compiler; it is read from the
 // directory that `HKL_STD` names if there is one.
 
+import docs;
 import driver;
 import std::env;
 import codegen;
@@ -91,6 +92,11 @@ private void dump(ref List<Token> tokens, ref str src, ref str indent, borrow St
                             (borrow out).push_int((ref inside).len());
                             (borrow out).push_str("\n");
                             dump(ref inside, ref src, ref deeper, borrow out);
+                        }
+                        FormatPiece::Form (form, at) => {
+                            (borrow out).push_str("  form ");
+                            push_hex_bytes(borrow out, ref form);
+                            (borrow out).push_str("\n");
                         }
                     }
                 }
@@ -180,6 +186,18 @@ int! main(copy str[] args) {
     if (ref words).len() == 2 && (ref words[0]).equals("run") {
         return run_command(ref words[1], ref setup);
     }
+    if (ref words).len() == 2 && (ref words[0]).equals("test") {
+        return test_command(ref words[1], ref setup);
+    }
+    if (ref words).len() == 1 && (ref words[0]).equals("test") {
+        return test_command(".", ref setup);
+    }
+    if (ref words).len() == 4 && (ref words[0]).equals("doc") && (ref words[2]).equals("-o") {
+        return doc_command(ref words[1], ref words[3]);
+    }
+    if (ref words).len() == 2 && (ref words[0]).equals("doc") {
+        return doc_command(ref words[1], "doc");
+    }
     if (ref words).len() == 1 && (ref words[0]).equals("cache") {
         return cache_command(false);
     }
@@ -202,6 +220,8 @@ int! main(copy str[] args) {
         eprintln("       hklc emit-llvm <file.hkl>");
         eprintln("       hklc build <file.hkl> [-o <exe>]   (also --release, --debug, --shared-libc, --keep-llvm, --no-cache, --verbose)");
         eprintln("       hklc run <file.hkl>");
+        eprintln("       hklc test [<file.hkl> or <directory>]   (the files whose names end in _test.hkl)");
+        eprintln("       hklc doc <std, file.hkl or directory> [-o <directory>]   (the reference, from the comments)");
         eprintln("       hklc cache [clear]");
         eprintln("       hklc tokens <file.hkl>");
         eprintln("       hklc tree <file.hkl>");

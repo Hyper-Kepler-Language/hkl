@@ -603,6 +603,126 @@ extend DateTime {
     }
 }
 
+// The whole number written in the digits of `text` from `at` on, which is moved
+// behind them: at least `least` digits and at most `most`. -1 if there are too few.
+private int read_digits(ref str text, borrow int at, copy int least, copy int most) {
+    mut int value = 0;
+    mut int count = 0;
+    while at < (ref text).len() && count < most && text[at] >= '0' && text[at] <= '9' {
+        value = value * 10 + (text[at] - '0') as int;
+        at += 1;
+        count += 1;
+    }
+    if count < least {
+        return -1;
+    }
+    return value;
+}
+
+// Whether the byte at `at` of `text` is `byte`.
+private bool byte_is(ref str text, copy int at, copy uint8 byte) {
+    return at < (ref text).len() && text[at] == byte;
+}
+
+extend DateTime {
+    // The date and time written in `text` the way ISO 8601 says, which is also what a
+    // `DateTime` is written as: `2038-01-19T03:14:08Z`, `2024-06-01T14:30:00.25+02:00`.
+    // `none` if `text` is not written so, or names a date or time that does not exist.
+    //
+    // The date is `year-month-day`, with a `-` in front of a year before year 0. The
+    // time may be left out (midnight); it follows a `T` or a space as `hour:minute`
+    // with an optional `:second` and an optional fraction after a `.`. Last comes
+    // `Z` for UTC or how far the clock is ahead of it, `+02:00` or `-0500`; with
+    // neither, the time is taken as UTC.
+    public DateTime? parse(ref str text) {
+        int length = (ref text).len();
+        mut int at = 0;
+        bool before_zero = byte_is(ref text, 0, '-');
+        if before_zero {
+            at = 1;
+        }
+        mut DateTime made = new DateTime(0, 1, 1, 0, 0, 0, 0, 0);
+        made.year = read_digits(ref text, borrow at, 4, 9);
+        if made.year < 0 || !byte_is(ref text, copy at, '-') {
+            return none;
+        }
+        at += 1;
+        made.month = read_digits(ref text, borrow at, 2, 2);
+        if made.month < 0 || !byte_is(ref text, copy at, '-') {
+            return none;
+        }
+        at += 1;
+        made.day = read_digits(ref text, borrow at, 2, 2);
+        if made.day < 0 {
+            return none;
+        }
+        if before_zero {
+            made.year = 0 - made.year;
+        }
+        if at < length {
+            if !byte_is(ref text, copy at, 'T') && !byte_is(ref text, copy at, ' ') {
+                return none;
+            }
+            at += 1;
+            made.hour = read_digits(ref text, borrow at, 2, 2);
+            if made.hour < 0 || !byte_is(ref text, copy at, ':') {
+                return none;
+            }
+            at += 1;
+            made.minute = read_digits(ref text, borrow at, 2, 2);
+            if made.minute < 0 {
+                return none;
+            }
+            if byte_is(ref text, copy at, ':') {
+                at += 1;
+                made.second = read_digits(ref text, borrow at, 2, 2);
+                if made.second < 0 {
+                    return none;
+                }
+                if byte_is(ref text, copy at, '.') {
+                    at += 1;
+                    // Up to nine digits are kept; what follows them is too fine.
+                    int from = copy at;
+                    int part = read_digits(ref text, borrow at, 1, 9);
+                    if part < 0 {
+                        return none;
+                    }
+                    mut int nanoseconds = copy part;
+                    for (int i in (at - from)..9) {
+                        nanoseconds = nanoseconds * 10;
+                    }
+                    made.nanosecond = copy nanoseconds;
+                    while at < length && text[at] >= '0' && text[at] <= '9' {
+                        at += 1;
+                    }
+                }
+            }
+            if byte_is(ref text, copy at, 'Z') {
+                at += 1;
+            } else if byte_is(ref text, copy at, '+') || byte_is(ref text, copy at, '-') {
+                bool behind = text[at] == '-';
+                at += 1;
+                int hours = read_digits(ref text, borrow at, 2, 2);
+                if byte_is(ref text, copy at, ':') {
+                    at += 1;
+                }
+                int minutes = read_digits(ref text, borrow at, 2, 2);
+                if hours < 0 || minutes < 0 || hours > 23 || minutes > 59 {
+                    return none;
+                }
+                made.offset = (hours * 60 + minutes) * 60;
+                if behind {
+                    made.offset = 0 - made.offset;
+                }
+            }
+        }
+        if at != length || !(ref made).is_valid() {
+            return none;
+        }
+        return made;
+    }
+}
+
 // A `DateTime` is written the way ISO 8601 says: `2038-01-19T03:14:08Z` for UTC,
 // `2024-06-01T14:30:00+02:00` for a clock ahead of it, and a part of the second only
 // if there is one: `...T03:14:08.25Z`.

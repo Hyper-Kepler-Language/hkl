@@ -1,0 +1,89 @@
+// `std::test`: checks for the tests of a program.
+//
+// A test is a function without parameters whose name starts with `test_`, in a file
+// whose name ends in `_test.hkl`:
+//
+//     import std::test;
+//
+//     void test_adding() {
+//         check_equal(ref add(2, 3), ref 5, "two and three");
+//     }
+//
+// `hklc test` finds the tests, runs each one as a program of its own and says which
+// failed. A test fails when one of its checks does, when it stops the program, or
+// when it hands back an error (a test may return a `T!`). A check that fails says so
+// and lets the test go on, so one run shows everything that is wrong.
+
+import std::io;
+import std::string;
+import std::sync;
+
+// How many checks of this program failed.
+private Atomic failures = new Atomic(0);
+
+// How many checks failed so far. `hklc test` asks this at the end of a test.
+public int test_failures() {
+    return (ref failures).get();
+}
+
+// Notes that a test failed, with what went wrong.
+public void fail(ref str what) {
+    (ref failures).add(1);
+    eprintln(ref format "    failed: {what}");
+}
+
+// Checks that something holds. `what` says what should: it is shown when it does not.
+public void check(copy bool condition, ref str what) {
+    if !condition {
+        fail(ref what);
+    }
+}
+
+// Checks that a value is the one that is wanted, and shows both when it is not.
+public void check_equal<T: Show>(ref T found, ref T wanted, ref str what) {
+    if found != wanted {
+        fail(ref format "{what}: found `{found}`, wanted `{wanted}`");
+    }
+}
+
+// Checks that two values differ.
+public void check_differs<T: Show>(ref T found, ref T other, ref str what) {
+    if found == other {
+        fail(ref format "{what}: both are `{found}`");
+    }
+}
+
+// Checks that something that can fail did not.
+public void check_works<T>(ref T! result, ref str what) {
+    switch by result {
+        ok value => {}
+        error why => { fail(ref format "{what}: it failed"); }
+    }
+}
+
+// Checks that something that can fail did fail, with the error that is wanted.
+public void check_fails<T>(ref T! result, copy Error wanted, ref str what) {
+    switch by result {
+        ok value => { fail(ref format "{what}: it did not fail"); }
+        error why => {
+            if why != wanted {
+                fail(ref format "{what}: it failed with another error");
+            }
+        }
+    }
+}
+
+// Checks that a value that may be missing is there, or is not.
+public void check_some<T>(ref T? value, ref str what) {
+    switch by value {
+        some found => {}
+        none => { fail(ref format "{what}: there is no value"); }
+    }
+}
+
+public void check_none<T>(ref T? value, ref str what) {
+    switch by value {
+        some found => { fail(ref format "{what}: there is a value"); }
+        none => {}
+    }
+}

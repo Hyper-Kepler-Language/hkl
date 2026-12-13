@@ -1,0 +1,33 @@
+check: 1
+--- messages
+tests/cases/show_shapes_errors.hkl:14:23: error: `show` needs `B` to implement `Show`, but `Secret` does not
+    |
+ 14 |     println(ref format "{pair}");
+    |                       ^
+
+tests/cases/show_shapes_errors.hkl:15:23: error: `show` needs `T` to implement `Show`, but `Secret` does not
+    |
+ 15 |     println(ref format "{both}");
+    |                       ^
+
+tests/cases/show_shapes_errors.hkl:16:23: error: `show` needs `T` to implement `Show`, but `Secret` does not
+    |
+ 16 |     println(ref format "{maybe}");
+    |                       ^
+
+tests/cases/show_shapes_errors.hkl:19:17: error: a `int?` has no method named `doubled`
+    |
+ 19 |     int twice = (ref number).doubled();
+    |                 ^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/show_shapes_errors.hkl:21:19: error: a `(int, bool)` has no method named `last`
+    |
+ 21 |     bool second = (ref flagged).last();
+    |                   ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/show_shapes_errors.hkl:23:17: error: a `int[3]` has no method named `sum_up`
+    |
+ 23 |     int total = (ref numbers).sum_up();
+    |                 ^^^^^^^^^^^^^^^^^^^^^^
+
+6 errors

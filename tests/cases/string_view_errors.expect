@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/string_view_errors.hkl:9:6: error: `name` cannot be borrowed for changing: `first` still refers to it
+   |
+ 9 |     (borrow name).push_str("!");
+   |      ^^^^^^^^^^^
+

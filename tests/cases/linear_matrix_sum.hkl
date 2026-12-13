@@ -1,0 +1,21 @@
+// `a + b` and `a - b` on matrices: number by number.
+import std::io;
+import std::string;
+import std::simd;
+import std::linear;
+
+int main() {
+    mut Matrix<float32, 2> a = Matrix<float32, 2>::identity();
+    (borrow a).set(0, 1, 2.0);
+    mut Matrix<float32, 2> b = Matrix<float32, 2>::identity();
+    (borrow b).set(1, 0, 5.0);
+    (borrow b).set(1, 1, 0.5);
+    Matrix<float32, 2> sum = a + b;
+    Matrix<float32, 2> difference = a - b;
+    println(ref format "sum: {(ref sum).get(0, 0)} {(ref sum).get(0, 1)} {(ref sum).get(1, 0)} {(ref sum).get(1, 1)}");
+    println(ref format "difference: {(ref difference).get(0, 0)} {(ref difference).get(0, 1)} {(ref difference).get(1, 0)} {(ref difference).get(1, 1)}");
+    Matrix<float, 4> zero = Matrix<float, 4>::identity() - Matrix<float, 4>::identity();
+    println(ref format "a matrix less itself: {(ref zero).get(0, 0)} {(ref zero).get(3, 3)} {(ref zero).determinant()}");
+    println(ref format "back again: {(sum - b) == a}");
+    return 0;
+}

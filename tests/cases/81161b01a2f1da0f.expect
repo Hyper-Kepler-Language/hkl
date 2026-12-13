@@ -16,3 +16,4 @@ tests/cases/81161b01a2f1da0f.hkl: ok, 2 declarations
 1
 --- messages
 hkl: arithmetic is broken
+  at 81161b01a2f1da0f.hkl:10:9

@@ -1,0 +1,46 @@
+// Tuples, arrays and optional values are keys of a map and elements of a set when
+// their parts can be hashed.
+import std::io;
+import std::string;
+import std::map;
+import std::set;
+
+int main() {
+    // Places on a grid, by a pair of numbers.
+    mut Map<(int, int), int> cells = new Map<(int, int), int>();
+    for (int x in 0..20) {
+        for (int y in 0..20) {
+            (borrow cells).insert((copy x, copy y), x * 100 + y);
+        }
+    }
+    mut bool all = true;
+    for (int x in 0..20) {
+        for (int y in 0..20) {
+            if (ref cells).get(ref (copy x, copy y)).or(-1) != x * 100 + y {
+                all = false;
+            }
+        }
+    }
+    println(ref format "{(ref cells).len()} cells, all found: {all}, (3, 4) is not (4, 3): {cells[(3, 4)] != cells[(4, 3)]}");
+    println(ref format "a place that is not there: {(ref cells).contains(ref (20, 0))}");
+
+    // Three parts, and a part that is a text.
+    mut Set<(int, bool, char)> seen = new Set<(int, bool, char)>();
+    println(ref format "new: {(borrow seen).insert((1, true, 'a'))} {(borrow seen).insert((1, false, 'a'))} again: {(borrow seen).insert((1, true, 'a'))}");
+
+    // Optional values: none is a key like any other, and not the same as a value.
+    mut Map<int?, str> names = new Map<int?, str>();
+    int? nothing = none;
+    int? seven = 7;
+    (borrow names).insert(copy nothing, "nobody");
+    (borrow names).insert(copy seven, "seven");
+    println(ref format "{names[nothing]} {names[seven]} {(ref names).len()}");
+
+    // Arrays of the same numbers in another order are different keys.
+    mut Set<int[3]> rows = new Set<int[3]>();
+    (borrow rows).insert([1, 2, 3]);
+    (borrow rows).insert([3, 2, 1]);
+    (borrow rows).insert([1, 2, 3]);
+    println(ref format "rows: {(ref rows).len()}");
+    return 0;
+}

@@ -1,0 +1,99 @@
+// One task serves several connections: a `Waiter` says which sockets can go on.
+import std::io;
+import std::list;
+import std::string;
+import std::sync;
+import std::net;
+
+Atomic cancelled_waits = new Atomic(0);
+
+routine void waits_for_nothing(ref Listener quiet) {
+    mut Waiter waiter = new Waiter();
+    (borrow waiter).watch(ref quiet, 1);
+    switch by (ref waiter).ready(0) {
+        ok found => { println("a connection nobody made"); }
+        error why => {
+            if why == Error::Cancelled {
+                (ref cancelled_waits).add(1);
+            }
+        }
+    }
+}
+
+int! main() {
+    Listener listener = Listener::bound_to(ref Address::loopback(0))?;
+    Address at = Address::loopback((ref listener).port()?);
+
+    // Four clients connect and say something before anyone has accepted them.
+    mut List<Connection> clients = new List<Connection>();
+    for (int i in 0..4) {
+        Connection client = new Connection(ref at)?;
+        (ref client).write_text(ref format "client {i}")?;
+        (borrow clients).push(move client);
+    }
+
+    // The server: key 0 is the listener, key n + 1 the nth connection.
+    mut Waiter waiter = new Waiter();
+    (borrow waiter).watch(ref listener, 0);
+    mut List<Connection> served = new List<Connection>();
+    mut int accepted = 0;
+    mut int answered = 0;
+    while answered < 4 {
+        List<Ready> found = (ref waiter).ready(5000)?;
+        for (Ready one in ref found) {
+            if one.key == 0 {
+                Connection fresh = (ref listener).accept()?;
+                (borrow waiter).watch(ref fresh, (ref served).len() + 1);
+                (borrow served).push(move fresh);
+                accepted += 1;
+                continue;
+            }
+            ref Connection from = ref served[one.key - 1];
+            mut uint8[64] chunk = [0; 64];
+            int count = (ref from).read(borrow chunk)?;
+            mut String said = new String("");
+            for (int i in 0..count) {
+                (borrow said).push_byte(copy chunk[i]);
+            }
+            (ref from).write_text(ref format "hello, {said}")?;
+            (borrow waiter).remove(copy one.key);
+            answered += 1;
+        }
+    }
+    println(ref format "accepted {accepted}, answered {answered}, still watched {(ref waiter).len()}");
+
+    for (int i in 0..4) {
+        mut uint8[64] chunk = [0; 64];
+        int count = (ref clients[i]).read(borrow chunk)?;
+        mut String back = new String("");
+        for (int k in 0..count) {
+            (borrow back).push_byte(copy chunk[k]);
+        }
+        println(ref back);
+    }
+
+    // Room to write is there at once; nothing to read gives a timeout.
+    mut Waiter single = new Waiter();
+    (borrow single).watch_both(ref clients[0], 9);
+    List<Ready> can = (ref single).ready(1000)?;
+    println(ref format "ready: {(ref can).len()}, key {can[0].key}, to read {can[0].readable}, to write {can[0].writable}");
+    (borrow single).watch(ref clients[0], 9);
+    switch by (ref single).ready(60) {
+        ok found => { println("something to read that nobody sent"); }
+        error why => { println(ref format "nothing to read: timed out {why == Error::TimedOut}"); }
+    }
+    println(ref format "removed: {(borrow single).remove(9)} {(borrow single).remove(9)}");
+    switch by (ref single).ready(10) {
+        ok found => { println("an empty waiter was ready"); }
+        error why => { println(ref format "watching nothing: invalid argument {why == Error::InvalidArgument}"); }
+    }
+
+    // A task that waits is asked to stop.
+    Listener quiet = Listener::bound_to(ref Address::loopback(0))?;
+    group waiting;
+    invoke waits_for_nothing(ref quiet) in waiting;
+    cancel waiting;
+    wait waiting;
+    println(ref format "waits that were cancelled: {(ref cancelled_waits).get()}");
+    return 0;
+}

@@ -1,0 +1,48 @@
+check: 1
+--- messages
+tests/cases/format_forms_wrong.hkl:5:44: error: there is nothing after the `:`: a form is written like `{total:8}`, `{share:.2}` or `{flags:#x}`
+   |
+ 5 | void a(copy int n) { println(ref format "{n:}"); }
+   |                                            ^
+
+tests/cases/format_forms_wrong.hkl:6:45: error: `8q` is not a form. After the `:` come, each only if wanted and in this order: where the value goes in its width (`<`, `>` or `^`, with the character that fills the width in front), `+`, `#`, `0`, the width, `.` and a precision, and `x`, `X`, `b` or `o`
+   |
+ 6 | void b(copy int n) { println(ref format "{n:8q}"); }
+   |                                             ^^
+
+tests/cases/format_forms_wrong.hkl:7:45: error: `.` has a `.` without a number after it: a precision says how many digits follow the point, as in `.2`
+   |
+ 7 | void c(copy int n) { println(ref format "{n:.}"); }
+   |                                             ^
+
+tests/cases/format_forms_wrong.hkl:8:45: error: `0` fills with zeros up to a width, and `0` has none: write the width after it, as in `08`
+   |
+ 8 | void d(copy int n) { println(ref format "{n:0}"); }
+   |                                             ^
+
+tests/cases/format_forms_wrong.hkl:9:45: error: `0` puts zeros between the sign and the digits, so the value has no side to go to: `<08` has both `0` and `<`
+   |
+ 9 | void e(copy int n) { println(ref format "{n:<08}"); }
+   |                                             ^^^
+
+tests/cases/format_forms_wrong.hkl:10:45: error: `#` writes `0x`, `0b` or `0o` in front of the digits, so it needs `x`, `X`, `b` or `o`: `#8` has none
+    |
+ 10 | void f(copy int n) { println(ref format "{n:#8}"); }
+    |                                             ^^
+
+tests/cases/format_forms_wrong.hkl:11:45: error: a precision is for numbers with a fraction and `x` for whole ones: `.2x` asks for both
+    |
+ 11 | void g(copy int n) { println(ref format "{n:.2x}"); }
+    |                                             ^^^
+
+tests/cases/format_forms_wrong.hkl:12:45: error: `x8` is not a form. After the `:` come, each only if wanted and in this order: where the value goes in its width (`<`, `>` or `^`, with the character that fills the width in front), `+`, `#`, `0`, the width, `.` and a precision, and `x`, `X`, `b` or `o`
+    |
+ 12 | void h(copy int n) { println(ref format "{n:x8}"); }
+    |                                             ^^
+
+tests/cases/format_forms_wrong.hkl:13:45: error: `1000000` asks for more than a text holds: a width goes up to 100000 and a precision up to 1000
+    |
+ 13 | void i(copy int n) { println(ref format "{n:1000000}"); }
+    |                                             ^^^^^^^
+
+9 errors

@@ -1,0 +1,40 @@
+// A `DateTime` read from text written the way ISO 8601 says, which is also what a
+// `DateTime` is written as.
+import std::io;
+import std::string;
+import std::time;
+
+String read(ref str text) {
+    return switch by DateTime::parse(ref text) {
+        some found => format "{found} ({(ref found).to_unix()})",
+        none => new String("none"),
+    };
+}
+
+int main() {
+    println(ref format "utc: {read("1970-01-01T00:00:00Z")}");
+    println(ref format "the last second of 32 bits: {read("2038-01-19T03:14:07Z")}");
+    println(ref format "a leap day: {read("2000-02-29T12:00:00Z")}");
+    println(ref format "ahead: {read("2024-06-01T14:30:00+02:00")}");
+    println(ref format "behind, without the colon: {read("2024-06-01T08:30:00-0400")}");
+    println(ref format "a part of a second: {read("2024-12-31T23:59:59.25Z")}");
+    println(ref format "finer than is kept: {read("2024-12-31T23:59:59.1234567891234Z")}");
+    println(ref format "a date alone: {read("2024-06-01")}");
+    println(ref format "a space, no seconds, no zone: {read("2024-06-01 14:30")}");
+    println(ref format "before 1970: {read("1969-12-31T23:59:59Z")}");
+    println(ref format "before year 0: {read("-0044-03-15T12:00:00Z")}");
+    println(ref format "a long year: {read("12024-01-01T00:00:00Z")}");
+
+    println(ref format "not dates: {read("")} {read("2024")} {read("2024-06")} {read("2024-6-1")} {read("24-06-01")} {read("2024/06/01")} {read("2024-06-01T")} {read("2024-06-01T14")} {read("2024-06-01T14:30:00X")} {read("2024-06-01T14:30:00Z ")}");
+    println(ref format "dates that are not there: {read("2023-02-29")} {read("2024-13-01")} {read("2024-00-10")} {read("2024-06-31")} {read("2024-06-01T24:00:00Z")} {read("2024-06-01T12:60:00Z")} {read("2024-06-01T12:00:00+25:00")}");
+
+    // What is written is read back as the same moment and the same clock.
+    DateTime moment = DateTime::from_unix_at(1717252200, 7200);
+    String written = format "{moment}";
+    bool same = switch by DateTime::parse(ref written) {
+        some back => back == moment,
+        none => false,
+    };
+    println(ref format "{written} reads back the same: {same}");
+    return 0;
+}

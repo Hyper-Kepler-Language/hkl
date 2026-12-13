@@ -1,0 +1,21 @@
+check: 0
+tests/cases/io_readers_writers.hkl: ok, 10 declarations
+--- messages
+--- run: 0
+the file: 63308 bytes, 3000 lines
+through a buffered reader: 63308 bytes, 3000 lines
+its first line: 1 times 7 is 7; the file is 63308 bytes long
+its first byte, asked of a `borrow Reader`: 49
+and of a `heap<Reader>`: 49
+five bytes out of three: InvalidData true
+a file that is not there: NotFound true
+before flush the bytes hold 0
+after flush 31
+[1 times 7 is 7]
+[2 times 7 is 14]
+failed: false
+lines: [one] [two], four bytes: [abcd], the rest: 9735 bytes
+500 more lines
+its error output: this goes to the error output
+exit code 0
+--- messages

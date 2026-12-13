@@ -197,6 +197,7 @@ public void walk_expr<V: ExprVisitor>(borrow V visitor, borrow Expr expr) {
             for (int i in 0..(ref parts).len()) {
                 switch by borrow parts[i] {
                     FormatPart::Value value => { walk_expr(borrow visitor, borrow value); }
+                    FormatPart::Formed (value, form) => { walk_expr(borrow visitor, borrow value); }
                     FormatPart::Text text => {}
                 }
             }

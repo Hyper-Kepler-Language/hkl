@@ -1,8 +1,10 @@
 // `std::fs`: files, directories and paths.
 //
 // A file is read or written as a whole (`read_file`, `write_file`, and the same for
-// bytes), or opened as a `File` and worked on in pieces. A `FileReader` hands out the
-// lines of a file, a `FileWriter` collects small writes into large ones.
+// bytes), or opened as a `File` and worked on in pieces. A `File` is a `Reader` and a
+// `Writer` of `std::io`: `file_reader` hands out the lines of a file through a
+// `BufferedReader`, `file_writer` collects small writes into large ones through a
+// `BufferedWriter`.
 //
 // A path is a text, a `str` or a `String`, as everywhere else in the library: there is
 // no type of its own for it. The functions whose names start with `path_` take paths
@@ -12,6 +14,7 @@
 // too. A line ends with `\n`; reading lines also takes `\r\n` as an end, and writing a
 // line writes `\n`.
 
+import std::io;
 import std::list;
 import std::string;
 
@@ -288,74 +291,6 @@ extend File {
         return;
     }
 
-    // Reads bytes into `into` and says how many: as many as `into` has room for, fewer
-    // only at the end of the file, and 0 when nothing is left.
-    public int! read(borrow self, borrow uint8[] into) {
-        int count = (ref into).len();
-        if count == 0 {
-            return 0;
-        }
-        int got = (borrow self).read_raw(bytes_start(ref into), copy count)?;
-        return got;
-    }
-
-    // Fills `into` completely. Fails with `Error::InvalidData` if the file ends before.
-    public void! read_exact(borrow self, borrow uint8[] into) {
-        int count = (ref into).len();
-        if count == 0 {
-            return;
-        }
-        int got = (borrow self).read_raw(bytes_start(ref into), copy count)?;
-        if got != count {
-            return Error::InvalidData;
-        }
-        return;
-    }
-
-    // Everything from where the file is to its end.
-    public List<uint8>! read_all(borrow self) {
-        mut List<uint8> bytes = new List<uint8>();
-        ptr<uint8> piece = hkl_mem_alloc(piece_size);
-        mut bool failed = false;
-        mut bool more = true;
-        while more {
-            mut int got = 0;
-            switch by (borrow self).read_raw(copy piece, piece_size) {
-                ok count => { got = copy count; }
-                error why => { failed = true; }
-            }
-            if got == 0 {
-                more = false;
-            } else {
-                (borrow bytes).reserve(copy got);
-                for (int i in 0..got) {
-                    (borrow bytes).push(unsafe { copy piece[i]; });
-                }
-            }
-        }
-        hkl_mem_free(copy piece);
-        if failed {
-            return Error::Io;
-        }
-        return bytes;
-    }
-
-    // Writes all of `data`.
-    public void! write(borrow self, ref uint8[] data) {
-        int count = (ref data).len();
-        if count == 0 {
-            return;
-        }
-        (borrow self).write_raw(bytes_start(ref data), copy count)?;
-        return;
-    }
-
-    // Writes the bytes of a text.
-    public void! write_text(borrow self, ref str text) {
-        (borrow self).write_raw(str_start(ref text), (ref text).len())?;
-        return;
-    }
-
     // Puts the place of the next read or write `offset` bytes from `from`, and gives
     // the new place, counted from the start of the file. A place behind the end is
     // allowed: writing there makes the file longer.
@@ -399,19 +334,6 @@ extend File {
         return end;
     }
 
-    // Hands what was written on to the system. The C library collects small writes;
-    // without this they arrive when enough have come together, or when the file is
-    // closed.
-    public void! flush(borrow self) {
-        if (self.handle as int) == 0 {
-            return Error::InvalidArgument;
-        }
-        if unsafe { fflush(copy self.handle); } != 0 {
-            return failure();
-        }
-        return;
-    }
-
     // Closes the file now, and says whether everything that was written arrived.
     // Closing a file twice does nothing; any other use of a closed file fails with
     // `Error::InvalidArgument`.
@@ -422,6 +344,91 @@ extend File {
         int32 result = unsafe { fclose(copy self.handle); };
         self.handle = 0 as ptr<uint8>;
         if result != 0 {
+            return failure();
+        }
+        return;
+    }
+}
+
+extend File with Reader {
+    // Reads bytes into `into` and says how many: as many as `into` has room for, fewer
+    // only at the end of the file, and 0 when nothing is left.
+    int! read(borrow self, borrow uint8[] into) {
+        int count = (ref into).len();
+        if count == 0 {
+            return 0;
+        }
+        int got = (borrow self).read_raw(bytes_start(ref into), copy count)?;
+        return got;
+    }
+
+    // Fills `into` completely. Fails with `Error::InvalidData` if the file ends before.
+    void! read_exact(borrow self, borrow uint8[] into) {
+        int count = (ref into).len();
+        if count == 0 {
+            return;
+        }
+        int got = (borrow self).read_raw(bytes_start(ref into), copy count)?;
+        if got != count {
+            return Error::InvalidData;
+        }
+        return;
+    }
+
+    // Everything from where the file is to its end.
+    List<uint8>! read_all(borrow self) {
+        mut List<uint8> bytes = new List<uint8>();
+        ptr<uint8> piece = hkl_mem_alloc(piece_size);
+        mut bool failed = false;
+        mut bool more = true;
+        while more {
+            mut int got = 0;
+            switch by (borrow self).read_raw(copy piece, piece_size) {
+                ok count => { got = copy count; }
+                error why => { failed = true; }
+            }
+            if got == 0 {
+                more = false;
+            } else {
+                (borrow bytes).reserve(copy got);
+                for (int i in 0..got) {
+                    (borrow bytes).push(unsafe { copy piece[i]; });
+                }
+            }
+        }
+        hkl_mem_free(copy piece);
+        if failed {
+            return Error::Io;
+        }
+        return bytes;
+    }
+}
+
+extend File with Writer {
+    // Writes all of `data`.
+    void! write(borrow self, ref uint8[] data) {
+        int count = (ref data).len();
+        if count == 0 {
+            return;
+        }
+        (borrow self).write_raw(bytes_start(ref data), copy count)?;
+        return;
+    }
+
+    // Writes the bytes of a text.
+    void! write_text(borrow self, ref str text) {
+        (borrow self).write_raw(str_start(ref text), (ref text).len())?;
+        return;
+    }
+
+    // Hands what was written on to the system. The C library collects small writes;
+    // without this they arrive when enough have come together, or when the file is
+    // closed.
+    void! flush(borrow self) {
+        if (self.handle as int) == 0 {
+            return Error::InvalidArgument;
+        }
+        if unsafe { fflush(copy self.handle); } != 0 {
             return failure();
         }
         return;
@@ -444,246 +451,20 @@ extend File with Send {
 
 // ----- reading in pieces -----
 
-// Reads a file in large pieces and hands out its lines, or its bytes, from them.
+// The file at `path` behind a `BufferedReader`, which hands out its lines:
 //
-//     for (String line in FileReader::open("notes.txt")?) { ... }
-//
-// A line ends with `\n` or with `\r\n`; the end is not part of the line. The last
-// line needs no end. A `\r` that is not followed by `\n` belongs to the line.
-public type FileReader {
-    private File file;
-    private ptr<uint8> buffer;
-    // The bytes of the buffer that were read and not yet handed out.
-    private int start;
-    private int end;
-    private bool broken;
+//     for (String line in file_reader("notes.txt")?) { ... }
+public BufferedReader<File>! file_reader(ref str path) {
+    File file = File::open(ref path)?;
+    return new BufferedReader<File>(move file);
 }
 
-extend FileReader {
-    public FileReader new(move File file) {
-        return FileReader { file = move file; buffer = hkl_mem_alloc(piece_size); start = 0; end = 0; broken = false; };
-    }
-
-    // A reader of the file at `path`.
-    public FileReader! open(ref str path) {
-        File file = File::open(ref path)?;
-        return new FileReader(move file);
-    }
-
-    // Reads the next piece of the file. False at the end, and when reading fails.
-    private bool fill(borrow self) {
-        mut int got = 0;
-        mut bool failed = false;
-        switch by (borrow self.file).read_raw(copy self.buffer, piece_size) {
-            ok count => { got = copy count; }
-            error why => { failed = true; }
-        }
-        self.start = 0;
-        self.end = copy got;
-        if failed {
-            self.broken = true;
-        }
-        return got > 0;
-    }
-
-    // The next line without its end, or `none` when the file has no more. `none`
-    // also ends the lines when reading fails; `failed()` tells the two apart.
-    public String? read_line(borrow self) {
-        mut String line = new String("");
-        // Whether anything of this line was seen, also an empty line's end.
-        mut bool seen = false;
-        // A `\r` at the end of a piece: whether it ends the line shows in the next one.
-        mut bool held = false;
-        mut bool done = false;
-        while !done {
-            if self.start == self.end {
-                if !(borrow self).fill() {
-                    break;
-                }
-            }
-            seen = true;
-            if held {
-                held = false;
-                if unsafe { self.buffer[self.start] == '\n'; } {
-                    self.start += 1;
-                    done = true;
-                    continue;
-                }
-                (borrow line).push_byte('\r');
-            }
-            mut int stop = copy self.start;
-            while stop < self.end && unsafe { self.buffer[stop] != '\n'; } {
-                stop += 1;
-            }
-            mut int length = stop - self.start;
-            if stop < self.end {
-                // The line ends in this piece.
-                if length > 0 && unsafe { self.buffer[stop - 1] == '\r'; } {
-                    length -= 1;
-                }
-                (borrow line).push_str(str_from(at_offset(copy self.buffer, copy self.start), copy length));
-                self.start = stop + 1;
-                done = true;
-            } else {
-                if length > 0 && unsafe { self.buffer[stop - 1] == '\r'; } {
-                    length -= 1;
-                    held = true;
-                }
-                (borrow line).push_str(str_from(at_offset(copy self.buffer, copy self.start), copy length));
-                self.start = copy self.end;
-            }
-        }
-        if held {
-            (borrow line).push_byte('\r');
-        }
-        if !seen {
-            return none;
-        }
-        return line;
-    }
-
-    // The same, for a `for` loop over the lines.
-    public String? next(borrow self) {
-        String? line = (borrow self).read_line();
-        return line;
-    }
-
-    // Reads bytes into `into` and says how many: fewer than `into` has room for when
-    // a piece ends, 0 at the end of the file.
-    public int! read(borrow self, borrow uint8[] into) {
-        int room = (ref into).len();
-        if room == 0 {
-            return 0;
-        }
-        if self.start == self.end {
-            if !(borrow self).fill() {
-                if self.broken {
-                    return Error::Io;
-                }
-                return 0;
-            }
-        }
-        mut int count = self.end - self.start;
-        if count > room {
-            count = copy room;
-        }
-        unsafe {
-            fs_copy_bytes(bytes_start(ref into), at_offset(copy self.buffer, copy self.start), count as uint64);
-        }
-        self.start += count;
-        return count;
-    }
-
-    // Whether reading stopped because the system reported an error, not at the end.
-    public bool failed(ref self) {
-        return self.broken;
-    }
-}
-
-extend FileReader with Drop {
-    void drop(borrow self) {
-        hkl_mem_free(copy self.buffer);
-    }
-}
-
-extend FileReader with Send {
-}
-
-// Collects what is written and hands it to the file in large pieces. What is still
-// collected is written when the writer dies; `close` does it earlier and says whether
-// it worked, which the end of the writer cannot.
-public type FileWriter {
-    private File file;
-    private ptr<uint8> buffer;
-    private int used;
-}
-
-extend FileWriter {
-    public FileWriter new(move File file) {
-        return FileWriter { file = move file; buffer = hkl_mem_alloc(piece_size); used = 0; };
-    }
-
-    // A writer of a new file at `path`; a file that is there is emptied.
-    public FileWriter! create(ref str path) {
-        File file = File::create(ref path)?;
-        return new FileWriter(move file);
-    }
-
-    // Hands what is collected to the file.
-    private void! empty(borrow self) {
-        int count = copy self.used;
-        self.used = 0;
-        (borrow self.file).write_raw(copy self.buffer, copy count)?;
-        return;
-    }
-
-    private void! put(borrow self, copy ptr<uint8> data, copy int count) {
-        if self.used + count > piece_size {
-            (borrow self).empty()?;
-        }
-        if count >= piece_size {
-            (borrow self.file).write_raw(copy data, copy count)?;
-            return;
-        }
-        if count > 0 {
-            unsafe {
-                fs_copy_bytes(at_offset(copy self.buffer, copy self.used), copy data, count as uint64);
-            }
-            self.used += count;
-        }
-        return;
-    }
-
-    // Writes all of `data`.
-    public void! write(borrow self, ref uint8[] data) {
-        int count = (ref data).len();
-        if count == 0 {
-            return;
-        }
-        (borrow self).put(bytes_start(ref data), copy count)?;
-        return;
-    }
-
-    // Writes the bytes of a text.
-    public void! write_text(borrow self, ref str text) {
-        (borrow self).put(str_start(ref text), (ref text).len())?;
-        return;
-    }
-
-    // Writes a text and the end of a line, `\n`.
-    public void! write_line(borrow self, ref str text) {
-        (borrow self).put(str_start(ref text), (ref text).len())?;
-        (borrow self).put(str_start("\n"), 1)?;
-        return;
-    }
-
-    // Hands everything written so far on to the system.
-    public void! flush(borrow self) {
-        (borrow self).empty()?;
-        (borrow self.file).flush()?;
-        return;
-    }
-
-    // Writes what is collected and closes the file.
-    public void! close(borrow self) {
-        (borrow self).empty()?;
-        (borrow self.file).close()?;
-        return;
-    }
-}
-
-extend FileWriter with Drop {
-    void drop(borrow self) {
-        // A failure here has nowhere to go: `close` is how it is seen.
-        switch by (borrow self).empty() {
-            error why => {}
-            default => {}
-        }
-        hkl_mem_free(copy self.buffer);
-    }
-}
-
-extend FileWriter with Send {
+// A new file at `path` behind a `BufferedWriter`, which collects small writes into
+// large ones; a file that is there is emptied. `flush` says whether what was written
+// arrived; what is still collected is written when the writer dies.
+public BufferedWriter<File>! file_writer(ref str path) {
+    File file = File::create(ref path)?;
+    return new BufferedWriter<File>(move file);
 }
 
 // ----- whole files -----

@@ -1,0 +1,83 @@
+// A queue that hands out what belongs first by an order: the smallest, the largest,
+// or the first by a key.
+import std::io;
+import std::list;
+import std::string;
+import std::container;
+import std::sort;
+import std::queue;
+
+type Step {
+    String place;
+    int cost;
+}
+
+int cost_of(ref Step step) {
+    return step.cost;
+}
+
+String joined(ref List<int> numbers) {
+    mut String out = new String("");
+    for (int n in ref numbers) {
+        if (ref out).len() > 0 {
+            (borrow out).push_str(" ");
+        }
+        (borrow out).push_int(copy n);
+    }
+    return out;
+}
+
+int main() {
+    // Smallest first.
+    mut PriorityQueue<int, Natural<int>> low = smallest_first();
+    println(ref format "empty {(ref low).is_empty()} pop of nothing {(borrow low).pop() == none}");
+    int[10] numbers = [5, 3, 8, 1, 9, 2, 8, 7, 0, 4];
+    for (int n in ref numbers) {
+        (borrow low).push(copy n);
+    }
+    println(ref format "len {(ref low).len()} peek {(ref low).peek()}");
+    mut List<int> order = new List<int>();
+    for (int n in (borrow low).drain()) {
+        (borrow order).push(copy n);
+    }
+    println(ref format "smallest first: {joined(ref order)}; left {(ref low).len()}");
+
+    // Largest first, and a drain that stops early leaves the rest in the queue.
+    mut PriorityQueue<int, Descending<int>> high = largest_first();
+    for (int n in ref numbers) {
+        (borrow high).push(copy n);
+    }
+    List<int> top = (borrow high).drain().take(3).collect();
+    println(ref format "largest three: {joined(ref top)}; left {(ref high).len()}, next {(ref high).peek()}");
+    (borrow high).clear();
+    println(ref format "cleared {(ref high).len()}");
+
+    // From a list at once, and all of it in order.
+    mut List<int> many = new List<int>();
+    mut int value = 7;
+    for (int i in 0..1000) {
+        value = (value * 31 + 11) % 1009;
+        (borrow many).push(copy value);
+    }
+    PriorityQueue<int, Natural<int>> built = PriorityQueue<int, Natural<int>>::from_list(move many, new Natural<int>());
+    List<int> sorted = (move built).into_sorted();
+    println(ref format "1000 from a list: sorted {is_sorted((ref sorted).as_slice())}, first {sorted[0]}, last {sorted[999]}");
+
+    // By a key, with elements that own something.
+    mut PriorityQueue<Step, ByKey<Step, int>> open = new PriorityQueue<Step, ByKey<Step, int>>(new ByKey<Step, int>(cost_of));
+    (borrow open).push(new Step(new String("harbour"), 40));
+    (borrow open).push(new Step(new String("bridge"), 15));
+    (borrow open).push(new Step(new String("market"), 25));
+    (borrow open).push(new Step(new String("gate"), 5));
+    switch by (borrow open).pop() {
+        some step => { println(ref format "nearest: {step.place} at {step.cost}"); }
+        none => { println("nothing is open"); }
+    }
+    (borrow open).push(new Step(new String("well"), 10));
+    mut String rest = new String("");
+    for (Step step in (borrow open).drain()) {
+        (borrow rest).push_str(ref format "{step.place} ");
+    }
+    println(ref format "then: {rest}");
+    return 0;
+}

@@ -1,0 +1,13 @@
+check: 0
+tests/cases/hash_keys.hkl: ok, 11 declarations
+--- messages
+--- run: 0
+cells 1600, found 1600, strangers false false
+(1, 2) and (2, 1) differ: true, equal ones agree: true
+spread over 4096 places: more than 1200 used true
+new true true again false len 2
+tokens 4: one again, the word, a span, the end; a stranger false
+labels 1, start is 2
+floats 2: one and a half, -0.0 is zero, 2.5 is there false
+float32 true false true
+--- messages

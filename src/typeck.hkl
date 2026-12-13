@@ -2493,6 +2493,36 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
     return Ty::Unknown;
 }
 
+// The type of the elements of what the `entries()` method of a type gives, if it has
+// one that takes nothing and gives something a loop can count through.
+private Ty? entries_element(borrow Checker c, ref Module module, ref Ty ty, copy Span span) {
+    Ty value = stripped(ref ty);
+    mut String name = new String("");
+    switch by value {
+        Ty::Named (found, args) => { name = new String(ref found); }
+        default => {}
+    }
+    if (ref name).len() == 0 || method_named(ref c, ref module, ref name, "entries") == 0 {
+        return none;
+    }
+    switch by find_method(borrow c, ref module, ref value, "entries", copy span) {
+        Method::Found (sig, found_map) => {
+            if !sig.has_self || (ref sig.params).len() > 0 {
+                return none;
+            }
+            Ty held = subst(ref sig.ret, ref found_map);
+            Ty? element = element_of(borrow c, ref module, ref held, copy span);
+            bool counted = !c.has_at_index || is_int(ref c.at_index);
+            c.has_at_index = false;
+            if counted {
+                return element;
+            }
+        }
+        Method::Opaque => {}
+    }
+    return none;
+}
+
 private Ty for_loop(borrow Checker c, ref Module module, ref ForLoop loop) {
     Ty declared = lower_here(ref c, ref loop.ty);
     Ty iter_ty = infer(borrow c, ref module, ref loop.iter);
@@ -2530,8 +2560,20 @@ private Ty for_loop(borrow Checker c, ref Module module, ref ForLoop loop) {
     }
     // A loop counts through its collection, so `at` must take a whole number by
     // value. A map takes a key by reference, even when the key is a number.
-    bool counted = !c.has_at_index || is_int(ref c.at_index);
+    mut bool counted = !c.has_at_index || is_int(ref c.at_index);
     c.has_at_index = false;
+    if !looped || !counted {
+        // A type that is not walked by its places itself, like a map, whose `at` takes
+        // a key, is walked through what its `entries()` gives.
+        switch by entries_element(borrow c, ref module, ref iter_ty, copy loop.iter.span) {
+            some found => {
+                looped = true;
+                counted = true;
+                element = move found;
+            }
+            none => {}
+        }
+    }
     if !looped || !counted {
         // Anything with a `next` method hands out its values one by one.
         mut bool found_next = false;
@@ -3024,7 +3066,8 @@ private void settle_call(borrow Checker c, ref Ty expected, copy Span span) {
     }
     mut bool open = false;
     for (int i in 0..(ref c.calls[at].map.types).len()) {
-        if is_int_lit(ref c.calls[at].map.types[i]) || is_float_lit(ref c.calls[at].map.types[i]) {
+        // Also one that nothing decided at all: `Queue<int> q = empty_queue();`.
+        if is_int_lit(ref c.calls[at].map.types[i]) || is_float_lit(ref c.calls[at].map.types[i]) || is_unknown(ref c.calls[at].map.types[i]) {
             open = true;
         }
     }
@@ -3683,6 +3726,22 @@ private bool through_ptr(ref Checker c, ref Expr expr) {
     return false;
 }
 
+// Whether a type hands out a view of its text with `str as_str(ref self)` and has no
+// `at` of its own, like `String`: such a value is indexed as its text, and compared
+// with a text.
+private bool has_text_view(ref Checker c, ref Module module, ref Ty ty) {
+    str name = owner_name(ref ty);
+    if (ref name).len() == 0 || method_named(ref c, ref module, ref name, "at") > 0 {
+        return false;
+    }
+    int id = method_named(ref c, ref module, ref name, "as_str");
+    if id == 0 {
+        return false;
+    }
+    Sig sig = sig_for(ref c, ref module, copy id);
+    return sig.has_self && (ref sig.params).len() == 0 && is_prim(strip(ref sig.ret), Prim::Str);
+}
+
 private bool is_range_type(ref Ty ty) {
     return switch by ty {
         Ty::Range inner => true,
@@ -3692,8 +3751,9 @@ private bool is_range_type(ref Ty ty) {
 
 private Ty index_type(borrow Checker c, ref Module module, ref Ty receiver, ref Ty index_given, copy Span span, copy Span index_span) {
     ref Ty index = strip(ref index_given);
-    // Text: one byte, or a part of the text.
-    if is_prim(strip(ref receiver), Prim::Str) {
+    // Text: one byte, or a part of the text. A type that hands out a view of its text,
+    // like `String`, is indexed as that text.
+    if is_prim(strip(ref receiver), Prim::Str) || has_text_view(ref c, ref module, strip(ref receiver)) {
         if is_range_type(ref index) {
             return str_ty();
         }
@@ -4236,7 +4296,9 @@ private Ty binary(borrow Checker c, ref Module module, copy BinOp op, ref Ty lef
         return vector_binary(borrow c, ref module, copy op, ref l, ref r, copy span);
     }
     if op == BinOp::Eq || op == BinOp::Ne {
-        if !assignable(ref l, ref r) && !assignable(ref r, ref l) {
+        // `name == "ann"`: a `String` is compared with a text as the text it holds.
+        bool with_text = (is_prim(ref l, Prim::Str) && has_text_view(ref c, ref module, ref r)) || (is_prim(ref r, Prim::Str) && has_text_view(ref c, ref module, ref l));
+        if !with_text && !assignable(ref l, ref r) && !assignable(ref r, ref l) {
             fail(borrow c, ref format "a `{l}` cannot be compared with a `{r}`", copy span);
         }
         return bool_ty();
@@ -4838,8 +4900,12 @@ private Shape shape_of(ref FnDecl decl, ref List<String> tparams, ref Ty self_ty
     return new Shape(copy has_self, copy self_mode, move modes, move params, copy decl.ret.passing, move ret);
 }
 
+// Whether the method `a` of a type fits the method `b` of an interface. A method that
+// only reads its receiver (`ref self`) fits one that the interface lets change it
+// (`borrow self`): whoever may change a value may also read it.
 private bool same_shape(ref Shape a, ref Shape b) {
-    if a.has_self != b.has_self || (a.has_self && a.self_mode != b.self_mode) || a.ret_mode != b.ret_mode || a.ret != b.ret {
+    bool reads_only = a.self_mode == Mode::Ref && b.self_mode == Mode::Borrow;
+    if a.has_self != b.has_self || (a.has_self && a.self_mode != b.self_mode && !reads_only) || a.ret_mode != b.ret_mode || a.ret != b.ret {
         return false;
     }
     if (ref a.params).len() != (ref b.params).len() {
@@ -5373,6 +5439,35 @@ private Sig interface_sig(ref Checker c, ref Module module, copy MethodAt at, re
     return sig_of(ref decl.methods[at.index], c.first_fn[at.item] + at.index, false, true, ref owner);
 }
 
+// Whether a type is one of the built-in shapes that `extend` can give methods: a
+// `T?`, a `T!`, a slice, an array or a tuple.
+private bool is_shape(ref Ty ty) {
+    return switch by ty {
+        Ty::Failable inner => true,
+        Ty::Errorable (value, wrong) => true,
+        Ty::Slice inner => true,
+        Ty::Array (inner, length) => true,
+        Ty::ArrayOf (inner, length) => true,
+        Ty::Tuple parts => true,
+        default => false,
+    };
+}
+
+// What is said when a type has no method of a name. The methods that `format` calls
+// for a form (`{x:#x}`, `{x:.2}`, `{x:+}`) are named after what was written.
+private String no_method(ref str who, ref str name) {
+    if name == "show_in_base" {
+        return format "a base (`x`, `X`, `b` or `o` after the `:` in a `format` text) is for whole numbers, not for {who}";
+    }
+    if name == "show_with_precision" {
+        return format "a precision (as `.2` after the `:` in a `format` text) is for numbers with a fraction, not for {who}";
+    }
+    if name == "show_as_number" {
+        return format "`+` and `0` after the `:` in a `format` text are for numbers, not for {who}";
+    }
+    return format "{who} has no method named `{name}`";
+}
+
 private Method find_method(borrow Checker c, ref Module module, ref Ty given, ref str name, copy Span span) {
     // A `heap<T>` has the methods of the `T` it holds.
     mut Ty recv = stripped(ref given);
@@ -5476,7 +5571,7 @@ private Method find_method(borrow Checker c, ref Module module, ref Ty given, re
         // A pointer, a tuple, a `T?`: these have no methods at all.
         bool silent = is_never(ref recv) || is_none_lit(ref recv) || is_int_lit(ref recv) || is_float_lit(ref recv);
         if !silent {
-            fail(borrow c, ref format "a `{recv}` has no method named `{name}`", copy span);
+            fail(borrow c, ref no_method(ref format "a `{recv}`", ref name), copy span);
         }
         return Method::Opaque;
     }
@@ -5513,9 +5608,9 @@ private Method find_method(borrow Checker c, ref Module module, ref Ty given, re
     }
 
     if is_declared(ref c, ref key) {
-        fail(borrow c, ref format "`{key}` has no method named `{name}`", copy span);
-    } else if is_primitive(ref recv) {
-        fail(borrow c, ref format "a `{recv}` has no method named `{name}`", copy span);
+        fail(borrow c, ref no_method(ref format "`{key}`", ref name), copy span);
+    } else if is_primitive(ref recv) || is_shape(ref recv) {
+        fail(borrow c, ref no_method(ref format "a `{recv}`", ref name), copy span);
     }
     return Method::Opaque;
 }

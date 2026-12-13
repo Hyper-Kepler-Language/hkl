@@ -1,0 +1,7 @@
+check: 0
+tests/cases/optional_extend_shapes.hkl: ok, 7 declarations
+--- messages
+--- run: 0
+1 0 10 15 2
+seven 7 4 elements, the first is 1 2 elements, the first is 3
+--- messages

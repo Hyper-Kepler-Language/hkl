@@ -206,6 +206,9 @@ public void ir(borrow Loaded loaded, ref str how, borrow String out) {
     if !has_errors(ref diags) {
         mut GenOptions options = plain_options();
         options.units = replace(borrow loaded.units, no_units());
+        for (int i in 0..(ref loaded.files).len()) {
+            (borrow options.places).push(place_file(ref loaded.files[i].name, ref loaded.files[0].name, copy loaded.files[i].start, ref loaded.files[i].text));
+        }
         if how == "ir-all" {
             options.everything = true;
         } else if how == "ir-typed" {
@@ -1142,6 +1145,11 @@ private void dump_expr(borrow String out, copy int depth, ref Expr expr, copy bo
                         put(borrow out, "\n");
                     }
                     FormatPart::Value value => { dump_expr(borrow out, copy inner, ref value, false); }
+                    FormatPart::Formed (value, form) => {
+                        open(borrow out, copy inner, "form ");
+                        put(borrow out, ref format "width {form.width} fill {form.fill as uint32} align {form.align as uint32} sign {form.sign} prefix {form.prefix} zeros {form.zeros} precision {form.precision} base {form.base as uint32}\n");
+                        dump_expr(borrow out, copy inner, ref value, false);
+                    }
                 }
             }
         }

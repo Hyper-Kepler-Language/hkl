@@ -1,0 +1,84 @@
+// A method that only reads its receiver (`ref self`) fits a method that an interface
+// declares with `borrow self`: through a generic parameter, through a value of the
+// interface, and for the methods the interface writes once for every type.
+import std::io;
+import std::list;
+import std::string;
+
+interface Source {
+    int! take(borrow self, borrow uint8[] into);
+
+    // Written once, for every source.
+    int! take_twice(borrow self, borrow uint8[] into) {
+        mut uint8[4] first = [0; 4];
+        int a = (borrow self).take(borrow first)?;
+        mut uint8[4] second = [0; 4];
+        int b = (borrow self).take(borrow second)?;
+        into[0] = copy second[0];
+        return a + b;
+    }
+}
+
+// Reads through a `ref`: its state is elsewhere.
+type Socket {
+    int number;
+}
+
+extend Socket with Source {
+    int! take(ref self, borrow uint8[] into) {
+        into[0] = self.number as uint8;
+        return 1;
+    }
+}
+
+// Changes itself when read.
+type Counter {
+    int left;
+}
+
+extend Counter with Source {
+    int! take(borrow self, borrow uint8[] into) {
+        self.left -= 1;
+        into[0] = self.left as uint8;
+        return 2;
+    }
+}
+
+type Wrapped<R: Source> {
+    R inner;
+    int count;
+}
+
+extend<R: Source> Wrapped<R> {
+    int! pull(borrow self) {
+        mut uint8[4] chunk = [0; 4];
+        int got = (borrow self.inner).take_twice(borrow chunk)?;
+        self.count += got;
+        return chunk[0] as int;
+    }
+}
+
+int use_value(borrow Source source) {
+    mut uint8[4] chunk = [0; 4];
+    return switch by (borrow source).take(borrow chunk) {
+        ok got => got * 10 + (chunk[0] as int),
+        error why => -1,
+    };
+}
+
+int! main() {
+    Socket socket = new Socket(7);
+    mut uint8[4] chunk = [0; 4];
+    int a = (ref socket).take(borrow chunk)?;
+    println(ref format "{a} {chunk[0]}");
+    mut Wrapped<Socket> one = new Wrapped<Socket>(new Socket(5), 0);
+    mut Wrapped<Counter> two = new Wrapped<Counter>(new Counter(9), 0);
+    println(ref format "{(borrow one).pull()?} {one.count} {(borrow two).pull()?} {two.count} {two.inner.left}");
+    mut Socket other = new Socket(3);
+    mut Counter counter = new Counter(4);
+    println(ref format "{use_value(borrow other)} {use_value(borrow counter)} {counter.left}");
+    mut heap<Source> boxed = heap new Socket(2);
+    mut heap<Source> boxed_counter = heap new Counter(6);
+    println(ref format "{use_value(borrow boxed)} {use_value(borrow boxed_counter)}");
+    return 0;
+}

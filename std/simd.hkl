@@ -12,6 +12,8 @@
 // with one exception: `sum`, `dot` and `lane_sum` add the lanes in a different order
 // than a loop over the elements, which can change the last bits of a `float` result.
 
+import std::math;
+
 // A fixed number of values of one type, its lanes, that arithmetic works on all at
 // once: `a + b` adds every lane of `a` to the same lane of `b`. The lanes are whole
 // numbers, `float32`, `float64` or `bool`, and there are 1, 2, 4, 8, 16, 32 or 64 of
@@ -170,9 +172,9 @@ private void same_length<T>(ref T[] a, ref T[] b, ref str what) {
 }
 
 // All elements added up; 0 for an empty slice.
-public T sum<T: Add>(ref T[] items) {
+public T sum<T: Number>(ref T[] items) {
     int count = (ref items).len();
-    mut Vector<T, slice_lanes> lanes = splat::<T, slice_lanes>(hkl_empty::<T>());
+    mut Vector<T, slice_lanes> lanes = splat::<T, slice_lanes>(T::zero());
     mut int at = 0;
     while at + slice_lanes <= count {
         lanes = lanes + load_unchecked::<T, slice_lanes>(ref items, copy at);
@@ -187,10 +189,10 @@ public T sum<T: Add>(ref T[] items) {
 }
 
 // The elements of `a` times those of `b`, added up. The slices have the same length.
-public T dot<T: Add + Mul>(ref T[] a, ref T[] b) {
+public T dot<T: Number>(ref T[] a, ref T[] b) {
     same_length(ref a, ref b, "dot: the slices are not of the same length");
     int count = (ref a).len();
-    mut Vector<T, slice_lanes> lanes = splat::<T, slice_lanes>(hkl_empty::<T>());
+    mut Vector<T, slice_lanes> lanes = splat::<T, slice_lanes>(T::zero());
     mut int at = 0;
     while at + slice_lanes <= count {
         lanes = lanes + load_unchecked::<T, slice_lanes>(ref a, copy at) * load_unchecked::<T, slice_lanes>(ref b, copy at);

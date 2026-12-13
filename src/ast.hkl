@@ -571,6 +571,7 @@ extend Expr with Deepcopy auto;
 extend ExprKind with Deepcopy auto;
 extend ForLoop with Deepcopy auto;
 extend FormatPart with Deepcopy auto;
+extend ValueForm with Deepcopy auto;
 extend Closure with Deepcopy auto;
 extend FieldInit with Deepcopy auto;
 extend PathSegment with Deepcopy auto;
@@ -696,10 +697,35 @@ public type ForLoop {
     public bool parallel;
 }
 
-// A part of a `format` text: text as it is, or a value to be written out.
+// A part of a `format` text: text as it is, or a value to be written out, in its
+// usual form or in the one written after a `:`.
 public enum FormatPart {
     String Text,
     Expr Value,
+    (Expr, ValueForm) Formed,
+}
+
+// How a value in a `format` text is written: what stands after the `:` in `{x:>8.2}`.
+public type ValueForm {
+    // The least number of characters; 0 for none.
+    public int width;
+    // What fills the width, and where the value goes in it: `<`, `>`, `^`, or a space
+    // for the usual side (numbers to the right, everything else to the left).
+    public char fill;
+    public char align;
+    // `+`: a sign also for numbers that are not negative.
+    public bool sign;
+    // `#`: `0x`, `0b` or `0o` in front.
+    public bool prefix;
+    // `0`: zeros between the sign and the digits up to the width.
+    public bool zeros;
+    // How many digits follow the point; -1 for the usual form.
+    public int precision;
+    // `x`, `X`, `b` or `o`; `d` for the usual digits.
+    public char base;
+    // Where the `:` is in the file. What `format` makes of the form is placed there,
+    // where no expression of the program is.
+    public int place;
 }
 
 // A function written where it is used. It sees the variables around it only through

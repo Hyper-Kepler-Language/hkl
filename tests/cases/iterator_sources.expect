@@ -1,0 +1,13 @@
+check: 0
+tests/cases/iterator_sources.hkl: ok, 1 declarations
+--- messages
+--- run: 0
+start with a: 2, letters: 19, lengths: 3 5 4 7, still 4 names
+longest: barbara
+sum true largest of the fours true
+middle 12 array 4
+neighbours that follow each other: 9
+deque 2 4 6, still 3
+set pear fig plum with p: 2
+empty 0 true
+--- messages

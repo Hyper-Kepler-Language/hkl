@@ -1,0 +1,14 @@
+check: 0
+tests/cases/show_shapes.hkl: ok, 9 declarations
+--- messages
+--- run: 0
+[1, 2, 3, 4] [2, 3] [0.5, 1.5] [a, b, c] []
+(5, true) (x, 2, 2.5) (1, (q, false), end, 7)
+4 none none 3 error Trouble::TooLong { 0: 9 } ann error NotFound
+NotFound TimedOut ConnectionRefused
+[3, 1] [ann, bo] {ann: 30, bo: 25} {7, 2} [a, b] [] {}
+[<0 0>, <3 4>] (<1 2>, none) [(1, one), (2, two)] [4, none] [[1, 2], [3, 4]] <9 9>
+[   (5, true)] [none  ] [  [2, 3]  ] [[3, 1]....]
+4 [2, 3] 2
+s [a, b] none
+--- messages

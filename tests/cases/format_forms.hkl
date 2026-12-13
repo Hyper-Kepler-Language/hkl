@@ -1,0 +1,107 @@
+// What stands after a `:` between the braces of a `format` text says how the value
+// is written: a width, a side, what fills the width, a sign, zeros, a precision, a base.
+import std::io;
+import std::list;
+import std::string;
+
+type Point {
+    int x;
+    int y;
+}
+
+extend Point with Show {
+    void show(ref self, borrow String out) {
+        (borrow out).push_str(ref format "({self.x}, {self.y})");
+    }
+}
+
+// A type that writes its own form: the width is in cells, each a `#`.
+type Bar {
+    int filled;
+}
+
+extend Bar with Show {
+    void show(ref self, borrow String out) {
+        for (int i in 0..self.filled) {
+            (borrow out).push_byte('#');
+        }
+    }
+
+    void show_as(ref self, borrow String out, ref Form form) {
+        (borrow out).push_byte('[');
+        for (int i in 0..form.width) {
+            if i < self.filled {
+                (borrow out).push_byte('#');
+            } else {
+                (borrow out).push_byte('.');
+            }
+        }
+        (borrow out).push_byte(']');
+    }
+}
+
+namespace geo {
+    public type Size { public int w; public int h; }
+    public int twice(copy int n) { return n * 2; }
+}
+
+int main() {
+    int n = 42;
+    int minus = -42;
+    float third = 1.0 / 3.0;
+    str word = "abc";
+    String owned = new String("héllo");
+    char letter = 'q';
+
+    // Widths: numbers go to the right, everything else to the left.
+    println(ref format "[{n:6}] [{minus:6}] [{word:6}] [{owned:8}] [{letter:3}] [{true:6}]");
+    // A side, and what fills the width.
+    println(ref format "[{n:<6}] [{n:>6}] [{n:^6}] [{n:^7}] [{word:>6}] [{word:^6}]");
+    println(ref format "[{n:*<6}] [{n:*>6}] [{n:*^6}] [{word:.>6}] [{word:é^7}] [{owned:_>8}]");
+    // A width that the value is already as wide as, or wider than.
+    println(ref format "[{n:2}] [{n:1}] [{word:3}] [{word:2}] [{owned:5}]");
+
+    // A sign, and zeros.
+    println(ref format "[{n:+}] [{minus:+}] [{0:+}] [{n:+6}] [{n:06}] [{minus:06}] [{n:+06}]");
+    // Bases.
+    println(ref format "[{255:x}] [{255:X}] [{255:b}] [{255:o}] [{255:#x}] [{255:#X}] [{5:#b}] [{8:#o}]");
+    println(ref format "[{255:8x}] [{255:08x}] [{255:#010x}] [{255:<8x}] [{minus:x}] [{minus:#06x}] [{0:x}] [{0:#b}]");
+    // Every whole number type.
+    int8 small = -128;
+    uint8 byte = 200;
+    int16 middle = -30000;
+    uint16 word16 = 65535;
+    int32 wide = -2147483647 - 1;
+    uint32 word32 = 4294967295;
+    uint64 largest = 18446744073709551615;
+    int smallest = -9223372036854775807 - 1;
+    println(ref format "[{small:5}] [{byte:x}] [{middle:08}] [{word16:b}] [{wide:x}] [{word32:X}]");
+    println(ref format "[{largest:x}] [{largest:22}] [{smallest:22}] [{smallest:x}] [{largest:b}]");
+
+    // Numbers with a fraction: a precision, with a width, a sign and zeros.
+    float32 half = 0.5;
+    println(ref format "[{third:.3}] [{third:.0}] [{third:8.3}] [{third:<8.3}] [{third:08.3}] [{third:+.2}] [{half:.2}]");
+    println(ref format "[{2.5:6}] [{-2.5:6}] [{-2.5:06}] [{1234.5678:.1}] [{-0.126:.2}] [{1.0:+}] [{100.0:.2}]");
+
+    // Types of your own: the width works by itself; a type can also write its own.
+    Point here = new Point(3, -4);
+    println(ref format "[{here:10}] [{here:>10}] [{here:-^11}] [{here:3}]");
+    println(ref format "{new Bar(3):8} {new Bar(3)} {new Bar(9):4}");
+
+    // What ends the value is a single `:` outside everything: these have none.
+    geo::Size size = new geo::Size(3, 4);
+    println(ref format "{geo::twice(copy size.w)} {switch by n { 42 => "yes", default => "no" }} {if n > 1 { ':'; } else { ' '; }} {"a:b"}");
+    // And these do, after such things.
+    println(ref format "[{geo::twice(copy size.w):4}] [{(n + 1) * 2:5}] [{word[0..2]:>4}] [{"a:b":5}] [{':':3}] [{n as float:.1}]");
+
+    // In a loop, a table.
+    mut List<Point> points = new List<Point>();
+    (borrow points).push(new Point(1, 20));
+    (borrow points).push(new Point(300, 4));
+    for (Point point in ref points) {
+        println(ref format "{point.x:>5} | {point.y:<5} | {(point.x * point.y) as float:08.2}|");
+    }
+    // Braces are still braces.
+    println(ref format "{{{n:3}}} {{:}}");
+    return 0;
+}

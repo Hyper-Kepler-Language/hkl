@@ -1,0 +1,33 @@
+check: 1
+--- messages
+tests/cases/format_forms_types.hkl:18:23: error: a base (`x`, `X`, `b` or `o` after the `:` in a `format` text) is for whole numbers, not for a `float`
+    |
+ 18 |     println(ref format "{share:x}");
+    |                       ^
+
+tests/cases/format_forms_types.hkl:19:23: error: a precision (as `.2` after the `:` in a `format` text) is for numbers with a fraction, not for a `int`
+    |
+ 19 |     println(ref format "{count:.2}");
+    |                       ^
+
+tests/cases/format_forms_types.hkl:20:23: error: `+` and `0` after the `:` in a `format` text are for numbers, not for a `str`
+    |
+ 20 |     println(ref format "{word:+}");
+    |                       ^
+
+tests/cases/format_forms_types.hkl:21:23: error: `+` and `0` after the `:` in a `format` text are for numbers, not for a `str`
+    |
+ 21 |     println(ref format "{word:08}");
+    |                       ^
+
+tests/cases/format_forms_types.hkl:22:23: error: a base (`x`, `X`, `b` or `o` after the `:` in a `format` text) is for whole numbers, not for `Point`
+    |
+ 22 |     println(ref format "{here:#b}");
+    |                       ^
+
+tests/cases/format_forms_types.hkl:23:23: error: a precision (as `.2` after the `:` in a `format` text) is for numbers with a fraction, not for a `bool`
+    |
+ 23 |     println(ref format "{true:.1}");
+    |                       ^
+
+6 errors

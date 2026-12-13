@@ -1,0 +1,20 @@
+check: 0
+tests/cases/time_parse_iso.hkl: ok, 2 declarations
+--- messages
+--- run: 0
+utc: 1970-01-01T00:00:00Z (0)
+the last second of 32 bits: 2038-01-19T03:14:07Z (2147483647)
+a leap day: 2000-02-29T12:00:00Z (951825600)
+ahead: 2024-06-01T14:30:00+02:00 (1717245000)
+behind, without the colon: 2024-06-01T08:30:00-04:00 (1717245000)
+a part of a second: 2024-12-31T23:59:59.25Z (1735689599)
+finer than is kept: 2024-12-31T23:59:59.123456789Z (1735689599)
+a date alone: 2024-06-01T00:00:00Z (1717200000)
+a space, no seconds, no zone: 2024-06-01T14:30:00Z (1717252200)
+before 1970: 1969-12-31T23:59:59Z (-1)
+before year 0: -0044-03-15T12:00:00Z (-63549316800)
+a long year: 12024-01-01T00:00:00Z (317273587200)
+not dates: none none none none none none none none none none
+dates that are not there: none none none none none none none
+2024-06-01T16:30:00+02:00 reads back the same: true
+--- messages

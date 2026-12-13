@@ -1,0 +1,174 @@
+// Readers and writers: what is written once for every one of them, the buffered
+// reader and writer over files and bytes, the input and the outputs of the program
+// as values, and code that takes any reader or writer, as a generic parameter and as
+// a value of the interface.
+import std::io;
+import std::list;
+import std::string;
+import std::bytes;
+import std::env;
+import std::fs;
+import std::process;
+
+// Counts the bytes and the line ends of anything that can be read: compiled once
+// for each type it is used with.
+(int, int)! measure<R: Reader>(borrow R from) {
+    mut uint8[100] piece = [0; 100];
+    mut int bytes = 0;
+    mut int ends = 0;
+    while true {
+        int got = (borrow from).read(borrow piece)?;
+        if got == 0 {
+            break;
+        }
+        bytes += got;
+        for (int i in 0..got) {
+            if piece[i] == '\n' {
+                ends += 1;
+            }
+        }
+    }
+    return (copy bytes, copy ends);
+}
+
+// The same question to a reader whose type is only known while the program runs.
+int! first_byte(borrow Reader from) {
+    mut uint8[1] one = [0];
+    (borrow from).read_exact(borrow one)?;
+    return one[0] as int;
+}
+
+// A table for any writer.
+void! table<W: Writer>(borrow W to, copy int rows) {
+    for (int i in 1..rows + 1) {
+        (borrow to).write_line(ref format "{i} times 7 is {i * 7}")?;
+    }
+    return;
+}
+
+void! files() {
+    create_dir_all("build/io_readers_writers")?;
+    str path = "build/io_readers_writers/table.txt";
+    mut BufferedWriter<File> writer = file_writer(ref path)?;
+    table(borrow writer, 3000)?;
+    (borrow writer).flush()?;
+
+    mut File file = File::open(ref path)?;
+    (int, int) size = measure(borrow file)?;
+    println(ref format "the file: {size.0} bytes, {size.1} lines");
+
+    mut BufferedReader<File> reader = file_reader(ref path)?;
+    (int, int) again = measure(borrow reader)?;
+    println(ref format "through a buffered reader: {again.0} bytes, {again.1} lines");
+
+    // Lines, then the reader underneath for what only it can do.
+    mut BufferedReader<File> lines = file_reader(ref path)?;
+    String first = or_empty((borrow lines).read_line());
+    println(ref format "its first line: {first}; the file is {(borrow (borrow lines).source()).size()?} bytes long");
+
+    mut File boxed = File::open(ref path)?;
+    println(ref format "its first byte, asked of a `borrow Reader`: {first_byte(borrow boxed)?}");
+    mut heap<Reader> any = heap File::open(ref path)?;
+    println(ref format "and of a `heap<Reader>`: {first_byte(borrow any)?}");
+
+    // Reading past the end.
+    mut Bytes short = new Bytes();
+    (borrow short).write_text("abc")?;
+    mut uint8[5] five = [0; 5];
+    switch by (borrow short).read_exact(borrow five) {
+        ok => { println("five bytes out of three"); }
+        error why => { println(ref format "five bytes out of three: InvalidData {why == Error::InvalidData}"); }
+    }
+    switch by File::open("build/io_readers_writers/missing.txt") {
+        ok found => { println("a file that is not there"); }
+        error why => { println(ref format "a file that is not there: NotFound {why == Error::NotFound}"); }
+    }
+    return;
+}
+
+void! in_memory() {
+    mut BufferedWriter<Bytes> writer = new BufferedWriter<Bytes>(new Bytes());
+    table(borrow writer, 2)?;
+    println(ref format "before flush the bytes hold {(ref (borrow writer).target()).len()}");
+    (borrow writer).flush()?;
+    println(ref format "after flush {(ref (borrow writer).target()).len()}");
+    Bytes written = replace(borrow (borrow writer).target(), new Bytes());
+    mut BufferedReader<Bytes> reader = new BufferedReader<Bytes>(move written);
+    for (String line in borrow reader) {
+        println(ref format "[{line}]");
+    }
+    println(ref format "failed: {(ref reader).failed()}");
+    return;
+}
+
+// The text, or an empty one where the input had ended.
+String or_empty(move String? text) {
+    return switch by move text {
+        some found => found,
+        none => new String(""),
+    };
+}
+
+// Started by the test itself, with the lines of the test on its input: reads the
+// first two with `read_line`, the next four bytes with `read_bytes`, and the rest
+// through the input as a reader. Each byte is handed out once.
+int! child() {
+    String first = or_empty(read_line());
+    String second = or_empty(read_line());
+    String four = or_empty(read_bytes(4));
+    mut Input input = standard_input();
+    String rest = (borrow input).read_text()?;
+    mut Output out = standard_output();
+    (borrow out).write_line(ref format "lines: [{first}] [{second}], four bytes: [{four}], the rest: {(ref rest).len()} bytes")?;
+    mut BufferedReader<Bytes> lines = new BufferedReader<Bytes>(text_bytes(ref rest));
+    mut int count = 0;
+    for (String line in borrow lines) {
+        count += 1;
+    }
+    (borrow out).write_line(ref format "{count} more lines")?;
+    (borrow out).flush()?;
+    mut ErrorOutput errors = standard_error();
+    (borrow errors).write_line("this goes to the error output")?;
+    return 0;
+}
+
+// A buffer that holds the bytes of a text.
+Bytes text_bytes(ref str text) {
+    mut Bytes bytes = new Bytes();
+    for (int i in 0..(ref text).len()) {
+        (borrow bytes).push((ref text).byte(copy i));
+    }
+    return bytes;
+}
+
+void! streams() {
+    mut Command again = new Command(ref program_path()?);
+    (borrow again).argument("child");
+    (borrow again).input(Stream::Pipe);
+    (borrow again).output(Stream::Pipe);
+    (borrow again).error(Stream::Pipe);
+    mut Process process = (ref again).start()?;
+    mut ProcessInput to = (borrow process).take_input()?;
+    mut ProcessOutput from = (borrow process).take_output()?;
+    mut ProcessOutput errors = (borrow process).take_error()?;
+    (borrow to).write_text("one\ntwo\nabcd")?;
+    table(borrow to, 500)?;
+    (borrow to).close();
+    print(ref (borrow from).read_text()?);
+    print(ref format "its error output: {(borrow errors).read_text()?}");
+    println(ref format "exit code {(borrow process).join()?}");
+    return;
+}
+
+int! main(copy str[] words) {
+    if (ref words).len() > 1 {
+        int code = child()?;
+        return code;
+    }
+    // Every file is closed again when `files` is done: only then can they go.
+    files()?;
+    remove_dir_all("build/io_readers_writers")?;
+    in_memory()?;
+    streams()?;
+    return 0;
+}

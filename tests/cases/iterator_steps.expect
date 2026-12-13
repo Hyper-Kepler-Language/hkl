@@ -1,0 +1,19 @@
+check: 0
+tests/cases/iterator_steps.hkl: ok, 7 declarations
+--- messages
+--- run: 0
+fold 60
+collect 0 1 4 9 16
+take 0 1 2 skip 4 5 both 10 11
+take none 0 skip all 0
+chain 0 1 0 1 2
+count 4
+any true false of none false
+all true false of none true
+find true true
+enumerate 0:10 1:11 2:12 
+zip 0=s0 1=s1 2=s2 
+smallest true largest true total true of none true true
+strings word1 word3 word4 3
+drain 4 left 0
+--- messages

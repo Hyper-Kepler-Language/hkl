@@ -1,0 +1,9 @@
+check: 0
+tests/cases/linear_matrix_sum.hkl: ok, 1 declarations
+--- messages
+--- run: 0
+sum: 2 2 5 1.5
+difference: 0 2 -5 0.5
+a matrix less itself: 0 0 0
+back again: true
+--- messages

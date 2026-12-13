@@ -1,0 +1,150 @@
+// A buffer of bytes: numbers of every size in both byte orders, written at the end,
+// read at the reading place and at any place, and the buffer as a reader and a writer.
+import std::io;
+import std::list;
+import std::string;
+import std::container;
+import std::bytes;
+
+// The bytes of a buffer as two hexadecimal digits each.
+String hex(ref uint8[] bytes) {
+    str digits = "0123456789abcdef";
+    mut String out = new String("");
+    for (int i in 0..(ref bytes).len()) {
+        if i > 0 {
+            (borrow out).push_byte(' ');
+        }
+        (borrow out).push_byte((ref digits).byte((bytes[i] / 16) as int));
+        (borrow out).push_byte((ref digits).byte((bytes[i] % 16) as int));
+    }
+    return out;
+}
+
+void! orders() {
+    mut Bytes little = new Bytes();
+    (borrow little).write_uint16(258, ByteOrder::Little);
+    (borrow little).write_uint32(67305985, ByteOrder::Little);
+    (borrow little).write_uint64(578437695752307201, ByteOrder::Little);
+    println(ref format "little: {hex((ref little).as_slice())}");
+
+    mut Bytes big = new Bytes();
+    (borrow big).write_uint16(258, ByteOrder::Big);
+    (borrow big).write_uint32(16909060, ByteOrder::Big);
+    (borrow big).write_uint64(72623859790382856, ByteOrder::Big);
+    println(ref format "big: {hex((ref big).as_slice())}");
+
+    println(ref format "read back: {(borrow little).read_uint16(ByteOrder::Little)?} {(borrow little).read_uint32(ByteOrder::Little)?} {(borrow little).read_uint64(ByteOrder::Little)?}");
+    println(ref format "read back: {(borrow big).read_uint16(ByteOrder::Big)?} {(borrow big).read_uint32(ByteOrder::Big)?} {(borrow big).read_uint64(ByteOrder::Big)?}");
+    // The same bytes read the other way round.
+    (borrow big).seek(0)?;
+    println(ref format "the other way: {(borrow big).read_uint16(ByteOrder::Little)?}");
+    return;
+}
+
+void! signs_and_floats() {
+    mut Bytes buffer = new Bytes();
+    (borrow buffer).write_int8(-1);
+    (borrow buffer).write_int16(-2, ByteOrder::Big);
+    (borrow buffer).write_int32(-3, ByteOrder::Little);
+    (borrow buffer).write_int64(-4, ByteOrder::Big);
+    (borrow buffer).write_uint8(255);
+    (borrow buffer).write_float32(1.5, ByteOrder::Big);
+    (borrow buffer).write_float64(-0.25, ByteOrder::Little);
+    println(ref format "{(ref buffer).len()} bytes: {hex((ref buffer).as_slice())}");
+    int8 a = (borrow buffer).read_int8()?;
+    int16 b = (borrow buffer).read_int16(ByteOrder::Big)?;
+    int32 c = (borrow buffer).read_int32(ByteOrder::Little)?;
+    int d = (borrow buffer).read_int64(ByteOrder::Big)?;
+    uint8 e = (borrow buffer).read_uint8()?;
+    float32 f = (borrow buffer).read_float32(ByteOrder::Big)?;
+    float g = (borrow buffer).read_float64(ByteOrder::Little)?;
+    println(ref format "{a} {b} {c} {d} {e} {f} {g}, left {(ref buffer).remaining()}");
+    println(ref format "the largest and the smallest: {int_of_bits(32767, 2)} {int_of_bits(32768, 2)} {bits_of_int(-1) == 18446744073709551615}");
+    return;
+}
+
+// A packet whose length is only known once its body is written.
+void! packet() {
+    mut Bytes packet = new Bytes();
+    (borrow packet).write_uint8(7);
+    (borrow packet).write_uint16(0, ByteOrder::Big);
+    (borrow packet).write_text("hello, bytes")?;
+    (borrow packet).push('!');
+    (borrow packet).set_uint16(1, ((ref packet).len() - 3) as uint16, ByteOrder::Big)?;
+    println(ref format "packet: {hex((ref packet).as_slice())}");
+
+    println(ref format "kind {(borrow packet).read_uint8()?}, length at 1 is {(ref packet).uint16_at(1, ByteOrder::Big)?}, place {(ref packet).position()}");
+    int length = (borrow packet).read_uint16(ByteOrder::Big)? as int;
+    println(ref format "body: {(borrow packet).read_string(copy length)?}, left {(ref packet).remaining()}");
+    return;
+}
+
+void! too_short() {
+    mut Bytes three = Bytes::of(new List<uint8>());
+    (borrow three).push(1);
+    (borrow three).push(2);
+    (borrow three).push(3);
+    switch by (borrow three).read_uint32(ByteOrder::Little) {
+        ok value => { println("four bytes out of three"); }
+        error why => { println(ref format "four bytes out of three: InvalidData {why == Error::InvalidData}, still at {(ref three).position()}"); }
+    }
+    println(ref format "two of them: {(borrow three).read_uint16(ByteOrder::Little)?}");
+    switch by (ref three).uint16_at(2, ByteOrder::Little) {
+        ok value => { println("two bytes at the last place"); }
+        error why => { println(ref format "two bytes at the last place: InvalidData {why == Error::InvalidData}"); }
+    }
+    switch by (borrow three).set_uint16(2, 9, ByteOrder::Little) {
+        ok => { println("written past the end"); }
+        error why => { println(ref format "writing past the end: InvalidArgument {why == Error::InvalidArgument}"); }
+    }
+    switch by (borrow three).seek(4) {
+        ok => { println("a place past the end"); }
+        error why => { println(ref format "a place past the end: InvalidArgument {why == Error::InvalidArgument}"); }
+    }
+    uint8[] rest = (borrow three).read_slice(1)?;
+    println(ref format "the last byte {rest[0]}, then {(ref three).remaining()} left");
+    return;
+}
+
+// What is written for any writer and read for any reader works on a buffer.
+void! note<W: Writer>(borrow W to, copy int number) {
+    (borrow to).write_line(ref format "note {number}")?;
+    return;
+}
+
+void! as_reader_and_writer() {
+    mut Bytes buffer = new Bytes();
+    note(borrow buffer, 1)?;
+    note(borrow buffer, 2)?;
+    (borrow buffer).write_text("the last line has no end")?;
+    println(ref format "written: {(ref buffer).len()} bytes");
+    mut uint8[4] four = [0; 4];
+    (borrow buffer).read_exact(borrow four)?;
+    println(ref format "the first four: {hex(ref four)}, unread {(ref (ref buffer).unread()).len()}");
+    (borrow buffer).seek(0)?;
+    mut BufferedReader<Bytes> lines = new BufferedReader<Bytes>(move buffer);
+    for (String line in borrow lines) {
+        println(ref format "[{line}]");
+    }
+
+    mut Bytes emptied = new Bytes();
+    (borrow emptied).write_text("abc")?;
+    List<uint8> taken = (borrow emptied).take();
+    (borrow emptied).write_text("xy")?;
+    println(ref format "taken {(ref taken).len()}, then {(borrow emptied).read_text()?}, empty after clear: {cleared(borrow emptied)}");
+    return;
+}
+
+bool cleared(borrow Bytes buffer) {
+    (borrow buffer).clear();
+    return (ref buffer).is_empty() && (ref buffer).position() == 0;
+}
+
+int! main() {
+    orders()?;
+    signs_and_floats()?;
+    packet()?;
+    too_short()?;
+    as_reader_and_writer()?;
+    return 0;
+}

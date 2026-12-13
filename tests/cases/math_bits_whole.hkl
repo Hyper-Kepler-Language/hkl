@@ -1,0 +1,74 @@
+// Arithmetic that wraps around, says when a result does not fit, or stays at the end
+// of the range, and the functions on bits, for every whole-number type.
+import std::io;
+import std::string;
+import std::math;
+
+String or_none<T: Show>(copy T? value) {
+    return switch by value {
+        some found => format "{found}",
+        none => new String("none"),
+    };
+}
+
+void wrapping() {
+    int8 small = 127;
+    uint8 byte = 250;
+    int16 low = -32768;
+    uint32 wide = 4294967295;
+    int most = 9223372036854775807;
+    uint64 all = 18446744073709551615;
+    println(ref format "add: {wrapping_add(copy small, 1)} {wrapping_add(copy byte, 10)} {wrapping_add(copy wide, 2)} {wrapping_add(copy most, 1)} {wrapping_add(copy all, 1)}");
+    println(ref format "sub: {wrapping_sub(copy low, 1)} {wrapping_sub(copy byte, 251)} {wrapping_sub(0 as uint64, 1)}");
+    println(ref format "mul: {wrapping_mul(copy small, 2)} {wrapping_mul(copy byte, 2)} {wrapping_mul(copy wide, copy wide)} {wrapping_mul(copy most, 2)}");
+}
+
+void checked() {
+    int8 small = 100;
+    uint8 byte = 200;
+    int most = 9223372036854775807;
+    int least = -9223372036854775807 - 1;
+    uint64 all = 18446744073709551615;
+    println(ref format "add: {or_none(checked_add(copy small, 27))} {or_none(checked_add(copy small, 28))} {or_none(checked_add(copy byte, 55))} {or_none(checked_add(copy byte, 56))} {or_none(checked_add(copy most, 1))} {or_none(checked_add(copy least, -1))} {or_none(checked_add(copy all, 1))} {or_none(checked_add(2, 3))}");
+    println(ref format "sub: {or_none(checked_sub(copy small, -27))} {or_none(checked_sub(copy small, -28))} {or_none(checked_sub(copy byte, 200))} {or_none(checked_sub(copy byte, 201))} {or_none(checked_sub(copy least, 1))} {or_none(checked_sub(copy most, -1))} {or_none(checked_sub(0 as uint64, 1))}");
+    int8 minus = -1;
+    int8 bottom = -128;
+    println(ref format "mul: {or_none(checked_mul(copy small, 1))} {or_none(checked_mul(copy small, 2))} {or_none(checked_mul(copy minus, copy bottom))} {or_none(checked_mul(copy bottom, copy minus))} {or_none(checked_mul(copy bottom, 1))} {or_none(checked_mul(copy byte, 0))} {or_none(checked_mul(copy most, 2))} {or_none(checked_mul(copy least, -1))} {or_none(checked_mul(copy all, 2))} {or_none(checked_mul(-4, 5))}");
+}
+
+void saturating() {
+    int8 small = 100;
+    int8 negative = -100;
+    uint8 byte = 200;
+    int most = 9223372036854775807;
+    int least = -9223372036854775807 - 1;
+    println(ref format "add: {saturating_add(copy small, 100)} {saturating_add(copy negative, -100)} {saturating_add(copy byte, 100)} {saturating_add(copy most, 5) == most} {saturating_add(copy least, -1) == least} {saturating_add(2, 3)}");
+    println(ref format "sub: {saturating_sub(copy small, -100)} {saturating_sub(copy negative, 100)} {saturating_sub(copy byte, 201)} {saturating_sub(copy least, 1) == least} {saturating_sub(2, 3)}");
+    println(ref format "mul: {saturating_mul(copy small, 2)} {saturating_mul(copy small, -2)} {saturating_mul(copy negative, -2)} {saturating_mul(copy byte, 2)} {saturating_mul(copy least, -1) == most} {saturating_mul(-4, 5)} {saturating_mul(0, copy least)}");
+}
+
+void bits() {
+    uint8 byte = 0b0001_0110;
+    int8 minus = -1;
+    int8 bottom = -128;
+    uint16 word = 0x00F0;
+    uint32 wide = 1;
+    uint64 top = 0x8000000000000000;
+    println(ref format "ones: {count_ones(copy byte)} {count_ones(copy minus)} {count_ones(copy bottom)} {count_ones(copy word)} {count_ones(copy top)} {count_ones(0)} {count_ones(-1)}");
+    println(ref format "leading: {leading_zeros(copy byte)} {leading_zeros(copy minus)} {leading_zeros(copy word)} {leading_zeros(copy wide)} {leading_zeros(copy top)} {leading_zeros(0 as uint16)} {leading_zeros(1)}");
+    println(ref format "trailing: {trailing_zeros(copy byte)} {trailing_zeros(copy bottom)} {trailing_zeros(copy word)} {trailing_zeros(copy top)} {trailing_zeros(0 as uint32)} {trailing_zeros(8)}");
+    println(ref format "rotate: {rotate_left(copy byte, 4)} {rotate_right(copy byte, 1)} {rotate_left(copy byte, 8)} {rotate_left(copy byte, -4)} {rotate_left(copy bottom, 1)} {rotate_right(copy wide, 1)} {rotate_left(copy top, 1)} {rotate_right(1, 1) == -9223372036854775807 - 1}");
+    uint16 pair = 0x1234;
+    uint32 four = 0x12345678;
+    uint64 eight = 0x0102030405060708;
+    println(ref format "byte_swap: {byte_swap(copy pair)} {byte_swap(copy four)} {byte_swap(copy eight)} {byte_swap(copy byte)} {byte_swap(byte_swap(copy four)) == four}");
+    println(ref format "widths: {int8::bit_count()} {uint16::bit_count()} {int32::bit_count()} {int::bit_count()}, signs: {int8::has_sign()} {uint64::has_sign()}");
+}
+
+int main() {
+    wrapping();
+    checked();
+    saturating();
+    bits();
+    return 0;
+}

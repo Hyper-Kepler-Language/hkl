@@ -18,7 +18,7 @@ void echo(ref Connection connection) {
         if count <= 0 {
             open = false;
         } else {
-            switch by (ref connection).write_all(ref chunk[0..count]) {
+            switch by (ref connection).write(ref chunk[0..count]) {
                 ok => {}
                 error why => { open = false; }
             }
@@ -38,8 +38,8 @@ routine void serve(ref Listener listener, copy int connections) {
 
 // Reads all that comes back.
 routine void collect(ref Connection connection, borrow List<uint8> into) {
-    switch by (ref connection).read_all(borrow into) {
-        ok => {}
+    switch by (ref connection).read_all() {
+        ok bytes => { into = move bytes; }
         error why => { println("reading failed"); }
     }
 }
@@ -73,7 +73,7 @@ int! main() {
     Connection second = new Connection(ref Address::loopback(copy port))?;
     group reading;
     invoke collect(ref second, borrow returned) in reading;
-    (ref second).write_all((ref sent).as_slice())?;
+    (ref second).write((ref sent).as_slice())?;
     (ref second).end_writing()?;
     wait reading;
     println(ref format "{(ref returned).len()} bytes back, the same: {sent == returned}");

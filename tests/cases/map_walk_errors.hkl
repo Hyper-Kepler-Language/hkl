@@ -1,0 +1,27 @@
+// A type that is found by a key and hands out no entries cannot be walked by a loop.
+import std::io;
+import std::list;
+import std::string;
+
+type Lookup {
+    List<String> names;
+}
+
+extend Lookup {
+    ref String at(ref self, ref str name) {
+        return self.names[0];
+    }
+
+    // Not a way to walk: it takes something.
+    ref List<String> entries(ref self, copy int from) {
+        return self.names;
+    }
+}
+
+int main() {
+    Lookup lookup = new Lookup(new List<String>());
+    for (String name in ref lookup) {
+        println(ref name);
+    }
+    return 0;
+}

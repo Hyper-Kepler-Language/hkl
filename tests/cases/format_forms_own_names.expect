@@ -1,0 +1,6 @@
+check: 0
+tests/cases/format_forms_own_names.hkl: ok, 3 declarations
+--- messages
+--- run: 0
+[    tax/12] [0012] [  tax  ] [0xff]
+--- messages

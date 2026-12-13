@@ -1,0 +1,17 @@
+check: 0
+tests/cases/test_module_checks.hkl: ok, 2 declarations
+--- messages
+--- run: 0
+after the checks that hold: 0 failed
+after the checks that do not: 10 failed
+--- messages
+    failed: one and one are three
+    failed: six times seven: found `42`, wanted `41`
+    failed: two texts: found `left`, wanted `right`
+    failed: two and two: both are `2`
+    failed: half of three: it failed
+    failed: half of four: it did not fail
+    failed: half of three, with another error: it failed with another error
+    failed: the word: there is no value
+    failed: twelve: there is a value
+    failed: said outright

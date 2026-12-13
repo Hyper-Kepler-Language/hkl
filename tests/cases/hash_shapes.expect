@@ -1,0 +1,10 @@
+check: 0
+tests/cases/hash_shapes.hkl: ok, 1 declarations
+--- messages
+--- run: 0
+400 cells, all found: true, (3, 4) is not (4, 3): true
+a place that is not there: false
+new: true true again: false
+nobody seven 2
+rows: 2
+--- messages

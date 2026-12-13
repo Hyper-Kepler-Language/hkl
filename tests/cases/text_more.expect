@@ -1,0 +1,29 @@
+check: 0
+tests/cases/text_more.hkl: ok, 8 declarations
+--- messages
+--- run: 0
+floats: 1.5 -0.25 2 6.02e+23 0.001 0.5 5
+not floats: none none none none none none none none
+inf: inf -inf
+bases: 255 255 -5 511 1295 12
+not in the base: none none none none none
+limits: 9223372036854775807 none -9223372036854775808
+written: ff -ff 101 0 zz -8000000000000000
+without a sign: ffffffffffffffff 1111111111111111111111111111111111111111111111111111111111111111
+find_last: 17 none 20
+occurrences: 2 2 0 0
+ignoring case: true false false
+trim: [x y  ] [  x y] [] []
+split_on: [a][b][c] [abc] [][a][] [a][b][-c]
+lines: [one][two][three] [one]  [][][x] [a][]
+replace_all: a+b+c ba abc  x
+replace_first: a+b-c abc
+repeat: [ababab] [] []
+pad: [007] [ab...] [long] [**é]
+chars: 4 of 10 bytes: 97 233 8364 128512; char_count 4 0
+one by one: true true
+utf16: 97 233 8364 55357 56832
+and back: true
+half a pair is refused: true true
+bytes: 10, the first 97, the last 128
+--- messages

@@ -1,0 +1,70 @@
+// A thread whose task is done runs the next task. A task is still what it was: its
+// `mut` module-level variables start with their declared values, its result arrives,
+// and a task with a stack of its own size still works.
+import std::io;
+import std::list;
+import std::string;
+import std::sync;
+
+mut int calls = 100;
+
+Atomic done = new Atomic(0);
+
+routine int count_up(copy int n) {
+    // Every task has its own `calls`, also on a thread that ran a task before.
+    calls += n;
+    (ref done).add(1);
+    return calls;
+}
+
+routine<none><512> int nested(copy int n) {
+    if n == 0 {
+        return 0;
+    }
+    return 1 + nested(n - 1);
+}
+
+int main() {
+    // One after the other: each finds the thread of the one before.
+    mut int total = 0;
+    mut bool fresh = true;
+    for (int i in 0..2000) {
+        int got = wait invoke count_up(1);
+        if got != 101 {
+            fresh = false;
+        }
+        total += got;
+    }
+    println(ref format "2000 tasks in a row: {total}, each started fresh: {fresh}");
+
+    // Many at once, then again: the second round finds the threads of the first.
+    for (int round in 0..3) {
+        mut int[64] results = [0; 64];
+        group tasks;
+        for (int i in 0..64) {
+            results[i] = invoke count_up(copy i) in tasks;
+        }
+        wait tasks;
+        mut int sum = 0;
+        for (int r in ref results) {
+            sum += r;
+        }
+        println(ref format "round {round}: {sum}");
+    }
+
+    // Handles, and a task with a stack of its own.
+    group mixed;
+    mut List<Task<int>> handles = new List<Task<int>>();
+    for (int i in 0..8) {
+        (borrow handles).push(invoke count_up(10) in mixed);
+    }
+    int depth = wait invoke nested(2000);
+    mut int from_handles = 0;
+    while (ref handles).len() > 0 {
+        Task<int> next = (borrow handles).remove(0);
+        from_handles += wait next;
+    }
+    wait mixed;
+    println(ref format "handles: {from_handles}, a deep task: {depth}, tasks run: {(ref done).get()}");
+    return 0;
+}

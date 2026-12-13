@@ -1,0 +1,84 @@
+// What a `String` can do besides growing at its end: parts by range, comparing with
+// a text, changing in the middle, and going from and to bytes.
+import std::io;
+import std::list;
+import std::string;
+
+bool same(ref String owned, ref str view) {
+    return owned == view && view == owned;
+}
+
+void ranges_and_comparing() {
+    String name = new String("hello world");
+    str first = name[0..5];
+    uint8 letter = copy name[4];
+    println(ref format "parts: [{first}] [{name[6..11]}] [{name[3..3]}] byte {letter}");
+    println(ref format "equal: {name == "hello world"} {"hello world" == name} {name == "hello"} {name != "hello"} {"x" != name} {same(ref name, "hello world")}");
+    String other = new String("hello world");
+    println(ref format "two strings: {name == other} {name != other}");
+}
+
+void changing() {
+    mut String text = String::with_capacity(32);
+    (borrow text).push_str("held");
+    (borrow text).insert(3, "lo wor");
+    println(ref format "insert: {text}");
+    (borrow text).insert(0, ">> ");
+    (borrow text).insert((ref text).len(), " <<");
+    println(ref format "at both ends: {text}");
+    (borrow text).remove(0, 3);
+    (borrow text).remove((ref text).len() - 3, (ref text).len());
+    println(ref format "remove: {text}");
+    (borrow text).remove(4, 6);
+    println(ref format "from the middle: {text}");
+    (borrow text).remove(2, 2);
+    (borrow text).truncate(4);
+    (borrow text).truncate(100);
+    println(ref format "truncate: {text}, {(ref text).len()} bytes");
+    (borrow text).reserve(1000);
+    (borrow text).push_str("!");
+    println(ref format "after reserve: {text}");
+
+    mut String symbols = new String("a€😀");
+    char? last = (borrow symbols).pop();
+    char? middle = (borrow symbols).pop();
+    char? first = (borrow symbols).pop();
+    char? nothing = (borrow symbols).pop();
+    println(ref format "pop: {last == '😀'} {middle == '€'} {first == 'a'} {nothing == none}, left {(ref symbols).len()}");
+}
+
+bool refused(ref uint8[] bytes) {
+    return switch by String::from_bytes(ref bytes) {
+        ok text => false,
+        error why => why == Error::InvalidData,
+    };
+}
+
+void bytes() {
+    String text = new String("aé€😀");
+    uint8[] all = (ref text).as_bytes();
+    println(ref format "as_bytes: {(ref all).len()} bytes, {all[0]} {all[1]} {all[2]}");
+    switch by String::from_bytes(ref all) {
+        ok back => { println(ref format "from_bytes: {back == text}"); }
+        error why => { println("from_bytes: refused"); }
+    }
+    uint8[1] alone = [128];
+    uint8[1] cut_short = [195];
+    uint8[2] too_long = [192, 128];
+    uint8[3] half_pair = [237, 160, 128];
+    uint8[4] too_high = [244, 144, 128, 128];
+    uint8[1] never = [255];
+    uint8[0] empty = [];
+    println(ref format "refused: {refused(ref alone)} {refused(ref cut_short)} {refused(ref too_long)} {refused(ref half_pair)} {refused(ref too_high)} {refused(ref never)}, an empty one {refused(ref empty)}");
+    println(ref format "is_utf8: {is_utf8(ref all)} {is_utf8(ref alone)} {is_utf8(ref empty)}");
+    uint8[5] broken = [97, 255, 98, 195, 99];
+    String mended = String::from_bytes_lossy(ref broken);
+    println(ref format "lossy: {mended}, {(ref mended).len()} bytes");
+}
+
+int main() {
+    ranges_and_comparing();
+    changing();
+    bytes();
+    return 0;
+}

@@ -1,12 +1,179 @@
-// `std::io`: writing to the output, reading what is typed in, and writing to the
-// error output.
+// `std::io`: writing to the output, reading what is typed in, writing to the error
+// output, and what everything that bytes are read from or written to has in common.
+//
+// A `Reader` is something bytes come out of: a file, a connection, the input of the
+// program, the output of another program, bytes in memory. A `Writer` is something
+// bytes go into. Code that works on any of them asks for the interface, as a generic
+// parameter (`<R: Reader>`, compiled for each type, calls direct) or as a value
+// (`borrow Reader`, compiled once). A `BufferedReader` reads from any reader in large
+// pieces and hands out lines; a `BufferedWriter` collects small writes into large ones.
 
+import std::list;
 import std::string;
+import std::sync;
 
 private extern "C" {
-    int32 getchar();
     // Only on Windows: whether a file of the C library turns "\r\n" into "\n" and back.
     int32 hkl_set_file_mode(copy int32 file, copy int32 translation) as "_setmode";
+    // Bytes from a file of the system; 0 is the input. Gives how many came, 0 at the
+    // end, less than 0 on failure.
+    int32 io_read(copy int32 file, copy ptr<uint8> into, copy uint64 count) as "read" windows "_read";
+    ptr<uint8> io_alloc(copy uint64 size) as "malloc";
+    ptr<uint8> io_copy(copy ptr<uint8> to, copy ptr<uint8> from, copy uint64 count) as "memcpy";
+}
+
+// How many bytes are read or collected at a time.
+private const int piece_size = 65536;
+
+// Byte `offset` of `data` on, as a place.
+private ptr<uint8> io_at(copy ptr<uint8> data, copy int offset) {
+    return ((data as int) + offset) as ptr<uint8>;
+}
+
+// Where the bytes of a slice start. Only for a slice that is not empty.
+private ptr<uint8> io_start(ref uint8[] bytes) {
+    return (ref bytes[0]) as ptr<uint8>;
+}
+
+// ----- readers and writers -----
+
+// Something bytes are read from, a few at a time, until there are no more.
+//
+// A type implements `read`; the other methods are written here once and work for all
+// of them. A type whose state is elsewhere, like a connection, may take `ref self`.
+public interface Reader {
+    // Reads bytes into `into` and says how many: at least one if there are any, as
+    // many as fit at most, and 0 when no more will come.
+    int! read(borrow self, borrow uint8[] into);
+
+    // Fills `into` completely. Fails with `Error::InvalidData` if the bytes end first.
+    void! read_exact(borrow self, borrow uint8[] into) {
+        int count = (ref into).len();
+        if count == 0 {
+            return;
+        }
+        ptr<uint8> start = io_start(ref into);
+        mut int filled = 0;
+        while filled < count {
+            // What is still empty, as a slice of its own for this round.
+            mut uint8[] rest = slice_of::<uint8>(io_at(copy start, copy filled), count - filled);
+            int got = (borrow self).read(borrow rest)?;
+            if got == 0 {
+                return Error::InvalidData;
+            }
+            filled += got;
+        }
+        return;
+    }
+
+    // Everything that is left, to the end.
+    List<uint8>! read_all(borrow self) {
+        mut List<uint8> bytes = new List<uint8>();
+        mut uint8[4096] piece = [0; 4096];
+        while true {
+            int got = (borrow self).read(borrow piece)?;
+            if got == 0 {
+                break;
+            }
+            (borrow bytes).reserve(copy got);
+            for (int i in 0..got) {
+                (borrow bytes).push(copy piece[i]);
+            }
+        }
+        return bytes;
+    }
+
+    // Everything that is left, as a text. The bytes are taken as they are.
+    String! read_text(borrow self) {
+        mut String text = new String("");
+        mut uint8[4096] piece = [0; 4096];
+        while true {
+            int got = (borrow self).read(borrow piece)?;
+            if got == 0 {
+                break;
+            }
+            (borrow text).push_str(str_from(io_start(ref piece), copy got));
+        }
+        return text;
+    }
+}
+
+// Something bytes are written to.
+//
+// A type implements `write` and `flush`; the other methods are written here once.
+public interface Writer {
+    // Writes all of `data`.
+    void! write(borrow self, ref uint8[] data);
+
+    // Hands on what was written and is still held back somewhere on the way. A
+    // writer that holds nothing back does nothing here.
+    void! flush(borrow self);
+
+    // Writes the bytes of a text.
+    void! write_text(borrow self, ref str text) {
+        (borrow self).write(slice_of::<uint8>(str_start(ref text), (ref text).len()))?;
+        return;
+    }
+
+    // Writes a text and the end of a line, `\n`.
+    void! write_line(borrow self, ref str text) {
+        (borrow self).write(slice_of::<uint8>(str_start(ref text), (ref text).len()))?;
+        (borrow self).write(slice_of::<uint8>(str_start("\n"), 1))?;
+        return;
+    }
+}
+
+// ----- the input and the outputs of the program -----
+
+// What is read of the input and not yet handed out. All tasks share it, so it is
+// kept in numbers that are changed as a whole: a lock, where the buffer is, and
+// which of its bytes are still to be handed out.
+private Atomic input_lock = new Atomic(0);
+private Atomic input_buffer = new Atomic(0);
+private Atomic input_start = new Atomic(0);
+private Atomic input_end = new Atomic(0);
+
+private void input_take_lock() {
+    while !(ref input_lock).replace(0, 1) {
+        hkl_pause(1);
+    }
+}
+
+private void input_release_lock() {
+    (ref input_lock).set(0);
+}
+
+// Reads the next piece of the input, with the lock held and the buffer used up. Says
+// how many bytes came: 0 at the end, and when reading fails.
+private int input_fill() {
+    mut ptr<uint8> buffer = (ref input_buffer).get() as ptr<uint8>;
+    if (buffer as int) == 0 {
+        // It lives as long as the program: not memory the program has to give back.
+        buffer = unsafe { io_alloc(piece_size as uint64); };
+        if (buffer as int) == 0 {
+            return 0;
+        }
+        (ref input_buffer).set(buffer as int);
+    }
+    int32 got = unsafe { io_read(0, copy buffer, piece_size as uint64); };
+    int count = if got > 0 { got as int; } else { 0; };
+    (ref input_start).set(0);
+    (ref input_end).set(copy count);
+    return count;
+}
+
+// The next byte of the input, with the lock held; -1 at the end.
+private int input_byte() {
+    mut int start = (ref input_start).get();
+    if start == (ref input_end).get() {
+        if input_fill() == 0 {
+            return -1;
+        }
+        start = 0;
+    }
+    ptr<uint8> buffer = (ref input_buffer).get() as ptr<uint8>;
+    (ref input_start).set(start + 1);
+    return unsafe { buffer[start] as int; };
 }
 
 // Reads the input byte for byte as it comes. On Windows the C library otherwise
@@ -37,13 +204,16 @@ public String? read_bytes(copy int count) {
     // What was printed is seen before the input is waited for.
     hkl_flush();
     mut String bytes = new String("");
+    input_take_lock();
     for (int i in 0..count) {
-        int32 byte = unsafe { getchar(); };
+        int byte = input_byte();
         if byte < 0 {
+            input_release_lock();
             return none;
         }
         (borrow bytes).push_byte(byte as uint8);
     }
+    input_release_lock();
     return bytes;
 }
 
@@ -57,8 +227,10 @@ public void flush() {
 public String? read_line() {
     // A question that was printed is seen before the answer is waited for.
     hkl_flush();
-    mut int32 byte = unsafe { getchar(); };
+    input_take_lock();
+    mut int byte = input_byte();
     if byte < 0 {
+        input_release_lock();
         return none;
     }
     mut String line = new String("");
@@ -74,9 +246,93 @@ public String? read_line() {
         } else {
             (borrow line).push_byte(byte as uint8);
         }
-        byte = unsafe { getchar(); };
+        byte = input_byte();
     }
+    input_release_lock();
     return line;
+}
+
+// The input of the program, as a reader: `standard_input()` gives it. It hands out
+// the same bytes as `read_line` and `read_bytes`, each byte once, whoever asks.
+public type Input {}
+
+// The output of the program, as a writer: `standard_output()` gives it. What is
+// written goes the same way as what `print` writes, in the order it was written.
+public type Output {}
+
+// The error output of the program, as a writer: `standard_error()` gives it.
+public type ErrorOutput {}
+
+public Input standard_input() {
+    return new Input();
+}
+
+public Output standard_output() {
+    return new Output();
+}
+
+public ErrorOutput standard_error() {
+    return new ErrorOutput();
+}
+
+extend Input with Reader {
+    // Bytes of the input as they come: what is there, without waiting for `into` to
+    // fill. Waits only if nothing is there yet.
+    int! read(ref self, borrow uint8[] into) {
+        int room = (ref into).len();
+        if room == 0 {
+            return 0;
+        }
+        hkl_flush();
+        input_take_lock();
+        mut int start = (ref input_start).get();
+        if start == (ref input_end).get() {
+            if input_fill() == 0 {
+                input_release_lock();
+                return 0;
+            }
+            start = 0;
+        }
+        mut int count = (ref input_end).get() - start;
+        if count > room {
+            count = copy room;
+        }
+        ptr<uint8> buffer = (ref input_buffer).get() as ptr<uint8>;
+        unsafe {
+            io_copy(io_start(ref into), io_at(copy buffer, copy start), count as uint64);
+        }
+        (ref input_start).set(start + count);
+        input_release_lock();
+        return count;
+    }
+}
+
+extend Output with Writer {
+    void! write(ref self, ref uint8[] data) {
+        if (ref data).len() > 0 {
+            hkl_out(io_start(ref data), (ref data).len());
+        }
+        return;
+    }
+
+    void! flush(ref self) {
+        hkl_flush();
+        return;
+    }
+}
+
+extend ErrorOutput with Writer {
+    void! write(ref self, ref uint8[] data) {
+        if (ref data).len() > 0 {
+            hkl_err(io_start(ref data), (ref data).len());
+        }
+        return;
+    }
+
+    // The error output holds nothing back.
+    void! flush(ref self) {
+        return;
+    }
 }
 
 // Writes to the error output, which stays visible when the normal output is
@@ -115,4 +371,227 @@ public void print_char(copy char value) {
     mut String text = new String("");
     (borrow text).push_char(copy value);
     print(ref text);
+}
+
+// ----- reading in pieces -----
+
+// Reads from a reader in large pieces and hands out its lines, or its bytes, from
+// them. It owns the reader; `source()` gets at it.
+//
+//     for (String line in new BufferedReader<File>(File::open("notes.txt")?)) { ... }
+//
+// A line ends with `\n` or with `\r\n`; the end is not part of the line. The last
+// line needs no end. A `\r` that is not followed by `\n` belongs to the line.
+public type BufferedReader<R: Reader> {
+    private R reader;
+    private ptr<uint8> buffer;
+    // The bytes of the buffer that were read and not yet handed out.
+    private int start;
+    private int end;
+    private bool broken;
+}
+
+extend<R: Reader> BufferedReader<R> {
+    public BufferedReader<R> new(move R reader) {
+        return BufferedReader<R> { reader = move reader; buffer = hkl_mem_alloc(piece_size); start = 0; end = 0; broken = false; };
+    }
+
+    // Reads the next piece. False at the end, and when reading fails.
+    private bool fill(borrow self) {
+        mut uint8[] room = slice_of::<uint8>(copy self.buffer, piece_size);
+        mut int got = 0;
+        switch by (borrow self.reader).read(borrow room) {
+            ok count => { got = copy count; }
+            error why => { self.broken = true; }
+        }
+        self.start = 0;
+        self.end = copy got;
+        return got > 0;
+    }
+
+    // The next line without its end, or `none` when there are no more. `none` also
+    // ends the lines when reading fails; `failed()` tells the two apart.
+    public String? read_line(borrow self) {
+        mut String line = new String("");
+        // Whether anything of this line was seen, also an empty line's end.
+        mut bool seen = false;
+        // A `\r` at the end of a piece: whether it ends the line shows in the next one.
+        mut bool held = false;
+        mut bool done = false;
+        while !done {
+            if self.start == self.end {
+                if !(borrow self).fill() {
+                    break;
+                }
+            }
+            seen = true;
+            if held {
+                held = false;
+                if unsafe { self.buffer[self.start] == '\n'; } {
+                    self.start += 1;
+                    done = true;
+                    continue;
+                }
+                (borrow line).push_byte('\r');
+            }
+            mut int stop = copy self.start;
+            while stop < self.end && unsafe { self.buffer[stop] != '\n'; } {
+                stop += 1;
+            }
+            mut int length = stop - self.start;
+            if stop < self.end {
+                // The line ends in this piece.
+                if length > 0 && unsafe { self.buffer[stop - 1] == '\r'; } {
+                    length -= 1;
+                }
+                (borrow line).push_str(str_from(io_at(copy self.buffer, copy self.start), copy length));
+                self.start = stop + 1;
+                done = true;
+            } else {
+                if length > 0 && unsafe { self.buffer[stop - 1] == '\r'; } {
+                    length -= 1;
+                    held = true;
+                }
+                (borrow line).push_str(str_from(io_at(copy self.buffer, copy self.start), copy length));
+                self.start = copy self.end;
+            }
+        }
+        if held {
+            (borrow line).push_byte('\r');
+        }
+        if !seen {
+            return none;
+        }
+        return line;
+    }
+
+    // The same, for a `for` loop over the lines.
+    public String? next(borrow self) {
+        String? line = (borrow self).read_line();
+        return line;
+    }
+
+    // Whether reading stopped because the reader failed, not at the end.
+    public bool failed(ref self) {
+        return self.broken;
+    }
+
+    // The reader the bytes come from, for what only it can do: writing an answer on
+    // a connection whose lines are read here, for example. Bytes that were read ahead
+    // are with this reader, not with the one underneath.
+    public borrow R source(borrow self) {
+        return self.reader;
+    }
+}
+
+extend<R: Reader> BufferedReader<R> with Reader {
+    // Bytes that were read ahead first, then the next piece: fewer than `into` has
+    // room for when a piece ends, 0 at the end.
+    int! read(borrow self, borrow uint8[] into) {
+        int room = (ref into).len();
+        if room == 0 {
+            return 0;
+        }
+        if self.start == self.end {
+            if !(borrow self).fill() {
+                if self.broken {
+                    return Error::Io;
+                }
+                return 0;
+            }
+        }
+        mut int count = self.end - self.start;
+        if count > room {
+            count = copy room;
+        }
+        unsafe {
+            io_copy(io_start(ref into), io_at(copy self.buffer, copy self.start), count as uint64);
+        }
+        self.start += count;
+        return count;
+    }
+}
+
+extend<R: Reader> BufferedReader<R> with Drop {
+    void drop(borrow self) {
+        hkl_mem_free(copy self.buffer);
+    }
+}
+
+// It goes to another task if what it reads from can.
+extend<R: Reader + Send> BufferedReader<R> with Send {
+}
+
+// Collects what is written and hands it to a writer in large pieces. It owns the
+// writer; `target()` gets at it. What is still collected is written when the
+// buffered writer dies; `flush` does it earlier and says whether it worked, which the
+// end of the writer cannot.
+public type BufferedWriter<W: Writer> {
+    private W writer;
+    private ptr<uint8> buffer;
+    private int used;
+}
+
+extend<W: Writer> BufferedWriter<W> {
+    public BufferedWriter<W> new(move W writer) {
+        return BufferedWriter<W> { writer = move writer; buffer = hkl_mem_alloc(piece_size); used = 0; };
+    }
+
+    // Hands what is collected to the writer.
+    private void! empty(borrow self) {
+        int count = copy self.used;
+        self.used = 0;
+        if count > 0 {
+            (borrow self.writer).write(slice_of::<uint8>(copy self.buffer, copy count))?;
+        }
+        return;
+    }
+
+    // The writer the bytes go to. What is still collected has not reached it:
+    // `flush` first.
+    public borrow W target(borrow self) {
+        return self.writer;
+    }
+}
+
+extend<W: Writer> BufferedWriter<W> with Writer {
+    void! write(borrow self, ref uint8[] data) {
+        int count = (ref data).len();
+        if count == 0 {
+            return;
+        }
+        if self.used + count > piece_size {
+            (borrow self).empty()?;
+        }
+        if count >= piece_size {
+            (borrow self.writer).write(ref data)?;
+            return;
+        }
+        unsafe {
+            io_copy(io_at(copy self.buffer, copy self.used), io_start(ref data), count as uint64);
+        }
+        self.used += count;
+        return;
+    }
+
+    // Hands everything written so far to the writer, and on from there.
+    void! flush(borrow self) {
+        (borrow self).empty()?;
+        (borrow self.writer).flush()?;
+        return;
+    }
+}
+
+extend<W: Writer> BufferedWriter<W> with Drop {
+    void drop(borrow self) {
+        // A failure here has nowhere to go: `flush` is how it is seen.
+        switch by (borrow self).empty() {
+            error why => {}
+            default => {}
+        }
+        hkl_mem_free(copy self.buffer);
+    }
+}
+
+extend<W: Writer + Send> BufferedWriter<W> with Send {
 }

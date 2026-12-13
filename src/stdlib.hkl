@@ -28,6 +28,9 @@ public str std_text(ref str name) {
         "random" => embed "../std/random.hkl",
         "linear" => embed "../std/linear.hkl",
         "net" => embed "../std/net.hkl",
+        "bytes" => embed "../std/bytes.hkl",
+        "queue" => embed "../std/queue.hkl",
+        "test" => embed "../std/test.hkl",
         default => "",
     };
 }

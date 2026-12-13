@@ -1,0 +1,104 @@
+// What std::text has for numbers in text, for finding and cutting text, and for
+// characters.
+import std::io;
+import std::list;
+import std::string;
+import std::text;
+
+String shown(ref List<str> parts) {
+    mut String out = new String("");
+    for (str part in ref parts) {
+        (borrow out).push_str(ref format "[{part}]");
+    }
+    return out;
+}
+
+String number(copy float? value) {
+    return switch by value {
+        some found => format "{found}",
+        none => new String("none"),
+    };
+}
+
+String whole(copy int? value) {
+    return switch by value {
+        some found => format "{found}",
+        none => new String("none"),
+    };
+}
+
+void numbers() {
+    println(ref format "floats: {number(parse_float("1.5"))} {number(parse_float("-0.25"))} {number(parse_float("2"))} {number(parse_float("6.02e23"))} {number(parse_float("1e-3"))} {number(parse_float(".5"))} {number(parse_float("5."))}");
+    println(ref format "not floats: {number(parse_float(""))} {number(parse_float("-"))} {number(parse_float("."))} {number(parse_float("1.5x"))} {number(parse_float(" 1"))} {number(parse_float("1e"))} {number(parse_float("0x10"))} {number(parse_float("--1"))}");
+    println(ref format "inf: {number(parse_float("inf"))} {number(parse_float("-inf"))}");
+    println(ref format "bases: {whole(parse_int_base("ff", 16))} {whole(parse_int_base("FF", 16))} {whole(parse_int_base("-101", 2))} {whole(parse_int_base("777", 8))} {whole(parse_int_base("zz", 36))} {whole(parse_int_base("12", 10))}");
+    println(ref format "not in the base: {whole(parse_int_base("12", 2))} {whole(parse_int_base("g", 16))} {whole(parse_int_base("", 16))} {whole(parse_int_base("-", 16))} {whole(parse_int_base("0x10", 16))}");
+    println(ref format "limits: {whole(parse_int_base("7fffffffffffffff", 16))} {whole(parse_int_base("8000000000000000", 16))} {whole(parse_int_base("-8000000000000000", 16))}");
+    println(ref format "written: {int_to_text_base(255, 16)} {int_to_text_base(-255, 16)} {int_to_text_base(5, 2)} {int_to_text_base(0, 7)} {int_to_text_base(1295, 36)} {int_to_text_base(-9223372036854775807 - 1, 16)}");
+    println(ref format "without a sign: {uint_to_text_base(18446744073709551615, 16)} {uint_to_text_base(18446744073709551615, 2)}");
+}
+
+void finding() {
+    str line = "one, two, three, two";
+    println(ref format "find_last: {whole(find_last(ref line, "two"))} {whole(find_last(ref line, "four"))} {whole(find_last(ref line, ""))}");
+    println(ref format "occurrences: {occurrences(ref line, "two")} {occurrences("aaaa", "aa")} {occurrences(ref line, "")} {occurrences("", "a")}");
+    println(ref format "ignoring case: {equal_ignoring_case("Hello", "hELLO")} {equal_ignoring_case("Hello", "Help")} {equal_ignoring_case("a", "ab")}");
+    println(ref format "trim: [{trim_start("  x y  ")}] [{trim_end("  x y  ")}] [{trim_start("   ")}] [{trim_end("")}]");
+}
+
+void cutting() {
+    println(ref format "split_on: {shown(ref split_on("a, b, c", ", "))} {shown(ref split_on("abc", ", "))} {shown(ref split_on(", a, ", ", "))} {shown(ref split_on("a--b---c", "--"))}");
+    println(ref format "lines: {shown(ref lines("one\ntwo\r\nthree"))} {shown(ref lines("one\n"))} {shown(ref lines(""))} {shown(ref lines("\n\nx"))} {shown(ref lines("a\r\n\r\n"))}");
+    println(ref format "replace_all: {replace_all("a-b-c", "-", "+")} {replace_all("aaa", "aa", "b")} {replace_all("abc", "", "x")} {replace_all("abc", "abc", "")} {replace_all("x", "y", "z")}");
+    println(ref format "replace_first: {replace_first("a-b-c", "-", "+")} {replace_first("abc", "d", "e")}");
+    println(ref format "repeat: [{repeat("ab", 3)}] [{repeat("ab", 0)}] [{repeat("", 5)}]");
+    println(ref format "pad: [{pad_left("7", 3, '0')}] [{pad_right("ab", 5, '.')}] [{pad_left("long", 2, ' ')}] [{pad_left("é", 3, '*')}]");
+}
+
+void characters() {
+    str text = "aé€😀";
+    mut int count = 0;
+    mut String codes = new String("");
+    for (char c in chars(ref text)) {
+        count += 1;
+        (borrow codes).push_str(ref format " {c as int}");
+    }
+    println(ref format "chars: {count} of {(ref text).len()} bytes:{codes}; char_count {char_count(ref text)} {char_count("")}");
+    // The iterator is a value of its own: it can be kept and asked one by one.
+    mut Chars rest = chars(ref text);
+    char? first_char = (borrow rest).next();
+    char? second_char = (borrow rest).next();
+    println(ref format "one by one: {first_char == 'a'} {second_char == 'é'}");
+
+    List<uint16> wide = to_utf16(ref text);
+    mut String units = new String("");
+    for (uint16 unit in ref wide) {
+        (borrow units).push_str(ref format " {unit}");
+    }
+    println(ref format "utf16:{units}");
+    switch by from_utf16((ref wide).as_slice()) {
+        ok back => { println(ref format "and back: {back == text}"); }
+        error why => { println("and back: failed"); }
+    }
+    uint16[2] lonely = [97, 55357];
+    uint16[2] swapped = [56832, 55357];
+    bool first = switch by from_utf16(ref lonely) {
+        ok back => false,
+        error why => why == Error::InvalidData,
+    };
+    bool second = switch by from_utf16(ref swapped) {
+        ok back => false,
+        error why => why == Error::InvalidData,
+    };
+    println(ref format "half a pair is refused: {first} {second}");
+    uint8[] bytes = (ref text).as_bytes();
+    println(ref format "bytes: {(ref bytes).len()}, the first {bytes[0]}, the last {bytes[9]}");
+}
+
+int main() {
+    numbers();
+    finding();
+    cutting();
+    characters();
+    return 0;
+}

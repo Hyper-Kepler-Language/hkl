@@ -1,0 +1,83 @@
+// A `for` loop walks a map through its entries, also when the keys are whole numbers,
+// and so it walks any type that hands out its elements with `entries()`.
+import std::io;
+import std::list;
+import std::string;
+import std::container;
+import std::map;
+
+// A type of the program that keeps its elements in a list and finds them by name.
+type Shelf {
+    List<String> books;
+}
+
+extend Shelf {
+    ref List<String> entries(ref self) {
+        return self.books;
+    }
+
+    // `shelf["name"]`: the place of a book.
+    ref String at(ref self, ref str name) {
+        for (int i in 0..(ref self.books).len()) {
+            if (ref self.books[i]).equals(ref name) {
+                return self.books[i];
+            }
+        }
+        panic("no such book");
+        return self.books[0];
+    }
+}
+
+int total<V>(ref Map<int, V> map) {
+    mut int sum = 0;
+    for (Entry<int, V> entry in ref map) {
+        sum += entry.key;
+    }
+    return sum;
+}
+
+int main() {
+    // Keys that are whole numbers: `squares[3]` is the value under the key 3, and the
+    // loop still goes through the entries in the order they were added.
+    mut Map<int, int> squares = new Map<int, int>();
+    for (int n in 0..5) {
+        (borrow squares).insert(10 - n, n * n);
+    }
+    mut String seen = new String("");
+    for (Entry<int, int> entry in ref squares) {
+        (borrow seen).push_str(ref format "{entry.key}:{entry.value} ");
+    }
+    println(ref format "{seen}and squares[7] is {squares[7]}");
+    println(ref format "keys add up to {total(ref squares)}");
+
+    // An empty map is walked no times.
+    Map<String, bool> nothing = new Map<String, bool>();
+    mut int rounds = 0;
+    for (Entry<String, bool> entry in ref nothing) {
+        rounds += 1;
+    }
+    println(ref format "rounds over nothing: {rounds}");
+
+    // The program's own type.
+    mut Shelf shelf = new Shelf(new List<String>());
+    (borrow shelf.books).push(new String("atlas"));
+    (borrow shelf.books).push(new String("primer"));
+    mut String titles = new String("");
+    for (String book in ref shelf) {
+        (borrow titles).push_str(ref book);
+        (borrow titles).push_str(" ");
+    }
+    println(ref format "{titles}and by name: {shelf["primer"]}");
+
+    // `break` and `continue` work as in any loop.
+    mut int first_big = 0;
+    for (Entry<int, int> entry in ref squares) {
+        if entry.value < 4 {
+            continue;
+        }
+        first_big = copy entry.key;
+        break;
+    }
+    println(ref format "the first key with a value of 4 or more: {first_big}");
+    return 0;
+}

@@ -1,0 +1,15 @@
+check: 0
+tests/cases/net_wait_many.hkl: ok, 3 declarations
+--- messages
+--- run: 0
+accepted 4, answered 4, still watched 1
+hello, client 0
+hello, client 1
+hello, client 2
+hello, client 3
+ready: 1, key 9, to read false, to write true
+nothing to read: timed out true
+removed: true false
+watching nothing: invalid argument true
+waits that were cancelled: 1
+--- messages

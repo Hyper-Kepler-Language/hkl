@@ -1,0 +1,371 @@
+// `hklc doc`: the reference of a library, made from its source.
+//
+// What is written about a declaration is the comment right above it, so it is written
+// once: in the source. A module becomes a Markdown file with its own comment, and for
+// every `public` declaration its name, its comment and the line that declares it.
+// This reads the text line by line; the declarations of a file that is formatted the
+// usual way (one declaration a line, `public` first) are all found.
+
+import std::env;
+import std::fs;
+import std::io;
+import std::list;
+import std::string;
+import std::text;
+import load;
+import stdlib;
+
+// A line without the line end that Windows adds.
+private str without_return(ref str line) {
+    int length = (ref line).len();
+    if length > 0 && (ref line).byte(length - 1) == '\r' {
+        return line[0..length - 1];
+    }
+    return line;
+}
+
+// The text of a comment line without its `//`, or `none` for a line that is no comment.
+private String? comment_text(ref str line) {
+    str inner = trim(ref line);
+    if !starts_with(ref inner, "//") {
+        return none;
+    }
+    if starts_with(ref inner, "// ") {
+        return new String(inner[3..(ref inner).len()]);
+    }
+    return new String(inner[2..(ref inner).len()]);
+}
+
+// The comment right above line `at`, in the order it is written.
+private void comment_above(ref List<str> lines, copy int at, borrow String out) {
+    mut int first = copy at;
+    while first > 0 {
+        switch by comment_text(ref lines[first - 1]) {
+            some text => { first -= 1; }
+            none => { break; }
+        }
+    }
+    for (int i in first..at) {
+        switch by comment_text(ref lines[i]) {
+            some text => {
+                (borrow out).push_str(ref text);
+                (borrow out).push_str("\n");
+            }
+            none => {}
+        }
+    }
+}
+
+// The name a line declares: the word before `(`, `=`, `{` or `;`, without its
+// generic parameters.
+private String declared_name(ref str line) {
+    mut int end = (ref line).len();
+    for (int i in 0..(ref line).len()) {
+        uint8 b = (ref line).byte(copy i);
+        if b == '(' || b == '=' || b == '{' || b == ';' {
+            end = copy i;
+            break;
+        }
+    }
+    str head = trim(line[0..end]);
+    // Generic parameters at the end, as in `max<T: Ordered>`.
+    mut int cut = (ref head).len();
+    if cut > 0 && (ref head).byte(cut - 1) == '>' {
+        mut int depth = 0;
+        mut int at = cut - 1;
+        while at >= 0 {
+            uint8 b = (ref head).byte(copy at);
+            if b == '>' {
+                depth += 1;
+            } else if b == '<' {
+                depth -= 1;
+                if depth == 0 {
+                    cut = copy at;
+                    break;
+                }
+            }
+            at -= 1;
+        }
+    }
+    str named = head[0..cut];
+    mut int start = (ref named).len();
+    while start > 0 && (ref named).byte(start - 1) != ' ' {
+        start -= 1;
+    }
+    return new String(named[start..(ref named).len()]);
+}
+
+// The name of a type, an enum or an interface: the word after the one that says which
+// it is, without generic parameters and what it requires.
+private String kind_name(ref str line) {
+    List<str> words = split(ref line, ' ');
+    if (ref words).len() < 3 {
+        return new String("");
+    }
+    str word = copy words[2];
+    mut int end = (ref word).len();
+    for (int i in 0..(ref word).len()) {
+        uint8 b = (ref word).byte(copy i);
+        if b == '<' || b == ':' || b == '{' || b == ';' {
+            end = copy i;
+            break;
+        }
+    }
+    return new String(word[0..end]);
+}
+
+// What an `extend` line extends: `List<T>` for `extend<T: Ordered> List<T> with Sortable<T> {`.
+private String extended(ref str line) {
+    mut int at = 6;
+    // The generic parameters of the block itself.
+    if at < (ref line).len() && (ref line).byte(copy at) == '<' {
+        mut int depth = 0;
+        while at < (ref line).len() {
+            uint8 b = (ref line).byte(copy at);
+            if b == '<' {
+                depth += 1;
+            } else if b == '>' {
+                depth -= 1;
+                if depth == 0 {
+                    at += 1;
+                    break;
+                }
+            }
+            at += 1;
+        }
+    }
+    str rest = trim(line[at..(ref line).len()]);
+    mut int end = (ref rest).len();
+    switch by find(ref rest, " with ") {
+        some found => { end = copy found; }
+        none => {
+            switch by find(ref rest, " {") {
+                some found => { end = copy found; }
+                none => {}
+            }
+        }
+    }
+    return new String(rest[0..end]);
+}
+
+// A declaration line as it is shown: without the `{` that opens its body.
+private String shown(ref str line) {
+    str text = trim(ref line);
+    if ends_with(ref text, " {") {
+        return new String(text[0..(ref text).len() - 2]);
+    }
+    return new String(ref text);
+}
+
+// The Markdown for one module.
+public String doc_text(ref str title, ref str source) {
+    List<str> raw = split(ref source, '\n');
+    mut List<str> lines = new List<str>();
+    for (int i in 0..(ref raw).len()) {
+        (borrow lines).push(without_return(ref raw[i]));
+    }
+    mut String out = format "# {title}\n\n";
+    // The comment the file starts with is about the module.
+    mut int top = 0;
+    while top < (ref lines).len() {
+        switch by comment_text(ref lines[top]) {
+            some text => {
+                (borrow out).push_str(ref text);
+                (borrow out).push_str("\n");
+                top += 1;
+            }
+            none => { break; }
+        }
+    }
+    if top > 0 {
+        (borrow out).push_str("\n");
+    }
+    // What the `extend` block around a line extends; empty outside one.
+    mut String owner = new String("");
+    mut int at = copy top;
+    while at < (ref lines).len() {
+        str line = copy lines[at];
+        if starts_with(ref line, "extend") {
+            owner = extended(ref line);
+        } else if line == "}" {
+            owner = new String("");
+        }
+        bool top_level = starts_with(ref line, "public ");
+        bool method = (ref owner).len() > 0 && starts_with(ref line, "    public ");
+        if !top_level && !method {
+            at += 1;
+            continue;
+        }
+        bool a_kind = top_level && (starts_with(ref line, "public type ") || starts_with(ref line, "public enum ") || starts_with(ref line, "public interface "));
+        String name = if a_kind { kind_name(ref line); } else { declared_name(ref line); };
+        if method {
+            (borrow out).push_str(ref format "## {owner}.{name}\n\n");
+        } else {
+            (borrow out).push_str(ref format "## {name}\n\n");
+        }
+        mut String comment = new String("");
+        comment_above(ref lines, copy at, borrow comment);
+        if (ref comment).len() > 0 {
+            (borrow out).push_str(ref comment);
+            (borrow out).push_str("\n");
+        }
+        (borrow out).push_str("```\n");
+        // A type, an enum or an interface is shown whole, without what is private.
+        bool whole = top_level && ends_with(ref line, "{") && (starts_with(ref line, "public type ") || starts_with(ref line, "public enum ") || starts_with(ref line, "public interface "));
+        if whole {
+            (borrow out).push_str(ref line);
+            (borrow out).push_str("\n");
+            at += 1;
+            while at < (ref lines).len() && lines[at] != "}" {
+                str inner = trim(ref lines[at]);
+                // The bodies of the methods an interface gives are left out.
+                if !starts_with(ref inner, "private ") && starts_with(ref lines[at], "    ") && !starts_with(ref lines[at], "        ") && inner != "}" {
+                    (borrow out).push_str("    ");
+                    (borrow out).push_str(ref shown(ref lines[at]));
+                    (borrow out).push_str("\n");
+                }
+                at += 1;
+            }
+            (borrow out).push_str("}\n");
+        } else {
+            (borrow out).push_str(ref shown(ref line));
+            (borrow out).push_str("\n");
+        }
+        (borrow out).push_str("```\n\n");
+        at += 1;
+    }
+    return out;
+}
+
+// The first line of the comment a file starts with: what the index says of a module.
+private String first_line(ref str source) {
+    List<str> lines = split(ref source, '\n');
+    if (ref lines).len() == 0 {
+        return new String("");
+    }
+    switch by comment_text(without_return(ref lines[0])) {
+        some text => { return new String(ref text); }
+        none => {}
+    }
+    return new String("");
+}
+
+// Writes the page of one module and adds its line to the index.
+private bool write_module(ref str out_dir, ref str title, ref str file_name, ref str source, borrow String index) {
+    String page = doc_text(ref title, ref source);
+    String target = path_join(ref out_dir, ref format "{file_name}.md");
+    switch by write_file(ref target, ref page) {
+        ok => {}
+        error why => {
+            eprintln(ref format "cannot write `{target}`");
+            return false;
+        }
+    }
+    String about = first_line(ref source);
+    (borrow index).push_str(ref format "- [{title}]({file_name}.md): {about}\n");
+    return true;
+}
+
+// `doc`: writes the reference of the standard library (`std`), of a file, or of every
+// file below a directory into `out_dir`, a page for each module and an `index.md`.
+public int doc_command(ref str what, ref str out_dir) {
+    if what != "std" && !is_dir(ref what) && !file_exists(ref what) {
+        eprintln(ref format "`{what}` is neither `std`, nor a file, nor a directory with `.hkl` files in it");
+        return 2;
+    }
+    switch by create_dir_all(ref out_dir) {
+        ok => {}
+        error why => {
+            eprintln(ref format "cannot make the directory `{out_dir}`");
+            return 1;
+        }
+    }
+    mut String index = new String("# Modules\n\n");
+    mut int written = 0;
+    if what == "std" {
+        mut int i = 0;
+        while (ref std_name(copy i)).len() > 0 {
+            str name = std_name(copy i);
+            mut String source = new String(std_text(ref name));
+            // The library from a directory, where `HKL_STD` names one.
+            switch by env_var("HKL_STD") {
+                some dir => {
+                    switch by read_file(ref path_join(ref dir, ref format "{name}.hkl")) {
+                        ok found => { source = move found; }
+                        error why => {}
+                    }
+                }
+                none => {}
+            }
+            if !write_module(ref out_dir, ref format "std::{name}", ref format "std.{name}", ref source, borrow index) {
+                return 1;
+            }
+            written += 1;
+            i += 1;
+        }
+    } else {
+        mut List<String> files = new List<String>();
+        mut List<String> names = new List<String>();
+        if is_dir(ref what) {
+            switch by walk_dir(ref what) {
+                ok entries => {
+                    for (int i in 0..(ref entries).len()) {
+                        if entries[i].kind == FileKind::File && ends_with(ref entries[i].name, ".hkl") {
+                            (borrow files).push(path_join(ref what, ref entries[i].name));
+                            (borrow names).push(new String(ref entries[i].name));
+                        }
+                    }
+                }
+                error why => {}
+            }
+        } else if file_exists(ref what) {
+            (borrow files).push(new String(ref what));
+            (borrow names).push(new String(path_name(ref what)));
+        }
+        if (ref files).len() == 0 {
+            eprintln(ref format "`{what}` is neither `std`, nor a file, nor a directory with `.hkl` files in it");
+            return 2;
+        }
+        for (int i in 0..(ref files).len()) {
+            // `geometry/shapes.hkl` is the module `geometry::shapes`.
+            str relative = (ref names[i]).as_str();
+            str stem = relative[0..(ref relative).len() - 4];
+            mut String title = new String("");
+            mut String file_name = new String("");
+            for (int k in 0..(ref stem).len()) {
+                uint8 b = (ref stem).byte(copy k);
+                if b == '/' || b == '\\' {
+                    (borrow title).push_str("::");
+                    (borrow file_name).push_str(".");
+                } else {
+                    (borrow title).push_byte(copy b);
+                    (borrow file_name).push_byte(copy b);
+                }
+            }
+            switch by read_file(ref files[i]) {
+                ok source => {
+                    if !write_module(ref out_dir, ref title, ref file_name, ref source, borrow index) {
+                        return 1;
+                    }
+                    written += 1;
+                }
+                error why => {
+                    ref String unread = ref files[i];
+                    eprintln(ref format "cannot read `{unread}`");
+                    return 1;
+                }
+            }
+        }
+    }
+    String index_path = path_join(ref out_dir, "index.md");
+    switch by write_file(ref index_path, ref index) {
+        ok => {}
+        error why => {
+            eprintln(ref format "cannot write `{index_path}`");
+            return 1;
+        }
+    }
+    str plural = if written == 1 { "module"; } else { "modules"; };
+    println(ref format "{written} {plural} written to `{out_dir}`");
+    return 0;
+}

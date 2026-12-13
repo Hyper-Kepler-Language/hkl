@@ -75,6 +75,9 @@ private type Expander {
     // the parameter, even if a constant has the same name.
     List<String> owner_numbers;
     List<String> numbers;
+    // The name of `Form` of `std::string` inside the compiler: what `{x:8}` in a
+    // `format` text makes a value of.
+    String form_name;
 }
 
 // Where a name is in a table, or -1.
@@ -111,6 +114,40 @@ private void sort_diags(borrow List<Diag> diags) {
     }
 }
 
+// The name of the type `Form` of `std::string` inside the compiler (linking may have
+// given it another one, if the program has a `Form` of its own), or `Form` if the
+// program does not import `std::string`: `format` then has its own message.
+private String std_form_name(ref Module module) {
+    mut int file = -1;
+    for (int i in 0..(ref module.file_names).len()) {
+        bool in_std = i < (ref module.file_packages).len() && module.file_packages[i] == -1;
+        if in_std && (ref module.file_names[i]).equals("std/string.hkl") {
+            file = copy i;
+        }
+    }
+    if file < 0 {
+        return new String("Form");
+    }
+    int start = copy module.file_starts[file];
+    int end = if file + 1 < (ref module.file_starts).len() { copy module.file_starts[file + 1]; } else { 2147483647; };
+    for (int i in 0..(ref module.items).len()) {
+        ref Item item = ref module.items[i];
+        if item.span.start < start || item.span.start >= end {
+            continue;
+        }
+        switch by item.kind {
+            ItemKind::Type decl => {
+                str name = (ref decl.name).as_str();
+                if name == "Form" || ((ref name).len() > 6 && name[0..6] == "Form__") {
+                    return new String(ref decl.name);
+                }
+            }
+            default => {}
+        }
+    }
+    return new String("Form");
+}
+
 // Puts constants, aliases, `format` and `auto` into a module, and gives what is wrong.
 public List<Diag> expand(borrow Module module) {
     mut List<int> file_starts = new List<int>();
@@ -122,7 +159,7 @@ public List<Diag> expand(borrow Module module) {
         (borrow file_packages).push(copy module.file_packages[i]);
     }
     mut Expander x = new Expander(new Map<String, int>(), new List<AliasDecl>(), new Map<String, int>(), new List<VarDecl>(), new Map<String, int>(), new List<Value>(), new List<String>(), new List<Diag>(), 0, new List<String>(),
-        new List<int>(), new List<Visibility>(), move file_packages, move file_starts, deep module.file_imports, copy module.builtin_file, 0, new List<String>(), new List<String>());
+        new List<int>(), new List<Visibility>(), move file_packages, move file_starts, deep module.file_imports, copy module.builtin_file, 0, new List<String>(), new List<String>(), std_form_name(ref module));
     for (int i in 0..(ref module.items).len()) {
         switch by module.items[i].kind {
             ItemKind::Alias decl => {
@@ -1201,6 +1238,7 @@ private void expand_expr(borrow Expander x, borrow Expr expr) {
             for (int i in 0..(ref parts).len()) {
                 switch by borrow parts[i] {
                     FormatPart::Value value => { expand_expr(borrow x, borrow value); }
+                    FormatPart::Formed (value, form) => { expand_expr(borrow x, borrow value); }
                     FormatPart::Text text => {}
                 }
             }
@@ -1220,7 +1258,7 @@ private void expand_expr(borrow Expander x, borrow Expr expr) {
     if is_format {
         // The text and its values become the calls that build it.
         expr.kind = switch by replace(borrow expr.kind, ExprKind::None) {
-            ExprKind::Format parts => build_text(move parts, copy span),
+            ExprKind::Format parts => build_text(move parts, copy span, ref x.form_name),
             default => ExprKind::None,
         };
     }
@@ -1240,7 +1278,7 @@ private bool is_passed(ref Expr expr) {
 //
 // The parts made here get places of their own, which no part of the program has: the
 // stages after this one tell expressions apart by where they are.
-private ExprKind build_text(move List<FormatPart> given, copy Span span) {
+private ExprKind build_text(move List<FormatPart> given, copy Span span, ref str form_name) {
     mut List<FormatPart> parts = move given;
     int start = copy span.start;
     String name = format "format__{start}";
@@ -1259,19 +1297,60 @@ private ExprKind build_text(move List<FormatPart> given, copy Span span) {
             }
             FormatPart::Value value => {
                 (borrow args).push(borrowed_text(ref name, copy span));
-                // A value that already says how it is passed is taken as it is.
-                if is_passed(ref value) {
-                    (borrow stmts).push(Stmt::Run(new Expr(ExprKind::MethodCall(heap move value, new String("show"), move args), placed(copy span, 6))));
+                (borrow stmts).push(Stmt::Run(new Expr(ExprKind::MethodCall(heap shown_value(move value), new String("show"), move args), placed(copy span, 6))));
+            }
+            FormatPart::Formed (value, form) => {
+                // `{x:>8}` is `(ref x).show_as(borrow out, ref new Form(8, ' ', '>', ...))`.
+                // A base, a precision, and a sign or zeros each ask for a method that
+                // only the numbers they are for have, so the type checker says so when
+                // the value is something else.
+                str method = if form.base != 'd' {
+                    "show_in_base";
+                } else if form.precision >= 0 {
+                    "show_with_precision";
+                } else if form.sign || form.zeros {
+                    "show_as_number";
                 } else {
-                    Span place = new Span(copy value.span.start, copy value.span.start);
-                    Expr receiver = new Expr(ExprKind::Passed(Mode::Ref, heap move value), copy place);
-                    (borrow stmts).push(Stmt::Run(new Expr(ExprKind::MethodCall(heap move receiver, new String("show"), move args), placed(copy span, 6))));
+                    "show_as";
+                };
+                // Every expression made here has a place of its own at the `:`.
+                int colon = copy form.place;
+                mut List<Expr> fields = new List<Expr>();
+                (borrow fields).push(new Expr(ExprKind::Int(form.width as uint64), new Span(copy colon, colon + 1)));
+                (borrow fields).push(new Expr(ExprKind::Char(copy form.fill), new Span(copy colon, colon + 2)));
+                (borrow fields).push(new Expr(ExprKind::Char(copy form.align), new Span(copy colon, colon + 3)));
+                (borrow fields).push(new Expr(ExprKind::Bool(copy form.sign), new Span(copy colon, colon + 4)));
+                (borrow fields).push(new Expr(ExprKind::Bool(copy form.prefix), new Span(copy colon, colon + 5)));
+                (borrow fields).push(new Expr(ExprKind::Bool(copy form.zeros), new Span(copy colon, colon + 6)));
+                if form.precision < 0 {
+                    Expr one = new Expr(ExprKind::Int(1), new Span(copy colon, colon + 7));
+                    (borrow fields).push(new Expr(ExprKind::Unary(UnOp::Neg, heap move one), new Span(copy colon, colon + 8)));
+                } else {
+                    (borrow fields).push(new Expr(ExprKind::Int(form.precision as uint64), new Span(copy colon, colon + 8)));
                 }
+                (borrow fields).push(new Expr(ExprKind::Char(copy form.base), new Span(copy colon, colon + 9)));
+                mut List<String> segments = new List<String>();
+                (borrow segments).push(new String(ref form_name));
+                Type form_type = new Type(TypeKind::Path(new TypePath(move segments, new List<Type>())), new Span(copy colon, colon + 10));
+                Expr made_form = new Expr(ExprKind::New(move form_type, move fields), new Span(copy colon, colon + 11));
+                (borrow args).push(borrowed_text(ref name, copy span));
+                (borrow args).push(new Expr(ExprKind::Passed(Mode::Ref, heap move made_form), new Span(copy colon, colon + 12)));
+                (borrow stmts).push(Stmt::Run(new Expr(ExprKind::MethodCall(heap shown_value(move value), new String(ref method), move args), placed(copy span, 6))));
             }
         }
     }
     (borrow stmts).push(Stmt::Run(text_var(ref name, copy span, 7)));
     return ExprKind::Nested(new Block(move stmts, copy span));
+}
+
+// The value of a `format` part as the receiver of the call that writes it: read, not
+// taken. A value that already says how it is passed is taken as it is.
+private Expr shown_value(move Expr value) {
+    if is_passed(ref value) {
+        return value;
+    }
+    Span place = new Span(copy value.span.start, copy value.span.start);
+    return new Expr(ExprKind::Passed(Mode::Ref, heap move value), copy place);
 }
 
 // A place of its own for a part that `format` makes.

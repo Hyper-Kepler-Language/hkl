@@ -1,0 +1,102 @@
+// The steps and ends of a chain of iterators: nothing is allocated for the chain, and
+// each end runs the whole chain as one loop.
+import std::io;
+import std::list;
+import std::string;
+import std::container;
+
+// The whole numbers from `at` up to `end`.
+type Counting {
+    int at;
+    int end;
+}
+
+extend Counting with Iterator<int> {
+    int? next(borrow self) {
+        if self.at >= self.end {
+            return none;
+        }
+        self.at += 1;
+        return self.at - 1;
+    }
+}
+
+Counting upto(copy int end) {
+    return new Counting(0, copy end);
+}
+
+String joined(move mut List<int> numbers) {
+    mut String out = new String("");
+    for (int n in ref numbers) {
+        if (ref out).len() > 0 {
+            (borrow out).push_str(" ");
+        }
+        (borrow out).push_int(copy n);
+    }
+    return out;
+}
+
+bool even(ref int n) {
+    return n % 2 == 0;
+}
+
+int add(move int sum, move int n) {
+    return sum + n;
+}
+
+int main() {
+    // map, filter, fold: 0 3 6 9 ... of the first ten, the even ones added up.
+    int factor = 3;
+    int sum = upto(10)
+        .map(function int(move int n) with (copy factor) { return n * factor; })
+        .filter(even)
+        .fold(0, add);
+    println(ref format "fold {sum}");
+
+    println(ref format "collect {joined(upto(5).map(function int(move int n) { return n * n; }).collect())}");
+    println(ref format "take {joined(upto(100).take(3).collect())} skip {joined(upto(6).skip(4).collect())} both {joined(upto(100).skip(10).take(2).collect())}");
+    println(ref format "take none {upto(5).take(0).count()} skip all {upto(5).skip(9).count()}");
+    println(ref format "chain {joined(upto(2).chain(upto(3)).collect())}");
+    println(ref format "count {upto(7).filter(even).count()}");
+    println(ref format "any {upto(5).any(function bool(ref int n) { return n == 3; })} {upto(5).any(function bool(ref int n) { return n > 9; })} of none {upto(0).any(even)}");
+    println(ref format "all {upto(5).all(function bool(ref int n) { return n < 5; })} {upto(5).all(even)} of none {upto(0).all(even)}");
+
+    int? found = upto(100).find(function bool(ref int n) { return n * n > 50; });
+    int? missing = upto(3).find(function bool(ref int n) { return n > 50; });
+    println(ref format "find {found == 8} {missing == none}");
+
+    // enumerate and zip hand out pairs.
+    mut String numbered = new String("");
+    for ((int, int) pair in upto(3).map(function int(move int n) { return n + 10; }).enumerate()) {
+        (borrow numbered).push_str(ref format "{pair.0}:{pair.1} ");
+    }
+    println(ref format "enumerate {numbered}");
+    mut String pairs = new String("");
+    for ((int, String) pair in upto(9).zip(upto(3).map(function String(move int n) { return format "s{n}"; }))) {
+        (borrow pairs).push_str(ref format "{pair.0}={pair.1} ");
+    }
+    println(ref format "zip {pairs}");
+
+    int? low = smallest(upto(6).map(function int(move int n) { return (n * 5 + 3) % 7; }));
+    int? high = largest(upto(6).map(function int(move int n) { return (n * 5 + 3) % 7; }));
+    int? all = total(upto(5));
+    println(ref format "smallest {low == 0} largest {high == 6} total {all == 10} of none {smallest(upto(0)) == none} {total(upto(0)) == none}");
+
+    // Values that own something go through a chain too, and what is not taken is released.
+    List<String> words = upto(6)
+        .map(function String(move int n) { return format "word{n}"; })
+        .filter(function bool(ref String word) { return !(ref word).equals("word2"); })
+        .skip(1)
+        .take(3)
+        .collect();
+    println(ref format "strings {words[0]} {words[1]} {words[2]} {(ref words).len()}");
+
+    // What a list drains goes into a chain.
+    mut List<int> numbers = new List<int>();
+    for (int i in 0..8) {
+        (borrow numbers).push(i * i);
+    }
+    int big = (borrow numbers).drain().filter(function bool(ref int n) { return n > 10; }).count();
+    println(ref format "drain {big} left {(ref numbers).len()}");
+    return 0;
+}

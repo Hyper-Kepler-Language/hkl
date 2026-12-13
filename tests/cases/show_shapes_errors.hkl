@@ -1,0 +1,25 @@
+// What cannot be shown inside a shape cannot be shown with it, and a shape has only
+// the methods it was given.
+import std::io;
+import std::string;
+
+type Secret {
+    int code;
+}
+
+int main() {
+    (int, Secret) pair = (1, new Secret(2));
+    Secret[2] both = [new Secret(1), new Secret(2)];
+    Secret? maybe = none;
+    println(ref format "{pair}");
+    println(ref format "{both}");
+    println(ref format "{maybe}");
+
+    int? number = 4;
+    int twice = (ref number).doubled();
+    (int, bool) flagged = (1, true);
+    bool second = (ref flagged).last();
+    int[3] numbers = [1, 2, 3];
+    int total = (ref numbers).sum_up();
+    return 0;
+}

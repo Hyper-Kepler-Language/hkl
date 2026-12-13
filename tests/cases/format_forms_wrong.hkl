@@ -1,0 +1,18 @@
+// Forms that are not forms: each is said where it is written.
+import std::io;
+import std::string;
+
+void a(copy int n) { println(ref format "{n:}"); }
+void b(copy int n) { println(ref format "{n:8q}"); }
+void c(copy int n) { println(ref format "{n:.}"); }
+void d(copy int n) { println(ref format "{n:0}"); }
+void e(copy int n) { println(ref format "{n:<08}"); }
+void f(copy int n) { println(ref format "{n:#8}"); }
+void g(copy int n) { println(ref format "{n:.2x}"); }
+void h(copy int n) { println(ref format "{n:x8}"); }
+void i(copy int n) { println(ref format "{n:1000000}"); }
+void j(copy int n) { println(ref format "{n: >8}"); }
+
+int main() {
+    return 0;
+}

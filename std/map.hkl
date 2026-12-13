@@ -34,9 +34,31 @@ private uint64 hash_number(copy int value) {
     return x;
 }
 
+// Two hashes made into one. The order counts: `hash_combine(a, b)` is not
+// `hash_combine(b, a)`. It is how a type of several parts makes its hash from theirs.
+public uint64 hash_combine(copy uint64 first, copy uint64 second) {
+    // The first is turned and stirred with a large odd number before the second is
+    // put in, then all of it is spread with the finishing step of splitmix64.
+    uint64 turned = (first << 23) | (first >> 41);
+    return unsafe { hash_number((wrapping_mul(copy turned, 0x9e3779b97f4a7c15) ^ second) as int); };
+}
+
 // A type that can be a key of a `Map`. Two keys that are equal must have the same hash.
+//
+// `extend Point with Hash auto;` makes the hash of a type from the hashes of its
+// fields, in their order, and that of an enum from the name of the variant and what
+// it carries. This fits the `==` that the language gives a type by itself, which
+// compares part by part. A type with an `==` of its own writes its own `hash`.
 public interface Hash {
     uint64 hash(ref self);
+
+    auto uint64 hash(ref self) {
+        mut uint64 all = (ref variant_name).hash();
+        for field in self {
+            all = hash_combine(copy all, (ref field.value).hash());
+        }
+        return all;
+    }
 }
 
 extend int with Hash {
@@ -96,6 +118,26 @@ extend char with Hash {
 extend bool with Hash {
     uint64 hash(ref self) {
         return unsafe { hash_number(self as int); };
+    }
+}
+
+// A number with a fraction is a key by its value: 0.0 and -0.0 are equal and have
+// one hash. A value that is not a number is equal to nothing, itself included, so it
+// is never found again.
+extend float with Hash {
+    uint64 hash(ref self) {
+        // Adding 0.0 makes -0.0 into 0.0 and changes nothing else.
+        float value = self + 0.0;
+        ptr<int> bits = (ref value) as ptr<int>;
+        return unsafe { hash_number(copy bits[0]); };
+    }
+}
+
+extend float32 with Hash {
+    uint64 hash(ref self) {
+        float value = (self as float) + 0.0;
+        ptr<int> bits = (ref value) as ptr<int>;
+        return unsafe { hash_number(copy bits[0]); };
     }
 }
 
@@ -300,6 +342,62 @@ extend<K: Hash, V> Map<K, V> {
         return (borrow self.entries).swap_remove(copy index).value;
     }
 
+    // The value stored under `key`, copied, or `none` if there is no such key: for
+    // values that can be copied, like numbers. `find` looks at a value of any type.
+    public V? get(ref self, ref K key) {
+        int index = (ref self).index_of(ref key);
+        if index < 0 {
+            return none;
+        }
+        return copy self.entries[index].value;
+    }
+
+    // A look at the value stored under `key`, or `none` if there is no such key.
+    // The value stays in the map: `found.value` reads it.
+    public View<V>? find(ref self, ref K key) {
+        int index = (ref self).index_of(ref key);
+        if index < 0 {
+            return none;
+        }
+        return new View<V>(ref self.entries[index].value);
+    }
+
+    // The value stored under `key`, to change. If there is no such key yet, `value`
+    // is stored under it first; otherwise `value` is released. This is one lookup:
+    // `(borrow counts).get_or_insert(move word, 0) += 1;`
+    public borrow V get_or_insert(borrow self, move K key, move V value) {
+        if ((ref self.entries).len() + 1) * 2 > (ref self.slots).len() {
+            int wanted = if (ref self.slots).len() == 0 { 8; } else { (ref self.slots).len() * 2; };
+            (borrow self).refill(copy wanted);
+        }
+        uint64 hash = (ref key).hash();
+        int at = (ref self).probe(ref key, copy hash);
+        uint64 slot = copy self.slots[at];
+        mut int index = (slot & place_bits) as int - 1;
+        if slot == 0 {
+            index = (ref self.entries).len();
+            self.slots[at] = (hash & tag_bits) | ((index + 1) as uint64);
+            (borrow self.entries).push(new Entry<K, V>(move key, move value));
+            (borrow self.hashes).push(copy hash);
+        }
+        return self.entries[index].value;
+    }
+
+    // The keys, the values and the entries one by one, in the order they were added,
+    // for a chain of iterator steps. Each hands out a `View`: the map keeps what it
+    // holds. A `for` loop walks the map itself: `for (Entry<K, V> entry in ref map)`.
+    public MapKeys<K, V> keys(ref self) {
+        return MapKeys<K, V>::over((ref self.entries).as_slice());
+    }
+
+    public MapValues<K, V> values(ref self) {
+        return MapValues<K, V>::over((ref self.entries).as_slice());
+    }
+
+    public SliceEach<Entry<K, V>> each(ref self) {
+        return each((ref self.entries).as_slice());
+    }
+
     // The key and the value of the entry that was added as number `index`, counted from
     // 0. Together with `len` they walk through the whole map.
     public ref K key_at(ref self, copy int index) {
@@ -385,5 +483,109 @@ extend<K: Hash, V> Map<K, V> with Associative<K, V> {
         (borrow self.entries).clear();
         (borrow self.hashes).clear();
         (borrow self.slots).clear();
+    }
+}
+
+// The keys of a map one by one: what `keys()` gives.
+public type MapKeys<K, V> {
+    private Entry<K, V>[] entries;
+    private int place;
+}
+
+extend<K, V> MapKeys<K, V> {
+    MapKeys<K, V> over(copy Entry<K, V>[] entries) {
+        return MapKeys<K, V> { entries = copy entries; place = 0; };
+    }
+}
+
+extend<K, V> MapKeys<K, V> with Iterator<View<K>> {
+    View<K>? next(borrow self) {
+        if self.place >= (ref self.entries).len() {
+            return none;
+        }
+        self.place += 1;
+        return new View<K>(ref self.entries[self.place - 1].key);
+    }
+}
+
+// The values of a map one by one: what `values()` gives.
+public type MapValues<K, V> {
+    private Entry<K, V>[] entries;
+    private int place;
+}
+
+extend<K, V> MapValues<K, V> {
+    MapValues<K, V> over(copy Entry<K, V>[] entries) {
+        return MapValues<K, V> { entries = copy entries; place = 0; };
+    }
+}
+
+extend<K, V> MapValues<K, V> with Iterator<View<V>> {
+    View<V>? next(borrow self) {
+        if self.place >= (ref self.entries).len() {
+            return none;
+        }
+        self.place += 1;
+        return new View<V>(ref self.entries[self.place - 1].value);
+    }
+}
+
+// A map is written with its entries in the order they were added: `{ann: 3, bo: 5}`.
+extend<K: Hash + Show, V: Show> Map<K, V> with Show {
+    void show(ref self, borrow String out) {
+        (borrow out).push_str("{");
+        for (int i in 0..(ref self).len()) {
+            if i > 0 {
+                (borrow out).push_str(", ");
+            }
+            (ref (ref self).key_at(copy i)).show(borrow out);
+            (borrow out).push_str(": ");
+            (ref (ref self).value_at(copy i)).show(borrow out);
+        }
+        (borrow out).push_str("}");
+    }
+}
+
+// ----- hashes of what is made of parts -----
+
+// A value or none: none has a hash of its own, and a value is not hashed like the
+// bare value, so a `7` and a `some 7` in one table do not meet.
+extend<T: Hash> T? with Hash {
+    uint64 hash(ref self) {
+        switch by self {
+            some value => { return hash_combine(1, (ref value).hash()); }
+            none => { return hash_combine(0, 0); }
+        }
+        return 0;
+    }
+}
+
+// The elements of an array or a slice, in their order, and how many there are.
+extend<T: Hash> T[] with Hash {
+    uint64 hash(ref self) {
+        mut uint64 all = (ref self).len() as uint64;
+        for (int i in 0..(ref self).len()) {
+            all = hash_combine(copy all, (ref self[i]).hash());
+        }
+        return all;
+    }
+}
+
+// The parts of a tuple, in their order.
+extend<A: Hash, B: Hash> (A, B) with Hash {
+    uint64 hash(ref self) {
+        return hash_combine((ref self.0).hash(), (ref self.1).hash());
+    }
+}
+
+extend<A: Hash, B: Hash, C: Hash> (A, B, C) with Hash {
+    uint64 hash(ref self) {
+        return hash_combine(hash_combine((ref self.0).hash(), (ref self.1).hash()), (ref self.2).hash());
+    }
+}
+
+extend<A: Hash, B: Hash, C: Hash, D: Hash> (A, B, C, D) with Hash {
+    uint64 hash(ref self) {
+        return hash_combine(hash_combine(hash_combine((ref self.0).hash(), (ref self.1).hash()), (ref self.2).hash()), (ref self.3).hash());
     }
 }

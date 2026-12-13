@@ -373,6 +373,42 @@ private bool is_blank(ref str text) {
     return true;
 }
 
+// Where the `:` is that ends the value between the braces of a `format` text and
+// starts its form, or -1 if there is none. It is a single `:` (`::` is part of a name)
+// that is not inside parentheses, brackets, braces, a text or a character.
+private int form_colon(ref str code) {
+    int length = (ref code).len();
+    mut int depth = 0;
+    mut int at = 0;
+    while at < length {
+        uint8 b = (ref code).byte(copy at);
+        if b == '"' || b == 39 {
+            // A text or a character: up to the same mark, past what a `\` hides.
+            at += 1;
+            while at < length && (ref code).byte(copy at) != b {
+                if (ref code).byte(copy at) == 92 {
+                    at += 1;
+                }
+                at += 1;
+            }
+            at += 1;
+            continue;
+        }
+        if b == '(' || b == '[' || b == '{' {
+            depth += 1;
+        } else if b == ')' || b == ']' || b == '}' {
+            depth -= 1;
+        } else if b == ':' && depth == 0 {
+            bool doubled = (at + 1 < length && (ref code).byte(at + 1) == ':') || (at > 0 && (ref code).byte(at - 1) == ':');
+            if !doubled {
+                return at;
+            }
+        }
+        at += 1;
+    }
+    return -1;
+}
+
 // The text after `format`. What is between `{` and `}` is code, read as tokens right
 // here so that they keep their places in the file. `{{` and `}}` are braces.
 private Tok!LexError format_string(ref str src, borrow Cursor c) {
@@ -450,7 +486,11 @@ private Tok!LexError format_string(ref str src, borrow Cursor c) {
                 }
                 c.pos += 1;
             }
-            str code = src[code_start..c.pos];
+            str whole = src[code_start..c.pos];
+            // `{total:8}`: what follows a `:` that stands outside everything says how
+            // the value is written.
+            int colon = form_colon(ref whole);
+            str code = if colon < 0 { whole; } else { whole[0..colon]; };
             c.pos += 1;
             if is_blank(ref code) {
                 return fail(ref c, "there is nothing between `{` and `}`", copy open);
@@ -462,6 +502,9 @@ private Tok!LexError format_string(ref str src, borrow Cursor c) {
             mut List<Token> inside = new List<Token>();
             lex_in(ref code, c.base + code_start, ref c.dir, copy c.has_dir, borrow inside)?;
             (borrow pieces).push(FormatPiece::Code(move inside));
+            if colon >= 0 {
+                (borrow pieces).push(FormatPiece::Form(new String(whole[colon + 1..(ref whole).len()]), c.base + code_start + colon + 1));
+            }
             continue;
         }
         char one = literal_char(ref src, borrow c, copy start)?;

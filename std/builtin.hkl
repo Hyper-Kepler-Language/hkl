@@ -30,6 +30,7 @@ private extern "C" {
     // The same as every other system has them.
     int32 pthread_create(copy ptr<uint8> thread, copy ptr<uint8> attributes, copy function<ptr<uint8>(copy ptr<uint8>)> start, copy ptr<uint8> argument);
     int32 pthread_join(copy uint64 thread, copy ptr<uint8> result);
+    int32 pthread_detach(copy uint64 thread);
     int32 pthread_attr_init(copy ptr<uint8> attributes);
     int32 pthread_attr_setstacksize(copy ptr<uint8> attributes, copy uint64 size);
     int32 pthread_attr_destroy(copy ptr<uint8> attributes);
@@ -50,9 +51,33 @@ private extern "C" {
     int hkl_sysconf(copy int32 name) as "sysconf";
 }
 
-// Stops the program with a message.
+// Stops the program with a message. The program also says where the `panic` is
+// written: the compiler hands that place to `hkl_panic_at`.
 public void panic(ref str message) {
     hkl_stop(ref message);
+}
+
+// What a `panic(message)` in a program calls: `place` is where it is written, as
+// `file:line:column`. It is a text of the program, so it costs nothing until the
+// program stops.
+void hkl_panic_at(ref str message, ref str place) {
+    atomic_store(hkl_at(ref hkl_stopped), 1);
+    hkl_err(str_start("hkl: "), 5);
+    hkl_err(str_start(ref message), str_length(ref message));
+    hkl_err(str_start("\n  at "), 6);
+    hkl_err(str_start(ref place), str_length(ref place));
+    hkl_err(str_start("\n"), 1);
+    unsafe {
+        exit(101);
+    }
+}
+
+// What an `assert(condition, message)` in a program calls, with the place it is
+// written at.
+void hkl_assert_at(copy bool condition, ref str message, ref str place) {
+    if !condition {
+        hkl_panic_at(ref message, ref place);
+    }
 }
 
 // The size of a `T` in bytes. The compiler replaces every call with the real size.
@@ -209,6 +234,79 @@ extend str {
     public uint8 byte(ref self, copy int index) {
         int checked = hkl_index(copy index, str_length(ref self));
         return unsafe { str_start(ref self)[checked]; };
+    }
+}
+
+// ----- values that may be missing -----
+//
+// A `T?` and a `T!E` are looked into with `switch by`, and handed on with `?`. These
+// are for the two questions that need neither: is there a value, and the value or
+// something else in its place.
+
+extend<T> T? {
+    // Whether there is a value.
+    public bool is_some(ref self) {
+        return switch by self {
+            some value => true,
+            none => false,
+        };
+    }
+
+    // Whether there is none.
+    public bool is_none(ref self) {
+        return !(ref self).is_some();
+    }
+
+    // The value, or `fallback` if there is none: `find(ref names, "ann").or(-1)`.
+    public T or(move self, move T fallback) {
+        switch by move self {
+            some value => { return value; }
+            none => {}
+        }
+        return fallback;
+    }
+}
+
+extend<T, E> T!E {
+    // Whether it went well: there is a value and no error.
+    public bool is_ok(ref self) {
+        return switch by self {
+            ok value => true,
+            error why => false,
+        };
+    }
+
+    // Whether there is an error.
+    public bool is_error(ref self) {
+        return !(ref self).is_ok();
+    }
+
+    // The value, or `fallback` if there is an error, which is dropped:
+    // `parse(ref text).or(0)`.
+    public T or(move self, move T fallback) {
+        switch by move self {
+            ok value => { return value; }
+            error why => {}
+        }
+        return fallback;
+    }
+
+    // The value as a `T?`: `none` if there is an error, which is dropped.
+    public T? ok(move self) {
+        switch by move self {
+            ok value => { return value; }
+            error why => {}
+        }
+        return none;
+    }
+
+    // The error as an `E?`: `none` if it went well; the value is dropped.
+    public E? error(move self) {
+        switch by move self {
+            ok value => {}
+            error why => { return why; }
+        }
+        return none;
     }
 }
 
@@ -625,17 +723,18 @@ public T replace<T>(borrow T place, move T value) {
 }
 
 // Arithmetic that wraps around instead of stopping the program when the result does
-// not fit. Hashing wants that.
-public uint64 wrapping_add(copy uint64 first, copy uint64 second) {
-    return 0;
+// not fit: what is left are the low bits of the result. Hashing wants that. `T` is
+// any whole-number type. The compiler writes these functions itself.
+public T wrapping_add<T>(copy T first, copy T second) {
+    return first;
 }
 
-public uint64 wrapping_sub(copy uint64 first, copy uint64 second) {
-    return 0;
+public T wrapping_sub<T>(copy T first, copy T second) {
+    return first;
 }
 
-public uint64 wrapping_mul(copy uint64 first, copy uint64 second) {
-    return 0;
+public T wrapping_mul<T>(copy T first, copy T second) {
+    return first;
 }
 
 // A whole number that several tasks read and change at once: every one of these
@@ -1163,6 +1262,19 @@ int hkl_float_text(copy float value, copy ptr<uint8> buffer, copy int size) {
     return written as int;
 }
 
+// Writes a number with a fraction into `buffer`, which has room for `size` bytes, with
+// `digits` digits after the point. Returns how many bytes were written.
+int hkl_float_fixed(copy float value, copy int digits, copy ptr<uint8> buffer, copy int size) {
+    int32 written = unsafe { snprintf(copy buffer, size as uint64, str_start("%.*f"), digits as int32, copy value); };
+    if written < 0 {
+        return 0;
+    }
+    if (written as int) >= size {
+        return size - 1;
+    }
+    return written as int;
+}
+
 // ----- tasks -----
 
 // A type whose values can be sent to another task. Whether a type is one follows
@@ -1299,7 +1411,10 @@ void hkl_sys_wait_for(copy ptr<uint8> room, copy int milliseconds) {
             win_sleep_at(copy place, copy room, milliseconds as uint32, 0);
         }
     } else {
-        ptr<int> until = hkl_alloc(16) as ptr<int>;
+        // On the stack: a thread that waits for work is no task, and must not touch
+        // the count of what is allocated.
+        mut int[2] spec = [0; 2];
+        ptr<int> until = (borrow spec[0]) as ptr<int>;
         unsafe {
             hkl_time_now(until as ptr<uint8>, 1);
             int nanos = ((until as ptr<int32>)[2] as int) + (milliseconds % 1000) * 1000000;
@@ -1307,7 +1422,6 @@ void hkl_sys_wait_for(copy ptr<uint8> room, copy int milliseconds) {
             until[1] = nanos % 1000000000;
             pthread_cond_timedwait(copy place, copy room, until as ptr<uint8>);
         }
-        hkl_dealloc(until as ptr<uint8>);
     }
 }
 
@@ -1339,9 +1453,9 @@ void hkl_sys_wake(copy ptr<uint8> room) {
 
 // A task that was started and not waited for yet.
 private type HklTask {
-    ptr<uint8> thread;
     ptr<HklTask> next;
-    // Not 0 once the task has done all its work: waiting for its thread is then short.
+    // Not 0 once the task has done all its work. It is set with the lock of the group
+    // held, and whoever waits for the group is woken.
     int done;
 }
 
@@ -1365,7 +1479,32 @@ private type HklLaunch {
     ptr<HklGroup> owner;
     // Where the task says that it is done.
     ptr<HklTask> task;
+    // Whether the thread waits for another task when this one is done. A task that
+    // asked for a stack of its own size has a thread of its own.
+    bool shared;
 }
+
+// A thread that runs tasks, one after the other. Starting a thread costs far more
+// than waking one, so a thread whose task is done waits a while for the next task
+// before it ends: a program that starts tasks all the time, like a server with a task
+// for every connection, soon starts no threads any more. A task is still what it
+// was: it has a stack to itself while it runs, and its own `mut` module-level
+// variables, which it gives their declared values when it starts.
+private type HklWorker {
+    // The lock the thread sleeps at.
+    ptr<uint8> room;
+    // The task it is to run next, or null.
+    ptr<uint8> launch;
+    // The next thread that waits, and whether this one is among them.
+    ptr<HklWorker> next;
+    bool waits;
+}
+
+// The threads that wait for a task, the last to start waiting first, and the lock
+// for them. A thread that got no task for this many milliseconds ends.
+private Cell<int> hkl_waiting_threads;
+private Cell<int> hkl_waiting_lock;
+private const int hkl_thread_patience = 5000;
 
 // Tasks that were started together. `group tasks;` declares one. It waits for its
 // tasks where it dies, so no task runs on when what started it is gone.
@@ -1411,20 +1550,30 @@ extend Group {
     public void join(ref self) {
         ptr<HklGroup> state = copy self.state;
         ptr<uint8> sys = unsafe { copy state[0].sys; };
+        hkl_sys_lock(copy sys);
         while true {
-            hkl_sys_lock(copy sys);
-            ptr<HklTask> task = unsafe { copy state[0].first; };
-            if (task as int) != 0 {
-                unsafe {
-                    state[0].first = copy task[0].next;
+            // The tasks that are done are let go of; a task that is done wakes this.
+            unsafe {
+                mut ptr<HklTask> kept = 0 as ptr<HklTask>;
+                mut ptr<HklTask> at = copy state[0].first;
+                while (at as int) != 0 {
+                    ptr<HklTask> next = copy at[0].next;
+                    if at[0].done != 0 {
+                        hkl_dealloc(at as ptr<uint8>);
+                    } else {
+                        at[0].next = copy kept;
+                        kept = copy at;
+                    }
+                    at = copy next;
+                }
+                state[0].first = copy kept;
+                if (kept as int) == 0 {
+                    break;
                 }
             }
-            hkl_sys_unlock(copy sys);
-            if (task as int) == 0 {
-                break;
-            }
-            hkl_task_join(copy task);
+            hkl_sys_wait(copy sys);
         }
+        hkl_sys_unlock(copy sys);
         // Every task that was asked to stop is done: the group is as good as new.
         unsafe {
             atomic_store((ref state[0].stopped) as ptr<int>, 0);
@@ -1454,70 +1603,128 @@ extend Group with Send {
 extend Group with Share {
 }
 
-// Waits until the thread of a task has ended, and lets go of what the group kept of it.
-private void hkl_task_join(copy ptr<HklTask> task) {
-    ptr<uint8> thread = unsafe { copy task[0].thread; };
-    if on_windows() {
-        unsafe {
-            win_wait_for(copy thread, 4294967295);
-            win_close_handle(copy thread);
-        }
-    } else {
-        unsafe {
-            pthread_join(thread as uint64, 0 as ptr<uint8>);
-        }
-    }
-    hkl_dealloc(task as ptr<uint8>);
-}
-
-// Where a new thread starts.
+// Where a thread that runs tasks starts: with its first task.
 private ptr<uint8> hkl_task_run(copy ptr<uint8> given) {
-    ptr<HklLaunch> launch = given as ptr<HklLaunch>;
-    unsafe {
-        hkl_current_group = copy launch[0].owner;
-        function<void(copy ptr<uint8>)> work = copy launch[0].work;
-        ptr<uint8> record = copy launch[0].record;
-        ptr<HklTask> task = copy launch[0].task;
-        hkl_dealloc(copy given);
-        work(copy record);
-        // Nothing of this task touches a count after this.
-        atomic_add(hkl_at(ref hkl_many), -1);
-        atomic_store((ref task[0].done) as ptr<int>, 1);
+    mut ptr<HklLaunch> launch = given as ptr<HklLaunch>;
+    mut ptr<HklWorker> worker = 0 as ptr<HklWorker>;
+    while true {
+        mut bool shared = false;
+        unsafe {
+            ptr<HklGroup> owner = copy launch[0].owner;
+            function<void(copy ptr<uint8>)> work = copy launch[0].work;
+            ptr<uint8> record = copy launch[0].record;
+            ptr<HklTask> task = copy launch[0].task;
+            shared = copy launch[0].shared;
+            hkl_dealloc(launch as ptr<uint8>);
+            hkl_current_group = copy owner;
+            work(copy record);
+            hkl_current_group = 0 as ptr<HklGroup>;
+            // Nothing of this task touches a count after this.
+            atomic_add(hkl_at(ref hkl_many), -1);
+            hkl_sys_lock(copy owner[0].sys);
+            task[0].done = 1;
+            hkl_sys_wake(copy owner[0].sys);
+            hkl_sys_unlock(copy owner[0].sys);
+        }
+        if !shared {
+            break;
+        }
+        // The thread waits for the next task. What it keeps for that is not memory
+        // of the program: it is taken and given back without being counted.
+        if (worker as int) == 0 {
+            worker = unsafe { malloc(size_of::<HklWorker>() as uint64); } as ptr<HklWorker>;
+            ptr<uint8> room = unsafe { malloc(256); };
+            if (worker as int) == 0 || (room as int) == 0 {
+                break;
+            }
+            unsafe {
+                worker[0].room = hkl_sys_init(copy room);
+            }
+        }
+        ptr<int> lock = hkl_at(ref hkl_waiting_lock);
+        ptr<int> first = hkl_at(ref hkl_waiting_threads);
+        hkl_spin_lock(copy lock);
+        unsafe {
+            worker[0].launch = 0 as ptr<uint8>;
+            worker[0].waits = true;
+            worker[0].next = first[0] as ptr<HklWorker>;
+            first[0] = worker as int;
+        }
+        hkl_spin_unlock(copy lock);
+        ptr<uint8> room = unsafe { copy worker[0].room; };
+        mut bool ended = false;
+        hkl_sys_lock(copy room);
+        while unsafe { (worker[0].launch as int) == 0; } {
+            hkl_sys_wait_for(copy room, hkl_thread_patience);
+            if unsafe { (worker[0].launch as int) != 0; } {
+                break;
+            }
+            // No task came. If no one has picked this thread in the meantime, it
+            // leaves the ones that wait and ends; else its task is on the way.
+            hkl_spin_lock(copy lock);
+            unsafe {
+                if worker[0].waits {
+                    worker[0].waits = false;
+                    if first[0] == worker as int {
+                        first[0] = worker[0].next as int;
+                    } else {
+                        mut ptr<HklWorker> before = first[0] as ptr<HklWorker>;
+                        while (before[0].next as int) != worker as int {
+                            before = copy before[0].next;
+                        }
+                        before[0].next = copy worker[0].next;
+                    }
+                    ended = true;
+                }
+            }
+            hkl_spin_unlock(copy lock);
+            if ended {
+                break;
+            }
+        }
+        if ended {
+            hkl_sys_unlock(copy room);
+            unsafe {
+                if !on_windows() {
+                    pthread_cond_destroy(((room as int) + 128) as ptr<uint8>);
+                    pthread_mutex_destroy(copy room);
+                }
+                free(copy room);
+                free(worker as ptr<uint8>);
+            }
+            break;
+        }
+        launch = unsafe { worker[0].launch as ptr<HklLaunch>; };
+        hkl_sys_unlock(copy room);
     }
     return 0 as ptr<uint8>;
 }
 
-// Starts `work(record)` as a task of a group, on a thread of its own with a stack of
-// `stack_kb` kilobytes; 0 asks for the usual size.
+// Starts `work(record)` as a task of a group. It runs on a thread that waits for a
+// task if there is one, else on a new one; with a stack of `stack_kb` kilobytes, it
+// gets a thread of its own with that stack. 0 asks for the usual size.
 void hkl_group_start(ref Group tasks, copy function<void(copy ptr<uint8>)> work, copy ptr<uint8> record, copy int stack_kb) {
     ptr<HklGroup> state = copy tasks.state;
     ptr<HklTask> task = hkl_alloc(size_of::<HklTask>()) as ptr<HklTask>;
     ptr<HklLaunch> launch = hkl_alloc(size_of::<HklLaunch>()) as ptr<HklLaunch>;
+    uint64 stack_bytes = (stack_kb * 1024) as uint64;
     unsafe {
         task[0].done = 0;
         launch[0].work = copy work;
         launch[0].record = copy record;
         launch[0].owner = copy state;
         launch[0].task = copy task;
-    }
-    uint64 stack_bytes = (stack_kb * 1024) as uint64;
-    // From here on things happen at the same time, until the task is done.
-    atomic_add(hkl_at(ref hkl_many), 1);
-    ptr<uint8> thread = hkl_thread_start(false, launch as ptr<uint8>, copy stack_bytes);
-    // The tasks of the group that are done are let go of here, so a group that lives
-    // long and keeps getting tasks, like the connections of a server, holds on to
-    // those that still run and to no others.
-    mut ptr<HklTask> finished = 0 as ptr<HklTask>;
-    unsafe {
-        task[0].thread = copy thread;
+        launch[0].shared = stack_bytes == 0;
+        // The group knows the task before it runs. The tasks that are done are let
+        // go of here, so a group that lives long and keeps getting tasks, like the
+        // connections of a server, holds on to those that still run and to no others.
         hkl_sys_lock(copy state[0].sys);
         mut ptr<HklTask> kept = 0 as ptr<HklTask>;
         mut ptr<HklTask> at = copy state[0].first;
         while (at as int) != 0 {
             ptr<HklTask> next = copy at[0].next;
-            if atomic_load((ref at[0].done) as ptr<int>) != 0 {
-                at[0].next = copy finished;
-                finished = copy at;
+            if at[0].done != 0 {
+                hkl_dealloc(at as ptr<uint8>);
             } else {
                 at[0].next = copy kept;
                 kept = copy at;
@@ -1528,16 +1735,47 @@ void hkl_group_start(ref Group tasks, copy function<void(copy ptr<uint8>)> work,
         state[0].first = copy task;
         hkl_sys_unlock(copy state[0].sys);
     }
-    while (finished as int) != 0 {
-        ptr<HklTask> next = unsafe { copy finished[0].next; };
-        hkl_task_join(copy finished);
-        finished = copy next;
+    // From here on things happen at the same time, until the task is done.
+    atomic_add(hkl_at(ref hkl_many), 1);
+    mut ptr<HklWorker> worker = 0 as ptr<HklWorker>;
+    if stack_bytes == 0 {
+        ptr<int> lock = hkl_at(ref hkl_waiting_lock);
+        ptr<int> first = hkl_at(ref hkl_waiting_threads);
+        hkl_spin_lock(copy lock);
+        unsafe {
+            worker = first[0] as ptr<HklWorker>;
+            if (worker as int) != 0 {
+                first[0] = worker[0].next as int;
+                worker[0].waits = false;
+            }
+        }
+        hkl_spin_unlock(copy lock);
+    }
+    if (worker as int) != 0 {
+        unsafe {
+            hkl_sys_lock(copy worker[0].room);
+            worker[0].launch = launch as ptr<uint8>;
+            hkl_sys_wake(copy worker[0].room);
+            hkl_sys_unlock(copy worker[0].room);
+        }
+        return;
+    }
+    // Nothing waits for the thread to end: a task says itself when it is done.
+    ptr<uint8> thread = hkl_thread_start(false, launch as ptr<uint8>, copy stack_bytes);
+    if on_windows() {
+        unsafe {
+            win_close_handle(copy thread);
+        }
+    } else {
+        unsafe {
+            pthread_detach(thread as uint64);
+        }
     }
 }
 
 // Starts a thread of the system with a stack of `stack_bytes`, 0 for the usual size:
-// a task, `hkl_task_run(given)`, or a thread of the crew of `invoke for`,
-// `hkl_crew_run(given)`. What it gives back is what `join` waits for.
+// a thread that runs tasks, `hkl_task_run(given)`, or a thread of the crew of
+// `invoke for`, `hkl_crew_run(given)`. What it gives back names the thread.
 private ptr<uint8> hkl_thread_start(copy bool for_crew, copy ptr<uint8> given, copy uint64 stack_bytes) {
     mut ptr<uint8> thread = 0 as ptr<uint8>;
     if on_windows() {

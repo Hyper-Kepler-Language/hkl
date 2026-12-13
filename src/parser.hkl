@@ -6,6 +6,7 @@
 
 import std::list;
 import std::string;
+import std::text;
 import ast;
 import lexer;
 import target;
@@ -1887,6 +1888,93 @@ private Expr!Diag parse_postfix(borrow Parser p) {
     return value;
 }
 
+// Whether a character says where a value goes in its width.
+private bool is_align(copy char c) {
+    return c == '<' || c == '>' || c == '^';
+}
+
+private bool is_form_digit(copy char c) {
+    return (c as uint32) >= 48 && (c as uint32) <= 57;
+}
+
+// The whole number at `at` in the characters of a form; `at` moves past it.
+private int form_number(ref List<char> text, borrow int at) {
+    mut int value = 0;
+    while at < (ref text).len() && is_form_digit(copy text[at]) && value < 1000000 {
+        value = value * 10 + ((text[at] as uint32) - 48) as int;
+        at += 1;
+    }
+    return value;
+}
+
+// What stands after the `:` in `{value:>8.2}`: a fill character and an alignment,
+// `+`, `#`, `0`, a width, `.` and a precision, and a base, each of which may be left
+// out, in this order. `start` is where the form begins in the file.
+private ValueForm!Diag parse_value_form(ref str written, copy int start) {
+    Span span = new Span(copy start, start + (ref written).len());
+    mut List<char> text = new List<char>();
+    for (char c in chars(ref written)) {
+        (borrow text).push(copy c);
+    }
+    int length = (ref text).len();
+    if length == 0 {
+        return problem("there is nothing after the `:`: a form is written like `{total:8}`, `{share:.2}` or `{flags:#x}`", new Span(start - 1, copy start));
+    }
+    mut ValueForm form = new ValueForm(0, ' ', ' ', false, false, false, -1, 'd', start - 1);
+    mut int at = 0;
+    if length >= 2 && is_align(copy text[1]) {
+        form.fill = copy text[0];
+        form.align = copy text[1];
+        at = 2;
+    } else if is_align(copy text[0]) {
+        form.align = copy text[0];
+        at = 1;
+    }
+    if at < length && text[at] == '+' {
+        form.sign = true;
+        at += 1;
+    }
+    if at < length && text[at] == '#' {
+        form.prefix = true;
+        at += 1;
+    }
+    if at < length && text[at] == '0' {
+        form.zeros = true;
+        at += 1;
+    }
+    form.width = form_number(ref text, borrow at);
+    if at < length && text[at] == '.' {
+        at += 1;
+        if at >= length || !is_form_digit(copy text[at]) {
+            return problem(ref format "`{written}` has a `.` without a number after it: a precision says how many digits follow the point, as in `.2`", copy span);
+        }
+        form.precision = form_number(ref text, borrow at);
+    }
+    if at < length && (text[at] == 'x' || text[at] == 'X' || text[at] == 'b' || text[at] == 'o') {
+        form.base = copy text[at];
+        at += 1;
+    }
+    if at < length {
+        return problem(ref format "`{written}` is not a form. After the `:` come, each only if wanted and in this order: where the value goes in its width (`<`, `>` or `^`, with the character that fills the width in front), `+`, `#`, `0`, the width, `.` and a precision, and `x`, `X`, `b` or `o`", copy span);
+    }
+    if form.width > 100000 || form.precision > 1000 {
+        return problem(ref format "`{written}` asks for more than a text holds: a width goes up to 100000 and a precision up to 1000", copy span);
+    }
+    if form.zeros && form.width == 0 {
+        return problem(ref format "`0` fills with zeros up to a width, and `{written}` has none: write the width after it, as in `08`", copy span);
+    }
+    if form.zeros && form.align != ' ' {
+        return problem(ref format "`0` puts zeros between the sign and the digits, so the value has no side to go to: `{written}` has both `0` and `{form.align}`", copy span);
+    }
+    if form.prefix && form.base == 'd' {
+        return problem(ref format "`#` writes `0x`, `0b` or `0o` in front of the digits, so it needs `x`, `X`, `b` or `o`: `{written}` has none", copy span);
+    }
+    if form.precision >= 0 && form.base != 'd' {
+        return problem(ref format "a precision is for numbers with a fraction and `{form.base}` for whole ones: `{written}` asks for both", copy span);
+    }
+    return form;
+}
+
 // The pieces of the text to format at the cursor.
 private List<FormatPiece> format_pieces(ref Parser p) {
     switch by p.toks[p.pos].tok {
@@ -2003,8 +2091,27 @@ private Expr!Diag parse_primary(borrow Parser p) {
                     (borrow parts).push(FormatPart::Text(new String(ref text)));
                 }
                 FormatPiece::Code code => {
-                    (borrow parts).push(FormatPart::Value(parse_format_value(borrow p, ref code)?));
+                    Expr value = parse_format_value(borrow p, ref code)?;
+                    // `{total:8}`: the form of the value is the piece after it.
+                    mut bool formed = false;
+                    if i + 1 < (ref pieces).len() {
+                        switch by pieces[i + 1] {
+                            FormatPiece::Form (form, at) => { formed = true; }
+                            default => {}
+                        }
+                    }
+                    if !formed {
+                        (borrow parts).push(FormatPart::Value(move value));
+                    } else {
+                        switch by pieces[i + 1] {
+                            FormatPiece::Form (form, at) => {
+                                (borrow parts).push(FormatPart::Formed(move value, parse_value_form(ref form, copy at)?));
+                            }
+                            default => {}
+                        }
+                    }
                 }
+                FormatPiece::Form (form, at) => {}
             }
         }
         return new Expr(ExprKind::Format(move parts), since(ref p, copy start));

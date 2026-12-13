@@ -1,7 +1,54 @@
 // `std::process`: ending the program and starting others.
+//
+// `run` hands a command line to the shell of the system. A `Command` starts a program
+// directly, with its arguments as a list: nothing has to be quoted and no shell reads
+// them. Each of the three streams of the new program (its input, its output and its
+// error output) is the one of this program, goes nowhere, or is a pipe to this
+// program, written through a `Writer` and read through a `Reader` of `std::io`.
+
+import std::io;
+import std::list;
+import std::string;
 
 private extern "C" {
     int32 system(copy ptr<uint8> command);
+    ptr<uint8> process_copy(copy ptr<uint8> to, copy ptr<uint8> from, copy uint64 count) as "memcpy";
+    uint64 process_text_length(copy ptr<uint8> text) as "strlen";
+
+    // Windows only.
+    int32 win_create_process(copy ptr<uint8> program, copy ptr<uint8> line, copy ptr<uint8> process_rights, copy ptr<uint8> thread_rights, copy int32 inherit, copy uint32 flags, copy ptr<uint8> environment, copy ptr<uint8> directory, copy ptr<uint8> start, copy ptr<uint8> made) as "CreateProcessA";
+    int32 win_create_pipe(copy ptr<int> read_end, copy ptr<int> write_end, copy ptr<uint8> rights, copy uint32 size) as "CreatePipe";
+    int32 win_handle_information(copy int handle, copy uint32 mask, copy uint32 flags) as "SetHandleInformation";
+    int win_standard_handle(copy uint32 which) as "GetStdHandle";
+    int win_create_file(copy ptr<uint8> name, copy uint32 access, copy uint32 share, copy ptr<uint8> rights, copy uint32 creation, copy uint32 flags, copy int template) as "CreateFileA";
+    int32 win_read_file(copy int handle, copy ptr<uint8> into, copy uint32 count, copy ptr<uint32> got, copy ptr<uint8> overlapped) as "ReadFile";
+    int32 win_write_file(copy int handle, copy ptr<uint8> data, copy uint32 count, copy ptr<uint32> taken, copy ptr<uint8> overlapped) as "WriteFile";
+    int32 win_close(copy int handle) as "CloseHandle";
+    uint32 win_wait(copy int handle, copy uint32 milliseconds) as "WaitForSingleObject";
+    int32 win_exit_code(copy int handle, copy ptr<uint32> code) as "GetExitCodeProcess";
+    int32 win_terminate(copy int handle, copy uint32 code) as "TerminateProcess";
+    uint32 win_last_error() as "GetLastError";
+    ptr<uint8> win_environment() as "GetEnvironmentStringsA";
+    int32 win_free_environment(copy ptr<uint8> block) as "FreeEnvironmentStringsA";
+
+    // The others.
+    int32 posix_fork() as "fork";
+    int32 posix_pipe(copy ptr<int32> ends) as "pipe";
+    int32 posix_dup2(copy int32 from, copy int32 to) as "dup2";
+    int32 posix_close(copy int32 file) as "close";
+    int32 posix_execvp(copy ptr<uint8> program, copy ptr<ptr<uint8>> arguments) as "execvp";
+    void posix_exit_now(copy int32 code) as "_exit";
+    int32 posix_waitpid(copy int32 process, copy ptr<int32> status, copy int32 options) as "waitpid";
+    int32 posix_kill(copy int32 process, copy int32 signal) as "kill";
+    int32 posix_chdir(copy ptr<uint8> directory) as "chdir";
+    int32 posix_setenv(copy ptr<uint8> name, copy ptr<uint8> value, copy int32 replace) as "setenv";
+    int32 posix_open(copy ptr<uint8> path, copy int32 flags, ...) as "open";
+    int32 posix_fcntl(copy int32 file, copy int32 command, ...) as "fcntl";
+    int posix_read(copy int32 file, copy ptr<uint8> into, copy uint64 count) as "read";
+    int posix_write(copy int32 file, copy ptr<uint8> data, copy uint64 count) as "write";
+    ptr<uint8> posix_signal(copy int32 signal, copy ptr<uint8> handler) as "signal";
+    ptr<int32> process_errno_linux() as "__errno_location";
+    ptr<int32> process_errno_macos() as "__error";
 }
 
 // Ends the program at once with this exit code. Nothing after the call runs, and
@@ -24,9 +71,990 @@ public int run(ref str command) {
     if on_windows() || status < 0 {
         return status;
     }
+    return exit_code_of(copy status);
+}
+
+// The exit code in what `system` and `waitpid` answer on Linux and macOS.
+private int exit_code_of(copy int status) {
     int signal = status % 128;
     if signal != 0 {
         return 128 + signal;
     }
     return (status / 256) % 256;
+}
+
+// ----- raw memory and errors -----
+
+private ptr<uint8> process_at(copy ptr<uint8> data, copy int offset) {
+    return ((data as int) + offset) as ptr<uint8>;
+}
+
+// `size` bytes that are all zero, to be given back with `hkl_mem_free`.
+private ptr<uint8> zeroed(copy int size) {
+    ptr<uint8> block = hkl_mem_alloc(copy size);
+    for (int i in 0..size) {
+        unsafe {
+            block[i] = 0;
+        }
+    }
+    return block;
+}
+
+private void put32(copy ptr<uint8> block, copy int offset, copy uint32 value) {
+    ptr<uint32> place = process_at(copy block, copy offset) as ptr<uint32>;
+    unsafe {
+        place[0] = copy value;
+    }
+}
+
+private void put64(copy ptr<uint8> block, copy int offset, copy int value) {
+    ptr<int> place = process_at(copy block, copy offset) as ptr<int>;
+    unsafe {
+        place[0] = copy value;
+    }
+}
+
+private int get64(copy ptr<uint8> block, copy int offset) {
+    ptr<int> place = process_at(copy block, copy offset) as ptr<int>;
+    return unsafe { copy place[0]; };
+}
+
+// The number of the last error of the C library, on Linux and macOS.
+private int posix_errno() {
+    mut int code = 0;
+    if !on_windows() {
+        if on_macos() {
+            ptr<int32> place = unsafe { process_errno_macos(); };
+            code = unsafe { place[0] as int; };
+        } else {
+            ptr<int32> place = unsafe { process_errno_linux(); };
+            code = unsafe { place[0] as int; };
+        }
+    }
+    return code;
+}
+
+// The error for a number of the C library: 2 and 20 nothing there, 13 and 1 not
+// allowed, 32 the other end of a pipe is gone.
+private Error posix_error(copy int code) {
+    return switch by code {
+        2 => Error::NotFound,
+        20 => Error::NotFound,
+        1 => Error::PermissionDenied,
+        13 => Error::PermissionDenied,
+        32 => Error::Closed,
+        default => Error::Io,
+    };
+}
+
+// The error for a number of Windows: 2 and 3 nothing there, 5 not allowed, 109 and
+// 232 the other end of a pipe is gone.
+private Error windows_error(copy int code) {
+    return switch by code {
+        2 => Error::NotFound,
+        3 => Error::NotFound,
+        5 => Error::PermissionDenied,
+        109 => Error::Closed,
+        232 => Error::Closed,
+        default => Error::Io,
+    };
+}
+
+// Closes an end of a pipe, or a file of the system; -1 is none.
+private void close_end(copy int end) {
+    if end == -1 {
+        return;
+    }
+    if on_windows() {
+        unsafe {
+            win_close(copy end);
+        }
+    } else {
+        unsafe {
+            posix_close(end as int32);
+        }
+    }
+}
+
+// ----- the streams of a program -----
+
+// Where one of the three streams of a program that is started leads.
+public enum Stream {
+    // The same as that of this program: its input, its output, its error output.
+    Inherit,
+    // Nowhere: reading finds the end at once, what is written is thrown away.
+    Discard,
+    // A pipe to this program: `take_input`, `take_output` and `take_error` of the
+    // `Process` give its end.
+    Pipe,
+}
+
+// The input of a program that was started with `Stream::Pipe`: what is written here,
+// the program reads. Closing it, or letting it die, tells the program that no more
+// comes.
+public type ProcessInput {
+    private int end;
+}
+
+// The output, or the error output, of a program that was started with
+// `Stream::Pipe`: what the program writes is read here, and reading gives 0 when the
+// program has closed its end, which it does at the latest when it ends.
+public type ProcessOutput {
+    private int end;
+}
+
+extend ProcessInput {
+    // Tells the program that no more comes. Writing after this fails.
+    public void close(borrow self) {
+        close_end(copy self.end);
+        self.end = -1;
+    }
+}
+
+extend ProcessInput with Writer {
+    // Writes all of `data`. Fails with `Error::Closed` if the program no longer reads.
+    void! write(borrow self, ref uint8[] data) {
+        if self.end == -1 {
+            return Error::InvalidArgument;
+        }
+        int count = (ref data).len();
+        if count == 0 {
+            return;
+        }
+        ptr<uint8> start = (ref data[0]) as ptr<uint8>;
+        mut int done = 0;
+        while done < count {
+            if on_windows() {
+                mut uint32 taken = 0;
+                mut int piece = count - done;
+                if piece > 1048576 {
+                    piece = 1048576;
+                }
+                if unsafe { win_write_file(copy self.end, process_at(copy start, copy done), piece as uint32, (borrow taken) as ptr<uint32>, 0 as ptr<uint8>); } == 0 {
+                    return windows_error(unsafe { win_last_error(); } as int);
+                }
+                done += taken as int;
+            } else {
+                int taken = unsafe { posix_write(self.end as int32, process_at(copy start, copy done), (count - done) as uint64); };
+                if taken < 0 {
+                    int code = posix_errno();
+                    // 4: something interrupted the call, which is then made again.
+                    if code != 4 {
+                        return posix_error(copy code);
+                    }
+                } else {
+                    done += taken;
+                }
+            }
+        }
+        return;
+    }
+
+    // A pipe holds nothing back.
+    void! flush(borrow self) {
+        return;
+    }
+}
+
+extend ProcessInput with Drop {
+    void drop(borrow self) {
+        close_end(copy self.end);
+    }
+}
+
+extend ProcessInput with Send {
+}
+
+extend ProcessOutput with Reader {
+    // Reads what the program wrote into `into` and says how many bytes: at least
+    // one, waiting for it if need be, and 0 when the program has closed its end.
+    int! read(borrow self, borrow uint8[] into) {
+        int room = (ref into).len();
+        if room == 0 || self.end == -1 {
+            return 0;
+        }
+        ptr<uint8> start = (ref into[0]) as ptr<uint8>;
+        if on_windows() {
+            mut uint32 got = 0;
+            mut int piece = copy room;
+            if piece > 1048576 {
+                piece = 1048576;
+            }
+            if unsafe { win_read_file(copy self.end, copy start, piece as uint32, (borrow got) as ptr<uint32>, 0 as ptr<uint8>); } == 0 {
+                int code = unsafe { win_last_error(); } as int;
+                // The other end is closed: that is the end, not a failure.
+                if code == 109 {
+                    return 0;
+                }
+                return windows_error(copy code);
+            }
+            return got as int;
+        }
+        while true {
+            int got = unsafe { posix_read(self.end as int32, copy start, room as uint64); };
+            if got >= 0 {
+                return got;
+            }
+            int code = posix_errno();
+            if code != 4 {
+                return posix_error(copy code);
+            }
+        }
+        return 0;
+    }
+}
+
+extend ProcessOutput with Drop {
+    void drop(borrow self) {
+        close_end(copy self.end);
+    }
+}
+
+extend ProcessOutput with Send {
+}
+
+// ----- a program that is started -----
+
+// A program to start: its name, its arguments, and what it starts with.
+//
+//     mut Command build = new Command("clang");
+//     (borrow build).argument("-O2");
+//     (borrow build).argument(ref file);
+//     (borrow build).output(Stream::Pipe);
+//     mut Process process = (ref build).start()?;
+//
+// The name is looked for the way the system looks for programs (in the directories
+// of `PATH`), unless it has a directory in it. An argument reaches the program
+// exactly as it is given, whatever characters it holds.
+public type Command {
+    private String program;
+    private List<String> arguments;
+    private String directory;
+    private List<String> names;
+    private List<String> values;
+    private Stream input;
+    private Stream output;
+    private Stream error;
+}
+
+extend Command {
+    // A command that starts `program` without arguments, in the directory and with
+    // the environment and the streams of this program.
+    public Command new(ref str program) {
+        return Command {
+            program = new String(ref program);
+            arguments = new List<String>();
+            directory = new String("");
+            names = new List<String>();
+            values = new List<String>();
+            input = Stream::Inherit;
+            output = Stream::Inherit;
+            error = Stream::Inherit;
+        };
+    }
+
+    // One more argument, after those given so far.
+    public void argument(borrow self, ref str value) {
+        (borrow self.arguments).push(new String(ref value));
+    }
+
+    // The directory the program starts in, instead of that of this program.
+    public void directory(borrow self, ref str path) {
+        self.directory = new String(ref path);
+    }
+
+    // A variable of the environment that the program gets, besides those of this
+    // program, or with another value than here.
+    public void variable(borrow self, ref str name, ref str value) {
+        (borrow self.names).push(new String(ref name));
+        (borrow self.values).push(new String(ref value));
+    }
+
+    // Where the input of the program comes from.
+    public void input(borrow self, copy Stream stream) {
+        self.input = copy stream;
+    }
+
+    // Where the output of the program goes.
+    public void output(borrow self, copy Stream stream) {
+        self.output = copy stream;
+    }
+
+    // Where the error output of the program goes.
+    public void error(borrow self, copy Stream stream) {
+        self.error = copy stream;
+    }
+
+    // Starts the program. Fails with `Error::NotFound` if there is no such program,
+    // and with `Error::PermissionDenied` if it may not be run. The command can be
+    // started again.
+    public Process! start(ref self) {
+        // What this program wrote so far comes before what the new one writes.
+        hkl_flush();
+        if on_windows() {
+            Process started = start_windows(ref self)?;
+            return started;
+        }
+        Process started = start_posix(ref self)?;
+        return started;
+    }
+}
+
+// A program that was started. `join` waits until it has ended and gives its exit
+// code; a program that is not joined runs on by itself.
+public type Process {
+    // What the system calls it: a handle on Windows, a number elsewhere.
+    private int handle;
+    // The ends of its pipes that this program holds and nobody took yet; -1 is none.
+    private int input_end;
+    private int output_end;
+    private int error_end;
+    // Whether it has ended and was joined, and its exit code then.
+    private bool ended;
+    private int code;
+}
+
+extend Process {
+    // A program that was just started, with the ends of its pipes that this program
+    // holds.
+    Process started(copy int handle, copy int input_end, copy int output_end, copy int error_end) {
+        return Process { handle = copy handle; input_end = copy input_end; output_end = copy output_end; error_end = copy error_end; ended = false; code = 0; };
+    }
+
+    // The end of the pipe to the input of the program. Fails with
+    // `Error::InvalidArgument` if the program was not started with `Stream::Pipe`
+    // there, or the end was taken before.
+    public ProcessInput! take_input(borrow self) {
+        if self.input_end == -1 {
+            return Error::InvalidArgument;
+        }
+        int end = copy self.input_end;
+        self.input_end = -1;
+        return ProcessInput::holding(copy end);
+    }
+
+    // The end of the pipe from the output of the program.
+    public ProcessOutput! take_output(borrow self) {
+        if self.output_end == -1 {
+            return Error::InvalidArgument;
+        }
+        int end = copy self.output_end;
+        self.output_end = -1;
+        return ProcessOutput::holding(copy end);
+    }
+
+    // The end of the pipe from the error output of the program.
+    public ProcessOutput! take_error(borrow self) {
+        if self.error_end == -1 {
+            return Error::InvalidArgument;
+        }
+        int end = copy self.error_end;
+        self.error_end = -1;
+        return ProcessOutput::holding(copy end);
+    }
+
+    // Waits until the program has ended and gives its exit code; asked again, the
+    // same code at once. A program that a signal ended has 128 plus the signal, the
+    // way a shell says it. The end of the pipe to its input that nobody took is closed
+    // first, so a program that reads its input to the end does not wait for ever.
+    public int! join(borrow self) {
+        if self.ended {
+            return self.code;
+        }
+        close_end(copy self.input_end);
+        self.input_end = -1;
+        if on_windows() {
+            unsafe {
+                win_wait(copy self.handle, 4294967295);
+            }
+            mut uint32 code = 0;
+            if unsafe { win_exit_code(copy self.handle, (borrow code) as ptr<uint32>); } == 0 {
+                return windows_error(unsafe { win_last_error(); } as int);
+            }
+            self.code = code as int;
+        } else {
+            mut int32 status = 0;
+            while true {
+                int32 found = unsafe { posix_waitpid(self.handle as int32, (borrow status) as ptr<int32>, 0); };
+                if found >= 0 {
+                    break;
+                }
+                int code = posix_errno();
+                if code != 4 {
+                    return posix_error(copy code);
+                }
+            }
+            self.code = exit_code_of(status as int);
+        }
+        self.ended = true;
+        return self.code;
+    }
+
+    // Ends the program by force. It is not asked: what it was doing stays undone.
+    // `join` then gives its exit code. Does nothing to a program that was joined.
+    public void! kill(ref self) {
+        if self.ended {
+            return;
+        }
+        if on_windows() {
+            if unsafe { win_terminate(copy self.handle, 1); } == 0 {
+                return windows_error(unsafe { win_last_error(); } as int);
+            }
+            return;
+        }
+        if unsafe { posix_kill(self.handle as int32, 9); } != 0 {
+            return posix_error(posix_errno());
+        }
+        return;
+    }
+}
+
+extend ProcessInput {
+    ProcessInput holding(copy int end) {
+        return ProcessInput { end = copy end; };
+    }
+}
+
+extend ProcessOutput {
+    ProcessOutput holding(copy int end) {
+        return ProcessOutput { end = copy end; };
+    }
+}
+
+extend Process with Drop {
+    void drop(borrow self) {
+        close_end(copy self.input_end);
+        close_end(copy self.output_end);
+        close_end(copy self.error_end);
+        if on_windows() {
+            unsafe {
+                win_close(copy self.handle);
+            }
+        }
+    }
+}
+
+extend Process with Send {
+}
+
+// What a program left behind: its exit code and everything it wrote to its output.
+public type Finished {
+    public int code;
+    public String output;
+}
+
+// Starts a program with these arguments, waits for it, and gives its exit code and
+// what it wrote to its output. Its input is empty; its error output is that of this
+// program.
+//
+//     Finished found = capture("git", ["status", "--short"])?;
+public Finished! capture(ref str program, ref str[] arguments) {
+    mut Command command = new Command(ref program);
+    for (int i in 0..(ref arguments).len()) {
+        (borrow command).argument(ref arguments[i]);
+    }
+    (borrow command).input(Stream::Discard);
+    (borrow command).output(Stream::Pipe);
+    mut Process process = (ref command).start()?;
+    mut ProcessOutput from = (borrow process).take_output()?;
+    String output = (borrow from).read_text()?;
+    int code = (borrow process).join()?;
+    return new Finished(copy code, move output);
+}
+
+// ----- Windows -----
+
+// One argument the way a program on Windows takes its command line apart again: in
+// quotes if it is empty or has a blank or a quote in it, with a `\` in front of every
+// quote, and every `\` that stands right before a quote written twice.
+private void quote_windows(borrow String line, ref str argument) {
+    int length = (ref argument).len();
+    mut bool plain = length > 0;
+    for (int i in 0..length) {
+        uint8 b = (ref argument).byte(copy i);
+        if b == ' ' || b == '\t' || b == '"' {
+            plain = false;
+        }
+    }
+    if plain {
+        (borrow line).push_str(ref argument);
+        return;
+    }
+    (borrow line).push_byte('"');
+    mut int slashes = 0;
+    for (int i in 0..length) {
+        uint8 b = (ref argument).byte(copy i);
+        if b == '\\' {
+            slashes += 1;
+        } else {
+            if b == '"' {
+                // The ones before the quote once more, and one for the quote itself.
+                for (int k in 0..slashes + 1) {
+                    (borrow line).push_byte('\\');
+                }
+            }
+            slashes = 0;
+        }
+        (borrow line).push_byte(copy b);
+    }
+    // The ones at the end stand before the closing quote.
+    for (int k in 0..slashes) {
+        (borrow line).push_byte('\\');
+    }
+    (borrow line).push_byte('"');
+}
+
+// The environment of this program with the variables of the command put in: every
+// `name=value` followed by a zero byte, and one more zero byte at the end. To be
+// given back with `hkl_mem_free`.
+private ptr<uint8> environment_windows(ref Command command) {
+    if on_windows() {
+        mut String block = new String("");
+        ptr<uint8> mine = unsafe { win_environment(); };
+        if (mine as int) != 0 {
+            mut ptr<uint8> at = copy mine;
+            while unsafe { at[0] != 0; } {
+                int length = unsafe { process_text_length(copy at) as int; };
+                str entry = str_from(copy at, copy length);
+                // The name ends at the first `=` that is not the very first byte.
+                mut int equals = 1;
+                while equals < length && (ref entry).byte(copy equals) != '=' {
+                    equals += 1;
+                }
+                mut bool replaced = false;
+                for (int i in 0..(ref command.names).len()) {
+                    if same_name_windows(entry[0..equals], ref command.names[i]) {
+                        replaced = true;
+                    }
+                }
+                if !replaced {
+                    (borrow block).push_str(ref entry);
+                    (borrow block).push_byte(0);
+                }
+                at = process_at(copy at, length + 1);
+            }
+            unsafe {
+                win_free_environment(copy mine);
+            }
+        }
+        for (int i in 0..(ref command.names).len()) {
+            (borrow block).push_str(ref command.names[i]);
+            (borrow block).push_byte('=');
+            (borrow block).push_str(ref command.values[i]);
+            (borrow block).push_byte(0);
+        }
+        (borrow block).push_byte(0);
+        int size = (ref block).len();
+        ptr<uint8> copied = hkl_mem_alloc(size + 1);
+        unsafe {
+            process_copy(copy copied, str_start(ref block), size as uint64);
+            copied[size] = 0;
+        }
+        return copied;
+    }
+    return 0 as ptr<uint8>;
+}
+
+// Whether two names of variables are the same on Windows, where upper and lower
+// case letters count as the same.
+private bool same_name_windows(ref str first, ref str second) {
+    if (ref first).len() != (ref second).len() {
+        return false;
+    }
+    for (int i in 0..(ref first).len()) {
+        mut uint8 a = (ref first).byte(copy i);
+        mut uint8 b = (ref second).byte(copy i);
+        if a >= 'a' && a <= 'z' {
+            a -= 32;
+        }
+        if b >= 'a' && b <= 'z' {
+            b -= 32;
+        }
+        if a != b {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The two ends of what a stream of a new program on Windows leads to: the one the
+// program gets, the one this program keeps (-1 if none), and whether the first was
+// made here and is to be closed once the program has it.
+private type Ends {
+    int theirs;
+    int mine;
+    bool made;
+}
+
+// `rights` says that a handle can be handed on to a program that is started.
+// `standard` is the stream of this program, `reads` whether the program reads it.
+private Ends! ends_windows(copy Stream stream, copy ptr<uint8> rights, copy uint32 standard, copy bool reads) {
+    if on_windows() {
+        if stream == Stream::Inherit {
+            return new Ends(unsafe { win_standard_handle(copy standard); }, -1, false);
+        }
+        if stream == Stream::Discard {
+            // 3221225472: reading and writing. 3: others may do both too. 3: it is there.
+            int nowhere = unsafe { win_create_file(str_start("NUL"), 3221225472, 3, copy rights, 3, 0, 0); };
+            if nowhere == -1 {
+                return windows_error(unsafe { win_last_error(); } as int);
+            }
+            return new Ends(copy nowhere, -1, true);
+        }
+        mut int read_end = 0;
+        mut int write_end = 0;
+        if unsafe { win_create_pipe((borrow read_end) as ptr<int>, (borrow write_end) as ptr<int>, copy rights, 0); } == 0 {
+            return windows_error(unsafe { win_last_error(); } as int);
+        }
+        int theirs = if reads { read_end; } else { write_end; };
+        int mine = if reads { write_end; } else { read_end; };
+        // The end this program keeps is not handed on to any program it starts.
+        unsafe {
+            win_handle_information(copy mine, 1, 0);
+        }
+        return new Ends(copy theirs, copy mine, true);
+    }
+    return Error::Unsupported;
+}
+
+private void close_ends(ref Ends ends, copy bool also_mine) {
+    if ends.made {
+        close_end(copy ends.theirs);
+    }
+    if also_mine {
+        close_end(copy ends.mine);
+    }
+}
+
+private Process! start_windows(ref Command command) {
+    if on_windows() {
+        mut String line = new String("");
+        quote_windows(borrow line, ref command.program);
+        for (int i in 0..(ref command.arguments).len()) {
+            (borrow line).push_byte(' ');
+            quote_windows(borrow line, ref command.arguments[i]);
+        }
+
+        // What says that a handle is handed on: 24 bytes, its own size first and a 1 at 16.
+        ptr<uint8> rights = zeroed(24);
+        put32(copy rights, 0, 24);
+        put32(copy rights, 16, 1);
+        // 4294967286, ...85 and ...84 name the input, the output and the error output.
+        Ends input = switch by ends_windows(copy command.input, copy rights, 4294967286, true) {
+            ok made => made,
+            error why => {
+                hkl_mem_free(copy rights);
+                return why;
+            }
+        };
+        Ends output = switch by ends_windows(copy command.output, copy rights, 4294967285, false) {
+            ok made => made,
+            error why => {
+                close_ends(ref input, true);
+                hkl_mem_free(copy rights);
+                return why;
+            }
+        };
+        Ends error = switch by ends_windows(copy command.error, copy rights, 4294967284, false) {
+            ok made => made,
+            error why => {
+                close_ends(ref input, true);
+                close_ends(ref output, true);
+                hkl_mem_free(copy rights);
+                return why;
+            }
+        };
+
+        // What the program starts with: 104 bytes, its own size first, at 60 the word that
+        // the three streams are given (256), and the streams at 80, 88 and 96.
+        ptr<uint8> start = zeroed(104);
+        put32(copy start, 0, 104);
+        put32(copy start, 60, 256);
+        put64(copy start, 80, copy input.theirs);
+        put64(copy start, 88, copy output.theirs);
+        put64(copy start, 96, copy error.theirs);
+        // What comes back: the process and its first thread, 8 bytes each, then numbers.
+        ptr<uint8> made = zeroed(24);
+        ptr<uint8> c_line = hkl_c_string(ref line);
+        mut ptr<uint8> c_directory = 0 as ptr<uint8>;
+        if (ref command.directory).len() > 0 {
+            c_directory = hkl_c_string(ref command.directory);
+        }
+        mut ptr<uint8> environment = 0 as ptr<uint8>;
+        if (ref command.names).len() > 0 {
+            environment = environment_windows(ref command);
+        }
+        int32 worked = unsafe { win_create_process(0 as ptr<uint8>, copy c_line, 0 as ptr<uint8>, 0 as ptr<uint8>, 1, 0, copy environment, copy c_directory, copy start, copy made); };
+        mut int failure = 0;
+        if worked == 0 {
+            failure = unsafe { win_last_error(); } as int;
+        }
+        int process = get64(copy made, 0);
+        int thread = get64(copy made, 8);
+        hkl_c_string_free(copy c_line);
+        if (c_directory as int) != 0 {
+            hkl_c_string_free(copy c_directory);
+        }
+        if (environment as int) != 0 {
+            hkl_mem_free(copy environment);
+        }
+        hkl_mem_free(copy start);
+        hkl_mem_free(copy made);
+        hkl_mem_free(copy rights);
+        if worked == 0 {
+            close_ends(ref input, true);
+            close_ends(ref output, true);
+            close_ends(ref error, true);
+            // 267: the directory to start in is not one.
+            if failure == 267 {
+                return Error::NotFound;
+            }
+            return windows_error(copy failure);
+        }
+        // The program has its ends now; this one keeps only its own.
+        close_ends(ref input, false);
+        close_ends(ref output, false);
+        close_ends(ref error, false);
+        close_end(copy thread);
+        return Process::started(copy process, copy input.mine, copy output.mine, copy error.mine);
+    }
+    return Error::Unsupported;
+}
+
+// ----- Linux and macOS -----
+
+// The two ends of what a stream of a new program leads to there: the file the
+// program gets as that stream (-1 to leave the stream as it is) and the end this
+// program keeps (-1 if none).
+private type Files {
+    int32 theirs;
+    int32 mine;
+}
+
+private Files! files_posix(copy Stream stream, copy bool reads) {
+    if !on_windows() {
+        if stream == Stream::Inherit {
+            return new Files(-1, -1);
+        }
+        if stream == Stream::Discard {
+            // 2: for reading and writing.
+            int32 nowhere = unsafe { posix_open(str_start("/dev/null"), 2); };
+            if nowhere < 0 {
+                return posix_error(posix_errno());
+            }
+            return new Files(copy nowhere, -1);
+        }
+        mut int32[2] ends = [0, 0];
+        if unsafe { posix_pipe((borrow ends[0]) as ptr<int32>); } != 0 {
+            return posix_error(posix_errno());
+        }
+        int32 theirs = if reads { ends[0]; } else { ends[1]; };
+        int32 mine = if reads { ends[1]; } else { ends[0]; };
+        // The end this program keeps is closed in every program it starts: 2 sets the
+        // marks of a file, 1 is "closed when a program is started".
+        unsafe {
+            posix_fcntl(copy mine, 2, 1);
+        }
+        return new Files(copy theirs, copy mine);
+    }
+    return Error::Unsupported;
+}
+
+private void close_files(ref Files files, copy bool also_mine) {
+    if !on_windows() {
+        if files.theirs >= 0 {
+            unsafe {
+                posix_close(copy files.theirs);
+            }
+        }
+        if also_mine && files.mine >= 0 {
+            unsafe {
+                posix_close(copy files.mine);
+            }
+        }
+    }
+}
+
+private Process! start_posix(ref Command command) {
+    if !on_windows() {
+        // Writing to a program that has ended must fail, not end this program.
+        // 13 is the signal for that, 1 says to pay no attention to it.
+        unsafe {
+            posix_signal(13, 1 as ptr<uint8>);
+        }
+        Files input = files_posix(copy command.input, true)?;
+        Files output = switch by files_posix(copy command.output, false) {
+            ok made => made,
+            error why => {
+                close_files(ref input, true);
+                return why;
+            }
+        };
+        Files error = switch by files_posix(copy command.error, false) {
+            ok made => made,
+            error why => {
+                close_files(ref input, true);
+                close_files(ref output, true);
+                return why;
+            }
+        };
+        // A pipe that tells whether the program could be started: its writing end closes
+        // by itself when it is, and carries the number of the error when it is not.
+        mut int32[2] report = [0, 0];
+        if unsafe { posix_pipe((borrow report[0]) as ptr<int32>); } != 0 {
+            int code = posix_errno();
+            close_files(ref input, true);
+            close_files(ref output, true);
+            close_files(ref error, true);
+            return posix_error(copy code);
+        }
+        unsafe {
+            posix_fcntl(copy report[1], 2, 1);
+        }
+
+        // Everything the new process needs is made before it exists: it shares nothing
+        // with this one afterwards and must not ask for memory.
+        int count = (ref command.arguments).len();
+        ptr<uint8> c_program = hkl_c_string(ref command.program);
+        ptr<ptr<uint8>> c_arguments = hkl_mem_alloc((count + 2) * 8) as ptr<ptr<uint8>>;
+        unsafe {
+            c_arguments[0] = copy c_program;
+            for (int i in 0..count) {
+                c_arguments[i + 1] = hkl_c_string(ref command.arguments[i]);
+            }
+            c_arguments[count + 1] = 0 as ptr<uint8>;
+        }
+        mut ptr<uint8> c_directory = 0 as ptr<uint8>;
+        if (ref command.directory).len() > 0 {
+            c_directory = hkl_c_string(ref command.directory);
+        }
+        int variables = (ref command.names).len();
+        ptr<ptr<uint8>> c_names = hkl_mem_alloc((variables + 1) * 8) as ptr<ptr<uint8>>;
+        ptr<ptr<uint8>> c_values = hkl_mem_alloc((variables + 1) * 8) as ptr<ptr<uint8>>;
+        for (int i in 0..variables) {
+            unsafe {
+                c_names[i] = hkl_c_string(ref command.names[i]);
+                c_values[i] = hkl_c_string(ref command.values[i]);
+            }
+        }
+
+        int32 process = unsafe { posix_fork(); };
+        if process == 0 {
+            // The new process: it puts its streams in place and becomes the program.
+            unsafe {
+                if input.theirs >= 0 {
+                    posix_dup2(copy input.theirs, 0);
+                }
+                if output.theirs >= 0 {
+                    posix_dup2(copy output.theirs, 1);
+                }
+                if error.theirs >= 0 {
+                    posix_dup2(copy error.theirs, 2);
+                }
+                if input.theirs > 2 {
+                    posix_close(copy input.theirs);
+                }
+                if output.theirs > 2 {
+                    posix_close(copy output.theirs);
+                }
+                if error.theirs > 2 {
+                    posix_close(copy error.theirs);
+                }
+                posix_close(copy report[0]);
+                // The program pays attention to the signal again, as any program does.
+                posix_signal(13, 0 as ptr<uint8>);
+                mut int32 failed = 0;
+                if (c_directory as int) != 0 {
+                    failed = posix_chdir(copy c_directory);
+                }
+                for (int i in 0..variables) {
+                    posix_setenv(copy c_names[i], copy c_values[i], 1);
+                }
+                if failed == 0 {
+                    posix_execvp(copy c_program, copy c_arguments);
+                }
+                // Still here: there is no such program, or no such directory.
+                mut int32 code = 2;
+                if on_macos() {
+                    code = copy process_errno_macos()[0];
+                } else {
+                    code = copy process_errno_linux()[0];
+                }
+                posix_write(copy report[1], (borrow code) as ptr<uint8>, 4);
+                posix_exit_now(127);
+            }
+        }
+        int fork_failure = if process < 0 { posix_errno(); } else { 0; };
+
+        // This process: what was made for the new one is given back.
+        unsafe {
+            for (int i in 0..count) {
+                hkl_c_string_free(copy c_arguments[i + 1]);
+            }
+            for (int i in 0..variables) {
+                hkl_c_string_free(copy c_names[i]);
+                hkl_c_string_free(copy c_values[i]);
+            }
+        }
+        hkl_c_string_free(copy c_program);
+        hkl_mem_free(c_arguments as ptr<uint8>);
+        hkl_mem_free(c_names as ptr<uint8>);
+        hkl_mem_free(c_values as ptr<uint8>);
+        if (c_directory as int) != 0 {
+            hkl_c_string_free(copy c_directory);
+        }
+        unsafe {
+            posix_close(copy report[1]);
+        }
+        if process < 0 {
+            unsafe {
+                posix_close(copy report[0]);
+            }
+            close_files(ref input, true);
+            close_files(ref output, true);
+            close_files(ref error, true);
+            return posix_error(copy fork_failure);
+        }
+        close_files(ref input, false);
+        close_files(ref output, false);
+        close_files(ref error, false);
+
+        // Nothing comes if the program was started; else the number of the error.
+        mut int32 reported = 0;
+        mut int got = 0;
+        while true {
+            got = unsafe { posix_read(copy report[0], (borrow reported) as ptr<uint8>, 4); };
+            if got >= 0 || posix_errno() != 4 {
+                break;
+            }
+        }
+        unsafe {
+            posix_close(copy report[0]);
+        }
+        if got == 4 {
+            // The process that could not become the program has ended: it is let go of.
+            mut int32 status = 0;
+            unsafe {
+                posix_waitpid(copy process, (borrow status) as ptr<int32>, 0);
+            }
+            if input.mine >= 0 {
+                unsafe {
+                    posix_close(copy input.mine);
+                }
+            }
+            if output.mine >= 0 {
+                unsafe {
+                    posix_close(copy output.mine);
+                }
+            }
+            if error.mine >= 0 {
+                unsafe {
+                    posix_close(copy error.mine);
+                }
+            }
+            return posix_error(reported as int);
+        }
+        return Process::started(process as int, input.mine as int, output.mine as int, error.mine as int);
+    }
+    return Error::Unsupported;
 }

@@ -7,6 +7,8 @@
 //   `Number`   every number type: `zero()`, `one()`, the largest and smallest value,
 //              and the way from and to `int` and `float`
 //   `Signed`   the number types that have negative values
+//   `Whole`    the whole-number types: their bits, and arithmetic that wraps around,
+//              stays at the end of the range, or says that the result does not fit
 //   `Real`     `float32` and `float`: roots, powers, angles, rounding
 //
 // A function of a generic type gets its constants from the type:
@@ -65,6 +67,20 @@ public interface Number: Add + Sub + Mul + Div + Ordered {
     Self from_float(copy float value);
     // The value as a `float`.
     float to_float(ref self);
+}
+
+// A whole-number type: the `int` and `uint` types. What it adds is the way to the
+// bits of a value, which the arithmetic that does not stop the program and the
+// functions on bits further down are written with, once for all of these types.
+public interface Whole: Number {
+    // How many bits a value of the type has.
+    int bit_count();
+    // Whether the type has negative values.
+    bool has_sign();
+    // The bits of the value, as the low bits of a `uint64` whose other bits are 0.
+    uint64 to_bits(ref self);
+    // The value of the type with these bits; the bits it has no room for are left out.
+    Self from_bits(copy uint64 bits);
 }
 
 // A number type that has negative values: all but the `uint` types.
@@ -187,6 +203,62 @@ extend uint64 with Number {
     float to_float(ref self) { return self as float; }
 }
 
+extend int8 with Whole {
+    int bit_count() { return 8; }
+    bool has_sign() { return true; }
+    uint64 to_bits(ref self) { return (self as uint64) & 255; }
+    int8 from_bits(copy uint64 bits) { return bits as int8; }
+}
+
+extend int16 with Whole {
+    int bit_count() { return 16; }
+    bool has_sign() { return true; }
+    uint64 to_bits(ref self) { return (self as uint64) & 65535; }
+    int16 from_bits(copy uint64 bits) { return bits as int16; }
+}
+
+extend int32 with Whole {
+    int bit_count() { return 32; }
+    bool has_sign() { return true; }
+    uint64 to_bits(ref self) { return (self as uint64) & 4294967295; }
+    int32 from_bits(copy uint64 bits) { return bits as int32; }
+}
+
+extend int with Whole {
+    int bit_count() { return 64; }
+    bool has_sign() { return true; }
+    uint64 to_bits(ref self) { return self as uint64; }
+    int from_bits(copy uint64 bits) { return bits as int; }
+}
+
+extend uint8 with Whole {
+    int bit_count() { return 8; }
+    bool has_sign() { return false; }
+    uint64 to_bits(ref self) { return self as uint64; }
+    uint8 from_bits(copy uint64 bits) { return bits as uint8; }
+}
+
+extend uint16 with Whole {
+    int bit_count() { return 16; }
+    bool has_sign() { return false; }
+    uint64 to_bits(ref self) { return self as uint64; }
+    uint16 from_bits(copy uint64 bits) { return bits as uint16; }
+}
+
+extend uint32 with Whole {
+    int bit_count() { return 32; }
+    bool has_sign() { return false; }
+    uint64 to_bits(ref self) { return self as uint64; }
+    uint32 from_bits(copy uint64 bits) { return bits as uint32; }
+}
+
+extend uint64 with Whole {
+    int bit_count() { return 64; }
+    bool has_sign() { return false; }
+    uint64 to_bits(ref self) { return self as uint64; }
+    uint64 from_bits(copy uint64 bits) { return bits as uint64; }
+}
+
 extend float32 with Number {
     float32 zero() { return 0.0; }
     float32 one() { return 1.0; }
@@ -262,10 +334,6 @@ extend float with Real {
 public const float pi = 3.14159265358979323846;
 public const float tau = 6.28318530717958647692;
 public const float euler = 2.71828182845904523536;
-
-// The largest and the smallest `int`, for the functions below.
-private const int int_largest = 9223372036854775807;
-private const int int_smallest = -9223372036854775807 - 1;
 
 // ----- every number -----
 
@@ -371,54 +439,170 @@ public int next_power_of_two(copy int value) {
     return power;
 }
 
-// `first + second`, `first - second` and `first * second` that stay at the largest or
-// smallest `int` instead of stopping the program when the result does not fit.
-public int saturating_add(copy int first, copy int second) {
-    if second > 0 && first > int_largest - second {
-        return int_largest;
+// ----- arithmetic that does not stop the program -----
+//
+// `a + b` on whole numbers stops the program when the result does not fit the type
+// (`--release` leaves that check out). Where a result that does not fit is expected,
+// one of three things is asked for instead, for every whole-number type:
+//
+//   `wrapping_add(a, b)`    the low bits of the result: it wraps around. These three
+//                           are built in and need no import.
+//   `checked_add(a, b)`     the result as a `T?`: `none` if it does not fit
+//   `saturating_add(a, b)`  the result, or the end of the range it went past
+//
+// and the same for `sub` and `mul`.
+
+// `first + second`, or `none` if that does not fit the type.
+public T? checked_add<T: Whole>(copy T first, copy T second) {
+    T result = wrapping_add(copy first, copy second);
+    if T::has_sign() {
+        // Adding something that is not negative never gives less, and the other way round.
+        if (second >= T::zero() && result < first) || (second < T::zero() && result > first) {
+            return none;
+        }
+    } else if result < first {
+        return none;
     }
-    if second < 0 && first < int_smallest - second {
-        return int_smallest;
-    }
-    return first + second;
+    return result;
 }
 
-public int saturating_sub(copy int first, copy int second) {
-    if second < 0 && first > int_largest + second {
-        return int_largest;
+// `first - second`, or `none` if that does not fit the type.
+public T? checked_sub<T: Whole>(copy T first, copy T second) {
+    T result = wrapping_sub(copy first, copy second);
+    if T::has_sign() {
+        if (second >= T::zero() && result > first) || (second < T::zero() && result < first) {
+            return none;
+        }
+    } else if first < second {
+        return none;
     }
-    if second > 0 && first < int_smallest + second {
-        return int_smallest;
-    }
-    return first - second;
+    return result;
 }
 
-public int saturating_mul(copy int first, copy int second) {
-    if first == 0 || second == 0 {
-        return 0;
+// `first * second`, or `none` if that does not fit the type.
+public T? checked_mul<T: Whole>(copy T first, copy T second) {
+    if first == T::zero() || second == T::zero() {
+        return T::zero();
     }
-    bool negative = (first < 0) != (second < 0);
-    // Both sides as far from zero as they are, in a type that holds the smallest `int` too.
-    mut uint64 a = first as uint64;
-    if first < 0 {
-        a = wrapping_sub(0, copy a);
+    if T::has_sign() {
+        // The smallest number times -1 is one more than the largest; dividing it by
+        // -1 to look would not fit either.
+        T minus_one = T::zero() - T::one();
+        if (first == minus_one && second == T::smallest()) || (second == minus_one && first == T::smallest()) {
+            return none;
+        }
     }
-    mut uint64 b = second as uint64;
-    if second < 0 {
-        b = wrapping_sub(0, copy b);
+    T result = wrapping_mul(copy first, copy second);
+    if result / second != first {
+        return none;
     }
-    mut uint64 limit = 9223372036854775807;
-    if negative {
-        limit = 9223372036854775808;
+    return result;
+}
+
+// `first + second`, or the largest or smallest value of the type if that does not fit.
+public T saturating_add<T: Whole>(copy T first, copy T second) {
+    return switch by checked_add(copy first, copy second) {
+        some result => result,
+        none => if second < T::zero() { T::smallest(); } else { T::largest(); },
+    };
+}
+
+// `first - second`, or the largest or smallest value of the type if that does not fit.
+public T saturating_sub<T: Whole>(copy T first, copy T second) {
+    return switch by checked_sub(copy first, copy second) {
+        some result => result,
+        none => if second > T::zero() { T::smallest(); } else { T::largest(); },
+    };
+}
+
+// `first * second`, or the largest or smallest value of the type if that does not fit.
+public T saturating_mul<T: Whole>(copy T first, copy T second) {
+    return switch by checked_mul(copy first, copy second) {
+        some result => result,
+        none => if (first < T::zero()) != (second < T::zero()) { T::smallest(); } else { T::largest(); },
+    };
+}
+
+// ----- bits -----
+//
+// For every whole-number type. A value is looked at as the bits it is kept in, as many
+// as its type has: a negative number has its highest bit set.
+
+// How many bits of the value are 1.
+public int count_ones<T: Whole>(copy T value) {
+    return ones((ref value).to_bits());
+}
+
+// How many bits are 0 above the highest 1: the whole width for 0.
+public int leading_zeros<T: Whole>(copy T value) {
+    uint64 bits = (ref value).to_bits();
+    if bits == 0 {
+        return T::bit_count();
     }
-    if a > limit / b {
-        return if negative { int_smallest; } else { int_largest; };
+    // Halving the search: is the highest 1 in the upper part of what is left?
+    mut uint64 rest = copy bits;
+    mut int above = 0;
+    mut int step = 32;
+    while step > 0 {
+        if rest >> ((64 - step) as uint64) == 0 {
+            above += step;
+            rest = rest << (step as uint64);
+        }
+        step = step / 2;
     }
-    uint64 product = wrapping_mul(copy a, copy b);
-    if negative {
-        return wrapping_sub(0, copy product) as int;
+    return above - (64 - T::bit_count());
+}
+
+// How many bits are 0 below the lowest 1: the whole width for 0.
+public int trailing_zeros<T: Whole>(copy T value) {
+    uint64 bits = (ref value).to_bits();
+    if bits == 0 {
+        return T::bit_count();
     }
-    return product as int;
+    // The lowest 1 alone, less one, is a 1 in every place below it.
+    uint64 lowest = bits & wrapping_sub(0, copy bits);
+    return ones(lowest - 1);
+}
+
+// The bits moved `count` places up; those that leave at the top come back in at the
+// bottom. `count` may be any number: it is taken as what is left after the width.
+public T rotate_left<T: Whole>(copy T value, copy int count) {
+    int width = T::bit_count();
+    int places = ((count % width) + width) % width;
+    uint64 bits = (ref value).to_bits();
+    if places == 0 {
+        return value;
+    }
+    return T::from_bits((bits << (places as uint64)) | (bits >> ((width - places) as uint64)));
+}
+
+// The bits moved `count` places down; those that leave at the bottom come back in at
+// the top.
+public T rotate_right<T: Whole>(copy T value, copy int count) {
+    int width = T::bit_count();
+    return rotate_left(copy value, width - ((count % width) + width) % width);
+}
+
+// The bytes of the value in the opposite order: what turns a number between the
+// order of the network and the order of most processors.
+public T byte_swap<T: Whole>(copy T value) {
+    uint64 bits = (ref value).to_bits();
+    mut uint64 turned = 0;
+    int bytes = T::bit_count() / 8;
+    for (int i in 0..bytes) {
+        turned = (turned << 8) | ((bits >> ((i * 8) as uint64)) & 255);
+    }
+    return T::from_bits(copy turned);
+}
+
+// How many of the 64 bits are 1: pairs of bits are added up side by side, then
+// fours, then bytes, and one multiplication adds the bytes.
+private int ones(copy uint64 bits) {
+    mut uint64 x = copy bits;
+    x = x - ((x >> 1) & 0x5555555555555555);
+    x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333);
+    x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F;
+    return (wrapping_mul(copy x, 0x0101010101010101) >> 56) as int;
 }
 
 // ----- numbers with a fraction -----

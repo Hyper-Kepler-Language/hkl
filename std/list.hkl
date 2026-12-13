@@ -203,6 +203,12 @@ extend<T> List<T> {
         self.cap = 0;
         return taken;
     }
+
+    // The elements one by one, for a chain of iterator steps. They stay in the list:
+    // each is handed out as a `View`, and `copied` makes copies of them.
+    public SliceEach<T> each(ref self) {
+        return each((ref self).as_slice());
+    }
 }
 
 extend<T> List<T> with Container {

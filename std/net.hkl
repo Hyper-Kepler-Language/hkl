@@ -14,6 +14,7 @@
 // Every socket is one that does not wait in the system itself: a call that cannot be
 // done right away comes back, and the task then waits with `poll` until it can.
 
+import std::io;
 import std::list;
 import std::string;
 import std::sync;
@@ -1011,100 +1012,6 @@ extend Connection {
         return Connection { handle = copy handle; read_limit = 0; write_limit = 0; };
     }
 
-    // Reads what has come into `into` and says how many bytes that was: at least one,
-    // waiting for it if need be, and 0 when the other side has ended its writing and
-    // all was read. An empty `into` gives 0 at once.
-    public int! read(ref self, borrow uint8[] into) {
-        if (ref into).len() == 0 {
-            return 0;
-        }
-        int count = receive_some(copy self.handle, borrow into, copy self.read_limit)?;
-        return count;
-    }
-
-    // Fills all of `into`. Fails with `Error::ConnectionLost` if the other side ends
-    // before that.
-    public void! read_exact(ref self, borrow uint8[] into) {
-        int wanted = (ref into).len();
-        mut int have = 0;
-        while have < wanted {
-            int count = receive_some(copy self.handle, borrow into[have..wanted], copy self.read_limit)?;
-            if count == 0 {
-                return Error::ConnectionLost;
-            }
-            have += count;
-        }
-        return;
-    }
-
-    // Reads until the other side ends its writing, and adds every byte to `into`.
-    public void! read_all(ref self, borrow List<uint8> into) {
-        mut uint8[4096] chunk = [0; 4096];
-        while true {
-            int count = receive_some(copy self.handle, borrow chunk, copy self.read_limit)?;
-            if count == 0 {
-                break;
-            }
-            for (int i in 0..count) {
-                (borrow into).push(copy chunk[i]);
-            }
-        }
-        return;
-    }
-
-    // Reads until the other side ends its writing, and gives all of it as a text.
-    public String! read_text(ref self) {
-        mut String text = new String("");
-        mut uint8[4096] chunk = [0; 4096];
-        while true {
-            int count = receive_some(copy self.handle, borrow chunk, copy self.read_limit)?;
-            if count == 0 {
-                break;
-            }
-            for (int i in 0..count) {
-                (borrow text).push_byte(copy chunk[i]);
-            }
-        }
-        return text;
-    }
-
-    // Writes bytes from the start of `data` and says how many were taken: at least
-    // one, unless `data` is empty.
-    public int! write(ref self, ref uint8[] data) {
-        if (ref data).len() == 0 {
-            return 0;
-        }
-        int taken = send_some(copy self.handle, ref data, 0, copy self.write_limit)?;
-        return taken;
-    }
-
-    // Writes all of `data`. Fails with `Error::ConnectionLost` if the other side is
-    // gone.
-    public void! write_all(ref self, ref uint8[] data) {
-        int count = (ref data).len();
-        mut int done = 0;
-        while done < count {
-            int taken = send_some(copy self.handle, ref data, copy done, copy self.write_limit)?;
-            done += taken;
-        }
-        return;
-    }
-
-    // Writes the bytes of a text.
-    public void! write_text(ref self, ref str text) {
-        int count = (ref text).len();
-        if count == 0 {
-            return;
-        }
-        uint8[] bytes = slice_of::<uint8>(str_start(ref text), copy count);
-        mut int done = 0;
-        while done < count {
-            int taken = send_some(copy self.handle, ref bytes, copy done, copy self.write_limit)?;
-            done += taken;
-        }
-        return;
-    }
-
     // Says that this side writes no more: the other side then reads 0 at the end. What
     // it writes can still be read.
     public void! end_writing(ref self) {
@@ -1148,6 +1055,111 @@ extend Connection {
     // moment to go out together, which is how a connection starts.
     public void! set_no_delay(ref self, copy bool enabled) {
         set_flag(copy self.handle, 6, 1, copy enabled)?;
+        return;
+    }
+}
+
+// A connection is a `Reader` and a `Writer` of `std::io`. Its methods take `ref
+// self`, since what changes is with the system: one task can read while another
+// writes.
+extend Connection with Reader {
+    // Reads what has come into `into` and says how many bytes that was: at least one,
+    // waiting for it if need be, and 0 when the other side has ended its writing and
+    // all was read. An empty `into` gives 0 at once.
+    int! read(ref self, borrow uint8[] into) {
+        if (ref into).len() == 0 {
+            return 0;
+        }
+        int count = receive_some(copy self.handle, borrow into, copy self.read_limit)?;
+        return count;
+    }
+
+    // Fills all of `into`. Fails with `Error::ConnectionLost` if the other side ends
+    // before that.
+    void! read_exact(ref self, borrow uint8[] into) {
+        int wanted = (ref into).len();
+        mut int have = 0;
+        while have < wanted {
+            int count = receive_some(copy self.handle, borrow into[have..wanted], copy self.read_limit)?;
+            if count == 0 {
+                return Error::ConnectionLost;
+            }
+            have += count;
+        }
+        return;
+    }
+
+    // Reads until the other side ends its writing, and gives every byte.
+    List<uint8>! read_all(ref self) {
+        mut List<uint8> bytes = new List<uint8>();
+        mut uint8[4096] chunk = [0; 4096];
+        while true {
+            int count = receive_some(copy self.handle, borrow chunk, copy self.read_limit)?;
+            if count == 0 {
+                break;
+            }
+            for (int i in 0..count) {
+                (borrow bytes).push(copy chunk[i]);
+            }
+        }
+        return bytes;
+    }
+
+    // Reads until the other side ends its writing, and gives all of it as a text.
+    String! read_text(ref self) {
+        mut String text = new String("");
+        mut uint8[4096] chunk = [0; 4096];
+        while true {
+            int count = receive_some(copy self.handle, borrow chunk, copy self.read_limit)?;
+            if count == 0 {
+                break;
+            }
+            for (int i in 0..count) {
+                (borrow text).push_byte(copy chunk[i]);
+            }
+        }
+        return text;
+    }
+}
+
+extend Connection with Writer {
+    // Writes all of `data`. Fails with `Error::ConnectionLost` if the other side is
+    // gone.
+    void! write(ref self, ref uint8[] data) {
+        int count = (ref data).len();
+        mut int done = 0;
+        while done < count {
+            int taken = send_some(copy self.handle, ref data, copy done, copy self.write_limit)?;
+            done += taken;
+        }
+        return;
+    }
+
+    // A connection holds nothing back: what is written is on its way.
+    void! flush(ref self) {
+        return;
+    }
+
+    // Writes the bytes of a text.
+    void! write_text(ref self, ref str text) {
+        int count = (ref text).len();
+        if count == 0 {
+            return;
+        }
+        uint8[] bytes = slice_of::<uint8>(str_start(ref text), copy count);
+        mut int done = 0;
+        while done < count {
+            int taken = send_some(copy self.handle, ref bytes, copy done, copy self.write_limit)?;
+            done += taken;
+        }
+        return;
+    }
+
+    // Writes a text and the end of a line, `\n`, in one piece.
+    void! write_line(ref self, ref str text) {
+        mut String line = new String(ref text);
+        (borrow line).push_byte('\n');
+        (ref self).write_text(ref line)?;
         return;
     }
 }
@@ -1448,5 +1460,208 @@ extend Datagram {
 extend Datagram with Drop {
     void drop(borrow self) {
         close_socket(copy self.handle);
+    }
+}
+
+// ----- waiting on several sockets -----
+
+// What a `Waiter` watches: a `Listener`, a `Connection` or a `Datagram`.
+public interface Socket {
+    // The number the system knows the socket by.
+    int handle(ref self);
+}
+
+extend Listener with Socket {
+    int handle(ref self) {
+        return self.handle;
+    }
+}
+
+extend Connection with Socket {
+    int handle(ref self) {
+        return self.handle;
+    }
+}
+
+extend Datagram with Socket {
+    int handle(ref self) {
+        return self.handle;
+    }
+}
+
+// A watched socket that can go on: `key` is what it was given when it was added.
+// `readable` says that a read, an `accept` or a `receive_from` will not wait (it may
+// find the end, or an error); `writable` that a write will not wait.
+public type Ready {
+    public int key;
+    public bool readable;
+    public bool writable;
+}
+
+// Watches many sockets for one task, which is then told which of them can go on,
+// instead of a task that waits in each. A socket is added under a key of the
+// caller's choice, the place of its connection in a list for example. The waiter
+// does not own the sockets: one that is closed is taken out with `remove` first.
+public type Waiter {
+    private List<int> handles;
+    private List<int> keys;
+    // 1 for reading, 2 for writing, 3 for both.
+    private List<int> wanted;
+}
+
+extend Waiter {
+    public Waiter new() {
+        return Waiter { handles = new List<int>(); keys = new List<int>(); wanted = new List<int>(); };
+    }
+
+    // Where a key is, or -1.
+    int place(ref self, copy int key) {
+        for (int i in 0..(ref self.keys).len()) {
+            if self.keys[i] == key {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    // Puts a socket under a key with what is waited for; a key that is there already
+    // gets the new socket and the new wish.
+    void put(borrow self, copy int handle, copy int key, copy int wish) {
+        int at = (ref self).place(copy key);
+        if at >= 0 {
+            self.handles[at] = copy handle;
+            self.wanted[at] = copy wish;
+            return;
+        }
+        (borrow self.handles).push(copy handle);
+        (borrow self.keys).push(copy key);
+        (borrow self.wanted).push(copy wish);
+    }
+
+    // Watches a socket for something to read: bytes, a datagram, or a connection to
+    // accept. A key that is in use already is given to this socket.
+    public void watch<S: Socket>(borrow self, ref S socket, copy int key) {
+        (borrow self).put((ref socket).handle(), copy key, 1);
+    }
+
+    // Watches a socket for room to write.
+    public void watch_writing<S: Socket>(borrow self, ref S socket, copy int key) {
+        (borrow self).put((ref socket).handle(), copy key, 2);
+    }
+
+    // Watches a socket for both.
+    public void watch_both<S: Socket>(borrow self, ref S socket, copy int key) {
+        (borrow self).put((ref socket).handle(), copy key, 3);
+    }
+
+    // Stops watching the socket of a key. Says whether it was watched.
+    public bool remove(borrow self, copy int key) {
+        int at = (ref self).place(copy key);
+        if at < 0 {
+            return false;
+        }
+        (borrow self.handles).swap_remove(copy at);
+        (borrow self.keys).swap_remove(copy at);
+        (borrow self.wanted).swap_remove(copy at);
+        return true;
+    }
+
+    // How many sockets are watched.
+    public int len(ref self) {
+        return (ref self.keys).len();
+    }
+
+    // Waits until at least one watched socket can go on, and gives those that can, in
+    // the order they were added. `milliseconds` is how long to wait at most; 0 is for
+    // ever. Fails with `Error::TimedOut` when the time is over with none ready, with
+    // `Error::Cancelled` when the task is asked to stop, and with
+    // `Error::InvalidArgument` when nothing is watched.
+    public List<Ready>! ready(ref self, copy int milliseconds) {
+        int count = (ref self.keys).len();
+        if count == 0 {
+            return Error::InvalidArgument;
+        }
+        // One entry for each socket, as `poll` wants them: the socket, what is waited
+        // for and what happened. 16 bytes on Windows, 8 elsewhere.
+        int width = if on_windows() { 8; } else { 4; };
+        int size = if on_windows() { 16; } else { 8; };
+        int read_bit = pick(1, 1, 256);
+        int write_bit = pick(4, 4, 16);
+        ptr<uint8> entries = hkl_mem_alloc(count * size);
+        for (int i in 0..count) {
+            int base = i * size;
+            int handle = copy self.handles[i];
+            mut int wish = 0;
+            if self.wanted[i] % 2 == 1 {
+                wish = wish | read_bit;
+            }
+            if self.wanted[i] >= 2 {
+                wish = wish | write_bit;
+            }
+            unsafe {
+                for (int k in 0..size) {
+                    entries[base + k] = 0;
+                }
+                for (int k in 0..width) {
+                    entries[base + k] = ((handle >> (8 * k)) & 255) as uint8;
+                }
+                entries[base + width] = (wish & 255) as uint8;
+                entries[base + width + 1] = ((wish >> 8) & 255) as uint8;
+            }
+        }
+        int began = steady_us();
+        mut List<Ready> found = new List<Ready>();
+        mut Error? failed = none;
+        while true {
+            if hkl_cancelled() {
+                failed = Error::Cancelled;
+                break;
+            }
+            mut int slice = copy look_every;
+            if milliseconds > 0 {
+                int left = milliseconds - (steady_us() - began) / 1000;
+                if left <= 0 {
+                    failed = Error::TimedOut;
+                    break;
+                }
+                if left < slice {
+                    slice = copy left;
+                }
+            }
+            int32 ready = unsafe { net_poll(copy entries, count as uint64, slice as int32); };
+            if ready > 0 {
+                for (int i in 0..count) {
+                    int at = i * size + width + 2;
+                    int happened = unsafe { (entries[at] as int) | ((entries[at + 1] as int) << 8); };
+                    if happened == 0 {
+                        continue;
+                    }
+                    // A socket that is broken or closed by the other side is given as
+                    // ready for what it was watched for: the call that follows finds out.
+                    bool other = (happened & ~(read_bit | write_bit)) != 0;
+                    bool reads = self.wanted[i] % 2 == 1 && ((happened & read_bit) != 0 || other);
+                    bool writes = self.wanted[i] >= 2 && ((happened & write_bit) != 0 || other);
+                    if reads || writes {
+                        (borrow found).push(new Ready(copy self.keys[i], copy reads, copy writes));
+                    }
+                }
+                if (ref found).len() > 0 {
+                    break;
+                }
+            }
+            if ready < 0 {
+                int code = last_error();
+                if !interrupted(copy code) {
+                    failed = failure(copy code);
+                    break;
+                }
+            }
+        }
+        hkl_mem_free(copy entries);
+        switch by failed {
+            some why => { return why; }
+            none => {}
+        }
+        return found;
     }
 }

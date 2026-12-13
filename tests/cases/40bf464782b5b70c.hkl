@@ -6,7 +6,8 @@ int main() {
         mut String text = new String("");
         (borrow text).push_char('a'); (borrow text).push_char('\u{e9}'); (borrow text).push_char('\u{20ac}'); (borrow text).push_char('\u{1f600}');
         show((ref text).len());
-        List<char> letters = chars((ref text).as_str());
+        mut List<char> letters = new List<char>();
+        for (char c in chars((ref text).as_str())) { (borrow letters).push(copy c); }
         show((ref letters).len());
         for (char c in ref letters) { show(c as int); }
         mut String again = new String("");

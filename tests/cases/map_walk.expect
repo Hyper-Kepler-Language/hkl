@@ -1,0 +1,10 @@
+check: 0
+tests/cases/map_walk.hkl: ok, 4 declarations
+--- messages
+--- run: 0
+10:0 9:1 8:4 7:9 6:16 and squares[7] is 9
+keys add up to 40
+rounds over nothing: 0
+atlas primer and by name: primer
+the first key with a value of 4 or more: 8
+--- messages

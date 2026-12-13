@@ -1,0 +1,18 @@
+check: 0
+tests/cases/sync_more.hkl: ok, 13 declarations
+--- messages
+--- run: 0
+nothing there: true
+two go in: true true
+the third comes back: 3
+a full channel, with a time limit: timed out true
+out again: true true true
+an empty channel, with a time limit: timed out true
+what came in time: 7
+the flag: false false true
+only one sets it: false true false
+made before anyone asked: false
+eight answers add up to 128, made 1 time, there now: true
+after two tasks changed it 50 times each: 200 elements
+readers were inside: true, none is left: true
+--- messages

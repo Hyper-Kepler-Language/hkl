@@ -1,0 +1,21 @@
+// A program may have a type called `Form` and one called `Show` of its own: the forms
+// of `format` still work, and so does a `Form` field in the program's own type.
+import std::io;
+import std::string;
+
+type Form {
+    str title;
+    int fields;
+}
+
+extend Form with string::Show {
+    void show(ref self, borrow String out) {
+        (borrow out).push_str(ref format "{self.title}/{self.fields}");
+    }
+}
+
+int main() {
+    Form sheet = new Form("tax", 12);
+    println(ref format "[{sheet:>10}] [{sheet.fields:04}] [{sheet.title:^7}] [{255:#x}]");
+    return 0;
+}

@@ -154,6 +154,8 @@ import std::string;
 
 String line = format "total: {total}, average: {total / count}";
 println(ref format "{name} has {(ref items).len()} items");
+println(ref format "{name:<10}|{score:>6}|{share:8.2}|{flags:#06x}");
+println(ref format "{balance:+} {id:05} {mask:b} {title:*^20}");
 ```
 
 - `format "..."` makes a new `String`. What stands between `{` and `}` is an expression;
@@ -162,14 +164,106 @@ println(ref format "{name} has {(ref items).len()} items");
 - A value can be written if its type implements `Show` from `std::string`:
   `void show(ref self, borrow String out)`. The numbers, `bool`, `char`, `str` and
   `String` do. A type of your own implements it to be usable between the braces.
+- What is built in can be written too, if its parts can: an array or a slice as
+  `[1, 2, 3]`, a tuple of up to four parts as `(1, true)`, a `T?` as its value or
+  `none`, a `T!E` as its value or `error` and the error (`error NotFound`), a
+  `heap<T>` as the `T` it holds, and a built-in `Error` by its name. `List` and
+  `Deque` are written like arrays, a `Map` as `{ann: 30, bo: 25}` and a `Set` as
+  `{7, 2}`, in the order things were added. A text inside any of these is written as
+  it is, without quotes. A `void!` has no value to write and cannot be shown.
 - The values are read, not taken: a variable used between the braces needs no mode and
   is still there afterwards.
 - A reference to a `String` can be passed where a `ref str` is wanted, so
   `println(ref name)` and `println(ref format "...")` work without `as_str()`.
-- There are no widths or number formats yet: `{x}` writes the value in its usual form.
+- After the value, a `:` and a form say how it is written: `{total:8}`. The `:` is a
+  single one that stands outside parentheses, brackets, braces and texts, so a value
+  may still hold `::`, a `switch by` or a text with a `:` in it.
+- A form is made of these, each only if wanted, in this order:
+  - where the value goes in its width: `<` left, `>` right, `^` in the middle. A
+    character in front of it fills the width instead of spaces: `{title:*^20}`. It
+    cannot be `{`, `}` or `"`. Without one, numbers go to the right and everything
+    else to the left;
+  - `+`: a number that is not negative gets a `+`;
+  - `#`: a whole number in another base gets `0x`, `0b` or `0o` in front;
+  - `0`: zeros between the sign and the digits, up to the width: `{id:05}` is `00042`;
+  - the width: the least number of characters. A value that is wider is written whole;
+  - `.` and a precision: how many digits follow the point: `{share:.2}`;
+  - the base of a whole number: `x` and `X` (16, small or capital letters), `b` (2),
+    `o` (8). A negative number is written with a `-` and its size: `{-255:x}` is `-ff`.
+- A width and where the value goes work for every value that can be shown, also a
+  type of your own, without doing anything for it. A base is for whole numbers, a
+  precision for numbers with a fraction, `+` and `0` for numbers; for anything else
+  they are errors when the program is compiled: "a precision (as `.2` after the `:`
+  in a `format` text) is for numbers with a fraction, not for a `int`".
+- A form that is not one is an error that says what a form is made of.
+- Nothing more is allocated for a form: the value is written into the text that is
+  being built and brought to its width there.
+- For a type of your own: `Show` has a second method, `show_as(ref self, borrow
+  String out, ref Form form)`, which `format` calls for a value with a form. It is
+  written in the interface: it shows the value and then calls `(borrow out).pad(start,
+  ref form, false)`, which brings what was written from `start` on to the width. A
+  type that has more to say about its form writes `show_as` itself; `Form`
+  (`std::string`) has the fields `width`, `fill`, `align`, `sign`, `prefix`, `zeros`,
+  `precision` and `base`.
 - What a program prints is collected in a buffer of the runtime and sent out when the
   buffer is full, when the program ends, before anything goes to the error output and
   before input is read. Output and error output therefore keep their order.
+
+## Text
+
+```
+import std::string;
+import std::text;
+
+mut String name = new String("hello world");
+str first = name[0..5];                     // a view of a part, as on a `str`
+bool same = name == "hello world";          // a `String` compared with a text
+(borrow name).insert(5, ",");
+for (char c in chars(ref name)) { ... }
+
+int? flags = parse_int_base("ff", 16);
+float? ratio = parse_float("1.5e-3");
+List<str> rows = lines(ref content);
+String shown = pad_left(ref int_to_text_base(255, 2), 12, '0');
+```
+
+A `str` is a view of text and a `String` owns it. Both are bytes that are written as
+UTF-8, and every position and length counts bytes.
+
+- A `String` is indexed like a `str`: `name[i]` is one byte, `name[a..b]` a `str` that
+  views a part. The view keeps the `String` borrowed: it cannot be changed while the
+  view is in use. This works for every type that has a `str as_str(ref self)` and no
+  `at` of its own.
+- `==` and `!=` compare a `String` with a `str`, in either order, as the text it
+  holds. Two `String`s are compared as before.
+- `insert(at, text)` puts text in at a byte, `remove(from, to)` takes the bytes of a
+  range out, `truncate(length)` keeps the start, and `pop()` takes the last character
+  off as a `char?`. `String::with_capacity(bytes)` and `reserve(more)` make room
+  beforehand.
+- `as_bytes()` on a `str` or a `String` is its bytes as a `uint8[]`.
+  `String::from_bytes(ref bytes)` makes a text of bytes and fails with
+  `Error::InvalidData` if they are not UTF-8; `String::from_bytes_lossy` puts the
+  character U+FFFD in the place of every byte that is not. `is_utf8(ref bytes)` asks.
+- `chars(ref text)` hands out the characters of a text one by one, for a `for` loop,
+  without allocating; `char_count` counts them. `to_utf16` gives the text as the
+  16-bit numbers that the functions of Windows take, and `from_utf16` reads such
+  numbers, failing with `Error::InvalidData` where half of a pair stands alone.
+- `parse_int` and `parse_float` read a number and give `none` for anything that is not
+  one as a whole: no spaces, no `+`, no `0x`. A float is digits with an optional `-`,
+  fraction and power of ten (`-1.5`, `2`, `6.02e23`), or `inf`, `-inf`, `nan`.
+  `parse_int_base(text, base)` and `int_to_text_base(value, base)` work in a base
+  from 2 to 36 with letters for the digits above 9 (read in either case, written in
+  lower case); `uint_to_text_base` writes all 64 bits of a number without a sign.
+- `find_last` is `find` from the end. `occurrences(text, part)` counts how often a part
+  is there, each one starting behind the one before. `equal_ignoring_case` compares
+  without the case of the ASCII letters.
+- `trim_start` and `trim_end` take the spaces, tabs and line breaks off one end.
+  `split_on(text, separator)` splits on a text where `split` splits on one byte.
+  `lines(text)` gives the lines without their line breaks, which are `\n` or `\r\n`; a
+  line break at the very end starts no further line. All of these give views.
+- `replace_all(text, part, instead)` and `replace_first` give a new `String`; so do
+  `repeat(text, times)`, and `pad_left(text, width, fill)` and `pad_right`, which
+  count characters.
 
 ## Files in the program
 
@@ -516,6 +610,26 @@ int size = switch by find(items, 3) {
     a new value): the names own what they name and can be handed on with `move`.
     What the arm that matches gives no name is released, and `x` cannot be used
     afterwards. A value whose type has its own `drop` is not taken apart this way.
+- Where a `switch by` would only pick the value or another one, a method says it:
+
+  ```
+  int age = find(ref ages, "ann").or(0);          // the value, or another in its place
+  if (ref found).is_some() { ... }
+  int size = parse(ref text).or(-1);              // a `T!` as well; the error is dropped
+  E? why = attempt().error();
+  ```
+
+  - A `T?` has three methods (they are written in the built-in file with `extend<T>
+    T?`): `is_some()` and `is_none()` say whether there is a value, and `or(fallback)`
+    gives the value, or `fallback` if there is none.
+  - A `T!E` has `is_ok()` and `is_error()`, `or(fallback)`, which gives the value or
+    `fallback` and drops the error, `ok()`, which gives the value as a `T?`, and
+    `error()`, which gives the error as an `E?`.
+  - `or`, `ok` and `error` take the value they are called on: written on a variable
+    they need `move` or `copy`, as in `(move maybe).or(0)`; on the result of a call
+    they need nothing. What is not handed back is released. Nothing is allocated.
+  - They work in generic code like any method, and one after the other:
+    `first().or(second().or(0))`.
 - `replace(borrow place, value)` puts a new value in a place and hands back the one that
   was there. It is how a value is taken out of a field or an element, where something
   has to stay: `List<Diag> found = replace(borrow parser.diags, new List<Diag>());`.
@@ -558,8 +672,31 @@ extend Vec2 {
   A deep copy reaches through what a value holds: a `heap<T>` gets an allocation of its
   own, and a `T?`, `T!E`, tuple or array has its parts copied.
   It requires every field to implement `Deepcopy`. Write the body by hand for special cases.
-- `auto` works with every built-in interface. User interfaces can support it too, by
-  defining how their automatic implementation is generated (syntax still to be designed).
+- `auto` works with every built-in interface. User interfaces can support it too; see
+  "`auto` for your own interfaces".
+- `extend` can also give methods to the shapes that are built in:
+
+  ```
+  extend<T> T? {
+      int count(ref self) { ... }
+  }
+  extend<T: Add> T[] {
+      T total(ref self, copy T start) { ... }
+  }
+  extend<A, B> (A, B) { ... }
+  extend<T: Show> T[] with Described { ... }
+  ```
+
+  - The shapes are `T?`, `T!E`, a slice `T[]`, and a tuple of each number of parts.
+    An array has the methods of a slice of its elements, and is passed as one.
+  - A shape is extended for all its types at once, with generic parameters for its
+    parts: a method written for `T?` is there for an `int?` and a `String?`. Two
+    methods of one name cannot be given to one shape, also not for different parts.
+  - A shape can implement an interface the same way; it then fits a generic parameter
+    that asks for the interface. This is how the built-in shapes implement `Show` and
+    `Hash`.
+  - A method that a shape does not have is an error: "a `int?` has no method named
+    `doubled`".
 
 ## `auto` for your own interfaces
 
@@ -837,42 +974,58 @@ The standard library:
 
 | Module | What it has |
 |---|---|
-| `std::io` | `print`, `println`, `print_int`, `print_float`, `print_char`, `read_line`, `eprint`, `eprintln` |
-| `std::container` | the interfaces of all containers: `Container`, `Sequence<T>`, `Contiguous<T>`, `Growable<T>`, `Lookup<K>`, `Associative<K, V>`, `Iterator<T>`; `collect`, `count`; see "Containers" |
-| `std::list` | `List<T>`, and `Drain<T>`, which takes its elements out |
+| `std::io` | `print`, `println`, `print_int`, `print_float`, `print_char`, `flush`, `eprint`, `eprintln`; `read_line`, `read_bytes`, `input_as_bytes`, `output_as_bytes`; the interfaces `Reader` and `Writer`; `standard_input`, `standard_output`, `standard_error`; `BufferedReader<R>` and `BufferedWriter<W>`; see "Readers and writers" |
+| `std::bytes` | `Bytes`, a buffer of bytes with a reading place, and `ByteOrder`: numbers of a fixed size written and read in either byte order; `bits_of_int`, `int_of_bits`, `bits_of_float32`, `float32_of_bits`, `bits_of_float`, `float_of_bits`; see "Readers and writers" |
+| `std::container` | the interfaces of all containers: `Container`, `Sequence<T>`, `Contiguous<T>`, `Growable<T>`, `Lookup<K>`, `Associative<K, V>`, `Iterator<T>` with the steps and ends of a chain (`map`, `filter`, `enumerate`, `zip`, `take`, `skip`, `chain`, `fold`, `any`, `all`, `find`, `count`, `collect`); `smallest`, `largest`, `total`; `View<T>`, `each`, `copied`; see "Containers" |
+| `std::list` | `List<T>`; `Drain<T>`, which takes its elements out; `each()`, which looks at them |
 | `std::deque` | `Deque<T>`: a queue open at both ends |
-| `std::set` | `Set<T>`: elements that are each there once |
+| `std::queue` | `PriorityQueue<T, O>`: a queue that hands out first what belongs first by an order; `smallest_first`, `largest_first` |
+| `std::set` | `Set<T>`: elements that are each there once; `both`, `either`, `without` |
 | `std::sort` | `sort`, `stable_sort`, `sort_by`, `sort_by_key`, `sort_with`, `select_nth`, `is_sorted`, `lower_bound`, `upper_bound`, `binary_search`, `reverse`; the orders `Natural`, `Descending`, `ByFunction`, `ByKey` and the interface `Order<T>`; the interface `Sortable<T>`; see "Containers" |
-| `std::string` | `String` with `push_str`, `push_byte`, `push_char`, `push_int`, `push_uint`, `push_float`; the interface `Show` behind `format` |
-| `std::text` | `int_to_text`, `float_to_text`, `parse_int`, `starts_with`, `ends_with`, `find`, `contains`, `trim`, `split`, `join`, `concat`, `chars`, `to_upper`, `to_lower`, `is_digit`, `is_letter`, `is_space`, `String.push_int`, `str.to_string` |
-| `std::fs` | whole files: `read_file`, `write_file`, `append_file`, and the same for bytes (`read_file_bytes`, `write_file_bytes`, `append_file_bytes`); `File`, a file that is open, with `SeekFrom`; `FileReader` for lines and `FileWriter`; `file_info`, `exists`, `is_file`, `is_dir`, `file_exists`; `copy_file`, `rename`, `remove_file`; directories: `create_dir`, `create_dir_all`, `remove_dir`, `remove_dir_all`, `list_dir`, `list_entries`, `walk_dir`, `current_dir`, `set_current_dir`, `temp_dir`; paths as text: `path_join`, `path_parent`, `path_name`, `path_stem`, `path_extension`, `path_with_extension`, `path_is_absolute`, `path_normalize`, `path_parts`; see "Files" |
-| `std::env` | `args`, `env_var` |
-| `std::process` | `exit`, `run` |
-| `std::math` | the interfaces `Number`, `Signed` and `Real`; `min`, `max`, `clamp`, `abs`, `sign`, `pow_whole`; for whole numbers `gcd`, `lcm`, `modulo`, `is_power_of_two`, `next_power_of_two`, `saturating_add`, `saturating_sub`, `saturating_mul`; for `float32` and `float` alike `sqrt`, `pow`, `hypot`, `exp`, `log`, `log2`, `log10`, `floor`, `ceil`, `round`, `trunc`, `fract`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` (angles in radians), `to_radians`, `to_degrees`, `lerp`, `smoothstep`, `is_nan`, `is_finite`; `pi`, `tau`, `euler`; see "Numbers and space" |
-| `std::time` | `now_ms`, `now_ns`, `cpu_ms`, `steady_us`, `pause`, `pause_for`; `Duration`, `Instant`, `Stopwatch`; `DateTime`, `Weekday`, `days_from_date`, `date_from_days`, `weekday_of_days`, `is_leap_year`, `days_in_month`, `local_offset`; see "Time" |
-| `std::map` | `Map<K, V>` with `insert`, `remove`, `swap_remove`, `contains`, `map[key]`, `index_of`, `clear`, `len`, `is_empty`, `key_at`, `value_at`, `entries`, `drain`; the interface `Hash`, implemented for the whole numbers, `char`, `bool`, `str` and `String` |
-| `std::sync` | `Atomic`, `Lock<T>`, `Channel<T>`, `Shared<T>` and `Weak<T>`, `cancelled`; see "Concurrency" and "Values with several owners" |
+| `std::string` | `String` with `push_str`, `push_byte`, `push_char`, `push_int`, `push_uint`, `push_float`, `insert`, `remove`, `truncate`, `pop`, `reserve`, `as_bytes`; `String::with_capacity`, `String::from_bytes`, `String::from_bytes_lossy`; `is_utf8`; the interface `Show` behind `format` |
+| `std::text` | numbers: `int_to_text`, `float_to_text`, `parse_int`, `parse_float`, and in other bases `parse_int_base`, `int_to_text_base`, `uint_to_text_base`; looking: `starts_with`, `ends_with`, `find`, `find_last`, `contains`, `occurrences`, `equal_ignoring_case`; cutting: `trim`, `trim_start`, `trim_end`, `split`, `split_on`, `lines`; building: `concat`, `join`, `replace_all`, `replace_first`, `repeat`, `pad_left`, `pad_right`, `to_upper`, `to_lower`; characters: `chars`, `char_count`, `to_utf16`, `from_utf16`; `is_digit`, `is_letter`, `is_space`; `str.to_string`, `str.as_bytes` |
+| `std::fs` | whole files: `read_file`, `write_file`, `append_file`, and the same for bytes (`read_file_bytes`, `write_file_bytes`, `append_file_bytes`); `File`, a file that is open, with `SeekFrom`; `file_reader` for lines and `file_writer` (a `BufferedReader<File>` and a `BufferedWriter<File>`); `file_info`, `exists`, `is_file`, `is_dir`, `file_exists`; `copy_file`, `rename`, `remove_file`; directories: `create_dir`, `create_dir_all`, `remove_dir`, `remove_dir_all`, `list_dir`, `list_entries`, `walk_dir`, `current_dir`, `set_current_dir`, `temp_dir`; paths as text: `path_join`, `path_parent`, `path_name`, `path_stem`, `path_extension`, `path_with_extension`, `path_is_absolute`, `path_normalize`, `path_parts`; see "Files" |
+| `std::env` | `args`, `env_var`, `set_env_var`, `remove_env_var`, `env_vars`, `program_path` |
+| `std::process` | `exit`, `run`; `Command`, `Process`, `Stream`, `ProcessInput`, `ProcessOutput`; `capture` and `Finished`; see "Programs that are started" |
+| `std::math` | the interfaces `Number`, `Signed`, `Whole` and `Real`; `min`, `max`, `clamp`, `abs`, `sign`, `pow_whole`; for whole numbers `gcd`, `lcm`, `modulo`, `is_power_of_two`, `next_power_of_two`, `checked_add`/`sub`/`mul`, `saturating_add`/`sub`/`mul`, and on their bits `count_ones`, `leading_zeros`, `trailing_zeros`, `rotate_left`, `rotate_right`, `byte_swap`; for `float32` and `float` alike `sqrt`, `pow`, `hypot`, `exp`, `log`, `log2`, `log10`, `floor`, `ceil`, `round`, `trunc`, `fract`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` (angles in radians), `to_radians`, `to_degrees`, `lerp`, `smoothstep`, `is_nan`, `is_finite`; `pi`, `tau`, `euler`; see "Numbers and space" |
+| `std::time` | `now_ms`, `now_ns`, `cpu_ms`, `steady_us`, `pause`, `pause_for`; `Duration`, `Instant`, `Stopwatch`; `DateTime` with `DateTime::parse`, `Weekday`, `days_from_date`, `date_from_days`, `weekday_of_days`, `is_leap_year`, `days_in_month`, `local_offset`; see "Time" |
+| `std::map` | `Map<K, V>` with `insert`, `remove`, `swap_remove`, `contains`, `map[key]`, `get`, `find`, `get_or_insert`, `index_of`, `clear`, `len`, `is_empty`, `key_at`, `value_at`, `entries`, `keys`, `values`, `each`, `drain`; the interface `Hash`, implemented for the whole numbers, `float32`, `float`, `char`, `bool`, `str` and `String`, for tuples, arrays, slices and `T?` of those, and written by `auto` for a type of your own; `hash_combine` |
+| `std::sync` | `Atomic`, `AtomicBool`, `Lock<T>`, `ReadWriteLock<T>`, `Once<T>`, `Channel<T>` with `Sender<T>` and `Receiver<T>`, `Shared<T>` and `Weak<T>`, `cancelled`; see "Concurrency" and "Values with several owners" |
 | `std::memory` | `Checked<T>`; `Arena`, memory handed out piece after piece and given back at once; `Pool<T>` and `Handle<T>`, values side by side under names that know when their value is gone; see "Values with several owners" and "Arenas and pools" |
 | `std::simd` | `Vector<T, lanes>`, `load`/`store`, lane-wise compare and select, `sum`, `dot`, `mul_add_into` and other whole-slice helpers; see "Vectors" |
 | `std::json` | `JsonValue`; `json_parse` and `json_try_parse` read a text; `json_get`, `json_item`, `json_path`, `json_len`, `json_text`, `json_int`, `json_float`, `json_bool` look into a value, and give a null value, "", 0 or false for what is not there; `json_object`, `json_array`, `json_of_...`, `json_set`, `json_push` build one; `json_to_text` writes it |
-| `std::linear` | what geometry asks of a `Vector` (`dot`, `length`, `normalize`, `cross`, `distance`, `lerp`, `reflect`, `angle_to`), `vector2`, `vector3`, `vector4`, `point3`; `Matrix<T, size>` with `identity`, `transform`, `transpose`, `determinant`, `inverse`, `*`; `translation`, `scaling`, `rotation`, `rotation_x`, `rotation_y`, `rotation_z`, `look_at`, `perspective`, `orthographic`; `Quaternion<T>`; see "Numbers and space" |
+| `std::linear` | what geometry asks of a `Vector` (`dot`, `length`, `normalize`, `cross`, `distance`, `lerp`, `reflect`, `angle_to`), `vector2`, `vector3`, `vector4`, `point3`; `Matrix<T, size>` with `identity`, `transform`, `transpose`, `determinant`, `inverse`, `*`, `+`, `-`; `translation`, `scaling`, `rotation`, `rotation_x`, `rotation_y`, `rotation_z`, `look_at`, `perspective`, `orthographic`; `Quaternion<T>`; see "Numbers and space" |
 | `std::random` | `Random`: a generator with a seed; `pick`, `shuffle`, `system_seed`; see "Random numbers" |
-| `std::net` | `IpAddress` and `Address` (a machine, and a machine with a port), `lookup` (the addresses of a name); `Listener` and `Connection` (TCP); `Datagram` and `Packet` (UDP); see "The network" |
+| `std::net` | `IpAddress` and `Address` (a machine, and a machine with a port), `lookup` (the addresses of a name); `Listener` and `Connection` (TCP); `Datagram` and `Packet` (UDP); `Waiter` and `Ready` (which of many sockets can go on); see "The network" |
+| `std::test` | `check`, `check_equal`, `check_differs`, `check_works`, `check_fails`, `check_some`, `check_none`, `fail`; see "Tests" |
 - `List<T>` has `push`, `pop`, `insert`, `remove`, `swap_remove`, `swap`, `truncate`,
   `append`, `retain`, `first`, `last`, `contains`, `index_of`, `clear`, `reserve`,
   `capacity`, `len`, `is_empty`, `list[i]`, `list[a..b]`, `as_slice`, `as_mut_slice`,
   `drain`, `sort` and `stable_sort` (for an ordered `T`), and `sort_by`,
   `stable_sort_by` and `reverse` (from `Sortable`). `List::with_capacity(n)` makes
   one with room for `n` elements. An empty list has no memory yet.
-- `String` has `push_str`, `push_byte`, `push_char`, `clear`, `len`, `is_empty`, `as_str`,
-  `==` and `<`. Text is UTF-8; `len` and positions count bytes, `chars` gives characters.
-- A `Map` keeps its entries in the order they were added. A loop walks them through
-  `entries()`: `for (Entry<K, V> entry in (ref map).entries()) { ... entry.key ...
-  entry.value ... }`. `key_at(i)` and `value_at(i)` give single ones. `map[key]` stops
-  the program if the key is missing.
+- `String` has `push_str`, `push_byte`, `push_char`, `insert`, `remove`, `truncate`,
+  `pop`, `clear`, `reserve`, `len`, `is_empty`, `as_str`, `as_bytes`, `==` and `<`.
+  Text is UTF-8; `len` and positions count bytes, `chars` gives characters. See "Text".
+- A `Map` keeps its entries in the order they were added. A loop walks them:
+  `for (Entry<K, V> entry in ref map) { ... entry.key ... entry.value ... }`.
+  `key_at(i)` and `value_at(i)` give single ones. `map[key]` stops the program if
+  the key is missing; `get` and `find` do not.
 - Indexing a type calls its `at` method with whatever `at` takes: a whole number for a
-  list, a key by reference for a map. A `for` loop needs an `at` that takes a whole
-  number, so a map is walked through its `entries()`, which is a list.
+  list, a key by reference for a map. A `for` loop counts through the places of a type
+  whose `at` takes a whole number. A type whose `at` takes something else, or that has
+  none, is walked through what its method `entries()` gives, if it has one that takes
+  nothing and gives a reference to something a loop can count through: this is how a
+  map is walked, and a type of your own that keeps its elements in a list. A loop
+  whose variable has another type than the entries is one error: "expected `int`,
+  found `Entry<int, int>`".
+- `set_env_var(name, value)` (`std::env`) gives a variable of the environment a value,
+  for this program and for the programs it starts from then on; `remove_env_var(name)`
+  takes one out. A name that is empty or has `=` in it fails with
+  `Error::InvalidArgument`. The environment belongs to the whole program: a program
+  sets its variables before it starts tasks. `env_vars()` gives every variable with
+  its value as a `Map<String, String>`. `program_path()` is the path of the file of
+  the running program, where `args()[0]` is the word it was started with.
 - All of it is written in hkl, the runtime included. There is no C code in the
   compiler or in a program: where something needs the operating system, it calls the
   C library (`malloc`, `putchar`, `fopen`, ...) through `extern "C"`.
@@ -910,7 +1063,7 @@ one on top of the other:
 | `Growable<T>: Container` | `push`, `pop`, `clear`, `reserve` | `List`, `Deque` |
 | `Lookup<K>: Container` | `contains` | `Map`, `Set` |
 | `Associative<K, V>: Lookup<K>` | `at`: `map[key]`, `insert`, `remove`, `clear` | `Map` |
-| `Iterator<T>` | `next`: hands out values one by one, for `for` loops | the drains |
+| `Iterator<T>` | `next`: hands out values one by one, for `for` loops; the steps and ends of a chain | the drains, `each()`, `keys()`, `values()`, every step |
 
 - Code that works on any container asks for the interface:
   `int total<C: Sequence<int>>(ref C numbers)` takes a list, a deque or a set of
@@ -921,7 +1074,7 @@ one on top of the other:
 - An iterator hands out values that belong to whoever takes them. `drain` takes every
   element out of a `List`, `Deque`, `Set` or `Map`, in order, and leaves it empty:
   `for (T value in (borrow list).drain())`. What the loop does not take is released.
-  `collect(borrow source)` takes all into a list; `count(borrow source)` counts them.
+  `(borrow list).drain().collect()` takes all into a list; `.count()` counts them.
 - A slice is the fastest way to walk elements, and what sorting and searching work
   on: `(ref list).as_slice()` to read them, `(borrow list).as_mut_slice()` to change
   them in their places. Nothing can be added or taken away through a slice.
@@ -937,6 +1090,117 @@ one on top of the other:
   entry. `map[key]` looks once. `remove` keeps the order of the others;
   `swap_remove` is quicker and puts the last entry in the place of the one taken out.
   `index_of(key)` gives the place of an entry, or -1.
+
+Chains of iterators:
+
+```
+int sum = (borrow numbers).drain()
+    .filter(function bool(ref int n) { return n % 2 == 0; })
+    .map(function int(move int n) { return n * n; })
+    .fold(0, function int(move int sum, move int n) { return sum + n; });
+
+int long_names = (ref names).each()
+    .filter(function bool(ref View<String> name) { return (ref name.value).len() > 5; })
+    .count();
+```
+
+- An `Iterator<T>` is also the start of a chain. A step takes the iterator and gives
+  a new one; an end takes it and gives a result. They are methods that every
+  iterator has, written once in the interface.
+- The steps: `map(step)` changes every value, `filter(keep)` keeps the values of
+  which `keep` says true, `enumerate()` hands out `(number, value)` counted from 0,
+  `zip(other)` hands out pairs until one of the two ends, `take(n)` stops after `n`
+  values, `skip(n)` leaves the first `n` out, `chain(after)` goes on with a second
+  iterator.
+- The ends: `fold(start, step)` makes one result from all values, `any(test)` and
+  `all(test)` stop as soon as the answer is known, `find(test)` gives the first value
+  that fits as a `T?`, `count()` counts, `collect()` gives a list.
+- `smallest(source)`, `largest(source)` and `total(source)` are functions, because
+  they need `<` or `+` of the values: they give a `T?`, `none` for no values.
+- Nothing is allocated for a chain and nothing runs before an end asks for values.
+  Each step is a type of its own that holds the iterator before it, so the compiler
+  makes one loop of the whole chain, with the functions put in line. The types are
+  named after the steps (`Mapped`, `Filtered`, `Enumerated`, `Zipped`, `Taken`,
+  `Skipped`, `Chained`); a program names them only where it keeps a chain in a
+  variable.
+- A function in a chain may capture variables, like any closure. The chain then ends
+  in the function it is written in.
+- A value goes through the chain as its owner: `map` is handed each value with
+  `move`, `filter`, `any`, `all` and `find` look at it with `ref`. What no end takes
+  is released.
+- A container hands out its elements in two ways. `drain()` takes them out and hands
+  them over. `each()` leaves them where they are and hands out a `View<T>` of each:
+  `view.value` is the element, to read. `List`, `Deque`, `Set` and `Map` have `each()`
+  (a map hands out views of its entries); a map also has `keys()` and `values()`;
+  `each(slice)` walks a slice, and `SequenceEach<C, T>::over(ref c)` any sequence of
+  your own.
+- `copied(source)` turns views into the values themselves, for values that can be
+  copied: `total(copied((ref numbers).each()))`.
+
+Maps, more:
+
+- `get(key)` gives a copy of the value as a `V?`, for values that can be copied:
+  `none` for a key that is not there. `find(key)` gives a `View<V>?` for a value of
+  any type: the value stays in the map.
+- `get_or_insert(key, value)` gives a `borrow` of the value under `key`, and stores
+  `value` there first if the key is new. It looks the key up once:
+  `borrow int count = (borrow counts).get_or_insert(copy word, 0); count += 1;`.
+- `map[key] = value`, `map[key] += 1` and `map[key].field = x` change the value of a
+  key that is there, where it is.
+- A key is looked up as the type the map has: a `Map<String, V>` is asked with a
+  `String`. A map whose keys are texts that outlive it can be a `Map<str, V>`.
+
+Keys of your own:
+
+```
+type Cell { int x; int y; }
+extend Cell with Hash auto;
+
+mut Map<Cell, Tile> tiles = new Map<Cell, Tile>();
+```
+
+- `extend T with Hash auto;` makes the hash of a `type` from the hashes of its
+  fields, in their order, and that of an enum from the name of the variant and what
+  it carries. This fits the `==` a type has by itself, which compares part by part.
+  A type with an `==` of its own writes `hash` itself, with `hash_combine(a, b)` to
+  make one hash of two: equal keys must have the same hash.
+- `float` and `float32` are keys by their value: `0.0` and `-0.0` are one key. A value
+  that is not a number equals nothing, so it is never found again.
+- Whole numbers are spread with the finishing step of splitmix64, texts with FNV-1a,
+  and two hashes are made into one by turning the first, multiplying it with a large
+  odd number, mixing the second in and spreading the result the same way.
+- `Hash` is also there for tuples of two to four parts, arrays and slices, and `T?`,
+  when their parts have it, so a `(int, int)` can be a key.
+
+Sets, more: `both(other)`, `either(other)` and `without(other)` make a new set of the
+elements that are in both, in either, or only in the first. The elements are copied,
+so they are of a type that can be deep-copied.
+
+Priority queues (`std::queue`):
+
+```
+mut PriorityQueue<int, Natural<int>> next = smallest_first();
+(borrow next).push(5);
+(borrow next).push(2);
+int? first = (borrow next).pop();          // 2
+
+mut PriorityQueue<Step, ByKey<Step, int>> open =
+    new PriorityQueue<Step, ByKey<Step, int>>(new ByKey<Step, int>(cost_of));
+```
+
+- A `PriorityQueue<T, O>` hands out first what belongs first by its order `O`, an
+  `Order<T>` of `std::sort`. `smallest_first()` and `largest_first()` make queues by
+  `<`; `new PriorityQueue<T, O>(order)` takes any order, and
+  `PriorityQueue<T, O>::from_list(list, order)` makes one of a whole list in a number
+  of steps that grows with its length only.
+- `push(value)` and `pop()` (a `T?`) take about as many steps as the number of
+  elements has binary digits; `peek()` looks at the first without taking it and
+  stops the program if there is none. `len`, `is_empty`, `clear`, `reserve`.
+- `drain()` hands the elements out in order for a `for` loop or a chain, and leaves
+  in the queue what is not taken: `(borrow queue).drain().take(3).collect()`.
+  `into_sorted()` uses the queue up and gives all of it as a list.
+- It is a binary heap in a `List`. Of elements that belong before neither, any one
+  may come first. The code is made once for every order, so `<` is compared directly.
 
 Sorting and searching (`std::sort`):
 
@@ -1140,7 +1404,8 @@ Vector<float32, 8> eight = load::<float32, 8>(ref (ref xs).as_slice(), 16);
   `any_lane` and `all_lanes` look at a mask.
 - `lane_sum`, `lane_smallest` and `lane_largest` bring the lanes of one vector to one
   number.
-- On whole slices: `sum`, `dot`, `min_of` and `max_of` (`none` for an empty slice);
+- On whole slices: `sum` and `dot` (for a `T: Number`), `min_of` and `max_of` (`none`
+  for an empty slice);
   `fill`, `scale` and `clamp_all` change every element; `add_into`, `sub_into`,
   `mul_into` and `mul_add_into` change the elements of one slice by those of another
   of the same length, and stop the program if the lengths differ.
@@ -1187,9 +1452,8 @@ Numbers (`std::math`):
   work on every signed number, `pow_whole(base, n)` on every number with a whole
   exponent that is not negative.
 - For an `int`: `gcd`, `lcm`, `modulo` (never negative, where `%` keeps the sign of
-  the left side), `is_power_of_two`, `next_power_of_two`, and `saturating_add`,
-  `saturating_sub` and `saturating_mul`, which stay at the largest or smallest `int`
-  instead of stopping the program.
+  the left side), `is_power_of_two` and `next_power_of_two`. What every whole-number
+  type has for results that do not fit, and for its bits, is described below.
 - For a `Real`: `sqrt`, `pow`, `hypot`, `exp`, `log`, `log2`, `log10`; `floor`, `ceil`,
   `round` (halves go away from zero), `trunc`, `fract`; `sin`, `cos`, `tan`, `asin`,
   `acos`, `atan`, `atan2(up, along)`, with angles in radians; `to_radians`,
@@ -1212,8 +1476,9 @@ Space (`std::linear`):
   lanes: 2 or 4. `Matrix<float32, 4>::identity()` changes nothing;
   `transform(vector)` changes a vector; `a * b` does `b` first and then `a`.
   `transpose`, `determinant` and `inverse` are there for every size; `inverse` gives
-  `none` for a matrix that flattens everything. `get(row, column)` and `set` reach
-  one number, and `columns[c][r]` is the same number.
+  `none` for a matrix that flattens everything. `a + b` and `a - b` on two matrices
+  of the same size add and subtract number by number. `get(row, column)` and `set`
+  reach one number, and `columns[c][r]` is the same number.
 - The changes of space are matrices of 4: `translation(by)`, `scaling(factors)`,
   `rotation(axis, angle)`, `rotation_x`, `rotation_y`, `rotation_z`,
   `look_at(eye, target, up)`, `perspective(fov_y, aspect, near, far)` and
@@ -1229,6 +1494,33 @@ Space (`std::linear`):
   three angles. `conjugate`, `inverse`, `normalize`, `length`, `dot`. `slerp(to, t)`
   goes from one turn to another at an even speed, `nlerp` straight through and a
   little quicker.
+
+### Whole numbers that do not fit, and bits
+
+```
+import std::math;
+
+uint8 level = 250;
+uint8 wrapped = wrapping_add(copy level, 10);      // 4
+uint8? fits = checked_add(copy level, 10);         // none
+uint8 full = saturating_add(copy level, 10);       // 255
+
+int set = count_ones(0b1011_0000 as uint8);        // 3
+uint32 turned = byte_swap(0x12345678 as uint32);   // 0x78563412
+```
+
+- `a + b` on whole numbers stops the program when the result does not fit its type.
+  Where that is expected, one of three functions says what happens instead, for every
+  whole-number type and for `add`, `sub` and `mul`: `wrapping_add` gives the low bits
+  of the result (it is built in and needs no import), `checked_add` gives a `T?` that
+  is `none` if the result does not fit, and `saturating_add` gives the largest or
+  smallest value of the type in that case.
+- `Whole` is the interface of the whole-number types: `Number`, and `T::bit_count()`,
+  `T::has_sign()`, `to_bits()` (the bits of a value as a `uint64`) and
+  `T::from_bits(bits)`.
+- On the bits of a value, as many as its type has: `count_ones`, `leading_zeros`,
+  `trailing_zeros` (both give the whole width for 0), `rotate_left(value, count)` and
+  `rotate_right`, and `byte_swap`, which turns the order of the bytes round.
 
 ## Random numbers
 
@@ -1340,6 +1632,10 @@ took.
   for an `Instant`.
 - A `DateTime` is written the way ISO 8601 says: `2038-01-19T03:14:08Z`, or
   `2024-06-01T14:30:00+02:00` for a clock ahead of UTC.
+- `DateTime::parse(ref text)` reads what a `DateTime` is written as and gives a
+  `DateTime?`: `none` for text that is not a date, or a date that does not exist. The
+  time may be left out (midnight), may follow a `T` or a space, and may leave out its
+  seconds; the clock is `Z`, `+02:00` or `-0500`, and UTC if nothing is written.
 - `days_from_date(year, month, day)` and `date_from_days(days)` count days from the
   1st of January 1970. `is_leap_year(year)` and `days_in_month(year, month)` say what
   a year and a month hold. The calendar is the one in use today, also for years
@@ -1358,7 +1654,7 @@ mut File file = File::edit("save.bin")?;
 int got = (borrow file).read(borrow header)?;
 (borrow file).close()?;
 
-for (String line in FileReader::open("notes.txt")?) {
+for (String line in file_reader("notes.txt")?) {
     println(ref line);
 }
 
@@ -1409,15 +1705,13 @@ A file that is open:
 
 Lines and many small writes:
 
-- A `FileReader` reads a file in large pieces. `read_line()` gives the next line as a
-  `String?`, and a `for` loop walks all lines. A line ends with `\n` or `\r\n`; the end
-  is not part of the line. The last line needs no end, and a file that ends with an
-  end of line has no empty line after it. `none` also ends the lines when reading
-  fails; `failed()` tells the two apart.
-- A `FileWriter` collects what is written and hands it on in large pieces.
-  `write_line(text)` writes the text and `\n`, on every system. What is still
-  collected is written when the writer dies; `close()` does it earlier and says
-  whether it worked.
+- A `File` is a `Reader` and a `Writer` of `std::io` (see "Readers and writers").
+  `file_reader(path)` opens a file behind a `BufferedReader`, which hands out its
+  lines; `file_writer(path)` makes one behind a `BufferedWriter`, which collects small
+  writes into large ones. `write_line(text)` writes the text and `\n`, on every
+  system. `flush()` of the writer says whether what was written arrived; what is
+  still collected is written when the writer dies.
+- A file that ends with an end of line has no empty line after it.
 
 What a path is:
 
@@ -1458,6 +1752,125 @@ Paths as text. These only look at the text, never at the disk:
 - `path_normalize(path)` leaves out `.`, takes `name/..` away, and writes one `/`
   between the names. `path_parts(path)` gives the root, if there is one, and the names.
 
+## Readers and writers
+
+```
+import std::io;
+import std::bytes;
+
+void! copy_lines<R: Reader, W: Writer>(move R from, borrow W to) {
+    for (String line in new BufferedReader<R>(move from)) {
+        (borrow to).write_line(ref line)?;
+    }
+    return;
+}
+
+mut Output out = standard_output();
+copy_lines(File::open("notes.txt")?, borrow out)?;
+
+mut Bytes packet = new Bytes();
+(borrow packet).write_uint16(513, ByteOrder::Big);
+(borrow packet).write_text("hello")?;
+uint16 kind = (borrow packet).read_uint16(ByteOrder::Big)?;
+```
+
+Everything that bytes are read from is a `Reader`, and everything they are written
+to is a `Writer` (`std::io`): a `File`, a `Connection`, the input and the outputs of
+the program, the pipes of a program that was started, and a `Bytes` in memory.
+
+- A `Reader` has `read(borrow into)`: it puts bytes into a slice and says how many,
+  at least one if there are any, and 0 when no more will come. Written once for every
+  reader: `read_exact(borrow into)` fills the slice or fails with
+  `Error::InvalidData`, `read_all()` gives everything that is left as a
+  `List<uint8>`, and `read_text()` gives it as a `String`.
+- A `Writer` has `write(ref data)`, which writes all of the data, and `flush()`,
+  which hands on what is held back on the way (nothing, for most of them). Written
+  once for every writer: `write_text(text)` and `write_line(text)`, which adds `\n`.
+- Code that works on any of them asks for the interface. As a generic parameter,
+  `<R: Reader>`, it is compiled for each type and calls directly; as a value,
+  `borrow Reader` or `heap<Reader>`, it is compiled once and looks the method up
+  while it runs. The library's own types take the first way.
+- `standard_input()`, `standard_output()` and `standard_error()` give the input and
+  the two outputs of the program as values. The input hands out each byte once,
+  whether through the reader, `read_line` or `read_bytes`; what is written to the
+  output goes the same way as what `print` writes, in order.
+- A `BufferedReader<R>` owns a reader, reads from it in large pieces, and hands out
+  lines: `read_line()` gives the next one as a `String?`, and a `for` loop walks all
+  of them. A line ends with `\n` or `\r\n`; the end is not part of the line. The last
+  line needs no end. `none` also ends the lines when reading fails; `failed()` tells
+  the two apart. It is a `Reader` itself. `source()` is the reader underneath.
+- A `BufferedWriter<W>` owns a writer and collects what is written into large
+  pieces. It is a `Writer`: `flush()` hands everything on and says whether that
+  worked. What is still collected is written when it dies. `target()` is the writer
+  underneath.
+- A `Bytes` (`std::bytes`) is a buffer that grows as it is written to, with a place
+  that reading goes on from (`position`, `seek`, `remaining`). `write_uint16(value,
+  order)` and the same for `uint8`, `uint32`, `uint64`, `int8` to `int64`, `float32`
+  and `float64` add a number at the end, in the order of bytes that `ByteOrder` names:
+  `Little`, the lowest byte first, or `Big`. `read_uint16(order)` and its like give
+  the next number, or fail with `Error::InvalidData` if too few bytes are left; the
+  place then stays where it was. `uint16_at(at, order)` reads at any place, and
+  `set_uint16(at, value, order)` writes over bytes that are there, for a length that
+  is only known once what follows it is written. `read_slice(count)` and
+  `read_string(count)` take the next bytes as they are; `as_slice()`, `unread()` and
+  `take()` give the bytes.
+- A method that only reads its receiver fits a method that the interface declares
+  with `borrow self`. A `Connection` reads and writes through `ref self`, since what
+  changes is with the system, and is a `Reader` and a `Writer` all the same: one task
+  can read it while another writes.
+
+## Programs that are started
+
+```
+import std::process;
+
+Finished found = capture("git", ["status", "--short"])?;
+println(ref format "git said {(ref found.output).len()} bytes and ended with {found.code}");
+
+mut Command sort = new Command("sort");
+(borrow sort).input(Stream::Pipe);
+(borrow sort).output(Stream::Pipe);
+mut Process process = (ref sort).start()?;
+mut ProcessInput to = (borrow process).take_input()?;
+(borrow to).write_line("pear")?;
+(borrow to).write_line("apple")?;
+(borrow to).close();
+mut ProcessOutput from = (borrow process).take_output()?;
+String sorted = (borrow from).read_text()?;
+int code = (borrow process).join()?;
+```
+
+- `run(command)` hands a command line to the shell of the system and gives the exit
+  code. A `Command` starts a program directly: `new Command(program)`, then
+  `argument(text)` for each argument. An argument reaches the program exactly as it
+  is given, whatever blanks, quotes or backslashes it holds; no shell reads it.
+- The program is looked for in the directories of `PATH`, unless its name has a
+  directory in it. `directory(path)` is where it starts instead of where this program
+  is, and `variable(name, value)` a variable of the environment that it gets besides
+  those of this program.
+- `input`, `output` and `error` say where each stream of the program leads:
+  `Stream::Inherit` (that of this program, which is what a command starts with),
+  `Stream::Discard` (nowhere), or `Stream::Pipe` (to this program).
+- `start()` gives a `Process`, or fails with `Error::NotFound` if there is no such
+  program or directory, and `Error::PermissionDenied` if it may not be run.
+- `take_input()`, `take_output()` and `take_error()` give the ends of the pipes, each
+  once: a `ProcessInput` is a `Writer`, a `ProcessOutput` a `Reader`. Closing the
+  input (`close()`, or letting it die) tells the program that no more comes; reading
+  gives 0 when the program has closed its end. Writing to a program that no longer
+  reads fails with `Error::Closed`.
+- `join()` waits until the program has ended and gives its exit code; a program that
+  a signal ended has 128 plus the signal. `kill()` ends it by force. A program that
+  is not joined runs on by itself.
+- A program that writes more than a pipe holds waits until it is read. Whoever pipes
+  both the output and the error output reads one of them in a task of its own, or the
+  two programs wait for each other.
+- `capture(program, arguments)` starts a program, waits for it, and gives a
+  `Finished` with its exit code and everything it wrote to its output. Its input is
+  empty and its error output that of this program.
+- On Windows the program is started with `CreateProcess`, and the arguments are
+  quoted the way programs there take their command line apart. Elsewhere this
+  program is doubled (`fork`) and the copy becomes the new program (`execvp`).
+
 ## The network
 
 ```
@@ -1496,10 +1909,12 @@ Datagram socket = new Datagram(ref Address::any(0))?;
   connects, `Connection::within(ref address, milliseconds)` gives up after a while,
   `Connection::to_host("example.org", 80)` and `to_host_within` take a name and try its
   addresses in turn.
-- `read(borrow bytes)` gives how many bytes came, at least one, and 0 when the other
-  side has ended its writing. `read_exact` fills a slice, `read_all` adds everything
-  up to the end to a list, `read_text` gives it as a `String`. `write(ref bytes)` says
-  how many bytes were taken; `write_all` and `write_text` write everything.
+- A `Connection` is a `Reader` and a `Writer` (see "Readers and writers").
+  `read(borrow bytes)` gives how many bytes came, at least one, and 0 when the other
+  side has ended its writing. `read_exact` fills a slice, `read_all()` gives
+  everything up to the end as a `List<uint8>`, `read_text` gives it as a `String`.
+  `write(ref bytes)` writes all of the bytes, and so do `write_text` and `write_line`;
+  `flush()` is there and has nothing to hand on.
   `end_writing()` says that this side writes no more; the other side can still answer.
 - `local()` and `peer()` are the addresses of the two ends. `set_no_delay(true)` sends
   small writes at once.
@@ -1526,8 +1941,79 @@ Datagram socket = new Datagram(ref Address::any(0))?;
   moved into a task and shared between tasks by `ref`.
 - A program that imports `std::net` is linked with the socket library on Windows
   (`ws2_32`); on the other systems sockets are part of the C library.
-- Not there yet: TLS, waiting on several sockets at once in one task, and a second
-  handle to one connection.
+- Not there yet: a second handle to one connection.
+
+Many sockets in one task:
+
+```
+mut Waiter waiter = new Waiter();
+(borrow waiter).watch(ref listener, 0);
+for (Ready one in ref (ref waiter).ready(1000)?) {
+    if one.key == 0 { ... accept ... } else { ... read from connection `one.key` ... }
+}
+```
+
+- A `Waiter` watches many sockets for one task, which is told which of them can go
+  on, where a task for every connection would be too many. `watch(ref socket, key)`
+  watches a `Listener`, a `Connection` or a `Datagram` for something to read (or to
+  accept), `watch_writing` for room to write, `watch_both` for both; the key is a
+  number of the caller's choice, and a key that is in use is given to the new socket.
+  `remove(key)` stops watching.
+- `ready(milliseconds)` waits until at least one socket can go on and gives a
+  `Ready` for each: its `key`, and whether it is `readable` and `writable`. 0 waits
+  for ever. It fails with `Error::TimedOut`, with `Error::Cancelled` when the task is
+  asked to stop, and with `Error::InvalidArgument` when nothing is watched. A socket
+  that broke is given as ready: the call that follows finds out.
+- The waiter does not own its sockets. One that is closed is taken out first.
+- `Socket` is the interface of what can be watched; its `handle()` is the number the
+  system knows the socket by.
+
+## Tests
+
+```
+// shapes_test.hkl
+import std::test;
+import shapes;
+
+void test_area() {
+    check_equal(ref area(new Rect(2, 3)), ref 6, "a rectangle of two by three");
+}
+
+void! test_reading() {
+    Shape made = read_shape("circle 2")?;
+    check(made == Shape::Circle(2), "a circle is read");
+    return;
+}
+```
+
+```
+hklc test                 the tests below this directory
+hklc test shapes_test.hkl one file
+```
+
+- A test is a function without parameters whose name starts with `test_`. A file of
+  tests has a name that ends in `_test.hkl` and no `main`: `hklc test` writes the one
+  that runs them. It imports what it tests like any other file of its package.
+- `hklc test` builds each file of tests and runs every test as a program of its own.
+  A test that stops the program therefore hides no other. It says `ok` or `FAILED`
+  for each with the reason, then how many ran and failed, and ends with exit code 1
+  if any failed.
+- A test fails when a check does, when it stops the program (`panic`, an index out of
+  range), when it hands back an error (a test may return a `T!`), or when it does not
+  free what it allocated and `HKL_LEAK_CHECK` is set.
+- The checks are in `std::test`. Each takes a text that says what should hold, which
+  is shown when it does not; the test goes on after a check that fails, so one run
+  shows everything that is wrong:
+  - `check(condition, what)`;
+  - `check_equal(ref found, ref wanted, what)` and `check_differs`, which show the
+    values (their type implements `Show`);
+  - `check_works(ref result, what)` and `check_fails(ref result, error, what)` for
+    something that can fail;
+  - `check_some(ref value, what)` and `check_none` for a value that may be missing;
+  - `fail(what)` says outright that the test failed.
+- A check says what failed, not where: the text is what finds it.
+- `--release` and the other words of `build` work with `test`; `--target` does not,
+  because the tests are run.
 
 ## Namespaces
 
@@ -1589,8 +2075,9 @@ the cell type, the checks for what can be sent and shared (`Send`, `Share`),
 `cancel`, `return?`, time limits, `std::sync` (`Atomic`, `Lock`, `Channel`,
 `Shared`), live values with `update()`, routines as function values, also with
 live values (`routine<float> function<...>`), and loops that run at once
-(`invoke for`, only in the compiler written in hkl). Not done yet: many tasks that
-share a few threads. On systems other than Windows, threads and locks go through
+(`invoke for`, only in the compiler written in hkl). Tasks share threads: a thread whose
+task is done runs the next one. Not done: tasks that share a thread while they wait.
+On systems other than Windows, threads and locks go through
 `pthread` and the number of processors through `sysconf`: the tests pass on Linux
 (x64, and arm64 under emulation); on macOS this has not been run yet.
 
@@ -1660,8 +2147,9 @@ How the implementation differs from the text below so far:
 
 A program does several things at once by starting routines as tasks. There is no
 `async` and no `await`: a task has a stack of its own, so a function is the same
-function whether a task runs it or not, and any function can be called from a task. In
-the first version every task is a thread of the operating system.
+function whether a task runs it or not, and any function can be called from a task. A
+task runs on a thread of the operating system for as long as it runs, so it has a
+stack to itself and may call anything, also what waits.
 
 The words `routine`, `invoke`, `group`, `live`, `wait` and `cancel` become keywords.
 
@@ -1871,6 +2359,15 @@ int! main() {
   when the next one is started in the group, so a group that gets a task for every
   connection of a server does not grow with the connections it has had.
   `examples/http_server.hkl` is such a server.
+- Starting a task does not start a thread each time. A thread whose task is done
+  waits for the next task, for five seconds, and ends if none comes. A program that
+  starts tasks all the time, like a server with a task for every connection, soon
+  starts no threads any more; starting a task then costs about as much as waking a
+  thread, a hundred times less than starting one. A task with a stack of its own size
+  (`routine<none><512>`) gets a thread of its own.
+- A task is the same task on a thread that ran others before: its `mut` module-level
+  variables start with their declared values, and it is in the group it was started
+  in.
 - An `invoke` into a group that came in by `ref` takes only what the task can keep:
   arguments passed with `move`, `copy` or `deep`, or a `ref` to a module-level value.
   The function cannot know how much longer than its own variables the group lives.
@@ -1909,6 +2406,22 @@ These are in the standard library, written in hkl.
 - A lock, `Lock<T>`, owns the value it guards. The value is reached only while the
   lock is held.
 - Atomic numbers: `Atomic`.
+- A flag: `AtomicBool`, with `get`, `set`, `swap` and `replace(expected, value)`. Of
+  several tasks that try `replace(false, true)` at once, one gets `true`.
+- A lock for a value that is read much more often than changed: `ReadWriteLock<T>`.
+  `read(work)` lets any number of tasks read at the same time, `change(work)` gives
+  one task the value alone, and `get()` is a copy. A task that wants to change the
+  value goes before readers that come later. Inside `read` or `change` the same lock
+  is not taken again.
+- A value that is made once: `Once<T>`. `(ref table).get(build)` gives the value, and
+  the first call makes it with `build`; tasks that ask meanwhile wait for it. It is
+  what a module-level variable is that is set up when it is first needed.
+- A channel can be asked without waiting: `try_send(value)` gives the value back if
+  it could not go (`none` says it went), `try_receive()` gives `none` if nothing is
+  there. `send_within(value, milliseconds)` and `receive_within(milliseconds)` wait
+  no longer than that and fail with `Error::TimedOut`.
+- There is no condition to wait at and no semaphore: a channel, a lock or a `Once`
+  says what is meant in the cases they would be used for.
 - Channels with a fixed number of places: `Channel<T>`. A channel has a sending end,
   `Sender<T>`, and a receiving end, `Receiver<T>`, each a value that is owned. It is
   closed when the last sending end dies. Receiving gives a `T?`, so a `for` loop takes
@@ -1984,8 +2497,9 @@ several tasks run at once:
 4. Live values.
 5. Lock, atomic numbers, channels, the counting pointer.
 6. `cancel` and time limits.
-7. Loops that run at once (done: `invoke for`). Then: whether many tasks should
-   share a few threads, for programs with very many connections.
+7. Loops that run at once (done: `invoke for`). Tasks reuse threads (done). Then:
+   whether tasks that wait should give their thread to others, for programs with very
+   many connections.
 
 ## Unsafe and C interop
 
@@ -2014,7 +2528,7 @@ several tasks run at once:
 - For code at this level the built-in declarations have: `str_start(ref text)` and
   `str_from(start, len)` to get at the bytes of a text and to make a text from bytes;
   `hkl_mem_alloc`, `hkl_mem_realloc` and `hkl_mem_free` for raw memory that the leak
-  check counts (`hkl_mem_realloc` of a null pointer is new memory); `wrapping_add`, `wrapping_sub` and `wrapping_mul` on `uint64`, which
+  check counts (`hkl_mem_realloc` of a null pointer is new memory); `wrapping_add`, `wrapping_sub` and `wrapping_mul` on every whole-number type, which
   wrap around instead of stopping the program; `on_windows()` and `on_macos()`; and `program_args()`.
 
 ## Provisional syntax chosen while writing the parser
@@ -2100,8 +2614,11 @@ unknown type, which fits everywhere.
 - A bound is satisfied by an interface that requires it: `U: Ordered` is enough where
   `Equal` is wanted, if `interface Ordered: Equal`.
 - `extend T with I` must also implement every interface `I` requires.
-- A method in `extend T with I` must repeat the interface's signature exactly: `self` mode,
+- A method in `extend T with I` repeats the interface's signature: `self` mode,
   parameter modes and types, result mode and type. `Self` and `T` are interchangeable.
+  It has one freedom: where the interface declares `borrow self`, the method may take
+  `ref self`. Whoever may change a value may also read it, so the method fits every
+  use of the interface.
 - The built-in interfaces have fixed signatures: `void drop(borrow self)`,
   `T deepcopy(ref self)`, `T from(move E)`.
 - Copying a generic value (`copy value`, or a `copy T` parameter) is allowed inside the
@@ -2142,6 +2659,10 @@ unknown type, which fits everywhere.
   call is wanted as: `Box<float32> b = wrap(0.5);` makes the `T` of `wrap` a
   `float32`, and so does a result that is returned, assigned or passed on as one.
   Where nothing decides it, a decimal literal is a `float` and a whole one an `int`.
+- A generic argument that nothing in the call decides follows the type the result is
+  wanted as in the same way: `PriorityQueue<int, Natural<int>> q = smallest_first();`.
+- A method called on a number that is written out and has no type yet, as in
+  `{255:x}`, takes it as an `int`, and a decimal one as a `float`.
 - A function of an interface that takes no `self` belongs to the type, not to a
   value: `interface Number { Self zero(); }`. It is called with the type in front,
   `Money::zero()`, also on a built-in type, `int8::largest()`, `float32::epsilon()`,
@@ -2167,7 +2688,9 @@ The compiler generates LLVM IR and has clang turn it into a program:
   compiler".
 - The runtime (memory, output, the checks that stop a program) is hkl code in the
   built-in declarations and is compiled like everything else, as the unit
-  `std.builtin`. The only thing a program is linked with is the C library.
+  `std.builtin`. The only thing a program is linked with is the C library; on Linux
+  and macOS also with `-ldl`, because `std::env` asks the C library where its list of
+  all variables is.
 - Every function without generic parameters is compiled, in the unit that declares
   it, whether the program calls it or not; the linker leaves out what nothing uses.
   Generic code is compiled where it is used: each unit that uses `List<Token>`, or
@@ -2251,7 +2774,8 @@ Rules that came with collections:
 
 - `value[i]` on a `type` calls its `at` method, which must return a reference:
   `ref T at(ref self, copy int index)`. It is used for reading and for `value[i] = x`.
-- `for (T x in ref value)` works on any `type` that has `len` and `at` methods.
+- `for (T x in ref value)` works on any `type` that has `len` and an `at` that takes
+  a whole number, and on one whose `entries()` gives such a type.
 - `for (T x in borrow value)` works on any `type` that has a method
   `T? next(borrow self)`: the loop takes values until `next` gives `none`. This is how
   something hands out values that it works out as it goes, or that it gives away.
@@ -2268,7 +2792,23 @@ Rules that came with collections:
   value, and `move data[i]` takes the value out without marking anything. This is what
   `List` is built on.
 - `size_of::<T>()` gives the size of a `T` in bytes.
-- `panic("message")` stops the program with exit code 101.
+- `panic("message")` stops the program with exit code 101. It writes the message and,
+  on a second line, where the `panic` is written:
+
+  ```
+  hkl: three is right out
+    at game/rules.hkl:7:9
+  ```
+
+  The place is the file, the line and the column of the call. The file is named as
+  the directory of the main file sees it, with `/` between its parts, so it is the
+  same wherever the program is built. `assert(condition, message)` does the same
+  when the condition does not hold.
+- The place is a text that is made when the program is compiled and handed over only
+  when the program stops, so it costs nothing while the program runs.
+- A `panic` inside the standard library says what is wrong with how the library was
+  used, and no place: the place inside the library would tell nothing more.
+- There is no `unreachable` and no `todo`: both are `panic` with a message.
 
 How it works:
 
@@ -2450,6 +2990,17 @@ The compiler is written in hkl. Its source is the package in `src/`.
   that clang can compile by itself, which is what `bootstrap/` holds;
   `hklc ir --units <dir> file.hkl` writes the text of every unit into `<dir>`, one
   `.ll` file per unit, the way a build compiles them.
+- `hklc test [file or directory]` finds the files of tests, builds them and runs every
+  test as a program of its own; see "Tests".
+- `hklc doc std -o <directory>` writes the reference of the standard library, and
+  `hklc doc <file or directory> -o <directory>` that of a file or of every file below
+  a directory: a Markdown page for each module and an `index.md`. A page has the
+  comment the file starts with and, for every `public` declaration, its name, the
+  comment right above it and the line that declares it; a type, an enum and an
+  interface are shown whole, without what is private. So what is said about a
+  declaration is written once, in the source. Without `-o` the pages go to `doc`.
+  The text is read line by line: it finds the declarations of a file that is
+  written the usual way, one declaration a line with `public` first.
 - **The standard library** is part of the compiler (`embed`); if `HKL_STD` names a
   directory, it is read from there instead.
 - **Tests.** `tests/cases` holds programs, each with a `.expect` file that says what

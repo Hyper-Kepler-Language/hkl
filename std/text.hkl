@@ -3,6 +3,10 @@
 import std::list;
 import std::string;
 
+private extern "C" {
+    float c_strtod(copy ptr<uint8> text, copy ptr<uint8> end) as "strtod";
+}
+
 // ----- single bytes -----
 
 public bool is_digit(copy uint8 byte) {
@@ -68,6 +72,160 @@ public int? parse_int(ref str text) {
     return -result;
 }
 
+// The value of a digit in a base up to 36, where the letters stand for 10 to 35 in
+// either case; -1 for anything else.
+private int digit_value(copy uint8 byte) {
+    if byte >= '0' && byte <= '9' {
+        return (byte - '0') as int;
+    }
+    if byte >= 'a' && byte <= 'z' {
+        return (byte - 'a') as int + 10;
+    }
+    if byte >= 'A' && byte <= 'Z' {
+        return (byte - 'A') as int + 10;
+    }
+    return -1;
+}
+
+// The whole number written in `text` in a base from 2 to 36 (16 for hexadecimal,
+// with the letters in either case), or `none` if `text` is not one or it does not
+// fit an `int`. A leading `-` is allowed; a prefix like `0x` is not.
+public int? parse_int_base(ref str text, copy int base) {
+    if base < 2 || base > 36 {
+        panic("parse_int_base: a base is from 2 to 36");
+    }
+    int length = (ref text).len();
+    mut int i = 0;
+    mut bool negative = false;
+    if length > 0 && text[0] == '-' {
+        negative = true;
+        i = 1;
+    }
+    if i == length {
+        return none;
+    }
+    // Built up as a negative number, which reaches one further than a positive.
+    int smallest = -9223372036854775807 - 1;
+    mut int result = 0;
+    while i < length {
+        int digit = digit_value(copy text[i]);
+        if digit < 0 || digit >= base {
+            return none;
+        }
+        if result < (smallest + digit) / base {
+            return none;
+        }
+        result = result * base - digit;
+        i += 1;
+    }
+    if negative {
+        return result;
+    }
+    if result == smallest {
+        return none;
+    }
+    return -result;
+}
+
+// A whole number written in a base from 2 to 36, with lower-case letters for the
+// digits above 9 and a `-` in front of a negative one.
+public String int_to_text_base(copy int value, copy int base) {
+    if base < 2 || base > 36 {
+        panic("int_to_text_base: a base is from 2 to 36");
+    }
+    mut String out = new String("");
+    mut uint64 rest = value as uint64;
+    if value < 0 {
+        (borrow out).push_byte('-');
+        // The smallest number has no positive counterpart: its size comes from the
+        // unsigned form.
+        rest = (0 - (value + 1)) as uint64 + 1;
+    }
+    (borrow out).push_str(ref uint_to_text_base(copy rest, copy base));
+    return out;
+}
+
+// The same for a number without a sign: all 64 bits of it, as for a bit pattern.
+public String uint_to_text_base(copy uint64 value, copy int base) {
+    if base < 2 || base > 36 {
+        panic("uint_to_text_base: a base is from 2 to 36");
+    }
+    mut String out = new String("");
+    if value == 0 {
+        (borrow out).push_byte('0');
+        return out;
+    }
+    // The digits come out last first.
+    mut uint8[64] digits = [0; 64];
+    mut int count = 0;
+    mut uint64 rest = copy value;
+    uint64 divisor = base as uint64;
+    while rest != 0 {
+        uint8 digit = (rest % divisor) as uint8;
+        digits[count] = if digit < 10 { digit + '0'; } else { digit - 10 + 'a'; };
+        count += 1;
+        rest = rest / divisor;
+    }
+    while count > 0 {
+        count -= 1;
+        (borrow out).push_byte(copy digits[count]);
+    }
+    return out;
+}
+
+// The number with a fraction written in `text`, or `none` if `text` is not one. It
+// is written as in a program: digits with an optional `-` in front, an optional
+// fraction after a `.`, and an optional power of ten after an `e` (`-1.5`, `2`,
+// `6.02e23`, `1e-9`); also `inf`, `-inf` and `nan`. The result is the nearest
+// `float`.
+public float? parse_float(ref str text) {
+    int length = (ref text).len();
+    mut int i = 0;
+    if i < length && text[i] == '-' {
+        i += 1;
+    }
+    if text[i..length] == "inf" || text == "nan" {
+        // The C library reads these too.
+    } else {
+        int digits_from = copy i;
+        while i < length && is_digit(copy text[i]) {
+            i += 1;
+        }
+        mut int digits = i - digits_from;
+        if i < length && text[i] == '.' {
+            i += 1;
+            int fraction_from = copy i;
+            while i < length && is_digit(copy text[i]) {
+                i += 1;
+            }
+            digits += i - fraction_from;
+        }
+        if digits == 0 {
+            return none;
+        }
+        if i < length && (text[i] == 'e' || text[i] == 'E') {
+            i += 1;
+            if i < length && (text[i] == '-' || text[i] == '+') {
+                i += 1;
+            }
+            int power_from = copy i;
+            while i < length && is_digit(copy text[i]) {
+                i += 1;
+            }
+            if i == power_from {
+                return none;
+            }
+        }
+        if i != length {
+            return none;
+        }
+    }
+    ptr<uint8> copied = hkl_c_string(ref text);
+    float value = unsafe { c_strtod(copy copied, 0 as ptr<uint8>); };
+    hkl_c_string_free(copy copied);
+    return value;
+}
+
 // ----- looking into text -----
 
 public bool starts_with(ref str text, ref str prefix) {
@@ -99,6 +257,62 @@ public int? find(ref str text, ref str part) {
     return none;
 }
 
+// Where `part` last occurs in `text`, counted in bytes.
+public int? find_last(ref str text, ref str part) {
+    int length = (ref part).len();
+    mut int i = (ref text).len() - length;
+    while i >= 0 {
+        if text[i..(i + length)] == part {
+            return i;
+        }
+        i -= 1;
+    }
+    return none;
+}
+
+// How many times `part` occurs in `text`, each occurrence starting behind the one
+// before. An empty `part` occurs no times.
+public int occurrences(ref str text, ref str part) {
+    int length = (ref part).len();
+    if length == 0 {
+        return 0;
+    }
+    int last = (ref text).len() - length;
+    mut int count = 0;
+    mut int i = 0;
+    while i <= last {
+        if text[i..(i + length)] == part {
+            count += 1;
+            i += length;
+        } else {
+            i += 1;
+        }
+    }
+    return count;
+}
+
+// Whether two texts are the same when the case of the ASCII letters does not count.
+public bool equal_ignoring_case(ref str first, ref str second) {
+    int length = (ref first).len();
+    if (ref second).len() != length {
+        return false;
+    }
+    for (int i in 0..length) {
+        mut uint8 a = copy first[i];
+        mut uint8 b = copy second[i];
+        if a >= 'A' && a <= 'Z' {
+            a += 32;
+        }
+        if b >= 'A' && b <= 'Z' {
+            b += 32;
+        }
+        if a != b {
+            return false;
+        }
+    }
+    return true;
+}
+
 public bool contains(ref str text, ref str part) {
     return switch by find(ref text, ref part) {
         some => true,
@@ -117,6 +331,69 @@ public str trim(ref str text) {
         end -= 1;
     }
     return text[start..end];
+}
+
+// `text` without the spaces, tabs and line breaks at its start.
+public str trim_start(ref str text) {
+    mut int start = 0;
+    int end = (ref text).len();
+    while start < end && is_space(copy text[start]) {
+        start += 1;
+    }
+    return text[start..end];
+}
+
+// `text` without the spaces, tabs and line breaks at its end.
+public str trim_end(ref str text) {
+    mut int end = (ref text).len();
+    while end > 0 && is_space(copy text[end - 1]) {
+        end -= 1;
+    }
+    return text[0..end];
+}
+
+// The parts of `text` between occurrences of the text `separator`, which is not
+// empty. They are views of `text`.
+public List<str> split_on(ref str text, ref str separator) {
+    int width = (ref separator).len();
+    if width == 0 {
+        panic("split_on: the separator is empty");
+    }
+    mut List<str> parts = new List<str>();
+    int length = (ref text).len();
+    mut int start = 0;
+    mut int i = 0;
+    while i + width <= length {
+        if text[i..(i + width)] == separator {
+            (borrow parts).push(text[start..i]);
+            i += width;
+            start = copy i;
+        } else {
+            i += 1;
+        }
+    }
+    (borrow parts).push(text[start..length]);
+    return parts;
+}
+
+// The lines of `text`, without their line breaks: a line ends with `\n` or `\r\n`.
+// A line break at the very end starts no further line, and an empty text has no
+// lines. They are views of `text`.
+public List<str> lines(ref str text) {
+    mut List<str> parts = new List<str>();
+    int length = (ref text).len();
+    mut int start = 0;
+    for (int i in 0..length) {
+        if text[i] == '\n' {
+            int end = if i > start && text[i - 1] == '\r' { i - 1; } else { copy i; };
+            (borrow parts).push(text[start..end]);
+            start = i + 1;
+        }
+    }
+    if start < length {
+        (borrow parts).push(text[start..length]);
+    }
+    return parts;
 }
 
 // The parts of `text` between occurrences of `separator`. They are views of `text`.
@@ -154,41 +431,164 @@ public String join(ref List<str> parts, ref str separator) {
     return out;
 }
 
+// `text` with every occurrence of `part` replaced by `instead`. An empty `part`
+// occurs nowhere.
+public String replace_all(ref str text, ref str part, ref str instead) {
+    return replaced(ref text, ref part, ref instead, false);
+}
+
+// `text` with the first occurrence of `part` replaced by `instead`.
+public String replace_first(ref str text, ref str part, ref str instead) {
+    return replaced(ref text, ref part, ref instead, true);
+}
+
+private String replaced(ref str text, ref str part, ref str instead, copy bool once) {
+    int width = (ref part).len();
+    int length = (ref text).len();
+    mut String out = String::with_capacity(copy length);
+    mut int start = 0;
+    mut int i = 0;
+    mut bool done = width == 0;
+    while !done && i + width <= length {
+        if text[i..(i + width)] == part {
+            (borrow out).push_str(text[start..i]);
+            (borrow out).push_str(ref instead);
+            i += width;
+            start = copy i;
+            done = copy once;
+        } else {
+            i += 1;
+        }
+    }
+    (borrow out).push_str(text[start..length]);
+    return out;
+}
+
+// `text` written `times` times in a row.
+public String repeat(ref str text, copy int times) {
+    mut String out = new String("");
+    if times > 0 {
+        (borrow out).reserve((ref text).len() * times);
+    }
+    for (int i in 0..times) {
+        (borrow out).push_str(ref text);
+    }
+    return out;
+}
+
+// `text` with `fill` in front of it until it has `width` characters; a text that is
+// that long already is given as it is.
+public String pad_left(ref str text, copy int width, copy char fill) {
+    mut String out = new String("");
+    for (int i in char_count(ref text)..width) {
+        (borrow out).push_char(copy fill);
+    }
+    (borrow out).push_str(ref text);
+    return out;
+}
+
+// `text` with `fill` behind it until it has `width` characters.
+public String pad_right(ref str text, copy int width, copy char fill) {
+    mut String out = new String(ref text);
+    for (int i in char_count(ref text)..width) {
+        (borrow out).push_char(copy fill);
+    }
+    return out;
+}
+
 extend str {
     // An owned copy of this text.
     public String to_string(ref self) {
         return new String(ref self);
     }
+
+    // The bytes of the text.
+    public uint8[] as_bytes(ref self) {
+        ptr<uint8> start = str_start(ref self);
+        int length = (ref self).len();
+        return unsafe { slice_of::<uint8>(copy start, copy length); };
+    }
 }
 
-// The characters of a text that is written as UTF-8.
-public List<char> chars(ref str text) {
-    mut List<char> out = new List<char>();
-    int length = (ref text).len();
+// ----- characters -----
+
+// Hands out the characters of a text that is written as UTF-8, one by one: what
+// `chars` gives, for a `for` loop.
+public type Chars {
+    private str text;
+    private int at;
+}
+
+extend Chars {
+    // The next character, or `none` at the end of the text.
+    public char? next(borrow self) {
+        if self.at >= (ref self.text).len() {
+            return none;
+        }
+        (uint32, int) found = utf8_step(ref self.text, copy self.at);
+        self.at = copy found.1;
+        return found.0 as char;
+    }
+}
+
+// The characters of a text: `for (char c in chars(ref text)) { ... }`. Nothing is
+// allocated; `collect` of `std::container` makes a list of them.
+public Chars chars(ref str text) {
+    return new Chars(copy text, 0);
+}
+
+// How many characters a text has, where `len` counts its bytes.
+public int char_count(ref str text) {
+    mut int count = 0;
+    for (int i in 0..(ref text).len()) {
+        // Every byte but those that follow the first byte of a character.
+        if text[i] < 128 || text[i] >= 192 {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+// A text as UTF-16, the form the functions of Windows take: one or two numbers of
+// 16 bits for every character. No zero is put at the end.
+public List<uint16> to_utf16(ref str text) {
+    mut List<uint16> out = new List<uint16>();
+    for (char c in chars(ref text)) {
+        uint32 code = c as uint32;
+        if code < 65536 {
+            (borrow out).push(code as uint16);
+        } else {
+            uint32 rest = code - 65536;
+            (borrow out).push((55296 + rest / 1024) as uint16);
+            (borrow out).push((56320 + rest % 1024) as uint16);
+        }
+    }
+    return out;
+}
+
+// The text that UTF-16 stands for. Fails with `Error::InvalidData` where half of a
+// pair stands alone.
+public String! from_utf16(ref uint16[] units) {
+    mut String out = new String("");
+    int length = (ref units).len();
     mut int i = 0;
     while i < length {
-        // The first byte of a character says how many more belong to it.
-        uint32 first = text[i] as uint32;
-        mut uint32 code = copy first;
-        mut int more = 0;
-        if first >= 240 {
-            code = first % 8;
-            more = 3;
-        } else if first >= 224 {
-            code = first % 16;
-            more = 2;
-        } else if first >= 192 {
-            code = first % 32;
-            more = 1;
+        uint32 unit = units[i] as uint32;
+        i += 1;
+        if unit < 55296 || unit > 57343 {
+            (borrow out).push_char(unit as char);
+            continue;
+        }
+        // The first half of a pair, and the second right behind it.
+        if unit > 56319 || i >= length {
+            return Error::InvalidData;
+        }
+        uint32 second = units[i] as uint32;
+        if second < 56320 || second > 57343 {
+            return Error::InvalidData;
         }
         i += 1;
-        for (int step in 0..more) {
-            if i < length {
-                code = code * 64 + (text[i] as uint32) % 64;
-                i += 1;
-            }
-        }
-        (borrow out).push(code as char);
+        (borrow out).push_char((65536 + (unit - 55296) * 1024 + (second - 56320)) as char);
     }
     return out;
 }

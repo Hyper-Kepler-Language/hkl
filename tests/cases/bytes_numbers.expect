@@ -1,0 +1,28 @@
+check: 0
+tests/cases/bytes_numbers.hkl: ok, 9 declarations
+--- messages
+--- run: 0
+little: 02 01 01 02 03 04 01 02 03 04 05 06 07 08
+big: 01 02 01 02 03 04 01 02 03 04 05 06 07 08
+read back: 258 67305985 578437695752307201
+read back: 258 16909060 72623859790382856
+the other way: 513
+28 bytes: ff ff fe fd ff ff ff ff ff ff ff ff ff ff fc ff 3f c0 00 00 00 00 00 00 00 00 d0 bf
+-1 -2 -3 -4 255 1.5 -0.25, left 0
+the largest and the smallest: 32767 -32768 true
+packet: 07 00 0d 68 65 6c 6c 6f 2c 20 62 79 74 65 73 21
+kind 7, length at 1 is 13, place 1
+body: hello, bytes!, left 0
+four bytes out of three: InvalidData true, still at 0
+two of them: 513
+two bytes at the last place: InvalidData true
+writing past the end: InvalidArgument true
+a place past the end: InvalidArgument true
+the last byte 3, then 0 left
+written: 38 bytes
+the first four: 6e 6f 74 65, unread 34
+[note 1]
+[note 2]
+[the last line has no end]
+taken 3, then xy, empty after clear: true
+--- messages

@@ -57,7 +57,7 @@ routine bool ask(copy int port, copy int count, copy uint8 value) {
     String expected = format "{count * (value as int)}";
     switch by Connection::within(ref Address::loopback(copy port), 10000) {
         ok connection => {
-            switch by (ref connection).write_all((ref message).as_slice()) {
+            switch by (ref connection).write((ref message).as_slice()) {
                 ok => {}
                 error why => { return false; }
             }

@@ -7,6 +7,7 @@
 // of memory, so they are not always side by side, and there is no slice of them.
 
 import std::container;
+import std::string;
 
 public type Deque<T> {
     private ptr<T> data;
@@ -128,6 +129,12 @@ extend<T> Deque<T> {
         self.len = 0;
         self.cap = 0;
         return taken;
+    }
+
+    // The elements one by one, front first, for a chain of iterator steps. They stay
+    // in the deque: each is handed out as a `View`.
+    public SequenceEach<Deque<T>, T> each(ref self) {
+        return SequenceEach<Deque<T>, T>::over(ref self);
     }
 }
 
@@ -253,5 +260,19 @@ extend<T> DequeDrain<T> with Drop {
         if self.cap > 0 {
             hkl_mem_free(self.data as ptr<uint8>);
         }
+    }
+}
+
+// A deque is written from its front to its back, like an array: `[1, 2, 3]`.
+extend<T: Show> Deque<T> with Show {
+    void show(ref self, borrow String out) {
+        (borrow out).push_str("[");
+        for (int i in 0..(ref self).len()) {
+            if i > 0 {
+                (borrow out).push_str(", ");
+            }
+            (ref self[i]).show(borrow out);
+        }
+        (borrow out).push_str("]");
     }
 }

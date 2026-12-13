@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/map_walk_errors.hkl:23:25: error: a `for` loop needs a range, an array, a list, or something with a `next` method, found `Lookup`
+    |
+ 23 |     for (String name in ref lookup) {
+    |                         ^^^^^^^^^^
+

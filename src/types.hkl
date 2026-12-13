@@ -1004,6 +1004,17 @@ public String key_of(ref Ty ty) {
         Ty::Named (name, args) => { return new String(ref name); }
         Ty::Variant (name, variant) => { return new String(ref name); }
         Ty::Primitive prim => { return type_text(strip(ref ty)); }
+        // The built-in shapes that `extend` can give methods; an array has those of
+        // a slice.
+        Ty::Failable inner => { return new String("T?"); }
+        Ty::Errorable (value, wrong) => { return new String("T!"); }
+        Ty::Slice inner => { return new String("T[]"); }
+        Ty::Array (inner, length) => { return new String("T[]"); }
+        Ty::ArrayOf (inner, length) => { return new String("T[]"); }
+        Ty::Tuple parts => {
+            int count = (ref parts).len();
+            return format "({count})";
+        }
         Ty::Dynamic options => {
             if (ref options).len() > 0 {
                 return key_of(ref options[0]);

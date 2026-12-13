@@ -1,0 +1,125 @@
+// Types of a program as keys of a map and elements of a set: `Hash` written by `auto`
+// from the parts, by hand, and for numbers with a fraction.
+import std::io;
+import std::list;
+import std::string;
+import std::container;
+import std::map;
+import std::set;
+
+type Cell {
+    int x;
+    int y;
+}
+
+extend Cell with Hash auto;
+
+type Named {
+    String name;
+    Cell at;
+    bool marked;
+}
+
+extend Named with Hash auto;
+
+enum Token {
+    int Number,
+    String Word,
+    (int, int) Span,
+    End,
+}
+
+extend Token with Hash auto;
+
+// A key with its own `==` writes its own hash: only the letters count, not their case.
+type Label {
+    String text;
+}
+
+uint8 lower(copy uint8 b) {
+    return if b >= 'A' && b <= 'Z' { b + 32; } else { b; };
+}
+
+extend Label with Equal {
+    bool equal(ref self, ref Label other) {
+        if (ref self.text).len() != (ref other.text).len() {
+            return false;
+        }
+        for (int i in 0..(ref self.text).len()) {
+            if lower((ref self.text).as_str().byte(copy i)) != lower((ref other.text).as_str().byte(copy i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+extend Label with Hash {
+    uint64 hash(ref self) {
+        mut uint64 all = 0;
+        for (int i in 0..(ref self.text).len()) {
+            all = hash_combine(copy all, lower((ref self.text).as_str().byte(copy i)) as uint64);
+        }
+        return all;
+    }
+}
+
+int main() {
+    // A grid of cells: every one is found again, and none that was not put in.
+    mut Map<Cell, int> grid = new Map<Cell, int>();
+    for (int x in 0..40) {
+        for (int y in 0..40) {
+            (borrow grid).insert(new Cell(copy x, copy y), x * 100 + y);
+        }
+    }
+    mut int right = 0;
+    for (int x in 0..40) {
+        for (int y in 0..40) {
+            if (ref grid).get(ref new Cell(copy x, copy y)) == x * 100 + y {
+                right += 1;
+            }
+        }
+    }
+    println(ref format "cells {(ref grid).len()}, found {right}, strangers {(ref grid).contains(ref new Cell(40, 0))} {(ref grid).contains(ref new Cell(-1, 3))}");
+    // The order of the parts counts.
+    println(ref format "(1, 2) and (2, 1) differ: {(ref new Cell(1, 2)).hash() != (ref new Cell(2, 1)).hash()}, equal ones agree: {(ref new Cell(7, 9)).hash() == (ref new Cell(7, 9)).hash()}");
+
+    // The hashes of the cells are spread: their lowest twelve bits land on about as
+    // many of 4096 places as 1600 numbers picked by chance would (about 1325).
+    mut Set<int> low_bits = new Set<int>();
+    for (int x in 0..40) {
+        for (int y in 0..40) {
+            (borrow low_bits).insert(((ref new Cell(copy x, copy y)).hash() & 4095) as int);
+        }
+    }
+    println(ref format "spread over 4096 places: more than 1200 used {(ref low_bits).len() > 1200}");
+
+    // A type with a text, another type and a flag in it.
+    mut Set<Named> names = new Set<Named>();
+    println(ref format "new {(borrow names).insert(new Named(new String("a"), new Cell(1, 1), false))} {(borrow names).insert(new Named(new String("a"), new Cell(1, 1), true))} again {(borrow names).insert(new Named(new String("a"), new Cell(1, 1), false))} len {(ref names).len()}");
+
+    // An enum: the variant counts, and what it carries.
+    mut Map<Token, str> kinds = new Map<Token, str>();
+    (borrow kinds).insert(Token::Number(1), "one");
+    (borrow kinds).insert(Token::Word(new String("one")), "the word");
+    (borrow kinds).insert(Token::Span(1, 1), "a span");
+    (borrow kinds).insert(Token::End, "the end");
+    (borrow kinds).insert(Token::Number(1), "one again");
+    println(ref format "tokens {(ref kinds).len()}: {kinds[Token::Number(1)]}, {kinds[Token::Word(new String("one"))]}, {kinds[Token::Span(1, 1)]}, {kinds[Token::End]}; a stranger {(ref kinds).contains(ref Token::Number(2))}");
+
+    // Its own `==` and its own hash.
+    mut Map<Label, int> labels = new Map<Label, int>();
+    (borrow labels).insert(new Label(new String("Start")), 1);
+    (borrow labels).insert(new Label(new String("START")), 2);
+    println(ref format "labels {(ref labels).len()}, start is {labels[new Label(new String("start"))]}");
+
+    // Numbers with a fraction: 0.0 and -0.0 are one key.
+    mut Map<float, str> marks = new Map<float, str>();
+    (borrow marks).insert(0.0, "zero");
+    (borrow marks).insert(1.5, "one and a half");
+    float minus_zero = -0.0;
+    println(ref format "floats {(ref marks).len()}: {marks[1.5]}, -0.0 is {marks[minus_zero]}, 2.5 is there {(ref marks).contains(ref 2.5)}");
+    mut Set<float32> small = new Set<float32>();
+    println(ref format "float32 {(borrow small).insert(0.25)} {(borrow small).insert(0.25)} {(borrow small).insert(0.5)}");
+    return 0;
+}

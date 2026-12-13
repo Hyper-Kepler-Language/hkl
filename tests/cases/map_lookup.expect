@@ -1,0 +1,16 @@
+check: 0
+tests/cases/map_lookup.hkl: ok, 2 declarations
+--- messages
+--- run: 0
+5 words
+the true dog true
+cat 1
+cat 11 hat 7
+found scout 10
+8 is not there
+tender 20 flagship flagship 102 ships 3
+the=3 cat=11 and=2 hat=7 bat=1 
+keys 5 largest true sum 24
+7:tender 9:scout 1:flagship 
+the cat hat bat 
+--- messages

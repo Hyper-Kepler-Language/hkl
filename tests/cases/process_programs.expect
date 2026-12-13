@@ -1,0 +1,25 @@
+check: 0
+tests/cases/process_programs.hkl: ok, 4 declarations
+--- messages
+--- run: 0
+[plain]
+[two words]
+[a "quoted" one]
+[back\slash\]
+[]
+[end\\]
+exit code 0
+exit code 7, asked again 7
+the same end twice: InvalidArgument true
+it says: FIRST LINE
+it says: SECOND LINE
+on its error output: 2 lines, exit code 0
+in process_programs_home, GREETING is hello from the parent
+here GREETING is not set
+300000 bytes of output, exit code 0
+discarded, exit code 0
+killed, and it did not end by itself: true
+a program that is not there: NotFound true
+a directory that is not there: NotFound true
+run: 5
+--- messages

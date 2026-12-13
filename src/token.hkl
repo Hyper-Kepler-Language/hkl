@@ -40,6 +40,9 @@ public enum FormatPiece {
     String Text,
     // The tokens between `{` and `}`, ending with `Eof`.
     List<Token> Code,
+    // What stands after the `:` of the value before it, as in `{total:8}`, and where
+    // in the file it starts.
+    (String, int) Form,
 }
 
 public enum Tok {

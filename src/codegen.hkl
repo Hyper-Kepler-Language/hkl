@@ -75,6 +75,9 @@ public type GenOptions {
     public bool split;
     // Give the whole program as one text.
     public bool whole;
+    // The files of the program as `panic` and `assert` name them, and where their
+    // lines start: the place of such a call is written into the program.
+    public List<DebugFile> places;
 }
 
 // The LLVM IR of one unit of the program.
@@ -5198,6 +5201,8 @@ private void stmt_moved(borrow Gen g, ref Module module, ref Expr at, ref Ty ty,
                 alive = local_live(ref g, ref segments[0].name);
             }
         }
+        // `move self`, in a method that was handed its receiver to keep.
+        ExprKind::SelfValue => { alive = local_live(ref g, "self"); }
         default => {}
     }
     if (ref alive).len() > 0 {
@@ -5683,7 +5688,10 @@ private Val expr1_method_call(borrow Gen g, ref Module module, ref Expr recv, re
         return emit_call(borrow g, ref module, ref code, true, ref types, deep sig.ret, move ops, copy want, copy span);
     }
     TyMap given = call_map(ref g, copy span);
-    switch by find_method(borrow g, ref module, ref recv_val.ty, ref name, ref given, copy span) {
+    // A number written out that nothing gave a type, as in `{255:x}`, is an `int` or
+    // a `float` when a method is called on it.
+    Ty recv_ty = expr1_settled(ref recv_val.ty);
+    switch by find_method(borrow g, ref module, ref recv_ty, ref name, ref given, copy span) {
         some instance => {
             GenSig sig = signature_of(ref module, ref instance);
             mut List<String> ops = new List<String>();
@@ -6629,6 +6637,42 @@ private Val expr1_as_slice(borrow Gen g, ref Module module, move Val recv_val, c
     return recv_val;
 }
 
+// Whether a type is one of the whole-number types.
+private bool expr1_is_whole(ref Ty ty) {
+    return switch by strip(ref ty) {
+        Ty::Primitive prim => prim == Prim::Int || prim == Prim::Int8 || prim == Prim::Int16 || prim == Prim::Int32 || prim == Prim::Int64 || prim == Prim::Uint8 || prim == Prim::Uint16 || prim == Prim::Uint32 || prim == Prim::Uint64,
+        default => false,
+    };
+}
+
+// A type that hands out a view of its text with `as_str` and has no `at` of its own,
+// like `String`, stands for that text where it is indexed or compared with a text.
+private Val expr1_as_text(borrow Gen g, ref Module module, move Val recv_val, copy Span span) {
+    if !is_named_ty(strip(ref recv_val.ty)) {
+        return recv_val;
+    }
+    Ty named_ty = stripped(ref recv_val.ty);
+    switch by find_method(borrow g, ref module, ref named_ty, "at", no_types(), copy span) {
+        some own => { return recv_val; }
+        none => {}
+    }
+    switch by find_method(borrow g, ref module, ref named_ty, "as_str", no_types(), copy span) {
+        some method => {
+            GenSig sig = signature_of(ref module, ref method);
+            if (ref sig.params).len() != 1 || !is_prim(strip(ref sig.ret), Prim::Str) {
+                return recv_val;
+            }
+            String pointer = coerce(borrow g, ref module, move recv_val, ref sig.params[0], copy span);
+            mut List<String> ops = new List<String>();
+            (borrow ops).push(move pointer);
+            String c = new String(ref method.c);
+            return emit_call(borrow g, ref module, ref format "@{c}", false, ref sig.params, deep sig.ret, move ops, true, copy span);
+        }
+        none => {}
+    }
+    return recv_val;
+}
+
 // `value[lo..hi]`: a view of a part of an array, a slice or a text.
 private Val expr1_slice_of(borrow Gen g, ref Module module, move Val recv_given, ref Expr lo, ref Expr hi, ref Expr expr) {
     Span span = copy expr.span;
@@ -6761,7 +6805,8 @@ private Val expr1_index_view(borrow Gen g, ref Module module, move Val recv_val,
 // `at` method is indexed through it; a `ptr` is not checked.
 private Val expr1_index(borrow Gen g, ref Module module, ref Expr recv, ref Expr index, ref Expr expr) {
     Span span = copy expr.span;
-    Val recv_val = gen_expr(borrow g, ref module, ref recv, true);
+    Val recv_first = gen_expr(borrow g, ref module, ref recv, true);
+    Val recv_val = expr1_as_text(borrow g, ref module, move recv_first, copy span);
     switch by index.kind {
         ExprKind::Range (lo, hi) => { return expr1_slice_of(borrow g, ref module, move recv_val, ref lo, ref hi, ref expr); }
         default => {}
@@ -6907,6 +6952,37 @@ private Val expr1_for_next(borrow Gen g, ref Module module, ref Type ty, ref str
     return nothing();
 }
 
+// Whether a `for` loop walks a value of this type through its `entries()`: a named
+// type whose `at` does not take a whole number, or that has none, and that has an
+// `entries` method that gives a reference.
+private bool expr1_walks_entries(borrow Gen g, ref Module module, ref Ty ty, copy Span span) {
+    bool named = switch by ty {
+        Ty::Named (name, targs) => true,
+        default => false,
+    };
+    if !named {
+        return false;
+    }
+    switch by find_method(borrow g, ref module, ref ty, "at", no_types(), copy span) {
+        some at_method => {
+            GenSig sig = signature_of(ref module, ref at_method);
+            int last = (ref sig.params).len() - 1;
+            if last >= 0 && is_int(ref sig.params[last]) {
+                return false;
+            }
+        }
+        none => {}
+    }
+    switch by find_method(borrow g, ref module, ref ty, "entries", no_types(), copy span) {
+        some entries => {
+            GenSig sig = signature_of(ref module, ref entries);
+            return is_ref(ref sig.ret);
+        }
+        none => {}
+    }
+    return false;
+}
+
 private Val expr1_for_each(borrow Gen g, ref Module module, ref Type ty, ref str var, ref Expr iter, ref Block body) {
     if (ref g.info.iterations).contains(ref iter.span) {
         return expr1_for_next(borrow g, ref module, ref ty, ref var, ref iter, ref body);
@@ -6914,7 +6990,24 @@ private Val expr1_for_each(borrow Gen g, ref Module module, ref Type ty, ref str
     Span span = copy iter.span;
     Ty var_ty = lower_here(ref g, ref ty);
     String var_ll = ll(borrow g, ref module, ref var_ty, copy ty.span);
-    Val collection = gen_expr(borrow g, ref module, ref iter, true);
+    mut Val collection = gen_expr(borrow g, ref module, ref iter, true);
+    // A type that is not walked by its places itself, like a map, whose `at` takes a
+    // key, is walked through what its `entries()` gives.
+    Ty given_ty = stripped(ref collection.ty);
+    if expr1_walks_entries(borrow g, ref module, ref given_ty, copy span) {
+        switch by find_method(borrow g, ref module, ref given_ty, "entries", no_types(), copy span) {
+            some entries => {
+                GenSig sig = signature_of(ref module, ref entries);
+                Ty reference = ty_ref(ref given_ty);
+                String pointer = coerce(borrow g, ref module, move collection, ref reference, copy span);
+                String pointer_ll = p(ref g);
+                String c = new String(ref entries.c);
+                String held = call(borrow g, ref pointer_ll, ref format "@{c}", ref one_arg(ref pointer_ll, ref pointer));
+                collection = immediate(ref held, deep sig.ret);
+            }
+            none => {}
+        }
+    }
     // How many elements there are, and how the one at an index is found.
     Ty collection_ty = stripped(ref collection.ty);
     mut String count = new String("");
@@ -7617,6 +7710,27 @@ private Val call_path(borrow Gen g, ref Module module, ref List<PathSegment> seg
         // The few functions of the built-in file that only the compiler can write.
         if !is_extern && !has_local(ref g, ref first) {
             int count = (ref args).len();
+            // `panic` and `assert` say where they are: the call goes to the function
+            // that takes the place as well, a text that is made here.
+            bool panics = (ref first).equals("panic") && count == 1;
+            bool asserts = (ref first).equals("assert") && count == 2;
+            str with_place = if panics { "hkl_panic_at"; } else { "hkl_assert_at"; };
+            // One in the standard library says what is wrong with how it was used; the
+            // place inside the library would tell nothing more.
+            if (panics || asserts) && has_fn(ref g, ref with_place) && (ref g.options.places).len() > 0 && !in_library(ref module, copy span) {
+                FnRef to = fn_ref(ref g, ref with_place);
+                GenSig sig = signature(gen_fn_at(ref module, copy to.item, copy to.index), ref no_self, ref map);
+                mut List<Ty> written = new List<Ty>();
+                for (int i in 0..count) {
+                    (borrow written).push(deep sig.params[i]);
+                }
+                mut List<String> ops = gen_args(borrow g, ref module, ref args, ref written);
+                String place = str_const(borrow g, ref place_text(ref g, copy span));
+                (borrow ops).push(temp(borrow g, ref module, ref place, str_ty(), copy span));
+                reach(borrow g, ref with_place);
+                String c = fn_c(ref with_place);
+                return emit_call(borrow g, ref module, ref format "@{c}", false, ref sig.params, deep sig.ret, move ops, copy want, copy span);
+            }
             if ((ref first).equals("str_start") || (ref first).equals("str_length")) && count == 1 {
                 GenSig sig = signature(ref decl, ref no_self, ref map);
                 List<String> ops = gen_args(borrow g, ref module, ref args, ref sig.params);
@@ -7644,7 +7758,13 @@ private Val call_path(borrow Gen g, ref Module module, ref List<PathSegment> seg
                 String how = new String(ref whole_name[9..(ref whole_name).len()]);
                 ref String a = ref ops[0];
                 ref String b = ref ops[1];
-                String made = def(borrow g, ref format "{how} i64 {a}, {b}");
+                // For every whole-number type: the plain operation of that width.
+                if !expr1_is_whole(ref sig.ret) {
+                    unsupported(borrow g, ref format "`{whole_name}` of a `{sig.ret}`: it wraps whole numbers around", copy span);
+                    return nothing();
+                }
+                String wrapped_ll = ll(borrow g, ref module, ref sig.ret, copy span);
+                String made = def(borrow g, ref format "{how} {wrapped_ll} {a}, {b}");
                 return immediate(ref made, deep sig.ret);
             }
             // `replace(borrow place, value)`: the new value goes in, the old one comes out.
@@ -7832,6 +7952,18 @@ private Val call_path(borrow Gen g, ref Module module, ref List<PathSegment> seg
     }
     unsupported(borrow g, ref format "the function `{first}::{member}`, which needs the standard library", copy span);
     return nothing();
+}
+
+// The type with `int` for a whole number that has no type yet and `float` for a
+// decimal one, also behind a reference.
+private Ty expr1_settled(ref Ty ty) {
+    switch by ty {
+        Ty::IntLit => { return int_ty(); }
+        Ty::FloatLit => { return Ty::Primitive(Prim::Float64); }
+        Ty::Ref inner => { return Ty::Ref(heap expr1_settled(ref inner)); }
+        default => {}
+    }
+    return deep ty;
 }
 
 // Whether `made` is a named type written without generic arguments and `found` the
@@ -8048,8 +8180,11 @@ private Val binary(borrow Gen g, ref Module module, copy BinOp op, ref Expr lhs,
     if op == BinOp::Eq || op == BinOp::Ne {
         mut String same_op = new String("");
         if is_prim(ref left.ty, Prim::Str) || is_prim(ref right.ty, Prim::Str) {
-            String a = address(borrow g, ref module, ref left, copy span);
-            String b = address(borrow g, ref module, ref right, copy span);
+            // A `String` on the other side is compared as the text it holds.
+            Val left_text = expr1_as_text(borrow g, ref module, move left, copy span);
+            Val right_text = expr1_as_text(borrow g, ref module, move right, copy span);
+            String a = address(borrow g, ref module, ref left_text, copy span);
+            String b = address(borrow g, ref module, ref right_text, copy span);
             same_op = eq_at(borrow g, ref module, ref a, ref b, ref str_ty(), copy span);
         } else if !expr2_scalar(ref left.ty) || !expr2_scalar(ref right.ty) {
             // Compared part by part, or by the type's own `equal`.
@@ -8537,9 +8672,76 @@ private List<Part> dbg_members(ref Gen g, ref Module module, ref Ty ty) {
 
 // ----- the whole program -----
 
+// One file of a program as `panic` and `assert` name it, and where its lines start.
+// The name is the one messages show, without the directory of the main file and
+// with `/` between its parts, so that it is the same wherever the program is built.
+public DebugFile place_file(ref str name, ref str main_name, copy int start, ref str text) {
+    mut int dir = 0;
+    for (int i in 0..(ref main_name).len()) {
+        uint8 b = (ref main_name).byte(copy i);
+        if b == '/' || b == '\\' {
+            dir = i + 1;
+        }
+    }
+    mut int from = 0;
+    if dir > 0 && (ref name).len() > dir && name[0..dir] == main_name[0..dir] {
+        from = copy dir;
+    }
+    mut String shown = new String("");
+    for (int i in from..(ref name).len()) {
+        uint8 b = (ref name).byte(copy i);
+        if b == '\\' {
+            (borrow shown).push_byte('/');
+        } else {
+            (borrow shown).push_byte(copy b);
+        }
+    }
+    mut List<int> line_starts = new List<int>();
+    (borrow line_starts).push(copy start);
+    for (int i in 0..(ref text).len()) {
+        if (ref text).byte(copy i) == '\n' {
+            (borrow line_starts).push(start + i + 1);
+        }
+    }
+    return new DebugFile(copy start, move shown, move line_starts);
+}
+
+// Whether a place is in a file of the standard library.
+private bool in_library(ref Module module, copy Span span) {
+    mut int file = -1;
+    for (int i in 0..(ref module.file_starts).len()) {
+        if module.file_starts[i] <= span.start && (file < 0 || module.file_starts[i] >= module.file_starts[file]) {
+            file = copy i;
+        }
+    }
+    return file >= 0 && file < (ref module.file_packages).len() && module.file_packages[file] == -1;
+}
+
+// Where a place of the program is, as `file:line:column`, for `panic` and `assert`.
+private String place_text(ref Gen g, copy Span span) {
+    mut int at = (ref g.options.places).len() - 1;
+    while at >= 0 {
+        ref DebugFile file = ref g.options.places[at];
+        if file.start <= span.start {
+            mut int line = 0;
+            while line < (ref file.line_starts).len() && file.line_starts[line] <= span.start {
+                line += 1;
+            }
+            if line < 1 {
+                line = 1;
+            }
+            int column = span.start - file.line_starts[line - 1] + 1;
+            ref String path = ref file.path;
+            return format "{path}:{line}:{column}";
+        }
+        at -= 1;
+    }
+    return new String("");
+}
+
 // The options of a plain build: checks in, no debugger, only what `main` reaches.
 public GenOptions plain_options() {
-    return new GenOptions(true, false, new List<DebugFile>(), false, no_units(), false, true);
+    return new GenOptions(true, false, new List<DebugFile>(), false, no_units(), false, true, new List<DebugFile>());
 }
 
 // Turns a checked module into LLVM IR: the whole program as one text, the text of

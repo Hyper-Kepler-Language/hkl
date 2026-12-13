@@ -13,7 +13,7 @@ import stdlib;
 import token;
 
 // The modules of the standard library: the name of each after `std::`.
-private const int std_count = 21;
+private const int std_count = 24;
 
 public str std_name(copy int index) {
     return switch by index {
@@ -38,6 +38,9 @@ public str std_name(copy int index) {
         18 => "random",
         19 => "linear",
         20 => "net",
+        21 => "bytes",
+        22 => "queue",
+        23 => "test",
         default => "",
     };
 }
@@ -548,6 +551,12 @@ private Link no_link() {
 // Loads a program from disk: the main file, every module it imports, and the
 // built-in declarations, all parsed and linked into one module.
 public Loaded load(ref str main_file) {
+    return load_with(ref main_file, "");
+}
+
+// The same with `added` behind the text of the main file, as if it were written
+// there: the `main` that `hklc test` writes for a file of tests.
+public Loaded load_with(ref str main_file, ref str added) {
     String main_path = slashes(ref main_file);
     if !file_exists(ref main_path) {
         mut List<Diag> unread = new List<Diag>();
@@ -589,6 +598,9 @@ public Loaded load(ref str main_file) {
             String path = new String(ref pending.path);
             (borrow errors).push(problem(ref format "cannot read `{path}`", new Span(0, 0)));
             continue;
+        }
+        if (ref pending.key).equals("main") {
+            (borrow text).push_str(ref added);
         }
         int start = copy next_start;
         // One position is left free between files.

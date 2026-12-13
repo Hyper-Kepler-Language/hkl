@@ -86,7 +86,7 @@ void! open_file() {
 void! lines() {
     // Both ends of a line, an empty line, a `\r` alone, and a last line without an end.
     write_file(ref in_home("lines.txt"), "first\nsecond\r\n\nfour\rth\nlast")?;
-    mut FileReader reader = FileReader::open(ref in_home("lines.txt"))?;
+    mut BufferedReader<File> reader = file_reader(ref in_home("lines.txt"))?;
     mut int count = 0;
     for (String line in borrow reader) {
         count += 1;
@@ -95,7 +95,7 @@ void! lines() {
     println(ref format "{count} lines, failed {(ref reader).failed()}");
 
     write_file(ref in_home("ends.txt"), "a\nb\n")?;
-    mut FileReader ends = FileReader::open(ref in_home("ends.txt"))?;
+    mut BufferedReader<File> ends = file_reader(ref in_home("ends.txt"))?;
     mut int seen = 0;
     for (String line in borrow ends) {
         seen += 1;
@@ -103,21 +103,21 @@ void! lines() {
     println(ref format "a file that ends with an end of line has {seen} lines");
 
     write_file(ref in_home("empty.txt"), "")?;
-    mut FileReader nothing = FileReader::open(ref in_home("empty.txt"))?;
+    mut BufferedReader<File> nothing = file_reader(ref in_home("empty.txt"))?;
     println(ref format "an empty file has a line: {(borrow nothing).read_line() != none}");
     return;
 }
 
 // A file of a few megabytes, written through a writer and read back in pieces.
 void! large() {
-    mut FileWriter writer = FileWriter::create(ref in_home("large.txt"))?;
+    mut BufferedWriter<File> writer = file_writer(ref in_home("large.txt"))?;
     mut int written = 0;
     for (int i in 0..200000) {
         String line = format "line number {i} of the large file";
         (borrow writer).write_line(ref line)?;
         written += (ref line).len() + 1;
     }
-    (borrow writer).close()?;
+    (borrow writer).flush()?;
     FileInfo info = file_info(ref in_home("large.txt"))?;
     println(ref format "large: {written} bytes written, the size is the same: {info.size == written}, a file: {info.kind}");
 
@@ -140,7 +140,7 @@ void! large() {
     }
     println(ref format "read back in pieces: the same {total == written}, {ends} lines");
 
-    mut FileReader reader = FileReader::open(ref in_home("large.txt"))?;
+    mut BufferedReader<File> reader = file_reader(ref in_home("large.txt"))?;
     mut int count = 0;
     mut bool right = true;
     for (String line in borrow reader) {

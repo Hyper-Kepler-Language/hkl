@@ -132,7 +132,7 @@ int main() {
     fill(borrow list, 100);
     fill(borrow other, 50);
     println(ref format "sums {sumAll(ref list)} {sumAll(ref other)} counts {howMany(ref list)} {howMany(ref other)}");
-    List<int> collected = collect((borrow list).drain());
-    println(ref format "collected {(ref collected).len()} counted {count((borrow other).drain())}");
+    List<int> collected = (borrow list).drain().collect();
+    println(ref format "collected {(ref collected).len()} counted {(borrow other).drain().count()}");
     return 0;
 }

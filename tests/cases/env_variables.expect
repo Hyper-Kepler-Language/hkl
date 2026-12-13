@@ -1,0 +1,16 @@
+check: 0
+tests/cases/env_variables.hkl: ok, 2 declarations
+--- messages
+--- run: 0
+before: not set
+set: [one] [two = 2]
+set again: [another]
+among all: true true, with the value: two = 2
+more than these two: true, PATH or Path is one: true
+taken out: not set, the other stays: [two = 2]
+no longer among all: true
+without a name: InvalidArgument true
+a name with `=` in it: InvalidArgument true
+the program: absolute true, a file true
+arguments: 1
+--- messages

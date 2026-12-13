@@ -1,0 +1,87 @@
+// A `T?` and a `T!` say whether they hold a value, and give it or another in its place.
+import std::io;
+import std::list;
+import std::string;
+import std::text;
+
+enum Trouble {
+    Empty,
+    int TooLong,
+}
+
+int? first_even(ref List<int> numbers) {
+    for (int n in ref numbers) {
+        if n % 2 == 0 {
+            return n;
+        }
+    }
+    return none;
+}
+
+String? name_of(copy int id) {
+    if id == 1 {
+        return new String("ann");
+    }
+    return none;
+}
+
+int!Trouble length(ref str text) {
+    if (ref text).len() == 0 {
+        return Trouble::Empty;
+    }
+    if (ref text).len() > 5 {
+        return Trouble::TooLong((ref text).len());
+    }
+    return (ref text).len();
+}
+
+String! shout(ref str text) {
+    if (ref text).len() == 0 {
+        return Error::InvalidArgument;
+    }
+    return to_upper(ref text);
+}
+
+// In generic code.
+T pick<T>(move T? maybe, move T other) {
+    return (move maybe).or(move other);
+}
+
+int main() {
+    mut List<int> numbers = new List<int>();
+    (borrow numbers).push(3);
+    (borrow numbers).push(8);
+    mut List<int> odd = new List<int>();
+    (borrow odd).push(5);
+
+    // A value or another in its place.
+    println(ref format "{first_even(ref numbers).or(-1)} {first_even(ref odd).or(-1)} {parse_int("12").or(0)} {parse_int("x").or(0)}");
+    // Is there one.
+    int? found = first_even(ref numbers);
+    int? missing = first_even(ref odd);
+    println(ref format "{(ref found).is_some()} {(ref found).is_none()} {(ref missing).is_some()} {(ref missing).is_none()}");
+    // A value that owns something: what is not used is released.
+    String ann = name_of(1).or(new String("nobody"));
+    String nobody = name_of(2).or(new String("nobody"));
+    println(ref format "{ann} {nobody}");
+
+    // A `T!E`.
+    println(ref format "{length("abc").or(0)} {length("").or(0)} {length("abcdefgh").or(0)}");
+    int!Trouble fine = length("abc");
+    int!Trouble long = length("abcdefgh");
+    println(ref format "{(ref fine).is_ok()} {(ref fine).is_error()} {(ref long).is_ok()} {(ref long).is_error()}");
+    // The value as a `T?`, the error as an `E?`.
+    println(ref format "{length("ab").ok().or(-1)} {length("").ok().or(-1)} {length("ab").error().is_none()} {length("").error() == Trouble::Empty}");
+    switch by length("abcdefgh").error() {
+        some Trouble::TooLong size => { println(ref format "too long by {size - 5}"); }
+        default => { println("not too long"); }
+    }
+    // A `T!` with the built-in errors.
+    String loud = shout("hey").or(new String("?"));
+    String quiet = shout("").or(new String("?"));
+    println(ref format "{loud} {quiet} {shout("").error() == Error::InvalidArgument} {shout("a").is_ok()}");
+
+    // In generic code, and one after the other.
+    println(ref format "{pick(first_even(ref odd), 7)} {pick(name_of(1), new String("x"))} {first_even(ref odd).or(first_even(ref numbers).or(0))}");
+    return 0;
+}

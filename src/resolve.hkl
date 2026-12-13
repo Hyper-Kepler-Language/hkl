@@ -283,6 +283,16 @@ private String type_key(ref Type ty) {
             }
         }
         TypeKind::Primitive prim => { return new String(prim_word(copy prim)); }
+        // The shapes that are built in: `extend<T> T? { ... }` gives every `T?` a
+        // method. Their names here are no names a program can write.
+        TypeKind::Failable inner => { return new String("T?"); }
+        TypeKind::Errorable (value, wrong) => { return new String("T!"); }
+        TypeKind::Slice inner => { return new String("T[]"); }
+        // A tuple of each number of parts is a shape of its own: `(2)`, `(3)`, ...
+        TypeKind::Tuple parts => {
+            int count = (ref parts).len();
+            return format "({count})";
+        }
         default => {}
     }
     return new String("");
@@ -1676,6 +1686,7 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
             for (int i in 0..(ref parts).len()) {
                 switch by parts[i] {
                     FormatPart::Value value => { resolve_expr(borrow r, ref value, false); }
+                    FormatPart::Formed (value, form) => { resolve_expr(borrow r, ref value, false); }
                     default => {}
                 }
             }

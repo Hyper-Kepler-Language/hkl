@@ -1,0 +1,8 @@
+check: 0
+tests/cases/panic_place.hkl: ok, 2 declarations
+--- messages
+--- run: 101
+one is fine
+--- messages
+hkl: three is right out
+  at panic_place.hkl:7:9

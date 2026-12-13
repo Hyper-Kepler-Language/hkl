@@ -8,6 +8,7 @@
 import std::container;
 import std::list;
 import std::map;
+import std::string;
 
 public type Set<T> {
     private Map<T, bool> map;
@@ -63,6 +64,51 @@ extend<T: Hash> Set<T> {
     public SetDrain<T> drain(borrow self) {
         return SetDrain<T>::taking((borrow self.map).drain());
     }
+
+    // The elements one by one, in the order they were added, for a chain of iterator
+    // steps. They stay in the set: each is handed out as a `View`. The iterator is
+    // that of the keys of the map underneath.
+    public MapKeys<T, bool> each(ref self) {
+        return (ref self.map).keys();
+    }
+}
+
+// Sets made from two others. The elements are copied, so they are of a type that can
+// be deep-copied; the two sets stay as they are.
+extend<T: Hash + Deepcopy> Set<T> {
+    // The elements that are in this set and in `other`, in the order of this one.
+    public Set<T> both(ref self, ref Set<T> other) {
+        mut Set<T> out = new Set<T>();
+        for (T value in ref self) {
+            if (ref other).contains(ref value) {
+                (borrow out).insert(deep value);
+            }
+        }
+        return out;
+    }
+
+    // The elements that are in this set or in `other`: those of this one first.
+    public Set<T> either(ref self, ref Set<T> other) {
+        mut Set<T> out = new Set<T>();
+        for (T value in ref self) {
+            (borrow out).insert(deep value);
+        }
+        for (T value in ref other) {
+            (borrow out).insert(deep value);
+        }
+        return out;
+    }
+
+    // The elements of this set that are not in `other`.
+    public Set<T> without(ref self, ref Set<T> other) {
+        mut Set<T> out = new Set<T>();
+        for (T value in ref self) {
+            if !(ref other).contains(ref value) {
+                (borrow out).insert(deep value);
+            }
+        }
+        return out;
+    }
 }
 
 extend<T: Hash> Set<T> with Container {
@@ -102,5 +148,19 @@ extend<T> SetDrain<T> {
 extend<T> SetDrain<T> with Iterator<T> {
     T? next(borrow self) {
         return (borrow self.entries).next()?.key;
+    }
+}
+
+// A set is written with its elements in the order they were added: `{3, 5}`.
+extend<T: Hash + Show> Set<T> with Show {
+    void show(ref self, borrow String out) {
+        (borrow out).push_str("{");
+        for (int i in 0..(ref self).len()) {
+            if i > 0 {
+                (borrow out).push_str(", ");
+            }
+            (ref self[i]).show(borrow out);
+        }
+        (borrow out).push_str("}");
     }
 }

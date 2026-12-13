@@ -1,0 +1,129 @@
+// What `std::sync` has besides locks and channels that wait: channels asked without
+// waiting or with a time limit, a flag, a lock for many readers, a value made once.
+import std::io;
+import std::list;
+import std::string;
+import std::sync;
+import std::time;
+
+AtomicBool started = new AtomicBool(false);
+Atomic made = new Atomic(0);
+Atomic reading_now = new Atomic(0);
+Atomic most_readers = new Atomic(0);
+Once<List<int>> table = new Once<List<int>>();
+ReadWriteLock<List<int>> shared = new ReadWriteLock<List<int>>(new List<int>());
+
+List<int> build() {
+    (ref made).add(1);
+    mut List<int> squares = new List<int>();
+    for (int i in 0..5) {
+        (borrow squares).push(i * i);
+    }
+    return squares;
+}
+
+routine int asks_table() {
+    ref List<int> squares = (ref table).get(build);
+    return squares[4];
+}
+
+routine void reads() {
+    for (int round in 0..50) {
+        (ref shared).read(function void(ref List<int> numbers) {
+            int now = (ref reading_now).add(1);
+            // The largest number of readers seen inside at once.
+            while now > (ref most_readers).get() {
+                (ref most_readers).set(copy now);
+            }
+            // A list that is being changed would have an odd length here.
+            if (ref numbers).len() % 2 != 0 {
+                println("a reader saw half a change");
+            }
+            (ref reading_now).add(-1);
+        });
+    }
+}
+
+routine void changes() {
+    for (int round in 0..50) {
+        (ref shared).change(function void(borrow List<int> numbers) {
+            (borrow numbers).push(1);
+            (borrow numbers).push(2);
+        });
+    }
+}
+
+routine void sends_late(move Sender<int> sender) {
+    switch by pause(60) {
+        ok => {}
+        error why => {}
+    }
+    switch by (ref sender).send(7) {
+        ok => {}
+        error why => {}
+    }
+}
+
+void channels() {
+    Channel<int> channel = new Channel<int>(2);
+    Sender<int> sender = (ref channel).sender();
+    Receiver<int> receiver = (ref channel).receiver();
+
+    println(ref format "nothing there: {(ref receiver).try_receive() == none}");
+    println(ref format "two go in: {(ref sender).try_send(1) == none} {(ref sender).try_send(2) == none}");
+    switch by (ref sender).try_send(3) {
+        some back => { println(ref format "the third comes back: {back}"); }
+        none => { println("the third went in"); }
+    }
+    switch by (ref sender).send_within(4, 30) {
+        ok => { println("a full channel took a value"); }
+        error why => { println(ref format "a full channel, with a time limit: timed out {why == Error::TimedOut}"); }
+    }
+    println(ref format "out again: {(ref receiver).try_receive() == 1} {(ref receiver).try_receive() == 2} {(ref receiver).try_receive() == none}");
+    switch by (ref receiver).receive_within(30) {
+        ok value => { println("an empty channel gave a value"); }
+        error why => { println(ref format "an empty channel, with a time limit: timed out {why == Error::TimedOut}"); }
+    }
+
+    // A value that comes within the limit is received.
+    group late;
+    invoke sends_late((ref sender).another()) in late;
+    switch by (ref receiver).receive_within(5000) {
+        ok value => { println(ref format "what came in time: {value}"); }
+        error why => { println("nothing came in time"); }
+    }
+    wait late;
+}
+
+int main() {
+    channels();
+
+    println(ref format "the flag: {(ref started).get()} {(ref started).swap(true)} {(ref started).get()}");
+    println(ref format "only one sets it: {(ref started).replace(false, true)} {(ref started).replace(true, false)} {(ref started).get()}");
+
+    // Many tasks ask for the table at once: it is made once.
+    println(ref format "made before anyone asked: {(ref table).is_made()}");
+    mut int[8] answers = [0; 8];
+    group asking;
+    for (int i in 0..8) {
+        answers[i] = invoke asks_table() in asking;
+    }
+    wait asking;
+    mut int total = 0;
+    for (int i in 0..8) {
+        total += answers[i];
+    }
+    println(ref format "eight answers add up to {total}, made {(ref made).get()} time, there now: {(ref table).is_made()}");
+
+    // Readers and tasks that change, at the same time.
+    group busy;
+    for (int i in 0..4) {
+        invoke reads() in busy;
+    }
+    invoke changes() in busy;
+    invoke changes() in busy;
+    wait busy;
+    println(ref format "after two tasks changed it 50 times each: {(ref (ref shared).get()).len()} elements");
+    println(ref format "readers were inside: {(ref most_readers).get() >= 1}, none is left: {(ref reading_now).get() == 0}");
+    return 0;
+}
