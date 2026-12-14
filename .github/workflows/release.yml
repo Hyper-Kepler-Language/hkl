@@ -105,22 +105,85 @@ jobs:
           if-no-files-found: error
 
   # Each archive is unpacked on its own system, and the test cases are run with it.
+  # The release waits for these systems.
   test:
     needs: build
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { system: linux-x64, runner: ubuntu-24.04, required: true }
-          - { system: linux-arm64, runner: ubuntu-24.04-arm, required: true }
-          - { system: windows-x64, runner: windows-2025, required: true }
-          - { system: windows-arm64, runner: windows-11-arm, required: false }
-          - { system: macos-arm64, runner: macos-15, required: false }
-          - { system: macos-x64, runner: macos-15-intel, required: false }
+          - { system: linux-x64, runner: ubuntu-24.04 }
+          - { system: linux-arm64, runner: ubuntu-24.04-arm }
+          - { system: windows-x64, runner: windows-2025 }
     runs-on: ${{ matrix.runner }}
-    # Systems on which hkl has never run yet: what they show is reported, and does not
-    # stop the release. Make them required once they pass.
-    continue-on-error: ${{ !matrix.required }}
+    steps:
+      # The files as they are in the repository: Windows would otherwise get each line
+      # ending with "\r\n", which changes what the tests read and embed.
+      - name: Line endings as they are
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - name: clang on Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang
+
+      - name: clang on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            choco install llvm -y --no-progress
+            "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          }
+
+      - name: Unpack (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          set -eu
+          mkdir -p build
+          tar -xzf dist/hkl-${{ matrix.system }}.tar.gz -C dist
+          cp dist/hkl-${{ matrix.system }}/hklc build/hklc
+
+      - name: Unpack (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          Expand-Archive dist/hkl-${{ matrix.system }}.zip dist -Force
+          Copy-Item dist/hkl-${{ matrix.system }}/hklc.exe build/hklc.exe
+
+      - name: Tests (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh test.sh
+
+      - name: Tests (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\test.ps1
+
+  # The same on the other systems. What they show is reported, and the release does
+  # not wait for them: GitHub may have no runner for one of them for a long while,
+  # and a job that never starts counts as failed. Move a system up into `test` once
+  # its runners are always there.
+  test-more:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: windows-arm64, runner: windows-11-arm }
+          - { system: macos-arm64, runner: macos-15 }
+          - { system: macos-x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
     steps:
       # The files as they are in the repository: Windows would otherwise get each line
       # ending with "\r\n", which changes what the tests read and embed.
