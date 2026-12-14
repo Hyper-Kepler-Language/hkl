@@ -1,0 +1,43 @@
+// What still refers to a temporary or a local value: a value made by a call and
+// given where a reference is taken, and a closure that captures a variable.
+
+import std::io;
+import std::string;
+
+type Device { int handle; }
+type Buffer { ref Device device; int handle; }
+type Plain = function<int(copy int)>;
+type Holder { Plain step; int handle; }
+
+Device make_device() { return new Device(3); }
+String make_text() { return new String("text"); }
+str first_part(ref String text) { return (ref text).as_str(); }
+
+// A field that is a reference, given a value made right there.
+Buffer to_a_field() {
+    Buffer made = new Buffer(make_device(), 1);
+    return made;
+}
+
+// A parameter taken by `ref`, given a value made right there.
+str to_a_parameter() {
+    str part = first_part(make_text());
+    return part;
+}
+
+// A receiver taken by `ref`.
+str to_a_receiver() {
+    str part = make_text().as_str();
+    return part;
+}
+
+// A closure that captures a local variable.
+Holder captures() {
+    int base = 2;
+    Holder made = new Holder(function int(copy int n) with (copy base) { return n + base; }, 1);
+    return made;
+}
+
+int main() {
+    return 0;
+}

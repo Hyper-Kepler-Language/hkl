@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/null_pointer_errors.hkl:3:18: error: expected `ptr<int>`, found `ptr<bool>`
+   |
+ 3 |     ptr<int> b = null<bool>;
+   |                  ^^^^^^^^^^
+

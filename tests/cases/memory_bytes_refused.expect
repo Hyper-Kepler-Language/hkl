@@ -1,0 +1,38 @@
+check: 1
+--- messages
+tests/cases/memory_bytes_refused.hkl:11:21: error: `bytes_of` copies its `T`, but a `String` owns a resource and cannot be copied
+    |
+ 11 |     uint8[] bytes = bytes_of(ref name);
+    |                     ^^^^^^^^^^^^^^^^^^
+
+tests/cases/memory_bytes_refused.hkl:12:20: error: `zeroed` copies its `T`, but a `String` owns a resource and cannot be copied
+    |
+ 12 |     String empty = zeroed();
+    |                    ^^^^^^^^
+
+tests/cases/memory_bytes_refused.hkl:17:5: error: `copy_into` copies its `T`, but a `String` owns a resource and cannot be copied
+    |
+ 17 |     copy_into((borrow others).as_mut_slice(), (ref names).as_slice());
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/memory_bytes_refused.hkl:18:26: error: `as_bytes` copies its `T`, but a `String` owns a resource and cannot be copied
+    |
+ 18 |     uint8[] name_bytes = (ref names).as_slice().as_bytes();
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/memory_bytes_refused.hkl:20:17: error: `number_at` needs `T` to implement `Number`, but `bool` does not
+    |
+ 20 |     bool flag = number_at(ref four, 0);
+    |                 ^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/memory_bytes_refused.hkl:21:21: error: `as_slice_of` needs `U` to implement `Number`, but `bool` does not
+    |
+ 21 |     bool[]? flags = (ref four).as_slice_of();
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/memory_bytes_refused.hkl:23:20: error: `slice_of` makes a view of the memory a `ptr` points at: it needs an `unsafe` block
+    |
+ 23 |     uint8[] view = slice_of::<uint8>(copy start, 4);
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+7 errors

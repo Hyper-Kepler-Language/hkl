@@ -1,0 +1,5 @@
+// A `null<T>` is a `ptr<T>` and fits no other pointer.
+int main() {
+    ptr<int> b = null<bool>;
+    return 0;
+}

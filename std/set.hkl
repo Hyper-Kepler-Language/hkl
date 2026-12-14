@@ -111,6 +111,10 @@ extend<T: Hash + Deepcopy> Set<T> {
     }
 }
 
+// A set that is not given is empty.
+extend<T> Set<T> with Zero {
+}
+
 extend<T: Hash> Set<T> with Container {
     int len(ref self) {
         return (ref self.map).len();

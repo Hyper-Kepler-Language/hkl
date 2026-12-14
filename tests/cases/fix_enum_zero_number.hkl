@@ -1,0 +1,47 @@
+// A numbered enum without a variant numbered 0 may say `with Zero`: its zero is the
+// number 0, which none of its variants is. That is what C leaves in a structure it
+// fills only in part.
+import std::io;
+import std::memory;
+import std::string;
+
+enum Driver: int32 {
+    Proprietary = 1,
+    Open = 2,
+}
+
+extend Driver with Zero {
+}
+
+type Properties {
+    public uint32 version;
+    public Driver driver;
+}
+
+extend Properties with Zero {
+}
+
+void show(copy Driver driver) {
+    switch by driver {
+        Driver::Proprietary => { println("proprietary"); }
+        Driver::Open => { println("open"); }
+        default => { println(ref format "number {driver as int32}"); }
+    }
+}
+
+int main() {
+    Properties left = new Properties();
+    show(copy left.driver);
+    Properties made = zeroed();
+    show(copy made.driver);
+    Driver later;
+    show(copy later);
+    // The number 0 is none of the variants.
+    switch by 0 as Driver? {
+        some d => { println("a variant"); }
+        none => { println("none"); }
+    }
+    Properties given = new Properties(3, Driver::Open);
+    show(copy given.driver);
+    return 0;
+}

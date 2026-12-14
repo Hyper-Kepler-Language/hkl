@@ -1,0 +1,68 @@
+// A field of a type that has no zero must be given: the error says why it has none.
+import std::time;
+
+enum Color {
+    Red,
+    Green,
+}
+
+enum Level {
+    Low = 1,
+    High = 2,
+}
+
+enum Shape {
+    float32 Circle,
+    Empty,
+}
+
+type Memory {
+    int size;
+}
+
+extend Memory {
+    Memory new(copy int size) {
+        return Memory { size = copy size; };
+    }
+}
+
+type Boxed {
+    heap<int> inside;
+}
+
+type Holder {
+    heap<int> boxed;
+    int! result;
+    function<int(copy int)> step;
+    Color color;
+    Level level;
+    Shape shape;
+    Memory memory;
+    Duration pause;
+    Boxed nested;
+    heap<int>[2] boxes;
+    (int, heap<int>) pair;
+    int fine;
+}
+
+extend Holder {
+    Holder make() {
+        return Holder { fine = 1; };
+    }
+}
+
+type Pair<T> {
+    T first;
+    int second;
+}
+
+extend<T> Pair<T> {
+    Pair<T> make() {
+        return Pair<T> { second = 1; };
+    }
+}
+
+int main() {
+    Boxed boxed = new Boxed();
+    return 0;
+}

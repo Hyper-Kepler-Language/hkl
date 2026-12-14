@@ -1,0 +1,10 @@
+// A function in an `extern` block is one of C; one that C calls is declared on its own.
+extern "C" {
+    int32 written_here(copy int32 value) {
+        return value;
+    }
+}
+
+int main() {
+    return 0;
+}

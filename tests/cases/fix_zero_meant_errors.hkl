@@ -1,0 +1,65 @@
+// `extend T with Zero { }` is checked where it is written: every field of the type
+// must have a zero, a plain enum needs a variant numbered 0, and a generic field needs
+// the bound `Zero`. A numbered enum may say it without one: its zero is the number 0.
+enum Shade {
+    Dark,
+    Light,
+}
+
+extend Shade with Zero {
+}
+
+// Fine: numbered, so its zero is the number 0.
+enum Level {
+    Low = 1,
+    High = 2,
+}
+
+extend Level with Zero {
+}
+
+// Not said, so a value of it that is left out is an error.
+enum Driver {
+    First = 1,
+    Second = 2,
+}
+
+type Properties {
+    Driver driver;
+}
+
+type Holder {
+    heap<int> boxed;
+    int count;
+}
+
+extend Holder with Zero {
+}
+
+type Callback {
+    function<int(copy int)> step;
+}
+
+extend Callback with Zero {
+}
+
+type Boxed<T> {
+    T inside;
+}
+
+extend<T> Boxed<T> with Zero {
+}
+
+// Fine: every field has a zero.
+type Fine {
+    ptr<uint8> data;
+    Level? level;
+}
+
+extend Fine with Zero {
+}
+
+int main() {
+    Properties properties = new Properties();
+    return 0;
+}

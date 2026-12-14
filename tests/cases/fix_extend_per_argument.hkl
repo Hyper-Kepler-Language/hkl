@@ -1,0 +1,129 @@
+// An `extend` block written for some generic arguments of a type (`Box<Apple>`)
+// is for those only: a `Box<Pear>` has the functions of its own block.
+import std::io;
+import std::list;
+import std::string;
+
+interface Named {
+    str name(ref self);
+
+    // A function with a body in the interface uses the right `name`.
+    String greeting(ref self) {
+        str found = (ref self).name();
+        return format "hello {found}";
+    }
+}
+
+type Box<K> {
+    int value;
+}
+
+// Another interface with a function `name`.
+interface Titled {
+    str name(ref self);
+}
+
+type Apple {}
+type Pear {}
+type Plum {}
+
+// A type with a `name` of `Named` and one of `Titled`: a bound says which is meant.
+type Both {}
+
+extend Both with Titled {
+    str name(ref self) {
+        return "titled";
+    }
+}
+
+extend Both with Named {
+    str name(ref self) {
+        return "named";
+    }
+}
+
+str title_of<T: Titled>(ref T thing) {
+    return (ref thing).name();
+}
+
+extend Box<Apple> with Named {
+    str name(ref self) {
+        return "apple";
+    }
+}
+
+extend Box<Pear> with Named {
+    str name(ref self) {
+        return "pear";
+    }
+}
+
+// Functions of the type's own, one block for each argument, with one name.
+extend Box<Apple> {
+    int weight(ref self) {
+        return self.value * 10;
+    }
+
+    Box<Apple> make() {
+        return new Box<Apple>(7);
+    }
+}
+
+extend Box<Pear> {
+    int weight(ref self) {
+        return self.value * 100;
+    }
+
+    Box<Pear> make() {
+        return new Box<Pear>(8);
+    }
+}
+
+// For every argument: next to the blocks for some, under other names.
+extend<K> Box<K> {
+    int doubled(ref self) {
+        return self.value * 2;
+    }
+}
+
+str name_of<T: Named>(ref T thing) {
+    return (ref thing).name();
+}
+
+int main() {
+    Box<Apple> apple = new Box<Apple>(1);
+    Box<Pear> pear = new Box<Pear>(2);
+    Box<Plum> plum = new Box<Plum>(3);
+
+    // Through a generic bound.
+    println(name_of(ref apple));
+    println(name_of(ref pear));
+    // Called directly.
+    println((ref apple).name());
+    println((ref pear).name());
+    // Through a function with a body in the interface.
+    println(ref (ref apple).greeting());
+    println(ref (ref pear).greeting());
+
+    // Through values of the interface.
+    mut List<heap<Named>> all = new List<heap<Named>>();
+    (borrow all).push(heap new Box<Pear>(5));
+    (borrow all).push(heap new Box<Apple>(6));
+    for (heap<Named> one in ref all) {
+        println((ref one).name());
+    }
+
+    // Plain functions.
+    println(ref format "{(ref apple).weight()} {(ref pear).weight()}");
+    Box<Apple> made_apple = Box<Apple>::make();
+    Box<Pear> made_pear = Box<Pear>::make();
+    println(ref format "{made_apple.value} {made_pear.value}");
+    println(ref format "{(ref apple).doubled()} {(ref pear).doubled()} {(ref plum).doubled()}");
+
+    Both both = new Both();
+    println(ref format "{name_of(ref both)} {title_of(ref both)}");
+    heap<Named> named = heap new Both();
+    heap<Titled> titled = heap new Both();
+    println(ref format "{(ref named).name()} {(ref titled).name()}");
+    return 0;
+}

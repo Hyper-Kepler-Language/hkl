@@ -1,0 +1,61 @@
+check: 0
+tests/cases/zero_default_variable.hkl: ok, 4 declarations
+--- messages
+tests/cases/zero_default_variable.hkl:26:5: info: `picked` is used before it is given a value: it is zero (0)
+    |
+ 26 |     int picked;
+    |     ^^^^^^^^^^^
+
+tests/cases/zero_default_variable.hkl:34:5: info: `count` is used before it is given a value: it is zero (0)
+    |
+ 34 |     int count;
+    |     ^^^^^^^^^^
+
+tests/cases/zero_default_variable.hkl:47:5: info: `squares` is used before it is given a value: it is zero (every element is zero)
+    |
+ 47 |     int[8] squares;
+    |     ^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_variable.hkl:53:5: info: `at` is used before it is given a value: it is zero (every field is zero)
+    |
+ 53 |     Point at;
+    |     ^^^^^^^^^
+
+tests/cases/zero_default_variable.hkl:57:5: info: `found` is used before it is given a value: it is zero (`none`)
+    |
+ 57 |     int? found;
+    |     ^^^^^^^^^^^
+
+tests/cases/zero_default_variable.hkl:63:5: info: `done` is used before it is given a value: it is zero (false)
+    |
+ 63 |     bool done;
+    |     ^^^^^^^^^^
+
+tests/cases/zero_default_variable.hkl:64:5: info: `name` is used before it is given a value: it is zero (an empty text)
+    |
+ 64 |     str name;
+    |     ^^^^^^^^^
+
+tests/cases/zero_default_variable.hkl:65:5: info: `nowhere` is used before it is given a value: it is zero (a pointer to nothing)
+    |
+ 65 |     ptr<int> nowhere;
+    |     ^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_variable.hkl:70:9: info: `seen` is used before it is given a value: it is zero (0)
+    |
+ 70 |         int seen;
+    |         ^^^^^^^^^
+
+--- run: 0
+2
+grown
+1
+9 0
+3 0
+none
+false [] 0
+0
+1
+2
+7 9 7 0
+--- messages

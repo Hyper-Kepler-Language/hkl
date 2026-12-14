@@ -1,0 +1,41 @@
+// A C function as a value is the address of some code: it refers to nothing, so the
+// one a call gives back keeps none of the call's arguments borrowed. The same holds
+// for any generic type that holds nothing of its argument.
+
+import std::io;
+import std::string;
+
+type Step = extern function<int32(copy int32)>;
+type Find = extern function<Step(copy ptr<uint8>)>;
+type Found { Step step; }
+
+// Holds a number for a kind of thing, and nothing of the kind.
+type Tagged<K> { uint64 raw; }
+
+extern "C" int32 twice(copy int32 n) { return n * 2; }
+extern "C" Step find_step(copy ptr<uint8> name) { return twice; }
+
+Found look(copy Find find) {
+    mut Found found = new Found(twice);
+    unsafe {
+        found.step = find(str_start("step"));
+    }
+    return found;
+}
+
+// Takes a text by `ref` and gives a C function.
+Step pick(ref String name) { return twice; }
+
+Tagged<str> tag_of(ref String name) { return new Tagged<str>((ref name).len() as uint64); }
+
+int main() {
+    Found found = look(find_step);
+    int32 four = unsafe { (found.step)(2); };
+    mut String name = new String("step");
+    Step step = pick(ref name);
+    Tagged<str> tag = tag_of(ref name);
+    (borrow name).push_str("s");
+    int32 six = unsafe { step(3); };
+    println(ref format "{four} {six} {tag.raw} {name}");
+    return 0;
+}

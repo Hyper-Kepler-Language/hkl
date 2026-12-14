@@ -1,0 +1,23 @@
+check: 0
+tests/cases/fix_drop_keeps_references_run.hkl: ok, 13 declarations
+--- messages
+--- run: 0
+in order
+buffer 2 of device 1 goes
+buffer 1 of device 1 goes
+device 1 goes
+buffer 3 used up
+buffer 3 of device 2 goes
+device taken
+device 2 goes
+inner 4
+buffer 4 of device 3 goes
+device taken
+device 3 goes
+1 0
+one two
+arm 5
+buffer 5 of device 4 goes
+device taken
+device 4 goes
+--- messages

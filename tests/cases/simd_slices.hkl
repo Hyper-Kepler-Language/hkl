@@ -4,6 +4,7 @@ import std::io;
 import std::list;
 import std::string;
 import std::simd;
+import std::memory;
 
 List<float32> floats(copy int count, copy int seed) {
     mut List<float32> out = new List<float32>();

@@ -9,9 +9,11 @@
 // It is a demonstration. Before anything like it faces a network: put TLS in front of
 // it, keep the password as a salted slow hash, and keep the secret out of the source.
 
+import std::bits;
 import std::io;
 import std::list;
 import std::map;
+import std::memory;
 import std::string;
 import std::text;
 import std::time;
@@ -56,15 +58,6 @@ extern "C" {
 
 // ----- bytes -----
 
-// The bytes of a text.
-List<uint8> bytes_of(ref str text) {
-    mut List<uint8> out = new List<uint8>();
-    for (int i in 0..(ref text).len()) {
-        (borrow out).push((ref text).byte(copy i));
-    }
-    return out;
-}
-
 void push_hex(borrow String out, copy uint8 value) {
     str digits = "0123456789abcdef";
     (borrow out).push_byte((ref digits).byte((value as int) / 16));
@@ -105,21 +98,15 @@ List<uint8> random_bytes(copy int count) {
 
 // ----- SHA-1 and HMAC -----
 //
-// The numbers of SHA-1 have 32 bits. They are kept in 64 bits and cut back after
-// every step, because arithmetic in hkl stops the program when a result does not fit.
-
-const uint64 low32 = 4294967295;
-
-uint64 rotate_left(copy uint64 value, copy uint64 places) {
-    return ((value << places) | (value >> (32 - places))) & low32;
-}
+// The numbers of SHA-1 have 32 bits, and its additions go round past the largest
+// one: `wrapping_add`.
 
 List<uint8> sha1(ref List<uint8> message) {
-    mut uint64 h0 = 1732584193;
-    mut uint64 h1 = 4023233417;
-    mut uint64 h2 = 2562383102;
-    mut uint64 h3 = 271733878;
-    mut uint64 h4 = 3285377520;
+    mut uint32 h0 = 1732584193;
+    mut uint32 h1 = 4023233417;
+    mut uint32 h2 = 2562383102;
+    mut uint32 h3 = 271733878;
+    mut uint32 h4 = 3285377520;
 
     // The message, a one bit, zeros, and the length in bits: a whole number of
     // blocks of 64 bytes.
@@ -130,31 +117,29 @@ List<uint8> sha1(ref List<uint8> message) {
     }
     uint64 bits = ((ref message).len() as uint64) * 8;
     for (int i in 0..8) {
-        (borrow padded).push(((bits >> ((7 - i) as uint64 * 8)) & 255) as uint8);
+        (borrow padded).push(field(copy bits, (7 - i) * 8, 8) as uint8);
     }
 
-    mut List<uint64> w = new List<uint64>();
-    for (int i in 0..80) {
-        (borrow w).push(0);
-    }
-    for (int block in 0..((ref padded).len() / 64)) {
+    uint8[] bytes = (ref padded).as_slice();
+    mut List<uint32> w = List<uint32>::filled(80, 0);
+    for (int block in 0..((ref bytes).len() / 64)) {
+        // The words of the block have their highest byte first.
         for (int i in 0..16) {
-            int at = block * 64 + i * 4;
-            w[i] = ((padded[at] as uint64) << 24) | ((padded[at + 1] as uint64) << 16) | ((padded[at + 2] as uint64) << 8) | (padded[at + 3] as uint64);
+            w[i] = from_big_endian(number_at::<uint32>(ref bytes, block * 64 + i * 4));
         }
         for (int i in 16..80) {
             w[i] = rotate_left(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
         }
-        mut uint64 a = copy h0;
-        mut uint64 b = copy h1;
-        mut uint64 c = copy h2;
-        mut uint64 d = copy h3;
-        mut uint64 e = copy h4;
+        mut uint32 a = copy h0;
+        mut uint32 b = copy h1;
+        mut uint32 c = copy h2;
+        mut uint32 d = copy h3;
+        mut uint32 e = copy h4;
         for (int i in 0..80) {
-            mut uint64 f = 0;
-            mut uint64 k = 0;
+            mut uint32 f = 0;
+            mut uint32 k = 0;
             if i < 20 {
-                f = (b & c) | ((~b & low32) & d);
+                f = (b & c) | (~b & d);
                 k = 1518500249;
             } else if i < 40 {
                 f = b ^ c ^ d;
@@ -166,30 +151,25 @@ List<uint8> sha1(ref List<uint8> message) {
                 f = b ^ c ^ d;
                 k = 3395469782;
             }
-            uint64 next = (rotate_left(copy a, 5) + f + e + k + w[i]) & low32;
+            uint32 next = wrapping_add(wrapping_add(rotate_left(copy a, 5), copy f), wrapping_add(wrapping_add(copy e, copy k), copy w[i]));
             e = copy d;
             d = copy c;
             c = rotate_left(copy b, 30);
             b = copy a;
             a = copy next;
         }
-        h0 = (h0 + a) & low32;
-        h1 = (h1 + b) & low32;
-        h2 = (h2 + c) & low32;
-        h3 = (h3 + d) & low32;
-        h4 = (h4 + e) & low32;
+        h0 = wrapping_add(copy h0, copy a);
+        h1 = wrapping_add(copy h1, copy b);
+        h2 = wrapping_add(copy h2, copy c);
+        h3 = wrapping_add(copy h3, copy d);
+        h4 = wrapping_add(copy h4, copy e);
     }
 
     mut List<uint8> digest = new List<uint8>();
-    mut List<uint64> parts = new List<uint64>();
-    (borrow parts).push(copy h0);
-    (borrow parts).push(copy h1);
-    (borrow parts).push(copy h2);
-    (borrow parts).push(copy h3);
-    (borrow parts).push(copy h4);
+    uint32[5] parts = [h0, h1, h2, h3, h4];
     for (int i in 0..5) {
         for (int k in 0..4) {
-            (borrow digest).push(((parts[i] >> ((3 - k) as uint64 * 8)) & 255) as uint8);
+            (borrow digest).push(field(copy parts[i], (3 - k) * 8, 8) as uint8);
         }
     }
     return digest;

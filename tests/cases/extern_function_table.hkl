@@ -1,0 +1,75 @@
+// C functions as values in a table at module level, the way a library keeps the
+// functions it loads: one is null until it is filled in. Tasks share the table and
+// are sent such values.
+import std::io;
+import std::list;
+import std::string;
+
+extern "C" int64 twice(copy int64 value) {
+    return value * 2;
+}
+
+extern "C" int64 square(copy int64 value) {
+    return value * value;
+}
+
+extern "C" int64 negate(copy int64 value) {
+    return -value;
+}
+
+// Not filled in yet: the pointer to nothing.
+extern function<int64(copy int64)> missing = unsafe { null<uint8> as extern function<int64(copy int64)>; };
+
+extern function<int64(copy int64)>[4] table = [twice, square, negate, missing];
+
+// What a table of a library loads, filled in as it goes.
+mut extern function<int64(copy int64)>[3] loaded = [missing, missing, missing];
+
+// Takes one as a value, the way a task is sent one.
+routine int64 apply(copy extern function<int64(copy int64)> step, copy int64 value) {
+    return unsafe { step(copy value); };
+}
+
+// Reads the table that all tasks share.
+routine int64 apply_all(copy int64 value) {
+    mut int64 total = 0;
+    for (int i in 0..3) {
+        total += unsafe { table[i](copy value); };
+    }
+    return total;
+}
+
+bool is_null(copy extern function<int64(copy int64)> step) {
+    return unsafe { step as ptr<uint8>; } == null<uint8>;
+}
+
+int main() {
+    for (int i in 0..4) {
+        if is_null(copy table[i]) {
+            println(ref format "{i}: not there");
+        } else {
+            println(ref format "{i}: {unsafe { table[i](7); }}");
+        }
+    }
+    println(ref format "{table[3] == missing} {table[0] == twice} {table[0] == table[1]}");
+
+    loaded[1] = square;
+    println(ref format "{is_null(copy loaded[0])} {is_null(copy loaded[1])} {unsafe { loaded[1](12); }}");
+
+    // In a list, and as big as a pointer.
+    mut List<extern function<int64(copy int64)>> steps = new List<extern function<int64(copy int64)>>();
+    (borrow steps).push(negate);
+    (borrow steps).push(copy table[0]);
+    println(ref format "{unsafe { steps[0](5) + steps[1](5); }} {size_of::<extern function<int64(copy int64)>>()}");
+
+    group tasks;
+    mut int64[3] results = [0, 0, 0];
+    for (int i in 0..3) {
+        results[i] = invoke apply(copy table[i], 10) in tasks;
+    }
+    wait tasks;
+    println(ref format "{results[0]} {results[1]} {results[2]}");
+    int64 all = wait invoke apply_all(3);
+    println(ref format "{all}");
+    return 0;
+}

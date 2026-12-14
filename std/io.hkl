@@ -30,6 +30,12 @@ private ptr<uint8> io_at(copy ptr<uint8> data, copy int offset) {
     return ((data as int) + offset) as ptr<uint8>;
 }
 
+// The bytes of a text, as a slice.
+private uint8[] io_text_bytes(ref str text) {
+    ptr<uint8> start = str_start(ref text);
+    return unsafe { slice_of::<uint8>(copy start, (ref text).len()); };
+}
+
 // Where the bytes of a slice start. Only for a slice that is not empty.
 private ptr<uint8> io_start(ref uint8[] bytes) {
     return (ref bytes[0]) as ptr<uint8>;
@@ -56,7 +62,8 @@ public interface Reader {
         mut int filled = 0;
         while filled < count {
             // What is still empty, as a slice of its own for this round.
-            mut uint8[] rest = slice_of::<uint8>(io_at(copy start, copy filled), count - filled);
+            ptr<uint8> empty = io_at(copy start, copy filled);
+            mut uint8[] rest = unsafe { slice_of::<uint8>(copy empty, count - filled); };
             int got = (borrow self).read(borrow rest)?;
             if got == 0 {
                 return Error::InvalidData;
@@ -111,14 +118,14 @@ public interface Writer {
 
     // Writes the bytes of a text.
     void! write_text(borrow self, ref str text) {
-        (borrow self).write(slice_of::<uint8>(str_start(ref text), (ref text).len()))?;
+        (borrow self).write(io_text_bytes(ref text))?;
         return;
     }
 
     // Writes a text and the end of a line, `\n`.
     void! write_line(borrow self, ref str text) {
-        (borrow self).write(slice_of::<uint8>(str_start(ref text), (ref text).len()))?;
-        (borrow self).write(slice_of::<uint8>(str_start("\n"), 1))?;
+        (borrow self).write(io_text_bytes(ref text))?;
+        (borrow self).write(io_text_bytes("\n"))?;
         return;
     }
 }
@@ -398,7 +405,7 @@ extend<R: Reader> BufferedReader<R> {
 
     // Reads the next piece. False at the end, and when reading fails.
     private bool fill(borrow self) {
-        mut uint8[] room = slice_of::<uint8>(copy self.buffer, piece_size);
+        mut uint8[] room = unsafe { slice_of::<uint8>(copy self.buffer, piece_size); };
         mut int got = 0;
         switch by (borrow self.reader).read(borrow room) {
             ok count => { got = copy count; }
@@ -542,7 +549,7 @@ extend<W: Writer> BufferedWriter<W> {
         int count = copy self.used;
         self.used = 0;
         if count > 0 {
-            (borrow self.writer).write(slice_of::<uint8>(copy self.buffer, copy count))?;
+            (borrow self.writer).write(unsafe { slice_of::<uint8>(copy self.buffer, copy count); })?;
         }
         return;
     }

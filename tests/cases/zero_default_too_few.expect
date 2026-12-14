@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/zero_default_too_few.hkl:10:17: error: `Vec3` has 3 fields and its constructor takes 3 arguments, but 1 were given
+    |
+ 10 |     Vec3 some = new Vec3(1.0);
+    |                 ^^^^^^^^^^^^^
+

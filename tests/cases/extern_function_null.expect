@@ -1,0 +1,8 @@
+check: 0
+tests/cases/extern_function_null.hkl: ok, 2 declarations
+--- messages
+--- run: 101
+1
+before
+--- messages
+hkl: an `extern function` that is null was called

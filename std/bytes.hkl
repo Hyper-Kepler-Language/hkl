@@ -319,6 +319,10 @@ extend Bytes {
     }
 }
 
+// A buffer that is not given is empty.
+extend Bytes with Zero {
+}
+
 extend Bytes with Container {
     // How many bytes the buffer holds, read or not.
     int len(ref self) {

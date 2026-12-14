@@ -206,21 +206,6 @@ public T dot<T: Number>(ref T[] a, ref T[] b) {
     return total;
 }
 
-// Every element set to `value`.
-public void fill<T>(borrow T[] items, copy T value) {
-    int count = (ref items).len();
-    Vector<T, slice_lanes> lanes = splat::<T, slice_lanes>(copy value);
-    mut int at = 0;
-    while at + slice_lanes <= count {
-        store_unchecked(borrow items, copy at, copy lanes);
-        at += slice_lanes;
-    }
-    while at < count {
-        items[at] = copy value;
-        at += 1;
-    }
-}
-
 // Every element times `factor`.
 public void scale<T: Mul>(borrow T[] items, copy T factor) {
     int count = (ref items).len();

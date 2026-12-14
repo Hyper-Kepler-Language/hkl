@@ -1,0 +1,68 @@
+check: 1
+--- messages
+tests/cases/fix_drop_keeps_references.hkl:27:10: error: `device` cannot be moved: `a` still refers to it
+    |
+ 27 |     take(move device);
+    |          ^^^^^^^^^^^
+
+tests/cases/fix_drop_keeps_references.hkl:34:5: error: `device` cannot be changed here: `a` still refers to it
+    |
+ 34 |     device = new Device(3);
+    |     ^^^^^^
+
+tests/cases/fix_drop_keeps_references.hkl:40:10: error: `device` cannot be moved: `maybe` still refers to it
+    |
+ 40 |     take(move device);
+    |          ^^^^^^^^^^^
+
+tests/cases/fix_drop_keeps_references.hkl:47:10: error: `device` cannot be moved: `buffers` still refers to it
+    |
+ 47 |     take(move device);
+    |          ^^^^^^^^^^^
+
+tests/cases/fix_drop_keeps_references.hkl:53:10: error: `device` cannot be moved: `pair` still refers to it
+    |
+ 53 |     take(move device);
+    |          ^^^^^^^^^^^
+
+tests/cases/fix_drop_keeps_references.hkl:59:10: error: `device` cannot be moved: `both` still refers to it
+    |
+ 59 |     take(move device);
+    |          ^^^^^^^^^^^
+
+tests/cases/fix_drop_keeps_references.hkl:66:10: error: `device` cannot be moved: `keep` still refers to it
+    |
+ 66 |     take(move device);
+    |          ^^^^^^^^^^^
+
+tests/cases/fix_drop_keeps_references.hkl:74:1: error: `device` is released here before `buffers`, whose `drop` may still use it: what is declared later is released first, so declare `device` before `buffers`
+    |
+ 74 | }
+    | ^
+
+tests/cases/fix_drop_keeps_references.hkl:81:1: error: `second` is released here before `a`, whose `drop` may still use it: what is declared later is released first, so declare `second` before `a`
+    |
+ 81 | }
+    | ^
+
+tests/cases/fix_drop_keeps_references.hkl:88:9: error: `device` is released here before `buffers`, whose `drop` may still use it: what is declared later is released first, so declare `device` before `buffers`
+    |
+ 88 |         return 1;
+    |         ^^^^^^^^
+
+tests/cases/fix_drop_keeps_references.hkl:90:12: error: `device` is released here before `buffers`, whose `drop` may still use it: what is declared later is released first, so declare `device` before `buffers`
+    |
+ 90 |     use_up((borrow buffers).pop()?);
+    |            ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_drop_keeps_references.hkl:91:5: error: `device` is released here before `buffers`, whose `drop` may still use it: what is declared later is released first, so declare `device` before `buffers`
+    |
+ 91 |     return 0;
+    |     ^^^^^^^^
+
+tests/cases/fix_drop_keeps_references.hkl:98:10: error: `buffers` would keep a reference to `device`, but `device` does not live as long
+    |
+ 98 |         (borrow buffers).push(make_buffer(ref device, copy i));
+    |          ^^^^^^^^^^^^^^
+
+13 errors

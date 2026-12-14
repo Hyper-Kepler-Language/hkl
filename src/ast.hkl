@@ -11,15 +11,23 @@ public type Diag {
     public Span span;
     // A warning is reported but does not stop compilation.
     public bool is_warning;
+    // An info is a warning that reports no mistake: it says what the compiler did
+    // where the program left it open, like a value that was not given and is zero.
+    public bool is_info;
 }
 
 // An error.
 public Diag problem(ref str message, copy Span span) {
-    return new Diag(new String(ref message), copy span, false);
+    return new Diag(new String(ref message), copy span, false, false);
 }
 
 public Diag warning(ref str message, copy Span span) {
-    return new Diag(new String(ref message), copy span, true);
+    return new Diag(new String(ref message), copy span, true, false);
+}
+
+// Something the compiler says without it being a mistake. It stops nothing.
+public Diag info(ref str message, copy Span span) {
+    return new Diag(new String(ref message), copy span, true, true);
 }
 
 // ----- names inside the compiler -----
@@ -376,6 +384,9 @@ public type EnumDecl {
     public String name;
     public List<GenericParam> generics;
     public List<Variant> variants;
+    // `enum Flags: uint32 { ... }`: the type of number its variants are, if one is
+    // written.
+    public Prim? number;
 }
 
 public type Variant {
@@ -383,6 +394,30 @@ public type Variant {
     // Empty for `Empty,`; one type for `float32 Circle,`; several for `(A, B) Ellipse,`.
     public List<Type> payload;
     public Span span;
+    // `NotReady = 1`: the number chosen for the variant, if one is written.
+    public EnumNumber? number;
+}
+
+// A whole number as it is written for a variant: how far from zero, and on which side.
+public type EnumNumber {
+    public bool negative;
+    public uint64 size;
+}
+
+// Whether the variants of an enum are numbers that the program chose: a type of
+// number is written after its name, or a variant has `= number`.
+public bool is_numbered(ref EnumDecl decl) {
+    switch by decl.number {
+        some prim => { return true; }
+        none => {}
+    }
+    for (int i in 0..(ref decl.variants).len()) {
+        switch by decl.variants[i].number {
+            some number => { return true; }
+            none => {}
+        }
+    }
+    return false;
 }
 
 // `type Compare = function<bool(ref int, ref int)>;`: another name for a type.
@@ -456,6 +491,9 @@ public type FnDecl {
     public bool variadic;
     // For a `routine`: what it is started with as a task.
     public Routine? as_routine;
+    // `extern "C" int compare(...) { ... }`: a function with a body that C can call.
+    // Its name is a value of the type `extern function<...>`.
+    public bool c_callable;
 }
 
 public type Param {
@@ -553,6 +591,7 @@ extend TypeDecl with Deepcopy auto;
 extend Field with Deepcopy auto;
 extend EnumDecl with Deepcopy auto;
 extend Variant with Deepcopy auto;
+extend EnumNumber with Deepcopy auto;
 extend AliasDecl with Deepcopy auto;
 extend InterfaceDecl with Deepcopy auto;
 extend ExtendDecl with Deepcopy auto;

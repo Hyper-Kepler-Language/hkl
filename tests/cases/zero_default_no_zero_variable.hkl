@@ -1,0 +1,53 @@
+// A variable whose type has no zero still cannot be used before it is given a value:
+// the error says why it is not zero.
+import std::time;
+
+enum Color {
+    Red,
+    Green,
+}
+
+type Memory {
+    int size;
+}
+
+extend Memory {
+    Memory new(copy int size) {
+        return Memory { size = copy size; };
+    }
+
+    // Inside its own `extend` blocks, where it is built field by field anyway, a type
+    // with a constructor of its own has a zero.
+    int twice() {
+        Memory inside;
+        return inside.size * 2;
+    }
+}
+
+void look(ref int value) {}
+
+T pick<T>() {
+    T value;
+    return value;
+}
+
+int! main() {
+    heap<int> h;
+    look(ref *h);
+    Color c;
+    switch by c {
+        Color::Red => {}
+        Color::Green => {}
+    }
+    Duration d;
+    Duration e = copy d;
+    Memory m;
+    int size = copy m.size;
+    int! failed;
+    int got = failed?;
+    function<int(copy int)> step;
+    int stepped = step(1);
+    ref int refers;
+    look(ref refers);
+    return 0;
+}

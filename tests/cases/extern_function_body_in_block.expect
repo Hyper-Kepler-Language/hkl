@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/extern_function_body_in_block.hkl:3:5: error: a function in an `extern` block is defined elsewhere and cannot have a body; one that is written here, for C to call, is declared on its own: `extern "C" int32 name(...) { ... }`
+   |
+ 3 |     int32 written_here(copy int32 value) {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+

@@ -74,21 +74,168 @@ type List<T> { ... }
 
 - Each enum variant is a type in its own right (`Shape::Circle`).
 
+```
+enum Result { Success = 0, NotReady = 1, Timeout, ErrorOutOfHostMemory = -1, ErrorDeviceLost = -4 }
+enum Usage: uint8 { Plain = 1, Cube = 200 }
+
+int32 code = Result::Timeout as int32;          // 2
+Result? found = code as Result?;                // the variant with that number, or `none`
+
+extern "C" {
+    Result wait_until_idle(copy ptr<uint8> queue);   // a C enum, by value
+}
+```
+
+- An enum whose variants carry nothing can choose a number for each variant:
+  `NotReady = 1`. The number is written out (`4`, `-1`, `0x10`); a constant is not
+  taken there.
+- A variant without a number is one more than the variant before it, as in C. The
+  first is 0.
+- The numbers are `int32`, which is what an enum is in C. Another type of whole number
+  is written after the name: `enum Usage: uint8 { ... }`, `enum Big: uint64 { ... }`.
+  It is written as the number type itself, not an alias. An enum that names a type but
+  no numbers counts 0, 1, 2, ...
+- Every variant has a number of its own, and the number fits the type. C allows two
+  names for one number; in hkl the second name is left out, because a `switch by` tells
+  the variants apart by their numbers.
+- An enum whose variants carry something has no numbers: a variant with a payload and
+  `= number` in one enum is an error. An enum with numbers has no generic parameters.
+- `variant as int32` gives the number of the variant. Any type of whole number can be
+  asked for; `as` then converts the number as it converts numbers.
+- `number as Result?` gives the variant that has this number, or `none` when no variant
+  has it, also when the number does not fit the type of the enum's numbers. `number as
+  Result` without `?` is an error, since the number may be none of the variants. An
+  enum without numbers has neither. A number written out with a `-`
+  (`-4 as Result?`), or worked out (`(0 - 4) as Result?`), is negative; one written
+  out without a `-` is never negative, also when it is larger than `int64` holds.
+- `==` and `!=` compare the numbers. `<` is not given: the numbers of an enum are names,
+  not an order. `(a as int32) < (b as int32)` says that it is the numbers that are
+  compared.
+- `switch by`, `Show` and `Hash` through `auto`, and every other use of an enum work as
+  for any enum.
+- A value of such an enum may hold a number that is none of its variants: C may give
+  one, as a result or in a field it filled, for example a newer library with a new
+  result. Such a value is not a mistake of the program and nothing about it is
+  undefined: it is equal to no variant, `as int32` gives its number, `variant_name` is
+  empty for it (so `Show` writes `Result { }`), and a `switch by` takes its `default`
+  arm. So a `switch by` over an enum with numbers needs a `default` arm, also when it
+  names every variant, and so does one over a `Result?` that looks into the `some`. For
+  the same reason such an enum cannot be `dynamic<...>`.
+- Across `extern "C"` an enum with numbers goes as its number: as a parameter, as a
+  result and after `...`, where it is widened as C widens a number. As a field it has
+  the size and alignment of its number, so a `type` with such fields is laid out as
+  the C struct with those fields.
+- Flags stay numbers. `Sampled | Storage` is none of the variants, so a set of flags is
+  not an enum value; flags are constants of an alias of a whole number:
+  `type ImageUsage = uint32; const ImageUsage sampled = 4;`. The type of number of an
+  enum is there for C enums that are not `int`, and for fields that C keeps in a
+  `uint8_t` or a `uint64_t`.
+
 ## Variables and mutability
 
 - Immutable by default; `mut` opts in.
 - `new T(args)` calls the constructor. It has nothing to do with allocation.
+  `new T()` with no values makes every field of a type with the automatic constructor
+  zero (see "Zero").
 - A type without a constructor gets an automatic one that takes its fields in order.
 - A custom constructor is a function named `new` in an `extend` block. It may fail:
   `Memory! new(copy int size) { ... }`, called as `new Memory(1024)?`.
 - A custom constructor replaces the automatic one. Inside the type's own `extend` blocks,
-  a value is built field by field: `Memory { data = data; size = size; }`. Every field must
-  be given. Directly in the condition of `if`, `while` or `switch by` it needs parentheses.
+  a value is built field by field: `Memory { data = data; size = size; }`. A field that
+  is not given is zero (see "Zero"). Directly in the condition of `if`, `while` or
+  `switch by` it needs parentheses.
 
 ```
 Vec2 a = new Vec2(1.0, 2.0);
 mut int count = 0;
 ```
+
+## Zero
+
+```
+type Memory {
+    ptr<uint8> data;
+    int size;
+}
+
+extend Memory {
+    Memory new(copy int size) {
+        return Memory { size = copy size; };   // info: `data` is not given: it is zero (a pointer to nothing)
+    }
+}
+
+Vec2 origin = new Vec2();                       // info: these fields are not given, so they are zero: `x` (0) and `y` (0)
+
+int count;
+count += 1;                                     // info at `int count;`: `count` is used before it is given a value: it is zero (0)
+```
+
+- A value that the program does not give is zero. That happens in three places: a
+  field that a value built field by field leaves out, every field of `new T()` with no
+  values, and a variable declared without a value that is used before it is given
+  one.
+- The compiler says so each time with an info (see "The compiler"): one for each
+  value, naming every field that is left out and what its zero is. It is not a
+  mistake, so it stops nothing.
+- `new T()` with no values is only for a type with the automatic constructor. Some
+  values but not all, as in `new Vec3(1.0)`, is still an error.
+- A variable that is given a value on every path before it is used is not zero: it
+  gets no info and no code. One that is given a value on some paths only is zero on
+  the others: `int picked; if flag { picked = 7; } return picked;` gives 0 when
+  `flag` is false. Declared inside a loop, it is zero every time round.
+- What zero is: 0 for a number, `false`, the character with number 0, the empty text
+  for a `str`, the pointer to nothing for a `ptr<T>`, `none` for a `T?`, the empty
+  slice for a `T[]`, every element zero for an array, every part zero for a tuple,
+  every lane zero for a `Vector`, and every field zero for a `type`. The zero of an
+  enum is its variant that is numbered 0 (`enum Mode { Off = 0, On = 1 }`). An
+  `extern function<...>` that is not given is null, and a `live<T>` is one that no
+  `invoke` has named yet.
+- The empty `String`, `List`, `Map`, `Set`, `Deque` and `Bytes` are their zeros.
+
+```
+extend Extent with Zero { }
+Extent none = new Extent();        // no info: `Extent` means its zero
+```
+
+- A `type` that has a constructor of its own, or fields that the code where the value
+  is made may not use, has no zero: what its constructor does would be left out.
+  Inside its own `extend` blocks, where it is built field by field anyway, the first
+  of those has one.
+- A type says with the built-in interface `Zero` that every field zero is a value it
+  means: `extend Extent with Zero { }`, `extend<T> List<T> with Zero { }`. Then it has
+  that zero even with a constructor of its own or hidden fields, and a value of it
+  that is left out is zero without an info: a field not given, `new T()` with no
+  values, a variable read before it is set. `String`, `List`, `Map`, `Set`, `Deque`,
+  `Bytes` and `live<T>` mean their zero.
+- What is inside such a type is part of its zero: `return Extent { width = 640; };`
+  gives no info for the fields it leaves out. For a type that does not say it, the
+  info names only the fields whose types do not say it (an array counts as its
+  elements); if none are left, there is no info.
+- `with Zero` is checked where it is written. Every field must have a zero as seen
+  from there, an enum without numbers needs a variant numbered 0, and a field that is
+  a generic `T` needs `extend<T: Zero> Box<T> with Zero { }`. Only a `type` or an
+  `enum` says it, and only for all its generic arguments.
+- An enum with numbers may hold any number of its type (a `switch` over it needs
+  `default`), so one that says `with Zero` has the number 0 as its zero even when no
+  variant has it: `enum Driver: int32 { Proprietary = 1, Open = 2 }` with
+  `extend Driver with Zero { }`. That is what C leaves in a structure it fills.
+- Numbers, `bool`, `char`, `str`, pointers, `T?`, slices and tuples keep their info:
+  that such a value was left out is what the info is for.
+- As a bound, `T: Zero` takes every type that has a zero, whether it says so or not.
+  A `T` with that bound that is read before it is set is the zero of `T`, with an info.
+- No zero have: a `heap<T>` and a `ref` or `borrow` (they always point at a value), a
+  `T!` (it holds a value or an error, and neither is the obvious one), a function
+  value and a `routine function<...>` (they can always be called), a `Task<T>` (the
+  handle of a task that was started), a `group` (made where it is declared), a
+  generic parameter `T` without the bound `T: Zero` (it may be any of these), a
+  `dynamic<...>`, an enum that has no variant numbered 0 and does not say `with Zero`
+  (also one whose variants are not numbered: its first variant is not taken for its
+  zero), and a type that has
+  a field or an element or a part without one. Leaving out such a value is an error
+  that says why, as in "`boxed` must be given: `heap<int>` always points at a value,
+  so it has no zero", and so is using such a variable before it has a value.
+- The zero is made by setting the memory of the value to zero: `new Grid()` of a big
+  `type` is one `memset`, however many fields it has.
 
 ## Constants and type aliases
 
@@ -100,12 +247,23 @@ const str greeting = "hi";
 type Grid = int[cells];
 type Compare = function<bool(ref int, ref int)>;
 type Pair<T> = (T, T);
+
+type VkFormat = int32;
+const VkFormat undefined = 0;
 ```
 
 - `const Type name = value;` is a module-level value that is worked out when the
-  program is compiled. Its type is a number, `bool`, `char` or `str`. The value is made
-  of literals, other constants, arithmetic, comparisons and `as`; anything else, like a
-  call, is an error. A value that does not fit the declared type is an error too.
+  program is compiled. Its type is a number, `bool`, `char` or `str`, or an alias of
+  one of those. The value is made of literals, other constants, arithmetic,
+  comparisons and `as`; anything else, like a call, is an error. A value that does not
+  fit the declared type is an error too.
+- With an alias as its type, also an alias of an alias (`const VkFormat undefined =
+  0;`), the constant has the type the alias stands for, so `undefined` is an `int32`
+  like any other, and works wherever a constant does: in arithmetic, as a pattern, as
+  the length of an array. The value must fit that type: `const Small too_large =
+  256;` with `type Small = uint8;` is an error. An alias of anything else, as of a
+  `type` or an array, is the error "a constant is a number, a `bool`, a `char` or a
+  `str`".
 - A constant is a value, not a place: it is used without a passing mode, cannot be
   assigned to, and a variable or a parameter cannot take its name. That holds where
   the constant can be seen: a constant this file may not use (`private` to another
@@ -380,8 +538,10 @@ programs. These are its rules.
 
 Values:
 
-- A variable cannot be used before it has a value (`int x;` followed by a read), or
-  before it has one on every path that leads to the use.
+- A variable that is used before it has a value on every path that leads to the use
+  (`int x;` followed by a read) is zero from its declaration on, with an info (see
+  "Zero"). If its type has no zero, that is an error: "`h` is used here, but it may
+  not have a value yet: `heap<int>` always points at a value, so it has no zero".
 - A variable cannot be used after it was moved away (`take(move a); look(ref a);`).
   Giving it a new value makes it usable again.
 - A move on one path counts: after `if flag { take(move a); }`, `a` may have been moved.
@@ -402,24 +562,62 @@ Borrows:
 - While a `borrow` of a variable is alive, the variable cannot be used in any other way.
 - While a `ref` of a variable is alive, the variable cannot be changed, moved, or borrowed
   for changing. Any number of `ref`s may be alive together.
+```
+type Buffer { ref Device device; int handle; }
+extend Buffer with Drop {
+    void drop(borrow self) { println(ref format "buffer of device {self.device.handle} goes"); }
+}
+
+Device device = new Device(7);
+Buffer buffer = make_buffer(ref device, 1);
+take(move device);      // error: `device` cannot be moved: `buffer` still refers to it
+```
+
 - A borrow is alive as long as something that holds it is still going to be used: it ends
   at the last use of the reference, not at the end of the block. Inside a loop it lasts
   to the end of the loop.
+- A value whose `drop` may read what it refers to uses its references until it is
+  released, at the end of its block, even after its last use. Until then, what it
+  refers to cannot be moved, changed or released. This holds for a type that
+  implements `Drop` and holds a reference, and for every value that holds one of them:
+  a field, an element of a list or an array, a `T?`, a `heap` closure that took one
+  over with `move`. A `List<str>` frees its memory but never reads the texts, so its
+  borrows end at its last use as before.
+- A value that is moved away, or handed back, is not released where it was: its
+  references go with it.
+- Variables are released in the reverse order of their declarations, at the end of
+  their block and before `return`, `break`, `continue` and `?`. A variable must not be
+  released while one that is released after it still refers to it with such a `drop`:
+  "`device` is released here before `buffers`, whose `drop` may still use it: what is
+  declared later is released first, so declare `device` before `buffers`".
 - Inside one call, the borrows of all arguments start together, after the arguments have
   been computed. `(borrow xs).push((ref xs).len())` is fine; `both(borrow a, ref a)` is not.
 - A `for` loop keeps its collection borrowed for the whole loop, and the names in a
   `switch by` arm keep the value being switched over borrowed while they are in use.
 - Views count as references: a `str`, a slice, and any type with a reference field. The
   `str` from `(ref s).as_str()` keeps `s` borrowed, so `s` cannot be changed while the
-  view is in use.
+  view is in use. A generic type is a view through its arguments only if it holds a
+  value of them: `List<str>` is a view, `extern function<...>` is not, since it is the
+  address of some code and refers to nothing. Numbers, enums without references and
+  handles refer to nothing either.
 
 How long references live:
 
 - A function may only return a reference or view that comes from what the caller handed
   in: a `ref` or `borrow` parameter, `self`, or a view passed by value. Returning a
   reference to a local variable or to a by-value parameter is an error.
+```
+str part = first_part(make_text());             // `first_part(ref String text)`: refers to the temporary
+Holder held = new Holder(copy step, fresh());   // `fresh()` belongs to `held`
+```
+
 - The result of a method refers to its receiver; the result of a function may refer to
-  any of its reference arguments.
+  any of its reference arguments. A value made right there and given without a mode
+  where the call takes `ref` or `borrow` (`look(make())`, `make().as_str()`, a `ref`
+  field in `new`) is a temporary that the result may refer to. A value given by `copy`
+  or `move` belongs to the callee, or to what `new` makes: nothing refers to it.
+- A closure that captures refers to what it captures; a plain function and an
+  `extern function` refer to nothing.
 - A reference cannot be stored in something that lives longer than the value it points
   at: `(borrow names).push((ref s).as_str())` is an error when `s` dies before `names`.
 - A reference cannot be pointed somewhere else. Assigning to a `ref` or `borrow` variable,
@@ -501,8 +699,10 @@ show(chosen(4));
 - A function value is called like a function. One held in a field is called as
   `(button.on_press)(50)`.
 - Function values can be compared with `==`, and copied freely.
-- A generic function and an `extern` function cannot be used as values; wrap them in an
-  ordinary function.
+- A generic function and a function of C declared in an `extern` block cannot be used
+  as values; wrap them in an ordinary function. A function declared `extern "C"` with
+  a body is a value of type `extern function<...>` (see "Unsafe and C interop"), and
+  fits a plain `function<...>` too.
 
 ### Closures
 
@@ -568,7 +768,8 @@ function<int(copy int)> square = function int(copy int x) { return x * x; };
 | `T!` | `errorable<T, Error>` | A `T` or a built-in `Error` |
 | `T!E` | `errorable<T, E>` | A `T` or a custom error `E` |
 
-- There is no null.
+- There is no null: a value that may be missing is a `T?`. Only a raw `ptr<T>` can
+  point at nothing, `null<T>` (see "Unsafe and C interop").
 - `Error` is a built-in enum: `OutOfMemory`, `NotFound`, `PermissionDenied`,
   `InvalidArgument`, `Io`, `Cancelled`, `Closed`, `AlreadyExists`, `TimedOut`,
   `ConnectionRefused`, `ConnectionLost`, `AddressInUse`, `InvalidData`, `Unsupported`.
@@ -667,7 +868,8 @@ extend Vec2 {
 ```
 
 - Generics are monomorphised and bounded by interfaces: `T max<T: Ordered>(copy T a, copy T b)`.
-- Built-in interfaces: `Drop` (destructor), `Deepcopy` (enables `deep`), `From<E>` (error conversion).
+- Built-in interfaces: `Drop` (destructor), `Deepcopy` (enables `deep`), `From<E>` (error
+  conversion), and `Zero` (every field zero is a value of the type; see "Zero").
 - `extend Player with Deepcopy auto;` asks the compiler to generate the implementation.
   A deep copy reaches through what a value holds: a `heap<T>` gets an allocation of its
   own, and a `T?`, `T!E`, tuple or array has its parts copied.
@@ -934,6 +1136,8 @@ mathlib = "../mathlib"
 tools = { path = "../tools" }
 ```
 
+- A path is relative to the package, unless it is absolute: `/opt/libs/vulkan`,
+  `C:/libs/vulkan`.
 - `import mathlib::stats;` then reads `stats.hkl` in the `mathlib` package, and
   `import mathlib;` reads its `lib.hkl`.
 - `hkl.toml` also says what C code belongs to the package:
@@ -968,9 +1172,9 @@ The standard library:
   declarations. Its files share their other helpers among themselves.
 - Only what belongs to the language itself needs no import: `Error` (behind `T!`),
   `Equal` and `Ordered` (behind `==` and `<`) with their implementations for the
-  primitive types, `Drop`, `Deepcopy`, `From`, the methods of `str` (`len`, `is_empty`,
-  `byte`), `panic`, `assert`, `size_of` and `slice_of`. They are written down in
-  `std/builtin.hkl`, which is not a module and cannot be imported.
+  primitive types, `Drop`, `Deepcopy`, `From`, `Zero`, the methods of `str` (`len`,
+  `is_empty`, `byte`), `panic`, `assert`, `size_of` and `slice_of`. They are written
+  down in `std/builtin.hkl`, which is not a module and cannot be imported.
 
 | Module | What it has |
 |---|---|
@@ -987,11 +1191,12 @@ The standard library:
 | `std::fs` | whole files: `read_file`, `write_file`, `append_file`, and the same for bytes (`read_file_bytes`, `write_file_bytes`, `append_file_bytes`); `File`, a file that is open, with `SeekFrom`; `file_reader` for lines and `file_writer` (a `BufferedReader<File>` and a `BufferedWriter<File>`); `file_info`, `exists`, `is_file`, `is_dir`, `file_exists`; `copy_file`, `rename`, `remove_file`; directories: `create_dir`, `create_dir_all`, `remove_dir`, `remove_dir_all`, `list_dir`, `list_entries`, `walk_dir`, `current_dir`, `set_current_dir`, `temp_dir`; paths as text: `path_join`, `path_parent`, `path_name`, `path_stem`, `path_extension`, `path_with_extension`, `path_is_absolute`, `path_normalize`, `path_parts`; see "Files" |
 | `std::env` | `args`, `env_var`, `set_env_var`, `remove_env_var`, `env_vars`, `program_path` |
 | `std::process` | `exit`, `run`; `Command`, `Process`, `Stream`, `ProcessInput`, `ProcessOutput`; `capture` and `Finished`; see "Programs that are started" |
-| `std::math` | the interfaces `Number`, `Signed`, `Whole` and `Real`; `min`, `max`, `clamp`, `abs`, `sign`, `pow_whole`; for whole numbers `gcd`, `lcm`, `modulo`, `is_power_of_two`, `next_power_of_two`, `checked_add`/`sub`/`mul`, `saturating_add`/`sub`/`mul`, and on their bits `count_ones`, `leading_zeros`, `trailing_zeros`, `rotate_left`, `rotate_right`, `byte_swap`; for `float32` and `float` alike `sqrt`, `pow`, `hypot`, `exp`, `log`, `log2`, `log10`, `floor`, `ceil`, `round`, `trunc`, `fract`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` (angles in radians), `to_radians`, `to_degrees`, `lerp`, `smoothstep`, `is_nan`, `is_finite`; `pi`, `tau`, `euler`; see "Numbers and space" |
+| `std::math` | the interfaces `Number`, `Signed`, `Whole` and `Real`; `min`, `max`, `clamp`, `abs`, `sign`, `pow_whole`; for whole numbers `gcd`, `lcm`, `modulo`, `checked_add`/`sub`/`mul`, `saturating_add`/`sub`/`mul`; for `float32` and `float` alike `sqrt`, `pow`, `hypot`, `exp`, `log`, `log2`, `log10`, `floor`, `ceil`, `round`, `trunc`, `fract`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` (angles in radians), `to_radians`, `to_degrees`, `lerp`, `smoothstep`, `is_nan`, `is_finite`; `pi`, `tau`, `euler`; see "Numbers and space" |
+| `std::bits` | the bits of every whole-number type: `test_bit`, `set_bit`, `clear_bit`, `toggle_bit`, `assign_bit`; `mask`, `mask_below`, `mask_from`; fields: `field`, `signed_field`, `with_field`, `with_field_wrapping`, `fits_field` and `Field`; `count_ones`, `count_zeros`, `leading_zeros`, `trailing_zeros`, `leading_ones`, `trailing_ones`, `lowest_bit`, `highest_bit`, `parity`; `shift_left`, `shift_right`, `shift_right_signed`, `rotate_left`, `rotate_right`, `reverse_bits`, `byte_swap`, `is_little_endian`, `to_big_endian`, `from_big_endian`, `to_little_endian`, `from_little_endian`; `is_power_of_two`, `next_power_of_two`, `previous_power_of_two`, `log2_floor`, `log2_ceil`, `align_up`, `align_down`, `is_aligned`; `has_all`, `has_any`, `with_flags`, `without_flags`; `BitSet`; see "Bits" |
 | `std::time` | `now_ms`, `now_ns`, `cpu_ms`, `steady_us`, `pause`, `pause_for`; `Duration`, `Instant`, `Stopwatch`; `DateTime` with `DateTime::parse`, `Weekday`, `days_from_date`, `date_from_days`, `weekday_of_days`, `is_leap_year`, `days_in_month`, `local_offset`; see "Time" |
 | `std::map` | `Map<K, V>` with `insert`, `remove`, `swap_remove`, `contains`, `map[key]`, `get`, `find`, `get_or_insert`, `index_of`, `clear`, `len`, `is_empty`, `key_at`, `value_at`, `entries`, `keys`, `values`, `each`, `drain`; the interface `Hash`, implemented for the whole numbers, `float32`, `float`, `char`, `bool`, `str` and `String`, for tuples, arrays, slices and `T?` of those, and written by `auto` for a type of your own; `hash_combine` |
 | `std::sync` | `Atomic`, `AtomicBool`, `Lock<T>`, `ReadWriteLock<T>`, `Once<T>`, `Channel<T>` with `Sender<T>` and `Receiver<T>`, `Shared<T>` and `Weak<T>`, `cancelled`; see "Concurrency" and "Values with several owners" |
-| `std::memory` | `Checked<T>`; `Arena`, memory handed out piece after piece and given back at once; `Pool<T>` and `Handle<T>`, values side by side under names that know when their value is gone; see "Values with several owners" and "Arenas and pools" |
+| `std::memory` | `Checked<T>`; `Arena`, memory handed out piece after piece and given back at once; `Pool<T>` and `Handle<T>`, values side by side under names that know when their value is gone; memory as bytes: `zeroed`, `bytes_of`, `number_at`, `until_zero`, `copy_into`, `copy_within`, `fill`, `compare_bytes`, `address_of`, `align_of`, and on slices `as_ptr`, `as_bytes`, `as_mut_bytes`, `as_slice_of`, `as_mut_slice_of`; see "Values with several owners", "Arenas and pools" and "Memory as bytes" |
 | `std::simd` | `Vector<T, lanes>`, `load`/`store`, lane-wise compare and select, `sum`, `dot`, `mul_add_into` and other whole-slice helpers; see "Vectors" |
 | `std::json` | `JsonValue`; `json_parse` and `json_try_parse` read a text; `json_get`, `json_item`, `json_path`, `json_len`, `json_text`, `json_int`, `json_float`, `json_bool` look into a value, and give a null value, "", 0 or false for what is not there; `json_object`, `json_array`, `json_of_...`, `json_set`, `json_push` build one; `json_to_text` writes it |
 | `std::linear` | what geometry asks of a `Vector` (`dot`, `length`, `normalize`, `cross`, `distance`, `lerp`, `reflect`, `angle_to`), `vector2`, `vector3`, `vector4`, `point3`; `Matrix<T, size>` with `identity`, `transform`, `transpose`, `determinant`, `inverse`, `*`, `+`, `-`; `translation`, `scaling`, `rotation`, `rotation_x`, `rotation_y`, `rotation_z`, `look_at`, `perspective`, `orthographic`; `Quaternion<T>`; see "Numbers and space" |
@@ -1090,6 +1295,8 @@ one on top of the other:
   entry. `map[key]` looks once. `remove` keeps the order of the others;
   `swap_remove` is quicker and puts the last entry in the place of the one taken out.
   `index_of(key)` gives the place of an entry, or -1.
+- A `String`, `List`, `Map`, `Set`, `Deque` or `Bytes` that is not given is empty:
+  `List<int> items; (borrow items).push(1);` (see "Zero").
 
 Chains of iterators:
 
@@ -1342,6 +1549,80 @@ Most values are an allocation of their own, or a place in a list. These two type
 - There is no allocator behind `List`, `Map` or `String` to choose yet: they take
   their memory from the system.
 
+## Memory as bytes
+
+```
+import std::list;
+import std::memory;
+
+VkLayerProperties empty = zeroed();                     // every byte zero, C's `= {0}`
+mut List<VkLayerProperties> found = List<VkLayerProperties>::filled(count, zeroed());
+// ... C fills `(ref found).as_ptr()` and says how many it wrote ...
+(borrow found).truncate(written);
+
+uint8[] mapped = unsafe { slice_of::<uint8>(copy pointer, size); };
+List<uint8> pixels = List<uint8>::from_bytes(ref mapped);
+List<uint32> code = List<uint32>::from_bytes((ref shader).as_bytes());
+uint32[]? words = (ref bytes).as_slice_of();         // none if not aligned
+uint32 magic = number_at(ref bytes, 0);              // at any place
+uint8[] raw = bytes_of(ref header);
+String name = String::from_bytes(until_zero(ref properties.layerName))?;
+copy_into(borrow target[0..4], ref source);
+fill(borrow items, zeroed());
+```
+
+These are for code that works with C and with memory as bytes. All of it is safe to
+call: what each reads or writes is inside a slice, and is checked.
+
+- Memory that C hands over is made a slice with the built-in
+  `slice_of::<T>(pointer, count)`. Making one needs an `unsafe` block: nothing can
+  check that `pointer` points at `count` elements, or that they stay there while the
+  slice is in use. Using the slice needs none; its index is checked. It is held in a
+  `mut` variable to be changed through.
+- `zeroed()` is the zero of its type, made as a value to hand on, as to `filled` or
+  `fill`: every byte zero, what a structure of C is before C fills it. It is declared
+  `zeroed<T: Zero>()`, and a type is a `Zero` in a bound when it has a zero (see
+  "Zero"). So it refuses what a value left out refuses, with the same reason: a
+  `heap<T>`, a function value, a `T!`, an enum without a variant numbered 0, a type
+  with its own constructor outside its `extend` unless it says `with Zero`. It also
+  needs a type that can be copied. A generic function that calls it says `T: Zero`.
+  A variable or a field that is simply not given is zero without it.
+- `List<T>::filled(count, value)` is a list of `count` copies of `value`. With
+  `zeroed()` it is room for C to fill: C is handed `as_ptr()`, and `truncate` makes
+  the list as long as what C wrote.
+- `bytes_of(ref value)` is the bytes a value is kept in, as a `uint8[]` to read, and
+  `(ref items).as_bytes()` those of the elements of a slice. Both are for types that
+  own nothing, which the compiler checks where they are called, so that no copy of
+  the bytes owns something twice. The bytes a type leaves free between its fields have
+  no set value.
+- `number_at(ref bytes, at)` is the number whose bytes start at `at`, in the byte order
+  of this machine (`std::bits` turns it round). `at` may be any place, also one where
+  the number could not be in memory. A number that goes past the end stops the
+  program, as an index does.
+- `(ref items).as_slice_of()` sees a slice of numbers as numbers of another type in
+  the same memory: `uint32[]? words = (ref bytes).as_slice_of();`. It is `none` unless
+  the bytes are a whole number of the new numbers and start at an address that one
+  can be at. `List<T>::from_bytes(ref bytes)` copies them into a list instead, from
+  anywhere; bytes that are not a whole number of `T`s stop the program.
+  `as_mut_bytes()` and `as_mut_slice_of()` are the same views to change. Only numbers
+  are seen as other numbers or written as bytes, because every pattern of bytes is a
+  number; a `bool` is not.
+- `copy_into(borrow target, ref source)` copies the elements of one slice into another
+  of the same length, `copy_within(borrow items, from, to, count)` inside one slice.
+  The two parts may overlap. `fill(borrow items, value)` sets every element;
+  `fill(borrow items, zeroed())` makes every byte zero. These work for elements that
+  can be copied. Lengths that differ, or parts that are not inside the slice, stop the
+  program.
+- `compare_bytes(ref first, ref second)` compares two slices byte by byte, as C's
+  `memcmp`: below 0, 0 or above 0. Of two where one starts with the other, the shorter
+  comes first. For numbers of more than one byte this is not the order of the numbers.
+- `until_zero(ref bytes)` is the bytes before the first zero byte: the text in an array
+  of C, `char name[256]`. `String::from_bytes` makes a `String` of it.
+- `address_of(ref value)` is where a value is, as a number; `align_of::<T>()` is the
+  alignment of a `T` (1, 2, 4 or 8), worked out when the program is compiled.
+  `(ref items).as_ptr()` is where the elements of a slice start, for a function of C,
+  as `as_ptr()` of a `List` is; it is a null pointer for an empty slice.
+
 ## Vectors
 
 ```
@@ -1405,10 +1686,10 @@ Vector<float32, 8> eight = load::<float32, 8>(ref (ref xs).as_slice(), 16);
 - `lane_sum`, `lane_smallest` and `lane_largest` bring the lanes of one vector to one
   number.
 - On whole slices: `sum` and `dot` (for a `T: Number`), `min_of` and `max_of` (`none`
-  for an empty slice);
-  `fill`, `scale` and `clamp_all` change every element; `add_into`, `sub_into`,
-  `mul_into` and `mul_add_into` change the elements of one slice by those of another
-  of the same length, and stop the program if the lengths differ.
+  for an empty slice); `scale` and `clamp_all` change every element; `add_into`,
+  `sub_into`, `mul_into` and `mul_add_into` change the elements of one slice by those
+  of another of the same length, and stop the program if the lengths differ. Setting
+  every element is `fill` of `std::memory`.
 - The helpers take `slice_lanes` (8) elements at a time and the few left over one by
   one, so a slice of any length works. Their arithmetic is the same as a loop over the
   elements, except that `sum` and `dot` add the lanes in another order: with `float`
@@ -1451,9 +1732,9 @@ Numbers (`std::math`):
 - `min`, `max` and `clamp` work on everything that has an order. `abs` and `sign`
   work on every signed number, `pow_whole(base, n)` on every number with a whole
   exponent that is not negative.
-- For an `int`: `gcd`, `lcm`, `modulo` (never negative, where `%` keeps the sign of
-  the left side), `is_power_of_two` and `next_power_of_two`. What every whole-number
-  type has for results that do not fit, and for its bits, is described below.
+- For an `int`: `gcd`, `lcm` and `modulo` (never negative, where `%` keeps the sign of
+  the left side). What every whole-number type has for results that do not fit is
+  described below; what it has for its bits, powers of two among them, is in "Bits".
 - For a `Real`: `sqrt`, `pow`, `hypot`, `exp`, `log`, `log2`, `log10`; `floor`, `ceil`,
   `round` (halves go away from zero), `trunc`, `fract`; `sin`, `cos`, `tan`, `asin`,
   `acos`, `atan`, `atan2(up, along)`, with angles in radians; `to_radians`,
@@ -1495,7 +1776,7 @@ Space (`std::linear`):
   goes from one turn to another at an even speed, `nlerp` straight through and a
   little quicker.
 
-### Whole numbers that do not fit, and bits
+### Whole numbers that do not fit
 
 ```
 import std::math;
@@ -1504,9 +1785,6 @@ uint8 level = 250;
 uint8 wrapped = wrapping_add(copy level, 10);      // 4
 uint8? fits = checked_add(copy level, 10);         // none
 uint8 full = saturating_add(copy level, 10);       // 255
-
-int set = count_ones(0b1011_0000 as uint8);        // 3
-uint32 turned = byte_swap(0x12345678 as uint32);   // 0x78563412
 ```
 
 - `a + b` on whole numbers stops the program when the result does not fit its type.
@@ -1517,10 +1795,85 @@ uint32 turned = byte_swap(0x12345678 as uint32);   // 0x78563412
   smallest value of the type in that case.
 - `Whole` is the interface of the whole-number types: `Number`, and `T::bit_count()`,
   `T::has_sign()`, `to_bits()` (the bits of a value as a `uint64`) and
-  `T::from_bits(bits)`.
-- On the bits of a value, as many as its type has: `count_ones`, `leading_zeros`,
-  `trailing_zeros` (both give the whole width for 0), `rotate_left(value, count)` and
-  `rotate_right`, and `byte_swap`, which turns the order of the bytes round.
+  `T::from_bits(bits)`. `std::bits` is written with them.
+
+### Bits
+
+```
+import std::bits;
+
+uint8 flags = set_bit(0, 3);                      // 8
+bool on = test_bit(copy flags, 3);                // true
+int ones = count_ones(0b1011_0000 as uint8);      // 3
+uint32 turned = byte_swap(0x12345678 as uint32);  // 0x78563412
+int? top = highest_bit(copy flags);               // 3; none for 0
+uint64 place = align_up(1000 as uint64, 256);     // 1024
+
+// C: struct { uint32_t index : 24; uint32_t kind : 8; }
+Field index = new Field(0, 24);
+Field kind = (ref index).next(8);
+mut uint32 word = (ref index).set(0, 70000);
+word = (ref kind).set(copy word, 255);
+uint32 which = (ref index).get(copy word);       // 70000
+
+mut BitSet seen = new BitSet();
+(borrow seen).insert(130);
+```
+
+- `std::bits` works on every whole-number type, `T: Whole`. A value is looked at as
+  the bits it is kept in, as many as its type has. Places are counted from the lowest
+  bit, place 0. A negative number has its highest bit set.
+- One bit: `test_bit(value, place)`, and `set_bit`, `clear_bit`, `toggle_bit` and
+  `assign_bit(value, place, on)`, which give the changed value. A place the type has
+  not stops the program.
+- Masks: `mask::<T>(start, width)` has `width` bits set from `start` up;
+  `mask_below::<T>(place)` every bit below `place`, `mask_from::<T>(place)` the bit at
+  `place` and all above.
+- Fields: `field(value, start, width)` reads the bits of a field as a number,
+  `signed_field` reads them as a number with a sign. `with_field(value, start, width,
+  part)` gives the value with `part` in the field and stops the program if `part` does
+  not fit; `with_field_wrapping` keeps only the low bits of `part`, which is how a
+  negative number goes in. `fits_field(part, width)` asks first.
+- hkl has no bit fields in a `type`. Where C packs small numbers into one, the `type`
+  holds the one number, and a `Field` names each part once: `new Field(start, width)`,
+  or `(ref before).next(width)` for the field right above another. `get`,
+  `get_signed`, `set`, `set_wrapping` and `mask` are the functions above for that
+  field; `end()` is the place right above it. Packing several fields is setting one
+  after the other.
+- Counting: `count_ones`, `count_zeros`, `leading_zeros`, `trailing_zeros` (both give
+  the whole width for 0), `leading_ones`, `trailing_ones`, and `parity` (whether the
+  count of ones is odd). `lowest_bit` and `highest_bit` give the place of the lowest
+  or highest 1 as an `int?`, `none` for 0.
+- Moving: `value << n` is only defined for `n` below the width of the type.
+  `shift_left(value, n)` and `shift_right(value, n)` are defined for every `n`: what
+  is moved out is gone, the width or more leaves 0, and a negative `n` moves the other
+  way. `shift_right` brings in zeros also for a negative number;
+  `shift_right_signed` brings in copies of the highest bit, as `>>` does on a type
+  with a sign. `rotate_left` and `rotate_right` take any count. `reverse_bits` turns
+  the order of the bits round, `byte_swap` that of the bytes.
+- Byte orders: `is_little_endian()` says whether this machine keeps the lowest byte
+  first. `to_big_endian` and `from_big_endian` turn a number between the order of
+  this machine and the highest byte first, as networks send it; `to_little_endian`
+  and `from_little_endian` the same for the lowest byte first.
+- Powers of two: `is_power_of_two`, `next_power_of_two` (1 for 0 and below; stops the
+  program if none fits the type), `previous_power_of_two`, `log2_floor` and
+  `log2_ceil` (these three stop the program for 0 and below). `align_up(value,
+  alignment)` and `align_down` round to a multiple of a power of two, `is_aligned`
+  asks whether a value is one; an alignment that is not a power of two stops the
+  program.
+- Flags kept in one number: `has_all(flags, wanted)`, `has_any`, `with_flags(flags,
+  added)` and `without_flags(flags, removed)`.
+- A `BitSet` is a set of whole numbers from 0 up, one bit for each, that grows to hold
+  the largest one: `insert`, `remove` and `contains` (each says whether something
+  changed or was there), `smallest` and `largest` (`none` when empty), `clear`,
+  `len`, `is_empty`, `==`, and `both`, `either` and `without`, as a `Set` has them.
+  `each()` hands out its numbers, the smallest first. A negative number cannot be put
+  in; `contains` says no to one.
+- An optimised build makes one instruction of `count_ones`, `leading_zeros`,
+  `trailing_zeros`, `rotate_left`, `rotate_right` and `byte_swap` where the processor
+  has one. `count_ones` and `leading_zeros` need a processor newer than the first x64
+  ones for that (`popcnt`, `lzcnt`); for those, the code is a few instructions without a
+  loop.
 
 ## Random numbers
 
@@ -2517,8 +2870,8 @@ several tasks run at once:
   ```
 
 - `...` after the parameters says that the function takes more arguments, like
-  `printf`. What is passed there is a number or a `ptr`; small numbers are widened the
-  way C does it.
+  `printf`. What is passed there is a number, a `ptr` or an enum with numbers; small
+  numbers are widened the way C does it.
 - `as "name"` gives the name the function has in C when it should have another one in
   hkl. A name for one system can follow: `windows`, `linux` or `macos`.
 - A text written in the program is followed by a zero byte in memory, so
@@ -2530,6 +2883,117 @@ several tasks run at once:
   `hkl_mem_alloc`, `hkl_mem_realloc` and `hkl_mem_free` for raw memory that the leak
   check counts (`hkl_mem_realloc` of a null pointer is new memory); `wrapping_add`, `wrapping_sub` and `wrapping_mul` on every whole-number type, which
   wrap around instead of stopping the program; `on_windows()` and `on_macos()`; and `program_args()`.
+
+### The pointer to nothing
+
+```
+int now = unsafe { c_time(null<int>); };     // C's `time(NULL)`
+```
+
+- `null<T>` is the pointer to nothing of type `ptr<T>`, the same as `0 as ptr<T>`. It
+  needs no `unsafe`; following it does.
+- It fits only a `ptr<T>` of that `T`: `ptr<int> b = null<bool>;` is the error
+  "expected `ptr<int>`, found `ptr<bool>`". `T` is any type the program has, also one
+  with arguments (`null<Pair<int, bool>>`), a pointer (`null<ptr<uint8>>`) or a
+  generic parameter.
+- `null` alone is an error: "`null` is the pointer to nothing and needs the type it
+  would point at: write `null<int>` for a `ptr<int>`". `null` is a reserved word, so
+  nothing else can have the name.
+
+### Functions that C calls
+
+```
+extern "C" int32 ascending(copy ptr<uint8> a, copy ptr<uint8> b) {
+    int32 x = unsafe { (a as ptr<int32>)[0]; };
+    int32 y = unsafe { (b as ptr<int32>)[0]; };
+    return if x < y { -1; } else if x > y { 1; } else { 0; };
+}
+
+extern "C" int32 triple(copy int32 value) as "hkl_triple" {
+    return value * 3;
+}
+
+int32 nine = triple(3);                   // an ordinary call, without `unsafe`
+```
+
+- `extern "C"` in front of a function with a body makes it a function that C can
+  call. It is hkl code like any other function: hkl calls it as always, without
+  `unsafe`.
+- C passes numbers and pointers the same way hkl does, and nothing else, so such a
+  function takes and gives only those: whole numbers, `float32` and `float64`, enums
+  whose variants are numbers, `ptr<T>`, and C functions as values (below). Its
+  parameters are passed with `copy`. Any other type is an error where the function is
+  declared, which says so.
+- It has no generic parameters, is not a method and is not a routine: C needs one
+  function at one address.
+- `as "name"` gives it a name in C as well, for C code of the program
+  (`[link] sources` in `hkl.toml`) that calls it by name:
+  `extern int32_t hkl_triple(int32_t value);` in C. Without `as`, C reaches it only
+  through its address.
+- Only C: `extern "Rust" int32 f() { ... }` is an error. A function with a body
+  cannot be inside an `extern "C" { }` block; that block only declares functions of C.
+
+### C functions as values
+
+```
+extern "C" {
+    void qsort(copy ptr<uint8> base, copy uint64 count, copy uint64 size, copy extern function<int32(copy ptr<uint8>, copy ptr<uint8>)> compare);
+    ptr<uint8> dlsym(copy ptr<uint8> library, copy ptr<uint8> name);
+}
+
+type Handler {
+    uint32 id;
+    extern function<uint32(copy uint32, copy ptr<uint8>, copy ptr<uint8>)> on_message;
+    ptr<uint8> user;
+}
+
+unsafe { qsort((borrow numbers) as ptr<uint8>, 7, 4, ascending); }
+
+Handler handler = new Handler(7, on_message, null<uint8>);
+uint32 shown = unsafe { (handler.on_message)(1, str_start("hi"), null<uint8>); };
+
+extern function<float64(copy float64)> c_cos = unsafe { dlsym(library, str_start("cos")) as extern function<float64(copy float64)>; };
+ptr<uint8> address = unsafe { c_cos as ptr<uint8>; };
+```
+
+- `extern function<Result(copy Type, ...)>` is a C function as a value: the address
+  of its code and nothing else, eight bytes, which C takes as a pointer to a function.
+  What it takes and gives are numbers and pointers, as for a function that C calls.
+- It can be a field (a struct that C defines with a function in it then has C's
+  layout), a variable, a module-level variable, an element of an array or a list, a
+  parameter and a result of an `extern "C"` function, and a parameter and a result of
+  any hkl function. It is copied freely, compared with `==` (the same address), and
+  sent to and shared between tasks.
+- What fits it: a function declared `extern "C"` named right there, and another value
+  of the same type. A function that is not declared `extern "C"`, a closure and a
+  routine do not fit: C cannot call them, and the message says to declare the
+  function `extern "C"`.
+- A call through it needs `unsafe`: nothing is known about the code it leads to. It
+  is made the way C calls. A call of one that is null stops the program, as an index
+  out of range does: "hkl: an `extern function` that is null was called". That costs
+  one compare next to a call into C, and a table of functions of a library is null
+  until it is loaded, so calling one too early is a mistake worth a message rather
+  than a jump to address zero. `--release` keeps the check.
+- `value as ptr<uint8>` is the address, and `pointer as extern function<...>` makes a
+  callable value of an address, which is how a function found with `dlsym` or
+  `GetProcAddress` is called. Both need `unsafe`. The null value is
+  `null<uint8> as extern function<...>`. One that is not given is null (see "Zero").
+- A function declared `extern "C"` named right there also fits a plain
+  `function<...>` of the same parameters and result, since it is hkl code. A value of
+  type `extern function<...>` does not: it is called only in `unsafe`.
+- A function of C declared in an `extern` block is not a value, and a C function
+  that takes more arguments with `...` cannot be called through a value.
+- `extern function<...>` is the type `ExternFunction<F>` of the built-in file
+  underneath, where `F` is the function type, but the compiler writes it in its
+  messages the way a program does: `extern function<int32(int32)>`.
+
+A parameter of a function of C declared with a plain `function<...>` type
+(`copy function<ptr<uint8>(copy ptr<uint8>)> start`) still takes a function of hkl
+named right there, whose parameters and result are numbers and pointers, and hands C
+its address. That is what the runtime does with `pthread_create`.
+`extern function<...>` is the type to use for anything new: the function that C calls
+says so where it is declared, and the value can be kept, stored in a struct and
+called.
 
 ## Provisional syntax chosen while writing the parser
 
@@ -2545,7 +3009,7 @@ These were not discussed; they are the parser's current behaviour and open to ch
 - An interface lists required interfaces after `:`: `interface Ordered: Equal { ... }`.
 - Module-level variables: `int limit = 10;`, `mut int counter = 0;`.
 - All keywords are reserved, so `new`, `type`, `heap`, `stack`, `by`, `with`, `auto`, `in`,
-  `public`, `private` and the mode words cannot be used as names. Construction is always `new T(...)`.
+  `public`, `private`, `null` and the mode words cannot be used as names. Construction is always `new T(...)`.
 - Operators: `+ - * / %`, `== != < > <= >=`, `&& || !`, `& | ^ ~ << >>`, `as`,
   `= += -= *= /= %=`, unary `*` to read through a `ptr<T>`.
 - Strings use `"..."` with `\n \t \r \0 \\ \" \' \xNN \u{...}` and cannot span lines.
@@ -2584,17 +3048,26 @@ These were not discussed; they are the parser's current behaviour and open to ch
 - A string literal is a `str`. It does not become a `String` by itself, because that would
   allocate invisibly: write `new String("text")`.
 - A whole-number literal fits any integer or float type; a decimal literal fits any float type.
+- A number written out and passed by `ref` (`ref 0.25`) is put in a temporary of the
+  type that the parameter refers to: a `float32` for `ref float32`, and for `ref T`
+  where `T` is a `float32`.
 - Widening keeps the kind: signed to larger signed, unsigned to larger unsigned, float to
   larger float. `uint8` to `int` needs `as`.
-- `as` converts between numbers, `char` and whole numbers, `bool` to a whole number, and
-  between pointers and whole numbers.
-- Calling an `extern` function and following a `ptr` with `*` need an `unsafe` block.
+- `as` converts between numbers, `char` and whole numbers, `bool` to a whole number,
+  between pointers and whole numbers, a variant of an enum with numbers to a whole
+  number, a whole number to `Kind?` of such an enum (`none` when no variant has the
+  number), and between an `extern function<...>` and a `ptr<...>`.
+- Calling a function of C declared in an `extern` block or through an
+  `extern function<...>`, turning an `extern function<...>` into a pointer or back,
+  following a `ptr` with `*`, and making a slice of memory with `slice_of` need an
+  `unsafe` block.
 - Only a `mut` variable can be assigned to or passed with `borrow`. A variable declared
   without a value (`int x;`) may be assigned later without `mut`.
 - Nothing can be changed through a `ref`; a method with `borrow self` needs a `borrow` receiver.
 - `copy` is rejected for a type that implements `Drop` or contains `String`, `List`, `Error`,
   a `heap<T>` or a `borrow`. `deep` needs `Deepcopy`.
-- `switch by` over an enum must name every variant or have `default`; over a
+- `switch by` over an enum must name every variant or have `default`; over an enum with
+  numbers it needs `default`, since the number may be none of the variants; over a
   `dynamic<...>` only the listed variants may and must appear; over other values (except
   `bool` with both cases) it needs `default`.
 - `if` and `switch by` branches may have different types when the value is not used.
@@ -2645,6 +3118,38 @@ unknown type, which fits everywhere.
   tell which `Seq` of `Twice` is meant, as it implements `Seq<int>` and `Seq<bool>`:
   write the generic arguments out, as in `name::<...>(...)`". Written out, as
   `count::<int, Twice>(ref twice)`, it is fine.
+
+```
+type Box<K> { int value; }
+extend Box<Apple> with Named { str name(ref self) { return "apple"; } }
+extend Box<Pear> with Named { str name(ref self) { return "pear"; } }
+extend Box<Apple> { int weight(ref self) { return 1; } }
+extend Box<Pear> { int weight(ref self) { return 2; } }
+extend<K> Box<K> { int doubled(ref self) { return self.value * 2; } }
+```
+
+- An `extend` block can be written for some generic arguments of a type:
+  `extend Box<Apple>`. Its functions are those of a `Box<Apple>` only. A `Box<Pear>`
+  has the functions of its own block, also through a generic bound and through a
+  `heap<Named>`; a `Box<Plum>` has neither: "`Box<Plum>` has no method named `name`",
+  and it does not fit `T: Named`.
+- Two blocks may each have a function of one name when no type is named by both:
+  `Box<Apple>` and `Box<Pear>` do not meet, `Box<K>` and `Box<int>` do. Where they
+  meet it is an error: "`Box<K>` already has a function named `weight`", and for an
+  interface "`Box<int>` already implements `Named`".
+- `Drop`, `Deepcopy`, `Zero`, `Send` and `Share` are implemented for every argument
+  of a type or for none: `extend Box<Pear> with Drop` is an error that says to write
+  `extend<K> Box<K> with Drop`. The compiler acts on these by the type's name.
+- A function of a type's own and a function of an interface with one name is an
+  error: "`Lone` already has a function named `name`". Two functions of one name
+  in one block, or in two blocks of the type's own, were errors before and stay so.
+- Two interfaces may each have a function of one name, and a type may implement
+  both (`interface Ranked { bool less(...); }` next to `Ordered` for an `int`). A
+  generic bound says which is meant: with `T: Ranked` it is the `less` of `Ranked`,
+  and a `heap<Ranked>` calls that one too. Called on the type itself it is not clear
+  which is meant, and that is an error: "`Twice` has a function `name` of `Named`
+  and one of `Titled`, so it is not clear which is meant: call it in a generic
+  function whose parameter has one of these interfaces as its bound".
 - A `for` loop walks a generic parameter by position when an interface of its bounds
   has `int len(ref self)` and `ref T at(ref self, copy int index)`
   (`for (T x in ref c)`), and takes values out of it when one has
@@ -2661,6 +3166,9 @@ unknown type, which fits everywhere.
   Where nothing decides it, a decimal literal is a `float` and a whole one an `int`.
 - A generic argument that nothing in the call decides follows the type the result is
   wanted as in the same way: `PriorityQueue<int, Natural<int>> q = smallest_first();`.
+- A bound is checked also for a generic argument that only the result decides:
+  `bool flag = number_at(ref bytes, 0);` is an error, since `number_at` needs a
+  `Number` and a `bool` is not one.
 - A method called on a number that is written out and has no type yet, as in
   `{255:x}`, takes it as an `int`, and a decimal one as a `float`.
 - A function of an interface that takes no `self` belongs to the type, not to a
@@ -2786,6 +3294,27 @@ Rules that came with collections:
 - The loop variable and the names in a `switch by` arm are views: the collection or value
   keeps owning what they show.
 - An array passed where a slice is expected becomes a view of all its elements.
+
+```
+void from_parameter(ref str name, ref Point point) {
+    show_all(ref [name]);              // a `str[1]`
+    Point[2] both = [point, point];    // copies of the point
+}
+String text = new String("x");
+show_all(ref [text]);                  // a view of `text` for the call
+String[1] kept = [move text];          // written out: a move
+```
+
+- A part of an array, a repeated array or a tuple that is written as a name which
+  refers to a value (a `ref` parameter, a loop variable) is the value, not the
+  reference: `[name]` is a `str[1]`.
+- Taking a value out of a reference that way copies it, so it is only possible for a
+  value that owns nothing: `[text]` for a `ref String text` is an error ("a `String`
+  cannot be taken out of a reference, because it owns a resource").
+- A variable that owns something is put into an array or a tuple with `move` (or a
+  copy with `deep`): `[text]` for a `String text` is an error that says so.
+- `ref [...]` and `borrow [...]` show the parts for the call without taking them:
+  `ref [text]` is fine for a `String text` and for a `ref String text`.
 - `(ref xs).len()` works on arrays and slices.
 - A `ptr<T>` can be indexed inside `unsafe`: `data[i]`. There is no check.
 - What a raw pointer leads to is not tracked. Writing through one does not release the old
@@ -2873,20 +3402,37 @@ How values are represented:
 - Every variable, and every temporary that owns something, has a stack slot; plain
   intermediate values are SSA values. clang's optimiser turns the slots into registers.
 - A `type` is a struct. An `enum` is a 32-bit tag followed by room for its largest
-  variant. `ref`, `borrow`, `ptr<T>` and `heap<T>` are pointers. `T?` is a flag and a
-  value, `T!` a flag, a value and an error. A slice and a `str` are a pointer and a
-  length. A function value is a pointer to what it captured and a pointer to its code.
+  variant. An enum with numbers is only its number, of its type of number, so it has
+  the size and alignment of that number. `ref`, `borrow`, `ptr<T>` and `heap<T>` are
+  pointers. `T?` is a flag and a value, `T!` a flag, a value and an error. A slice and
+  a `str` are a pointer and a length. A function value is a pointer to what it
+  captured and a pointer to its code.
 - hkl functions pass and return all of these by value.
-- Across `extern "C"` only numbers and pointers go by value. Any other argument is
-  handed to the C function as a pointer to a copy, and a result that is not a number
-  or pointer is written through a pointer passed in front of the other arguments: the
+- Across `extern "C"` only numbers, pointers, enums with numbers and
+  `extern function<...>` values go by value; such an enum goes as its number. Any
+  other argument is handed to the C function as a pointer to a copy, and a result
+  that is not one of these is written through a pointer passed in front of the other
+  arguments: the
   hkl declaration `str name_of(copy int id)` is the C function
   `void name_of(hkl_str* out, int64_t id)`. A `ref T` parameter is a `T*` in C, as before.
-- A parameter of an `extern "C"` function may be a function:
+- An `extern function<...>` is a struct with one pointer in it, the address of the
+  code; LLVM passes such a struct as the pointer, so it goes to and from C as it is.
+  A call through it checks the address against null and calls it with the types of C:
+  small whole numbers widened as C does, an enum whose variants are numbers as its
+  number.
+- A function declared `extern "C"` is compiled like any other function: a function of
+  hkl that takes and gives numbers and pointers is already one that C can call. Its
+  result, if it is a whole number smaller than 32 bits, is widened as C expects. With
+  `as "name"` it gets a second name, an LLVM `alias`.
+- A parameter of an `extern "C"` function may also be a plain function:
   `void walk(copy function<int(copy int, copy ptr<int>)> visit)`. It is a plain C
   function pointer. The argument has to be a function named right there, whose
   parameters and result are numbers and pointers; a closure or a variable that holds a
-  function cannot go to C, because C would not get what it captured.
+  function cannot go there, because C would not get what it captured. For anything
+  new, `extern function<...>` is the type to use.
+- A value that is zero as a whole (a `type`, an enum or an array that is not given)
+  is set with `llvm.memset`, one step however big it is. A variable that is given a
+  value on every path before it is used gets no code for its zero.
 - Arithmetic on whole numbers uses LLVM's overflow-checking operations; `--release`
   generates the plain ones.
 - The function of the runtime that stops the program is marked `cold` and `noinline`
@@ -2978,10 +3524,16 @@ The compiler is written in hkl. Its source is the package in `src/`.
   `--debug`, `--shared-libc`, `--keep-llvm` and `--target <system>`. `--no-cache` compiles every unit and
   leaves the cache alone, and so does the environment variable `HKL_NO_CACHE` set to
   anything but `0`; `--verbose` says of every unit whether it was compiled or came
-  from the cache, and how long the steps took. `hklc cache` says where the cache is,
-  how many compiled units it holds and how big they are; `hklc cache clear` empties
-  it. A `--debug` build compiles the whole program as one text, as its debug
-  information belongs to the whole program, and does not use the cache. A `--release`
+  from the cache, and how long the steps took. Every message of the compiler is an
+  error, a warning or an info. An error stops `check` and a build; a warning says that
+  something is likely not meant, and an info says what the compiler did where the
+  program left it open, like a value that is not given and is zero. Neither stops
+  anything. All three are printed the same way, `file:line:column: info: ...` with the
+  line of the source below. `--no-info` leaves the infos out. `hklc cache` says where
+  the cache is, how many compiled units it holds and how big they are;
+  `hklc cache clear` empties it. A `--debug` build compiles the whole program as one
+  text, as its debug information belongs to the whole program, and does not use the
+  cache. A `--release`
   build does the same, for speed: only within one text can a call from one file into
   another be put in line, which a call between units never is. It takes longer to
   build for that. Each stage
@@ -3009,7 +3561,8 @@ The compiler is written in hkl. Its source is the package in `src/`.
   checks the examples, and says whether `bootstrap/` is up to date for all three
   systems.
 - **The language server** for editors is written in hkl too, in `lsp/server`, on top
-  of the compiler's own stages.
+  of the compiler's own stages. It hands every message to the editor at its level: an
+  error, a warning, or an info as "information".
 - **History.** The first compiler was written in Rust: it first emitted C, then LLVM IR.
   The compiler in hkl was ported from it stage by stage and compared with it on every
   test program until both wrote the same LLVM IR, text for text. The Rust compiler is

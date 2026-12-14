@@ -1,0 +1,56 @@
+// A constant may have an alias as its type: it is the type the alias stands for.
+import std::io;
+import std::string;
+
+type Format = int32;
+type Flags = uint32;
+type ImageFlags = Flags;            // an alias of an alias
+type Size = uint64;
+type Level = float32;
+type Name = str;
+type Yes = bool;
+type Letter = char;
+
+const Format undefined = 0;
+const Format rgba8 = 37;
+const Format out_of_date = -1000001004;
+const ImageFlags sampled_bit = 4;
+const ImageFlags storage_bit = sampled_bit * 2;     // from another constant
+const Size whole_size = 18446744073709551615;
+const Level no_clamp = 1000.0;
+const Name swapchain = "VK_KHR_swapchain";
+const Yes enabled = true;
+const Letter first = 'a';
+const Flags places = 3;
+
+namespace limits {
+    public type Count = int;
+    public const Count rows = 2;
+}
+
+// As the length of an array, and as a number given to a generic type.
+type Row<T, const int count> {
+    T[count] cells;
+}
+
+str name_of(copy Format wanted) {
+    // As a pattern.
+    return switch by wanted {
+        undefined => "undefined",
+        rgba8 => "rgba8",
+        default => "another",
+    };
+}
+
+int main() {
+    int32 plain = rgba8;                    // the same type as an `int32`
+    Format back = plain + 1;
+    uint32 both = sampled_bit | storage_bit;
+    int[places] grid = [7; places];
+    Row<int, places> row = new Row<int, places>([1, 2, 3]);
+    int[limits::rows] pair = [5; limits::rows];
+    println(ref format "{undefined} {rgba8} {out_of_date} {back} {both} {whole_size} {no_clamp}");
+    println(ref format "{swapchain} {enabled} {first} {(ref grid).len()} {row.cells[2]} {(ref pair).len()}");
+    println(ref format "{name_of(37)} {name_of(0)} {name_of(5)} {size_of::<Format>()} {size_of::<Size>()}");
+    return 0;
+}

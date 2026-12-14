@@ -1,0 +1,49 @@
+// What does not fit a C function as a value, and what an `extern "C"` function with a
+// body cannot be.
+import std::string;
+
+type Holder {
+    extern function<String(copy int32)> gives_text;
+    extern function<void(ref int32)> takes_reference;
+}
+
+extern "C" int32 takes_text(copy String text) {
+    return 0;
+}
+
+extern "C" String gives_text(copy int32 value) {
+    return new String("");
+}
+
+extern "C" int32 takes_reference(ref int32 value) {
+    return 0;
+}
+
+extern "C" T same<T>(copy T value) {
+    return value;
+}
+
+extern "C" int32 fine(copy int32 value) {
+    return value;
+}
+
+int32 plain(copy int32 value) {
+    return value;
+}
+
+routine int32 worker(copy int32 value) {
+    return value;
+}
+
+int main() {
+    extern function<int32(copy int32)> from_plain = plain;
+    extern function<int32(copy int32)> from_routine = worker;
+    extern function<int32(copy int32)> from_closure = function int32(copy int32 value) { return value; };
+    extern function<int32(copy int32)> good = fine;
+    function<int32(copy int32)> from_value = copy good;
+    int32 called = good(1);
+    ptr<uint8> address = good as ptr<uint8>;
+    extern function<int32(copy int32)> back = address as extern function<int32(copy int32)>;
+    int number = unsafe { good as int; };
+    return 0;
+}

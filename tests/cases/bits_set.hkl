@@ -1,0 +1,55 @@
+// A `BitSet`: a set of whole numbers from 0 up, one bit for each.
+import std::io;
+import std::string;
+import std::container;
+import std::bits;
+
+String shown(ref BitSet set) {
+    mut String out = new String("");
+    for (int number in (ref set).each()) {
+        if (ref out).len() > 0 {
+            (borrow out).push_str(" ");
+        }
+        (borrow out).push_str(ref format "{number}");
+    }
+    return out;
+}
+
+int main() {
+    mut BitSet primes = new BitSet();
+    for (int n in [2, 3, 5, 7, 11, 13, 64, 127, 200]) {
+        (borrow primes).insert(copy n);
+    }
+    println(ref format "numbers: {shown(ref primes)}");
+    println(ref format "how many: {(ref primes).len()}, new again: {(borrow primes).insert(7)}, new: {(borrow primes).insert(17)}, now {(ref primes).len()}");
+    println(ref format "contains: {(ref primes).contains(13)} {(ref primes).contains(12)} {(ref primes).contains(200)} {(ref primes).contains(100000)} {(ref primes).contains(-1)}");
+    println(ref format "smallest {(ref primes).smallest()}, largest {(ref primes).largest()}");
+    println(ref format "removed: {(borrow primes).remove(200)} {(borrow primes).remove(200)} {(borrow primes).remove(4)}, largest now {(ref primes).largest()}, {(ref primes).len()} left");
+
+    mut BitSet odd = BitSet::with_capacity(32);
+    for (int n in 0..10) {
+        (borrow odd).insert(n * 2 + 1);
+    }
+    println(ref format "odd: {shown(ref odd)}");
+    println(ref format "both: {shown(ref (ref primes).both(ref odd))}");
+    println(ref format "either: {shown(ref (ref primes).either(ref odd))}");
+    println(ref format "primes without odd: {shown(ref (ref primes).without(ref odd))}");
+    println(ref format "odd without primes: {shown(ref (ref odd).without(ref primes))}, {(ref (ref odd).without(ref primes)).len()} of them");
+
+    // Sets are equal when they hold the same numbers, however they came to.
+    mut BitSet first = new BitSet();
+    mut BitSet second = BitSet::with_capacity(1000);
+    (borrow first).insert(3);
+    (borrow first).insert(900);
+    (borrow first).remove(900);
+    (borrow second).insert(3);
+    println(ref format "equal: {first == second}, and not: {first == odd}");
+
+    // The steps of an iterator work on the numbers of a set.
+    int sum = (ref odd).each().fold(0, function int(copy int total, copy int n) { return total + n; });
+    println(ref format "sum of odd: {sum}, above ten: {(ref odd).each().filter(function bool(ref int n) { return n > 10; }).count()}");
+
+    (borrow primes).clear();
+    println(ref format "after clear: {(ref primes).len()} {(ref primes).is_empty()} {(ref primes).smallest()} [{shown(ref primes)}]");
+    return 0;
+}

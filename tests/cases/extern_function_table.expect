@@ -1,0 +1,14 @@
+check: 0
+tests/cases/extern_function_table.hkl: ok, 10 declarations
+--- messages
+--- run: 0
+0: 14
+1: 49
+2: -7
+3: not there
+true true false
+true false 144
+5 8
+20 100 -10
+12
+--- messages

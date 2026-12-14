@@ -1,0 +1,12 @@
+// std::bits works on the whole-number types only: a float, a `bool` or a `char` has
+// no bits to count, also where the type follows from the result.
+import std::io;
+import std::bits;
+
+int main() {
+    int ones = count_ones(1.5);
+    bool set = test_bit(true, 0);
+    float32 turned = byte_swap(2.0 as float32);
+    char letter = mask(0, 3);
+    return 0;
+}

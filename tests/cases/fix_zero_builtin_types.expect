@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/fix_zero_builtin_types.hkl:27:23: info: these fields are not given, so they are zero: `id` (0) and `call` (an `extern function` that is null)
+    |
+ 27 |     Handler handler = new Handler();
+    |                       ^^^^^^^^^^^^^
+
+tests/cases/fix_zero_builtin_types.hkl:28:23: error: `start` must be given: `routine function<int(int)>` is always a function that can be called, so it has no zero
+    |
+ 28 |     Starter starter = new Starter();
+    |                       ^^^^^^^^^^^^^
+
+tests/cases/fix_zero_builtin_types.hkl:29:21: error: `task` must be given: `Task<int>` is the handle of a task that was started, so it has no zero
+    |
+ 29 |     Waiter waiter = new Waiter();
+    |                     ^^^^^^^^^^^^
+
+tests/cases/fix_zero_builtin_types.hkl:30:23: error: `tasks` must be given: a `group` is made where it is declared, as in `group tasks;`, so it has no zero
+    |
+ 30 |     Grouped grouped = new Grouped();
+    |                       ^^^^^^^^^^^^^
+
+3 errors

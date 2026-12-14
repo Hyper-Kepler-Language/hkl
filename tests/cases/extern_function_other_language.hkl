@@ -1,0 +1,8 @@
+// Only C can call a function of the program.
+extern "Rust" int32 written_here(copy int32 value) {
+    return value;
+}
+
+int main() {
+    return 0;
+}

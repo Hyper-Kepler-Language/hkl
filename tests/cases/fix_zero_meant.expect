@@ -1,0 +1,27 @@
+check: 0
+tests/cases/fix_zero_meant.hkl: ok, 12 declarations
+--- messages
+tests/cases/fix_zero_meant.hkl:63:5: info: `made` is used before it is given a value: it is zero (the zero of `T`)
+    |
+ 63 |     T made;
+    |     ^^^^^^^
+
+tests/cases/fix_zero_meant.hkl:74:19: info: `count` is not given: it is zero (0)
+    |
+ 74 |     Frame frame = new Frame();
+    |                   ^^^^^^^^^^^
+
+tests/cases/fix_zero_meant.hkl:85:5: info: `counted` is used before it is given a value: it is zero (0)
+    |
+ 85 |     int counted;
+    |     ^^^^^^^^^^^^
+
+--- run: 0
+generic: 0 0 true
+extent: 0 0
+info: 7 true 0 0 0
+frame: 0 true 0 0
+boxed: 0 0
+read before set: 0 1
+counted: 1
+--- messages

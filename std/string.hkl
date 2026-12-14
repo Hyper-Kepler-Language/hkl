@@ -287,6 +287,10 @@ extend String with Container {
     }
 }
 
+// A text that is not given is empty.
+extend String with Zero {
+}
+
 extend String with Deepcopy {
     String deepcopy(ref self) {
         return String { bytes = deep self.bytes; };

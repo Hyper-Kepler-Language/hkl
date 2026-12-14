@@ -1,0 +1,25 @@
+// What std::memory refuses when the program is compiled: the bytes of a value that
+// owns something, a zero value of one, copying elements that own something, numbers
+// that are not numbers, and a view of a pointer outside `unsafe`.
+import std::io;
+import std::list;
+import std::string;
+import std::memory;
+
+int main() {
+    String name = new String("text");
+    uint8[] bytes = bytes_of(ref name);
+    String empty = zeroed();
+    mut List<String> names = new List<String>();
+    (borrow names).push(new String("a"));
+    mut List<String> others = new List<String>();
+    (borrow others).push(new String("b"));
+    copy_into((borrow others).as_mut_slice(), (ref names).as_slice());
+    uint8[] name_bytes = (ref names).as_slice().as_bytes();
+    uint8[4] four = [1, 0, 0, 0];
+    bool flag = number_at(ref four, 0);
+    bool[]? flags = (ref four).as_slice_of();
+    ptr<uint8> start = (ref four[0]) as ptr<uint8>;
+    uint8[] view = slice_of::<uint8>(copy start, 4);
+    return 0;
+}

@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/null_pointer_name.hkl:3:9: error: expected a variable name, found `null`, which is a reserved word
+   |
+ 3 |     int null = 3;
+   |         ^^^^
+
+tests/cases/null_pointer_name.hkl:4:16: error: `null` is the pointer to nothing and needs the type it would point at: write `null<int>` for a `ptr<int>`
+   |
+ 4 |     return null;
+   |                ^
+
+2 errors

@@ -1,0 +1,31 @@
+check: 0
+tests/cases/memory_bytes.hkl: ok, 8 declarations
+--- messages
+--- run: 0
+zero: 0 true 0 0 false none
+zero: true 0 0
+bytes of a value: 4 bytes, the same number again true, the lowest first after turning true
+bytes of a structure: 8, the height at 4: 480
+numbers at odd places: 0x2111 0x61514131 0xb1a1918171615141
+bytes of a slice: 16, the same as a number true
+seen as words again: 4 words, 0x11223344 0xaabbccdd
+seen as halves: 8
+not aligned: none, not whole: none, empty: true
+copied from one byte on: 3 words, 0xdd000000
+copied from nothing: 0
+written through bytes: 0 258
+written through words: 0 255 255
+float bits: 0x3f800000 0xc0000000
+a union: 0x3f800000 0x3f000000 0x0 0xc0000000
+copied in: [0, 70, 70, 70, 4, 5, 6, 7]
+moved up: [0, 70, 0, 70, 70, 70, 4, 7]
+moved down: [70, 70, 70, 4, 7, 70, 4, 7]
+filled: [70, 70, 70, 4, 7, -1, -1, -1]
+zeroed structures: 0 0
+compare: -1 1 0 -1 1 0
+addresses: 4 true true
+alignment: 1 2 4 8 8 1 4 2 1 8
+C wrote 9 bytes: 17 and 25
+name: [vk] [vk]
+foreign memory: 7 9 16
+--- messages

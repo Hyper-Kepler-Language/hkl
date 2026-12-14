@@ -1,0 +1,63 @@
+// A value made by a call and given by value belongs to what it is given to: a type
+// that holds a function does not refer to it. Only a value given where a reference is
+// taken can be referred to.
+
+import std::io;
+import std::string;
+
+type Step = extern function<int32(copy int32)>;
+type Library { Step step; int handle; }
+
+type Plain = function<int32(copy int32)>;
+type Holder { Plain step; int handle; }
+
+type Counter { int value; }
+type Shared { Plain step; heap<Counter> count; }
+
+extern "C" int32 twice(copy int32 n) { return n * 2; }
+int32 thrice(copy int32 n) { return n * 3; }
+int fresh() { return 5; }
+T same<T>(copy T value) { return value; }
+
+Library open(copy Step step) {
+    Library made = new Library(copy step, same(5));
+    return made;
+}
+
+Holder hold(copy Plain step) {
+    Holder made = new Holder(copy step, fresh());
+    return made;
+}
+
+Shared share(copy Plain step) {
+    Shared made = new Shared(copy step, heap new Counter(fresh()));
+    return made;
+}
+
+Holder make_holder(copy Plain step, copy int handle) { return new Holder(copy step, copy handle); }
+
+Holder through_a_call(copy Plain step) {
+    Holder made = make_holder(copy step, fresh());
+    return made;
+}
+
+Shared make_shared(copy Plain step, move heap<Counter> count) { return new Shared(copy step, move count); }
+
+Shared shared_through_a_call(copy Plain step) {
+    Shared made = make_shared(copy step, heap new Counter(7));
+    return made;
+}
+
+int main() {
+    Library library = open(twice);
+    Holder held = hold(thrice);
+    Shared shared = share(thrice);
+    Holder called = through_a_call(thrice);
+    Shared second = shared_through_a_call(thrice);
+    int32 a = unsafe { (library.step)(1); };
+    int32 b = (held.step)(2);
+    int32 c = (shared.step)(3);
+    int32 d = (called.step)(4);
+    println(ref format "{a} {library.handle} {b} {held.handle} {c} {shared.count.value} {d} {called.handle} {second.count.value}");
+    return 0;
+}

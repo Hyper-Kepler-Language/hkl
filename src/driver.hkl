@@ -133,13 +133,24 @@ private String render(ref Loaded loaded, ref Diag diag) {
     for (int i in 0..width) {
         (borrow marks).push_str("^");
     }
-    str kind = if diag.is_warning { "warning"; } else { "error"; };
+    str kind = if diag.is_info { "info"; } else if diag.is_warning { "warning"; } else { "error"; };
     return format "{name}:{line}:{col}: {kind}: {message}\n {pad} |\n {gutter} | {text}\n {pad} | {indent}{marks}";
+}
+
+// Whether `--no-info` was given: the messages that report no mistake are left out.
+private mut bool infos_hidden = false;
+
+// Leaves the infos out of what is reported from here on.
+void hide_infos() {
+    infos_hidden = true;
 }
 
 private void report(ref List<Diag> diags, ref Loaded loaded) {
     mut int errors = 0;
     for (int i in 0..(ref diags).len()) {
+        if diags[i].is_info && infos_hidden {
+            continue;
+        }
         eprintln(ref render(ref loaded, ref diags[i]));
         eprintln("");
         if !diags[i].is_warning {
@@ -193,13 +204,13 @@ private Checked? check_program(borrow Loaded loaded) {
     if only_warnings(ref diags) {
         add_diags(borrow diags, expand(borrow loaded.module));
     }
-    mut TypeInfo info = new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""));
+    mut TypeInfo info = new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""), new Map<Span, String>(), new Map<Span, String>(), new Map<Span, bool>());
     // Types are only checked once every name is known.
     if only_warnings(ref diags) {
         mut Typed result = check_types(ref loaded.module, ref names.block_modes);
         // Borrows are only checked once every type is right.
         if only_warnings(ref result.diags) {
-            add_diags(borrow diags, check_borrows(ref loaded.module, ref result.info, ref names.block_modes));
+            add_diags(borrow diags, check_borrows(ref loaded.module, borrow result.info, ref names.block_modes));
         }
         add_diags(borrow diags, replace(borrow result.diags, new List<Diag>()));
         // A message about code that `extend ... auto;` wrote is shown at the `extend`.
@@ -808,7 +819,7 @@ private Generated? compile(borrow Loaded loaded, copy BuildKind kind, copy bool 
             }
             GenOptions options = new GenOptions(copy opaque, kind == BuildKind::Release, move debug, false, replace(borrow loaded.units, no_units()), copy split, copy whole, move places);
             mut Checked found = move checked;
-            TypeInfo info = replace(borrow found.info, new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String("")));
+            TypeInfo info = replace(borrow found.info, new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""), new Map<Span, String>(), new Map<Span, String>(), new Map<Span, bool>()));
             mut Generated made = generate(ref loaded.module, move info, ref found.block_modes, move options);
             if (ref made.diags).len() > 0 {
                 report(ref made.diags, ref loaded);

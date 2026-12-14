@@ -1,0 +1,9 @@
+check: 0
+tests/cases/null_pointer.hkl: ok, 6 declarations
+--- messages
+--- run: 0
+0 true true true
+false true
+0 0 0
+true true
+--- messages

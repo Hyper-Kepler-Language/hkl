@@ -1,0 +1,7 @@
+check: 0
+tests/cases/memory_number_past_end.hkl: ok, 1 declarations
+--- messages
+--- run: 101
+true
+--- messages
+hkl: number_at: the bytes end before the number does

@@ -217,6 +217,10 @@ extend<T: Deepcopy> Deque<T> with Deepcopy {
 extend<T: Send> Deque<T> with Send {
 }
 
+// A deque that is not given is empty.
+extend<T> Deque<T> with Zero {
+}
+
 extend<T: Share> Deque<T> with Share {
 }
 

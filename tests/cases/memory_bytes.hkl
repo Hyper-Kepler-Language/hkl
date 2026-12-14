@@ -1,0 +1,206 @@
+// std::memory on bytes and slices: zero values, the bytes of values and slices,
+// numbers read from bytes, slices of numbers seen as other numbers, copying, filling,
+// comparing, addresses and alignment, and memory handed to C and back.
+import std::io;
+import std::list;
+import std::string;
+import std::bits;
+import std::memory;
+
+extern "C" {
+    int32 snprintf(copy ptr<uint8> buffer, copy uint64 size, copy ptr<uint8> pattern, ...);
+}
+
+// A structure as C has them: numbers, a pointer, an array, and one inside.
+type Extent {
+    uint32 width;
+    uint32 height;
+}
+
+type Properties {
+    uint32 kind;
+    ptr<uint8> next;
+    uint8[16] name;
+    Extent size;
+    bool ready;
+    int? limit;
+}
+
+// Larger than the zero bytes `zeroed` keeps ready.
+type Large {
+    uint64[700] words;
+}
+
+// A union of C, of 16 bytes: `float32[4]`, `int32[4]` or `uint32[4]`.
+type ClearColor {
+    public uint32[4] bits;
+}
+
+extend ClearColor {
+    // The union with its `float32[4]` set.
+    public ClearColor of_float32(copy float32[4] value) {
+        mut ClearColor made = zeroed();
+        mut uint8[] room = (borrow made.bits).as_mut_bytes();
+        copy_into(borrow room, (ref value).as_bytes());
+        return made;
+    }
+}
+
+enum Shade {
+    Dark = 0,
+    Light = 1,
+}
+
+int main() {
+    // ----- zero values -----
+    Properties empty = zeroed();
+    println(ref format "zero: {empty.kind} {(empty.next as int) == 0} {empty.name[15]} {empty.size.height} {empty.ready} {empty.limit}");
+    Shade shade = zeroed();
+    float32 nothing = zeroed();
+    Large large = zeroed();
+    mut uint64 total = 0;
+    for (int i in 0..700) {
+        total += large.words[i];
+    }
+    println(ref format "zero: {shade == Shade::Dark} {nothing} {total}");
+
+    // ----- the bytes of a value -----
+    uint32 word = 0x01020304;
+    uint8[] word_bytes = bytes_of(ref word);
+    uint32 back = number_at(ref word_bytes, 0);
+    println(ref format "bytes of a value: {(ref word_bytes).len()} bytes, the same number again {back == word}, the lowest first after turning {from_little_endian(copy back) == word}");
+    Extent extent = new Extent(640, 480);
+    uint8[] extent_bytes = bytes_of(ref extent);
+    uint32 height = number_at(ref extent_bytes, 4);
+    println(ref format "bytes of a structure: {(ref extent_bytes).len()}, the height at 4: {height}");
+
+    // ----- numbers read at any place -----
+    mut List<uint8> packet = List<uint8>::filled(12, 0);
+    for (int i in 0..12) {
+        packet[i] = (i * 16 + 1) as uint8;
+    }
+    uint8[] all = (ref packet).as_slice();
+    uint16 short_one = number_at(ref all, 1);
+    uint32 long_one = number_at(ref all, 3);
+    uint64 widest = number_at(ref all, 4);
+    println(ref format "numbers at odd places: {from_little_endian(copy short_one):#x} {from_little_endian(copy long_one):#x} {from_little_endian(copy widest):#x}");
+
+    // ----- a slice of numbers seen as other numbers -----
+    mut List<uint32> words = List<uint32>::filled(4, 0);
+    words[0] = 0x11223344;
+    words[3] = 0xAABBCCDD;
+    uint8[] word_list_bytes = (ref words).as_slice().as_bytes();
+    println(ref format "bytes of a slice: {(ref word_list_bytes).len()}, the same as a number {number_at::<uint32>(ref word_list_bytes, 12) == words[3]}");
+    uint32[]? seen = (ref word_list_bytes).as_slice_of();
+    switch by seen {
+        some again => { println(ref format "seen as words again: {(ref again).len()} words, {again[0]:#x} {again[3]:#x}"); }
+        none => { println("not seen as words"); }
+    }
+    uint16[]? halves = (ref word_list_bytes).as_slice_of();
+    switch by halves {
+        some parts => { println(ref format "seen as halves: {(ref parts).len()}"); }
+        none => { println("not seen as halves"); }
+    }
+    // One byte on, the bytes are not where a `uint32` can be; seven of them are not a
+    // whole number of `uint32`s.
+    uint8[] shifted = word_list_bytes[1..13];
+    uint32[]? off = (ref shifted).as_slice_of();
+    uint8[] seven = word_list_bytes[0..7];
+    uint32[]? short = (ref seven).as_slice_of();
+    uint8[] none_at_all = word_list_bytes[0..0];
+    uint64[]? empty_view = (ref none_at_all).as_slice_of();
+    println(ref format "not aligned: {off}, not whole: {short}, empty: {(ref empty_view).is_some()}");
+    // Copied, they can be anywhere.
+    List<uint32> copied = List<uint32>::from_bytes(ref shifted);
+    println(ref format "copied from one byte on: {(ref copied).len()} words, {from_little_endian(copy copied[2]):#x}");
+    List<uint8> no_bytes = new List<uint8>();
+    println(ref format "copied from nothing: {(ref List<uint64>::from_bytes((ref no_bytes).as_slice())).len()}");
+
+    // Changing numbers through their bytes, and bytes through numbers.
+    mut List<uint16> pairs = List<uint16>::filled(2, 0);
+    {
+        mut uint16[] pair_slice = (borrow pairs).as_mut_slice();
+        mut uint8[] pair_bytes = (borrow pair_slice).as_mut_bytes();
+        uint16 one = to_little_endian(258 as uint16);
+        copy_into(borrow pair_bytes[2..4], bytes_of(ref one));
+    }
+    println(ref format "written through bytes: {pairs[0]} {pairs[1]}");
+    mut List<uint8> raw = List<uint8>::filled(8, 0);
+    {
+        mut uint8[] raw_slice = (borrow raw).as_mut_slice();
+        uint32[]? raw_words = (borrow raw_slice).as_mut_slice_of();
+        switch by raw_words {
+            some changing => {
+                mut uint32[] place = copy changing;
+                place[1] = 0xFFFFFFFF;
+            }
+            none => {}
+        }
+    }
+    println(ref format "written through words: {raw[3]} {raw[4]} {raw[7]}");
+
+    // A float as the bits it is kept in.
+    float32[2] floats = [1.0, -2.0];
+    uint32[]? float_bits = (ref floats).as_slice_of();
+    switch by float_bits {
+        some bits => { println(ref format "float bits: {bits[0]:#x} {bits[1]:#x}"); }
+        none => {}
+    }
+
+    ClearColor color = ClearColor::of_float32([1.0, 0.5, 0.0, -2.0]);
+    println(ref format "a union: {color.bits[0]:#x} {color.bits[1]:#x} {color.bits[2]:#x} {color.bits[3]:#x}");
+
+    // ----- copying, filling, comparing -----
+    mut List<int> numbers = List<int>::filled(8, 0);
+    for (int i in 0..8) {
+        numbers[i] = copy i;
+    }
+    List<int> others = List<int>::filled(3, 70);
+    copy_into(borrow numbers[1..4], (ref others).as_slice());
+    println(ref format "copied in: {numbers}");
+    copy_within((borrow numbers).as_mut_slice(), 0, 2, 5);
+    println(ref format "moved up: {numbers}");
+    copy_within((borrow numbers).as_mut_slice(), 3, 0, 5);
+    println(ref format "moved down: {numbers}");
+    fill(borrow numbers[5..8], -1);
+    println(ref format "filled: {numbers}");
+    mut List<Extent> extents = List<Extent>::filled(3, new Extent(1, 2));
+    fill((borrow extents).as_mut_slice(), zeroed());
+    println(ref format "zeroed structures: {extents[0].width} {extents[2].height}");
+
+    uint8[5] apple = [97, 112, 112, 108, 101];
+    uint8[5] apply = [97, 112, 112, 108, 121];
+    uint8[3] app = [97, 112, 112];
+    println(ref format "compare: {compare_bytes(ref apple, ref apply)} {compare_bytes(ref apply, ref apple)} {compare_bytes(ref apple, ref apple)} {compare_bytes(ref app, ref apple)} {compare_bytes(ref apple, ref app)} {compare_bytes(ref app[0..0], ref app[0..0])}");
+
+    // ----- addresses and alignment -----
+    uint32[4] row = [1, 2, 3, 4];
+    println(ref format "addresses: {address_of(ref row[1]) - address_of(ref row[0])} {is_aligned(address_of(ref row[0]), align_of::<uint32>())} {address_of(ref extent) == address_of(ref extent.width)}");
+    println(ref format "alignment: {align_of::<uint8>()} {align_of::<uint16>()} {align_of::<uint32>()} {align_of::<uint64>()} {align_of::<float>()} {align_of::<bool>()} {align_of::<Extent>()} {align_of::<(uint8, uint16)>()} {align_of::<uint8[7]>()} {align_of::<Properties>()}");
+
+    // ----- memory for C to fill, and memory from C -----
+    // Room for C to write a text into, then as long as what it wrote.
+    mut List<uint8> room = List<uint8>::filled(32, zeroed());
+    int32 written = unsafe { snprintf((ref room).as_ptr(), 32, str_start("%d and %d"), 17, 25); };
+    (borrow room).truncate(written as int);
+    println(ref format "C wrote {written} bytes: {String::from_bytes((ref room).as_slice())}");
+
+    // A name in an array of C, up to its zero byte.
+    mut uint8[16] name = [0; 16];
+    name[0] = 'v';
+    name[1] = 'k';
+    println(ref format "name: [{String::from_bytes(until_zero(ref name))}] [{String::from_bytes(until_zero(ref name[0..2]))}]");
+
+    // Memory that only a pointer knows, seen as a slice: making the view is `unsafe`,
+    // using it is not.
+    ptr<uint8> block = hkl_mem_alloc(16);
+    {
+        mut uint8[] view = unsafe { slice_of::<uint8>(copy block, 16); };
+        fill(borrow view, 7);
+        view[15] = 9;
+        uint8[] look = unsafe { slice_of::<uint8>(copy block, 16); };
+        println(ref format "foreign memory: {look[0]} {look[15]} {(ref look).len()}");
+    }
+    hkl_mem_free(copy block);
+    return 0;
+}

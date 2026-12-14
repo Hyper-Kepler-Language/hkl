@@ -1,0 +1,26 @@
+// A value that owns something is not copied out of a reference into an array or a
+// tuple, and a variable that owns something is moved into one only with `move`.
+import std::io;
+import std::string;
+
+void from_reference(ref String text) {
+    String[1] listed = [text];
+    (String, int) paired = (text, 1);
+    String[1] repeated = [text; 1];
+    String[1] taken = [move text];
+}
+
+int main() {
+    String first = new String("one");
+    String[1] listed = [first];
+    String second = new String("two");
+    (String, int) paired = (second, 2);
+    String third = new String("three");
+    String[1] repeated = [third; 1];
+    // Written out, it is a move.
+    String fourth = new String("four");
+    String[1] moved = [move fourth];
+    String fifth = new String("five");
+    (String, int) copied = (deep fifth, 5);
+    return 0;
+}

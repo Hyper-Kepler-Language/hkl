@@ -180,6 +180,16 @@ public List<Diag> expand(borrow Module module) {
     }
     write_autos(borrow module, borrow x.diags);
 
+    // The type of a constant may be an alias (`const VkFormat undefined = 0;`): it is
+    // the type the alias stands for.
+    for (int i in 0..(ref x.consts).len()) {
+        mut Type declared = deep x.consts[i].ty;
+        x.current_file = copy x.const_files[i];
+        expand_type(borrow x, borrow declared);
+        x.consts[i].ty = move declared;
+    }
+    x.current_file = 0;
+
     // Every constant is worked out, in the order they are written.
     mut List<int> order = new List<int>();
     add_const_order(ref x, borrow order);
@@ -1507,6 +1517,9 @@ private type Shape {
     String name;
     List<String> members;
     List<int> carried;
+    // An enum whose variants are numbers: its value may be none of them, when it
+    // comes from C, so a `switch by` over it has a `default` arm.
+    bool numbered;
 }
 
 extend Shape with Deepcopy auto;
@@ -1541,14 +1554,14 @@ private Shape? shape_of(ref Module module, ref str name) {
             for (int i in 0..(ref decl.fields).len()) {
                 (borrow members).push(new String(ref decl.fields[i].name));
             }
-            return new Shape(false, new String(ref decl.name), move members, move carried);
+            return new Shape(false, new String(ref decl.name), move members, move carried, false);
         }
         ItemKind::Enum decl => {
             for (int i in 0..(ref decl.variants).len()) {
                 (borrow members).push(new String(ref decl.variants[i].name));
                 (borrow carried).push((ref decl.variants[i].payload).len());
             }
-            return new Shape(true, new String(ref decl.name), move members, move carried);
+            return new Shape(true, new String(ref decl.name), move members, move carried, is_numbered(ref decl));
         }
         default => {}
     }
@@ -1839,6 +1852,11 @@ extend FieldLooper with ExprVisitor {
             Expr body = new Expr(ExprKind::Nested(new Block(move stmts, copy span)), copy span);
             (borrow arms).push(new Arm(move pattern, move body, copy span));
         }
+        // A number that is none of the variants carries nothing.
+        if self.shape.numbered {
+            Expr nothing = new Expr(ExprKind::Nested(new Block(new List<Stmt>(), copy span)), copy span);
+            (borrow arms).push(new Arm(new Pattern(PatternKind::Default, copy span), move nothing, copy span));
+        }
         expr.kind = ExprKind::Switch(heap itself(copy span), move arms);
         return true;
     }
@@ -1886,6 +1904,11 @@ extend Namer with ExprVisitor {
             Pattern pattern = new Pattern(PatternKind::Variant(new TypePath(move path, new List<Type>()), new List<Pattern>()), copy span);
             Expr body = new Expr(ExprKind::Str(new String(ref self.shape.members[i])), copy span);
             (borrow arms).push(new Arm(move pattern, move body, copy span));
+        }
+        // A number that is none of the variants, from C, has no name.
+        if self.shape.numbered {
+            Expr no_name = new Expr(ExprKind::Str(new String("")), copy span);
+            (borrow arms).push(new Arm(new Pattern(PatternKind::Default, copy span), move no_name, copy span));
         }
         expr.kind = ExprKind::Switch(heap itself(copy span), move arms);
         return true;

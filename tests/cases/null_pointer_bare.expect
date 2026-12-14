@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/null_pointer_bare.hkl:3:22: error: `null` is the pointer to nothing and needs the type it would point at: write `null<int>` for a `ptr<int>`
+   |
+ 3 |     ptr<int> a = null;
+   |                      ^
+

@@ -1,0 +1,7 @@
+check: 0
+tests/cases/bits_field_too_small.hkl: ok, 1 declarations
+--- messages
+--- run: 101
+240
+--- messages
+hkl: with_field: the value does not fit the bits of the field

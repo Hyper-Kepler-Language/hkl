@@ -1,0 +1,115 @@
+// Enums whose variants are numbers chosen by the program, as C has them.
+import std::io;
+import std::map;
+import std::string;
+
+// A variant without a number is one more than the variant before; the first is 0.
+enum Result { Success, NotReady, Timeout, ErrorOutOfHostMemory = -1, ErrorDeviceLost = -4, ErrorInitializationFailed, Later = 10, Latest }
+
+// The type of number can be written after the name; without it, it is `int32`.
+enum Kind: uint8 { Plain = 1, Cube = 200, Last = 255 }
+enum Wide: uint64 { Small = 1, Large = 18446744073709551615 }
+enum Low: int64 { Lowest = -9223372036854775808, Highest = 9223372036854775807 }
+enum Counted: int16 { Zero, One, Two, Hex = 0x100 }
+
+extend Result with Show auto;
+extend Result with Hash auto;
+extend Kind with Show auto;
+
+str describe(copy Result r) {
+    return switch by r {
+        Result::Success => "success",
+        Result::NotReady => "not ready",
+        Result::Timeout => "timeout",
+        Result::ErrorOutOfHostMemory => "an error",
+        Result::ErrorDeviceLost => "an error",
+        default => "another",
+    };
+}
+
+// A number back as a variant: `none` when no variant has it.
+void back(copy int number) {
+    switch by number as Result? {
+        some r => { println(ref format "{number} is {r}"); }
+        none => { println(ref format "{number} is none of them"); }
+    }
+}
+
+str kind_text(copy Kind? k) {
+    return switch by k {
+        some Kind::Plain => "plain",
+        some Kind::Cube => "cube",
+        some Kind::Last => "last",
+        some other => "other",
+        none => "none",
+    };
+}
+
+str wide_text(copy Wide? w) {
+    return switch by w {
+        some Wide::Small => "small",
+        some Wide::Large => "large",
+        some other => "other",
+        none => "none",
+    };
+}
+
+String result_text(copy Result? r) {
+    return switch by r {
+        some known => format "{known}",
+        none => new String("none"),
+    };
+}
+
+int main() {
+    // `as` gives the number of a variant, as any whole number type.
+    println(ref format "{Result::Success as int32} {Result::NotReady as int32} {Result::Timeout as int32}");
+    println(ref format "{Result::ErrorOutOfHostMemory as int32} {Result::ErrorInitializationFailed as int32} {Result::ErrorDeviceLost as int32}");
+    println(ref format "{Result::Later as int} {Result::Latest as int} {Kind::Cube as int} {Kind::Last as uint8}");
+    println(ref format "{Wide::Large as uint64} {Low::Lowest as int64} {Low::Highest as int64} {Counted::Two as int16} {Counted::Hex as int16}");
+    println(ref format "{Kind::Cube as int8} {Result::ErrorDeviceLost as uint32}");
+
+    // The size of an enum is the size of its numbers.
+    println(ref format "{size_of::<Result>()} {size_of::<Kind>()} {size_of::<Wide>()} {size_of::<Counted>()} {size_of::<Kind?>()}");
+
+    // `==`, `switch by`, `Show` and `Hash` work as for any enum.
+    Result r = Result::Timeout;
+    println(ref format "{r == Result::Timeout} {r != Result::Success} {r} {Kind::Plain}");
+    println(ref format "{describe(Result::Success)} {describe(Result::ErrorDeviceLost)} {describe(Result::Latest)}");
+    mut Map<Result, str> names = new Map<Result, str>();
+    (borrow names).insert(Result::Timeout, "waited too long");
+    (borrow names).insert(Result::ErrorDeviceLost, "the device is gone");
+    println(ref format "{(ref names).len()} {(ref names).contains(ref r)}");
+
+    // The way back from a number.
+    back(-4);
+    back(1);
+    back(11);
+    back(3);
+    back(4294967295);
+    Kind? cube = 200 as Kind?;
+    Kind? too_big = 456 as Kind?;
+    Kind? negative = -56 as Kind?;
+    uint8 small = 255;
+    Kind? last = small as Kind?;
+    int8 signed_bits = -1;
+    Kind? no_sign = signed_bits as Kind?;
+    Wide? large = 18446744073709551615 as Wide?;
+    int minus_one = -1;
+    Wide? from_negative = minus_one as Wide?;
+    Result? narrow = (-1 as int64) as Result?;
+    Result? far = (4294967295 as int64) as Result?;
+    println(ref format "{kind_text(copy cube)} {kind_text(copy too_big)} {kind_text(copy negative)} {kind_text(copy last)} {kind_text(copy no_sign)}");
+    println(ref format "{wide_text(copy large)} {wide_text(copy from_negative)} {result_text(copy narrow)} {result_text(copy far)}");
+
+    // Inside a `T?`, a `switch by` also needs `default` for the numbers that are none
+    // of the variants.
+    Result? maybe = Result::NotReady;
+    str said = switch by maybe {
+        some Result::NotReady => "not ready yet",
+        some other => "something",
+        none => "nothing",
+    };
+    println(ref said);
+    return 0;
+}

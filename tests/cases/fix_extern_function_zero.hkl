@@ -1,0 +1,27 @@
+// An `extern function` that is not given is null, as a pointer is: a structure of C
+// with a function in it has a zero, and the info says what it is.
+import std::io;
+import std::string;
+
+extern "C" int32 negate(copy int32 value) {
+    return -value;
+}
+
+type Info {
+    uint32 kind;
+    extern function<int32(copy int32)> callback;
+    ptr<uint8> user;
+}
+
+int main() {
+    Info empty = new Info();
+    bool null_one = unsafe { (empty.callback as ptr<uint8>) as int == 0; };
+    println(ref format "left out: {empty.kind} {null_one}");
+    extern function<int32(copy int32)> later;
+    bool null_later = unsafe { (later as ptr<uint8>) as int == 0; };
+    println(ref format "read before set: {null_later}");
+    Info given = new Info(1, negate, null<uint8>);
+    int32 called = unsafe { (given.callback)(5); };
+    println(ref format "given: {called}");
+    return 0;
+}

@@ -1,0 +1,78 @@
+// What the checker still takes when a value with a `drop` refers to another one: the
+// order in which they are released shows that nothing is read after it is gone.
+
+import std::io;
+import std::list;
+import std::string;
+
+type Device { int handle; }
+extend Device with Drop {
+    void drop(borrow self) { println(ref format "device {self.handle} goes"); }
+}
+type Buffer { ref Device device; int handle; }
+extend Buffer with Drop {
+    void drop(borrow self) { println(ref format "buffer {self.handle} of device {self.device.handle} goes"); }
+}
+
+Buffer make_buffer(ref Device device, copy int handle) { return new Buffer(ref device, copy handle); }
+void take(move Device device) { println("device taken"); }
+void use_up(move Buffer buffer) { println(ref format "buffer {buffer.handle} used up"); }
+
+// The device is declared first, so it is released last.
+void declared_in_order() {
+    Device device = new Device(1);
+    mut List<Buffer> buffers = new List<Buffer>();
+    (borrow buffers).push(make_buffer(ref device, 1));
+    Buffer other = make_buffer(ref device, 2);
+    println("in order");
+}
+
+// The buffer is gone before the device is moved.
+void used_up_first() {
+    Device device = new Device(2);
+    Buffer a = make_buffer(ref device, 3);
+    use_up(move a);
+    take(move device);
+}
+
+// The buffer of an inner block is released at the end of that block.
+void inner_block() {
+    Device device = new Device(3);
+    {
+        Buffer a = make_buffer(ref device, 4);
+        println(ref format "inner {a.handle}");
+    }
+    take(move device);
+}
+
+// A list of views frees its memory but never reads the texts: the text can be
+// changed after the last use of the list.
+void list_of_views() {
+    mut String text = new String("one");
+    List<str> views = new List<str>();
+    mut List<str> parts = new List<str>();
+    (borrow parts).push((ref text).as_str());
+    println(ref format "{(ref parts).len()} {(ref views).len()}");
+    (borrow text).push_str(" two");
+    println(ref text);
+}
+
+// Names that own what they name release it at the end of their arm.
+void owned_in_an_arm() {
+    Device device = new Device(4);
+    Buffer? maybe = make_buffer(ref device, 5);
+    switch by move maybe {
+        some buffer => { println(ref format "arm {buffer.handle}"); }
+        none => {}
+    }
+    take(move device);
+}
+
+int main() {
+    declared_in_order();
+    used_up_first();
+    inner_block();
+    list_of_views();
+    owned_in_an_arm();
+    return 0;
+}

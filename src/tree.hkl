@@ -167,7 +167,7 @@ public void borrowed(borrow Loaded loaded, borrow String out) {
     mut List<Diag> diags = replace(borrow result.diags, new List<Diag>());
     // Warnings do not stop the later stages; only errors are printed here.
     if !has_errors(ref diags) {
-        diags = check_borrows(ref loaded.module, ref result.info, ref names.block_modes);
+        diags = check_borrows(ref loaded.module, borrow result.info, ref names.block_modes);
     }
     relocate(ref loaded.module, borrow diags);
     for (int i in 1..(ref diags).len()) {
@@ -200,7 +200,7 @@ public void ir(borrow Loaded loaded, ref str how, borrow String out) {
     mut List<Diag> diags = replace(borrow result.diags, new List<Diag>());
     // Warnings do not stop the later stages; only errors are printed here.
     if !has_errors(ref diags) {
-        diags = check_borrows(ref loaded.module, ref result.info, ref names.block_modes);
+        diags = check_borrows(ref loaded.module, borrow result.info, ref names.block_modes);
     }
     mut String text = new String("");
     if !has_errors(ref diags) {
@@ -220,7 +220,7 @@ public void ir(borrow Loaded loaded, ref str how, borrow String out) {
                 (borrow options.debug).push(debug_file(ref loaded.files[i].name, copy loaded.files[i].start, ref loaded.files[i].text));
             }
         }
-        TypeInfo info = replace(borrow result.info, new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String("")));
+        TypeInfo info = replace(borrow result.info, new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""), new Map<Span, String>(), new Map<Span, String>(), new Map<Span, bool>()));
         mut Generated made = generate(ref loaded.module, move info, ref names.block_modes, move options);
         diags = replace(borrow made.diags, new List<Diag>());
         text = replace(borrow made.text, new String(""));
@@ -343,7 +343,9 @@ public void resolved(ref Loaded loaded, borrow String out) {
     }
     mut Resolved result = resolve(ref loaded.module);
     for (int i in 0..(ref result.diags).len()) {
-        if result.diags[i].is_warning {
+        if result.diags[i].is_info {
+            put(borrow out, "info ");
+        } else if result.diags[i].is_warning {
             put(borrow out, "warning ");
         } else {
             put(borrow out, "error ");
@@ -577,6 +579,13 @@ private void dump_item(borrow String out, copy int outer, ref Item item) {
                 ref Variant variant = ref decl.variants[i];
                 open(borrow out, depth + 1, "variant ");
                 put(borrow out, ref variant.name);
+                switch by variant.number {
+                    some number => {
+                        put(borrow out, " = ");
+                        put(borrow out, ref enum_number_text(copy number));
+                    }
+                    none => {}
+                }
                 close(borrow out, copy variant.span);
                 dump_types(borrow out, depth + 2, ref variant.payload);
             }
@@ -670,6 +679,9 @@ private void dump_function(borrow String out, copy int depth, ref FnDecl decl) {
     put(borrow out, " variadic=");
     put_flag(borrow out, copy decl.variadic);
     close(borrow out, copy decl.span);
+    if decl.c_callable {
+        line(borrow out, depth + 1, "c_callable");
+    }
     switch by decl.as_routine {
         some spec => {
             line(borrow out, depth + 1, "routine");

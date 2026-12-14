@@ -70,8 +70,8 @@ public interface Number: Add + Sub + Mul + Div + Ordered {
 }
 
 // A whole-number type: the `int` and `uint` types. What it adds is the way to the
-// bits of a value, which the arithmetic that does not stop the program and the
-// functions on bits further down are written with, once for all of these types.
+// bits of a value, which the arithmetic that does not stop the program further down
+// and the functions of `std::bits` are written with, once for all of these types.
 public interface Whole: Number {
     // How many bits a value of the type has.
     int bit_count();
@@ -421,24 +421,6 @@ public int modulo(copy int value, copy int divisor) {
     return if rest < 0 { rest + divisor; } else { rest; };
 }
 
-// Whether a whole number is 1, 2, 4, 8, ...
-public bool is_power_of_two(copy int value) {
-    return value > 0 && (value & (value - 1)) == 0;
-}
-
-// The smallest of 1, 2, 4, 8, ... that is not below `value`. Stops the program if
-// there is none that fits an `int`.
-public int next_power_of_two(copy int value) {
-    if value > 4611686018427387904 {
-        panic("next_power_of_two: there is none that fits an `int`");
-    }
-    mut int power = 1;
-    while power < value {
-        power = power * 2;
-    }
-    return power;
-}
-
 // ----- arithmetic that does not stop the program -----
 //
 // `a + b` on whole numbers stops the program when the result does not fit the type
@@ -523,87 +505,8 @@ public T saturating_mul<T: Whole>(copy T first, copy T second) {
     };
 }
 
-// ----- bits -----
-//
-// For every whole-number type. A value is looked at as the bits it is kept in, as many
-// as its type has: a negative number has its highest bit set.
-
-// How many bits of the value are 1.
-public int count_ones<T: Whole>(copy T value) {
-    return ones((ref value).to_bits());
-}
-
-// How many bits are 0 above the highest 1: the whole width for 0.
-public int leading_zeros<T: Whole>(copy T value) {
-    uint64 bits = (ref value).to_bits();
-    if bits == 0 {
-        return T::bit_count();
-    }
-    // Halving the search: is the highest 1 in the upper part of what is left?
-    mut uint64 rest = copy bits;
-    mut int above = 0;
-    mut int step = 32;
-    while step > 0 {
-        if rest >> ((64 - step) as uint64) == 0 {
-            above += step;
-            rest = rest << (step as uint64);
-        }
-        step = step / 2;
-    }
-    return above - (64 - T::bit_count());
-}
-
-// How many bits are 0 below the lowest 1: the whole width for 0.
-public int trailing_zeros<T: Whole>(copy T value) {
-    uint64 bits = (ref value).to_bits();
-    if bits == 0 {
-        return T::bit_count();
-    }
-    // The lowest 1 alone, less one, is a 1 in every place below it.
-    uint64 lowest = bits & wrapping_sub(0, copy bits);
-    return ones(lowest - 1);
-}
-
-// The bits moved `count` places up; those that leave at the top come back in at the
-// bottom. `count` may be any number: it is taken as what is left after the width.
-public T rotate_left<T: Whole>(copy T value, copy int count) {
-    int width = T::bit_count();
-    int places = ((count % width) + width) % width;
-    uint64 bits = (ref value).to_bits();
-    if places == 0 {
-        return value;
-    }
-    return T::from_bits((bits << (places as uint64)) | (bits >> ((width - places) as uint64)));
-}
-
-// The bits moved `count` places down; those that leave at the bottom come back in at
-// the top.
-public T rotate_right<T: Whole>(copy T value, copy int count) {
-    int width = T::bit_count();
-    return rotate_left(copy value, width - ((count % width) + width) % width);
-}
-
-// The bytes of the value in the opposite order: what turns a number between the
-// order of the network and the order of most processors.
-public T byte_swap<T: Whole>(copy T value) {
-    uint64 bits = (ref value).to_bits();
-    mut uint64 turned = 0;
-    int bytes = T::bit_count() / 8;
-    for (int i in 0..bytes) {
-        turned = (turned << 8) | ((bits >> ((i * 8) as uint64)) & 255);
-    }
-    return T::from_bits(copy turned);
-}
-
-// How many of the 64 bits are 1: pairs of bits are added up side by side, then
-// fours, then bytes, and one multiplication adds the bytes.
-private int ones(copy uint64 bits) {
-    mut uint64 x = copy bits;
-    x = x - ((x >> 1) & 0x5555555555555555);
-    x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333);
-    x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F;
-    return (wrapping_mul(copy x, 0x0101010101010101) >> 56) as int;
-}
+// The functions on the bits of a whole number (counting, rotating, fields, powers of
+// two) are in `std::bits`.
 
 // ----- numbers with a fraction -----
 

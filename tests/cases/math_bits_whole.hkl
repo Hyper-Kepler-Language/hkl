@@ -3,6 +3,7 @@
 import std::io;
 import std::string;
 import std::math;
+import std::bits;
 
 String or_none<T: Show>(copy T? value) {
     return switch by value {

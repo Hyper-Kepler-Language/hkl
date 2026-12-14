@@ -1,0 +1,85 @@
+// A field that a value built field by field leaves out is zero, and the compiler
+// says so with an info: one for each value, naming the fields.
+import std::io;
+import std::string;
+import std::list;
+import std::map;
+import std::set;
+import std::deque;
+import std::bytes;
+import std::simd;
+
+// Its zero is the variant numbered 0, which need not be the first.
+enum Mode {
+    On = 1,
+    Off = 0,
+}
+
+type Point {
+    int x;
+    int y;
+}
+
+type Everything {
+    int number;
+    float64 real;
+    bool flag;
+    char letter;
+    str label;
+    ptr<uint8> data;
+    int? limit;
+    int[4] cells;
+    Point at;
+    (int, bool) pair;
+    Vector<float32, 4> lanes;
+    Mode mode_of;
+    String name;
+    List<int> items;
+    Map<String, int> counts;
+    Set<int> seen;
+    Deque<int> waiting;
+    Bytes buffer;
+    uint8[] view;
+}
+
+extend Everything {
+    Everything make(copy int number) {
+        return Everything { number = copy number; };
+    }
+}
+
+type Memory {
+    ptr<uint8> data;
+    int size;
+}
+
+extend Memory {
+    Memory new(copy int size) {
+        return Memory { size = copy size; };
+    }
+}
+
+int main() {
+    mut Everything e = Everything::make(7);
+    println(ref format "{e.number} {e.real} {e.flag} {e.letter as int} [{e.label}] {(ref e.label).len()}");
+    println(ref format "{e.data as int} {(ref e.limit).is_none()} {e.cells[0]} {e.cells[3]} {e.at.x} {e.at.y}");
+    println(ref format "{e.pair.0} {e.pair.1}");
+    float32[4] lanes = e.lanes as float32[4];
+    println(ref format "{lanes[0]} {lanes[3]}");
+    switch by e.mode_of {
+        Mode::Off => { println("off"); }
+        Mode::On => { println("on"); }
+        default => { println("other"); }
+    }
+    println(ref format "[{e.name}] {(ref e.items).len()} {(ref e.counts).len()} {(ref e.seen).len()} {(ref e.waiting).len()} {(ref e.buffer).len()} {(ref e.view).len()}");
+    // The zeros are values like any other: they grow, and they are released.
+    (borrow e.name).push_str("grown");
+    (borrow e.items).push(1);
+    (borrow e.counts).insert(new String("one"), 1);
+    (borrow e.seen).insert(5);
+    (borrow e.waiting).push_back(3);
+    println(ref format "{e.name} {(ref e.items).len()} {(ref e.counts).len()} {(ref e.seen).len()} {(ref e.waiting).len()}");
+    Memory m = new Memory(4096);
+    println(ref format "{m.data as int} {m.size}");
+    return 0;
+}

@@ -1,0 +1,739 @@
+// `std::bits`: the bits of whole numbers.
+//
+// Everything here works for every whole-number type (`T: Whole` of `std::math`). A
+// value is looked at as the bits it is kept in, as many as its type has; a place is
+// counted from the lowest bit, which is place 0. A negative number has its highest
+// bit set.
+//
+//   single bits      `test_bit`, `set_bit`, `clear_bit`, `toggle_bit`, `assign_bit`
+//   masks            `mask`, `mask_below`, `mask_from`
+//   fields           `field`, `signed_field`, `with_field`, `with_field_wrapping`,
+//                    `fits_field`, and `Field`, which names a field once
+//   counting         `count_ones`, `count_zeros`, `leading_zeros`, `trailing_zeros`,
+//                    `leading_ones`, `trailing_ones`, `lowest_bit`, `highest_bit`,
+//                    `parity`
+//   moving           `shift_left`, `shift_right`, `shift_right_signed`, `rotate_left`,
+//                    `rotate_right`, `reverse_bits`, `byte_swap`, and the byte orders
+//   powers of two    `is_power_of_two`, `next_power_of_two`, `previous_power_of_two`,
+//                    `log2_floor`, `log2_ceil`, `align_up`, `align_down`, `is_aligned`
+//   flags            `has_all`, `has_any`, `with_flags`, `without_flags`
+//   many bits        `BitSet`
+//
+// hkl has no bit fields in a `type`. Where C packs several small numbers into one
+// (`uint32_t index : 24; uint32_t mask : 8;`), the `type` has the one number, and a
+// `Field` for each part says where it is:
+//
+//   Field index = new Field(0, 24);
+//   Field mask = (ref index).next(8);
+//   mut uint32 word = (ref index).set(0, 70000);
+//   word = (ref mask).set(copy word, 255);
+//   uint32 which = (ref index).get(copy word);          // 70000
+
+import std::container;
+import std::list;
+import std::math;
+
+// ----- shifts that are defined for every count -----
+//
+// `value << count` is only defined for a count below the width of the type. These
+// are defined for every count: what is moved out is gone, and a count of the width or
+// more leaves nothing. They are what everything below is written with.
+
+private uint64 up(copy uint64 bits, copy int count) {
+    if count <= 0 {
+        return bits;
+    }
+    if count >= 64 {
+        return 0;
+    }
+    return bits << (count as uint64);
+}
+
+private uint64 down(copy uint64 bits, copy int count) {
+    if count <= 0 {
+        return bits;
+    }
+    if count >= 64 {
+        return 0;
+    }
+    return bits >> (count as uint64);
+}
+
+// The lowest `count` bits set, in 64 bits.
+private uint64 ones_below(copy int count) {
+    if count <= 0 {
+        return 0;
+    }
+    if count >= 64 {
+        return 18446744073709551615;
+    }
+    return (1 << (count as uint64)) - 1;
+}
+
+// Stops the program unless `start` and `width` name bits a `T` has.
+private void inside<T: Whole>(copy int start, copy int width, ref str what) {
+    if start < 0 || width < 0 || start + width > T::bit_count() {
+        panic(ref what);
+    }
+}
+
+// ----- single bits -----
+
+// Whether the bit at `place` is 1. Stops the program for a place the type has not.
+public bool test_bit<T: Whole>(copy T value, copy int place) {
+    inside::<T>(copy place, 1, "test_bit: the type has no bit at this place");
+    return (down((ref value).to_bits(), copy place) & 1) == 1;
+}
+
+// The value with the bit at `place` 1.
+public T set_bit<T: Whole>(copy T value, copy int place) {
+    inside::<T>(copy place, 1, "set_bit: the type has no bit at this place");
+    return T::from_bits((ref value).to_bits() | up(1, copy place));
+}
+
+// The value with the bit at `place` 0.
+public T clear_bit<T: Whole>(copy T value, copy int place) {
+    inside::<T>(copy place, 1, "clear_bit: the type has no bit at this place");
+    return T::from_bits((ref value).to_bits() & ~up(1, copy place));
+}
+
+// The value with the bit at `place` turned over.
+public T toggle_bit<T: Whole>(copy T value, copy int place) {
+    inside::<T>(copy place, 1, "toggle_bit: the type has no bit at this place");
+    return T::from_bits((ref value).to_bits() ^ up(1, copy place));
+}
+
+// The value with the bit at `place` 1 if `on`, else 0.
+public T assign_bit<T: Whole>(copy T value, copy int place, copy bool on) {
+    if on {
+        return set_bit(copy value, copy place);
+    }
+    return clear_bit(copy value, copy place);
+}
+
+// ----- masks -----
+
+// `width` bits set, the lowest of them at `start`: `mask::<uint8>(2, 3)` is 28.
+public T mask<T: Whole>(copy int start, copy int width) {
+    inside::<T>(copy start, copy width, "mask: the type has not all of these bits");
+    return T::from_bits(up(ones_below(copy width), copy start));
+}
+
+// Every bit below `place` set: `mask_below::<uint8>(3)` is 7.
+public T mask_below<T: Whole>(copy int place) {
+    inside::<T>(0, copy place, "mask_below: the type has no such place");
+    return T::from_bits(ones_below(copy place));
+}
+
+// The bit at `place` and every one above it set: `mask_from::<uint8>(6)` is 192.
+public T mask_from<T: Whole>(copy int place) {
+    inside::<T>(0, copy place, "mask_from: the type has no such place");
+    return T::from_bits(ones_below(T::bit_count()) & ~ones_below(copy place));
+}
+
+// ----- fields -----
+
+// The `width` bits from `start` up, as a number: what is in a field.
+public T field<T: Whole>(copy T value, copy int start, copy int width) {
+    inside::<T>(copy start, copy width, "field: the type has not all of these bits");
+    return T::from_bits(down((ref value).to_bits(), copy start) & ones_below(copy width));
+}
+
+// The same field read as a number with a sign: its highest bit says negative.
+public int signed_field<T: Whole>(copy T value, copy int start, copy int width) {
+    inside::<T>(copy start, copy width, "signed_field: the type has not all of these bits");
+    if width == 0 {
+        return 0;
+    }
+    uint64 part = down((ref value).to_bits(), copy start) & ones_below(copy width);
+    if (down(copy part, width - 1) & 1) == 1 {
+        // Every bit above the field set as well.
+        return (part | ~ones_below(copy width)) as int;
+    }
+    return part as int;
+}
+
+// Whether `part` can be kept in a field of `width` bits without losing anything.
+public bool fits_field<T: Whole>(copy T part, copy int width) {
+    uint64 bits = (ref part).to_bits();
+    return (bits & ~ones_below(copy width)) == 0;
+}
+
+// The value with `part` in the field of `width` bits at `start`; the other bits stay.
+// Stops the program if `part` needs more bits than the field has.
+public T with_field<T: Whole>(copy T value, copy int start, copy int width, copy T part) {
+    if !fits_field(copy part, copy width) {
+        panic("with_field: the value does not fit the bits of the field");
+    }
+    return with_field_wrapping(copy value, copy start, copy width, copy part);
+}
+
+// The same, keeping only the low `width` bits of `part`: a negative number goes into
+// a field this way, to be read back with `signed_field`.
+public T with_field_wrapping<T: Whole>(copy T value, copy int start, copy int width, copy T part) {
+    inside::<T>(copy start, copy width, "with_field: the type has not all of these bits");
+    uint64 where = up(ones_below(copy width), copy start);
+    uint64 placed = up((ref part).to_bits() & ones_below(copy width), copy start);
+    return T::from_bits(((ref value).to_bits() & ~where) | placed);
+}
+
+// A field of a number, named once: where it starts and how many bits it has. It is
+// how the parts that C packs into one number are read and written.
+public type Field {
+    // The place of its lowest bit, and how many bits it has.
+    public int start;
+    public int width;
+}
+
+extend Field {
+    // The place right above the field: where the next one starts.
+    public int end(ref self) {
+        return self.start + self.width;
+    }
+
+    // The field of `width` bits right above this one.
+    public Field next(ref self, copy int width) {
+        return new Field(self.start + self.width, copy width);
+    }
+
+    // What `word` has in the field.
+    public T get<T: Whole>(ref self, copy T word) {
+        return field(copy word, copy self.start, copy self.width);
+    }
+
+    // The same, read as a number with a sign.
+    public int get_signed<T: Whole>(ref self, copy T word) {
+        return signed_field(copy word, copy self.start, copy self.width);
+    }
+
+    // `word` with `part` in the field. Stops the program if `part` does not fit.
+    public T set<T: Whole>(ref self, copy T word, copy T part) {
+        return with_field(copy word, copy self.start, copy self.width, copy part);
+    }
+
+    // The same, keeping only the low bits of `part`.
+    public T set_wrapping<T: Whole>(ref self, copy T word, copy T part) {
+        return with_field_wrapping(copy word, copy self.start, copy self.width, copy part);
+    }
+
+    // The bits of the field set and no others.
+    public T mask<T: Whole>(ref self) {
+        return mask::<T>(copy self.start, copy self.width);
+    }
+}
+
+// ----- counting and finding -----
+
+// How many of the 64 bits are 1: pairs of bits are added up side by side, then
+// fours, then bytes, and one multiplication adds the bytes.
+private int ones(copy uint64 bits) {
+    mut uint64 x = copy bits;
+    x = x - ((x >> 1) & 0x5555555555555555);
+    x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333);
+    x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F;
+    return (wrapping_mul(copy x, 0x0101010101010101) >> 56) as int;
+}
+
+// How many zeros are above the highest 1 of the 64 bits; 64 for 0. The loop counts
+// how often the bits can be moved down before none is left; an optimised build
+// knows it and makes one instruction of it.
+private int zeros_above(copy uint64 bits) {
+    mut uint64 rest = copy bits;
+    mut int length = 0;
+    while rest != 0 {
+        rest = rest >> 1;
+        length += 1;
+    }
+    return 64 - length;
+}
+
+// How many bits of the value are 1.
+public int count_ones<T: Whole>(copy T value) {
+    return ones((ref value).to_bits());
+}
+
+// How many bits of the value are 0.
+public int count_zeros<T: Whole>(copy T value) {
+    return T::bit_count() - ones((ref value).to_bits());
+}
+
+// How many bits are 0 above the highest 1: the whole width for 0.
+public int leading_zeros<T: Whole>(copy T value) {
+    return zeros_above((ref value).to_bits()) - (64 - T::bit_count());
+}
+
+// How many bits are 0 below the lowest 1: the whole width for 0.
+public int trailing_zeros<T: Whole>(copy T value) {
+    uint64 bits = (ref value).to_bits();
+    if bits == 0 {
+        return T::bit_count();
+    }
+    // The lowest 1 alone, less one, is a 1 in every place below it.
+    uint64 lowest = bits & wrapping_sub(0, copy bits);
+    return ones(lowest - 1);
+}
+
+// How many bits are 1 from the highest bit down, before the first 0.
+public int leading_ones<T: Whole>(copy T value) {
+    uint64 turned = ~(ref value).to_bits() & ones_below(T::bit_count());
+    return zeros_above(copy turned) - (64 - T::bit_count());
+}
+
+// How many bits are 1 from the lowest bit up, before the first 0.
+public int trailing_ones<T: Whole>(copy T value) {
+    uint64 turned = ~(ref value).to_bits();
+    uint64 lowest = turned & wrapping_sub(0, copy turned);
+    if turned == 0 {
+        return T::bit_count();
+    }
+    int found = ones(lowest - 1);
+    return if found > T::bit_count() { T::bit_count(); } else { found; };
+}
+
+// The place of the lowest bit that is 1, or none for 0.
+public int? lowest_bit<T: Whole>(copy T value) {
+    if (ref value).to_bits() == 0 {
+        return none;
+    }
+    return trailing_zeros(copy value);
+}
+
+// The place of the highest bit that is 1, or none for 0.
+public int? highest_bit<T: Whole>(copy T value) {
+    uint64 bits = (ref value).to_bits();
+    if bits == 0 {
+        return none;
+    }
+    return 63 - zeros_above(copy bits);
+}
+
+// Whether an odd number of bits are 1.
+public bool parity<T: Whole>(copy T value) {
+    return ones((ref value).to_bits()) % 2 == 1;
+}
+
+// ----- moving bits -----
+
+// A negative count of places, no further below 0 than any move needs, so that
+// turning it round cannot go past the largest `int`.
+private int at_least_minus_64(copy int count) {
+    return if count < -64 { -64; } else { copy count; };
+}
+
+// The bits moved `count` places up, zeros coming in at the bottom. Defined for every
+// count: the width or more leaves 0, and a negative count moves down.
+public T shift_left<T: Whole>(copy T value, copy int count) {
+    if count < 0 {
+        return shift_right(copy value, 0 - at_least_minus_64(copy count));
+    }
+    return T::from_bits(up((ref value).to_bits(), copy count));
+}
+
+// The bits moved `count` places down, zeros coming in at the top, also for a negative
+// number. Defined for every count, like `shift_left`.
+public T shift_right<T: Whole>(copy T value, copy int count) {
+    if count < 0 {
+        return shift_left(copy value, 0 - at_least_minus_64(copy count));
+    }
+    return T::from_bits(down((ref value).to_bits(), copy count));
+}
+
+// The bits moved `count` places down, the highest bit coming in again at the top: a
+// negative number stays negative, as with `>>` on a type with a sign. A count of the
+// width or more leaves 0, or -1 for a negative number.
+public T shift_right_signed<T: Whole>(copy T value, copy int count) {
+    if count < 0 {
+        return shift_left(copy value, 0 - at_least_minus_64(copy count));
+    }
+    int width = T::bit_count();
+    uint64 bits = (ref value).to_bits();
+    bool negative = (down(copy bits, width - 1) & 1) == 1;
+    if !negative {
+        return T::from_bits(down(copy bits, copy count));
+    }
+    int moved = if count > width { copy width; } else { copy count; };
+    // Ones in the places that the move left empty at the top.
+    uint64 filled = ones_below(copy width) & ~ones_below(width - moved);
+    return T::from_bits(down(copy bits, copy moved) | filled);
+}
+
+// The bits moved `count` places up; those that leave at the top come back in at the
+// bottom. `count` may be any number: it is taken as what is left after the width.
+public T rotate_left<T: Whole>(copy T value, copy int count) {
+    int width = T::bit_count();
+    int places = ((count % width) + width) % width;
+    uint64 bits = (ref value).to_bits();
+    if places == 0 {
+        return value;
+    }
+    return T::from_bits((bits << (places as uint64)) | (bits >> ((width - places) as uint64)));
+}
+
+// The bits moved `count` places down; those that leave at the bottom come back in at
+// the top.
+public T rotate_right<T: Whole>(copy T value, copy int count) {
+    int width = T::bit_count();
+    return rotate_left(copy value, width - ((count % width) + width) % width);
+}
+
+// The bits in the opposite order: the lowest becomes the highest.
+public T reverse_bits<T: Whole>(copy T value) {
+    mut uint64 x = (ref value).to_bits();
+    // Neighbours change places, then pairs, then fours, then the bytes.
+    x = ((x >> 1) & 0x5555555555555555) | ((x & 0x5555555555555555) << 1);
+    x = ((x >> 2) & 0x3333333333333333) | ((x & 0x3333333333333333) << 2);
+    x = ((x >> 4) & 0x0F0F0F0F0F0F0F0F) | ((x & 0x0F0F0F0F0F0F0F0F) << 4);
+    x = ((x >> 8) & 0x00FF00FF00FF00FF) | ((x & 0x00FF00FF00FF00FF) << 8);
+    x = ((x >> 16) & 0x0000FFFF0000FFFF) | ((x & 0x0000FFFF0000FFFF) << 16);
+    x = (x >> 32) | (x << 32);
+    return T::from_bits(down(copy x, 64 - T::bit_count()));
+}
+
+// The bytes of the value in the opposite order: what turns a number between the
+// order of the network and the order of most processors.
+public T byte_swap<T: Whole>(copy T value) {
+    mut uint64 x = (ref value).to_bits();
+    x = ((x >> 8) & 0x00FF00FF00FF00FF) | ((x & 0x00FF00FF00FF00FF) << 8);
+    x = ((x >> 16) & 0x0000FFFF0000FFFF) | ((x & 0x0000FFFF0000FFFF) << 16);
+    x = (x >> 32) | (x << 32);
+    return T::from_bits(down(copy x, 64 - T::bit_count()));
+}
+
+// Whether this machine keeps the lowest byte of a number first in memory, as x64 and
+// arm64 do. It is found by looking at a number in memory, and known when the program
+// is compiled.
+public bool is_little_endian() {
+    uint16 probe = 1;
+    ptr<uint8> first = (ref probe) as ptr<uint8>;
+    return unsafe { first[0] == 1; };
+}
+
+// A number of this machine as one whose highest byte is first in memory, the order of
+// the network; and back, which is the same step.
+public T to_big_endian<T: Whole>(copy T value) {
+    if is_little_endian() {
+        return byte_swap(copy value);
+    }
+    return value;
+}
+
+public T from_big_endian<T: Whole>(copy T value) {
+    return to_big_endian(copy value);
+}
+
+// A number of this machine as one whose lowest byte is first in memory; and back.
+public T to_little_endian<T: Whole>(copy T value) {
+    if is_little_endian() {
+        return value;
+    }
+    return byte_swap(copy value);
+}
+
+public T from_little_endian<T: Whole>(copy T value) {
+    return to_little_endian(copy value);
+}
+
+// ----- powers of two -----
+
+// Whether a number is 1, 2, 4, 8, ...: above zero, with one bit set.
+public bool is_power_of_two<T: Whole>(copy T value) {
+    return T::zero() < value && ones((ref value).to_bits()) == 1;
+}
+
+// The smallest of 1, 2, 4, 8, ... that is not below `value`; 1 for zero and below.
+// Stops the program if there is none that fits the type.
+public T next_power_of_two<T: Whole>(copy T value) {
+    if !(T::zero() < value) {
+        return T::one();
+    }
+    if is_power_of_two(copy value) {
+        return value;
+    }
+    int place = 64 - zeros_above((ref value).to_bits());
+    int room = if T::has_sign() { T::bit_count() - 1; } else { T::bit_count(); };
+    if place >= room {
+        panic("next_power_of_two: there is none that fits the type");
+    }
+    return T::from_bits(up(1, copy place));
+}
+
+// The largest of 1, 2, 4, 8, ... that is not above `value`. Stops the program for
+// zero and below, which have none.
+public T previous_power_of_two<T: Whole>(copy T value) {
+    if !(T::zero() < value) {
+        panic("previous_power_of_two: there is none for zero or a negative number");
+    }
+    return T::from_bits(up(1, 63 - zeros_above((ref value).to_bits())));
+}
+
+// How often 2 goes into `value`, rounded down: the place of its highest bit. Stops
+// the program for zero and below.
+public int log2_floor<T: Whole>(copy T value) {
+    if !(T::zero() < value) {
+        panic("log2_floor: there is none for zero or a negative number");
+    }
+    return 63 - zeros_above((ref value).to_bits());
+}
+
+// The same rounded up: how many bits are needed to tell `value` things apart.
+public int log2_ceil<T: Whole>(copy T value) {
+    int floor = log2_floor(copy value);
+    return if is_power_of_two(copy value) { copy floor; } else { floor + 1; };
+}
+
+// Stops the program unless `alignment` is 1, 2, 4, 8, ...
+private void aligned_to<T: Whole>(copy T alignment) {
+    if !is_power_of_two(copy alignment) {
+        panic("an alignment is a power of two: 1, 2, 4, 8, ...");
+    }
+}
+
+// `value` rounded up to a multiple of `alignment`, which is a power of two: where
+// the next thing of that alignment can be in memory. Stops the program if the result
+// does not fit the type.
+public T align_up<T: Whole>(copy T value, copy T alignment) {
+    aligned_to(copy alignment);
+    uint64 low = (ref alignment).to_bits() - 1;
+    uint64 bits = (ref value).to_bits();
+    uint64 raised = wrapping_add(copy bits, copy low) & ~low;
+    T made = T::from_bits(copy raised);
+    if raised < bits || (ref made).to_bits() != raised || made < value {
+        panic("align_up: the result does not fit the type");
+    }
+    return made;
+}
+
+// `value` rounded down to a multiple of `alignment`, which is a power of two.
+public T align_down<T: Whole>(copy T value, copy T alignment) {
+    aligned_to(copy alignment);
+    return T::from_bits((ref value).to_bits() & ~((ref alignment).to_bits() - 1));
+}
+
+// Whether `value` is a multiple of `alignment`, which is a power of two.
+public bool is_aligned<T: Whole>(copy T value, copy T alignment) {
+    aligned_to(copy alignment);
+    return ((ref value).to_bits() & ((ref alignment).to_bits() - 1)) == 0;
+}
+
+// ----- sets of flags in one number -----
+
+// Whether every bit of `wanted` is set in `flags`.
+public bool has_all<T: Whole>(copy T flags, copy T wanted) {
+    uint64 asked = (ref wanted).to_bits();
+    return ((ref flags).to_bits() & asked) == asked;
+}
+
+// Whether some bit of `wanted` is set in `flags`.
+public bool has_any<T: Whole>(copy T flags, copy T wanted) {
+    return ((ref flags).to_bits() & (ref wanted).to_bits()) != 0;
+}
+
+// `flags` with the bits of `added` set as well.
+public T with_flags<T: Whole>(copy T flags, copy T added) {
+    return T::from_bits((ref flags).to_bits() | (ref added).to_bits());
+}
+
+// `flags` with the bits of `removed` cleared.
+public T without_flags<T: Whole>(copy T flags, copy T removed) {
+    return T::from_bits((ref flags).to_bits() & ~(ref removed).to_bits());
+}
+
+// ----- many bits -----
+
+// A set of whole numbers from 0 up, one bit for each: small, and quick to ask, to
+// join and to walk. It grows to hold the largest number put in, so it suits numbers
+// that are not far from 0, like the places of a list. A `Set<int>` of `std::set`
+// holds any numbers, at more room for each.
+public type BitSet {
+    // 64 numbers to a word; no word at the end is 0.
+    private List<uint64> words;
+    private int count;
+}
+
+extend BitSet {
+    public BitSet new() {
+        return BitSet { words = new List<uint64>(); count = 0; };
+    }
+
+    // A set with room for the numbers below `numbers` before it has to grow.
+    public BitSet with_capacity(copy int numbers) {
+        return BitSet { words = List<uint64>::with_capacity((numbers + 63) / 64); count = 0; };
+    }
+
+    // Takes the zero words off the end, so that equal sets are built alike.
+    private void trim(borrow self) {
+        while (ref self.words).len() > 0 && self.words[(ref self.words).len() - 1] == 0 {
+            (borrow self.words).pop();
+        }
+    }
+
+    // Puts a number in. Says whether it was new. Stops the program for a negative one.
+    public bool insert(borrow self, copy int number) {
+        if number < 0 {
+            panic("a `BitSet` holds numbers from 0 up");
+        }
+        int word = number / 64;
+        while (ref self.words).len() <= word {
+            (borrow self.words).push(0);
+        }
+        uint64 bit = 1 << ((number % 64) as uint64);
+        if (self.words[word] & bit) != 0 {
+            return false;
+        }
+        self.words[word] = self.words[word] | bit;
+        self.count += 1;
+        return true;
+    }
+
+    // Takes a number out. Says whether it was there.
+    public bool remove(borrow self, copy int number) {
+        if !(ref self).contains(copy number) {
+            return false;
+        }
+        int word = number / 64;
+        self.words[word] = self.words[word] & ~(1 << ((number % 64) as uint64));
+        self.count -= 1;
+        (borrow self).trim();
+        return true;
+    }
+
+    // Whether a number is in the set.
+    public bool contains(ref self, copy int number) {
+        if number < 0 || number / 64 >= (ref self.words).len() {
+            return false;
+        }
+        return (self.words[number / 64] & (1 << ((number % 64) as uint64))) != 0;
+    }
+
+    // Takes every number out.
+    public void clear(borrow self) {
+        (borrow self.words).clear();
+        self.count = 0;
+    }
+
+    // The smallest and the largest number in the set, or none if it is empty.
+    public int? smallest(ref self) {
+        for (int i in 0..(ref self.words).len()) {
+            if self.words[i] != 0 {
+                return i * 64 + trailing_zeros(copy self.words[i]);
+            }
+        }
+        return none;
+    }
+
+    public int? largest(ref self) {
+        int last = (ref self.words).len() - 1;
+        if last < 0 {
+            return none;
+        }
+        return last * 64 + 63 - leading_zeros(copy self.words[last]);
+    }
+
+    // Counts the numbers again after the words were changed as a whole.
+    private void recount(borrow self) {
+        (borrow self).trim();
+        mut int found = 0;
+        for (int i in 0..(ref self.words).len()) {
+            found += count_ones(copy self.words[i]);
+        }
+        self.count = copy found;
+    }
+
+    // The numbers that are in both sets.
+    public BitSet both(ref self, ref BitSet other) {
+        mut BitSet made = new BitSet();
+        int shorter = if (ref self.words).len() < (ref other.words).len() { (ref self.words).len(); } else { (ref other.words).len(); };
+        for (int i in 0..shorter) {
+            (borrow made.words).push(self.words[i] & other.words[i]);
+        }
+        (borrow made).recount();
+        return made;
+    }
+
+    // The numbers that are in one of the sets, or in both.
+    public BitSet either(ref self, ref BitSet other) {
+        mut BitSet made = new BitSet();
+        int longer = if (ref self.words).len() > (ref other.words).len() { (ref self.words).len(); } else { (ref other.words).len(); };
+        for (int i in 0..longer) {
+            uint64 mine = if i < (ref self.words).len() { copy self.words[i]; } else { 0; };
+            uint64 theirs = if i < (ref other.words).len() { copy other.words[i]; } else { 0; };
+            (borrow made.words).push(mine | theirs);
+        }
+        (borrow made).recount();
+        return made;
+    }
+
+    // The numbers of this set that are not in `other`.
+    public BitSet without(ref self, ref BitSet other) {
+        mut BitSet made = new BitSet();
+        for (int i in 0..(ref self.words).len()) {
+            uint64 theirs = if i < (ref other.words).len() { copy other.words[i]; } else { 0; };
+            (borrow made.words).push(self.words[i] & ~theirs);
+        }
+        (borrow made).recount();
+        return made;
+    }
+
+    // Hands out the numbers of the set, the smallest first:
+    // `for (int number in (ref set).each())`.
+    public BitSetEach each(ref self) {
+        return BitSetEach::over(ref self);
+    }
+}
+
+extend BitSet with Container {
+    // How many numbers are in the set.
+    int len(ref self) {
+        return self.count;
+    }
+
+    bool is_empty(ref self) {
+        return self.count == 0;
+    }
+}
+
+// Two sets are equal when they hold the same numbers.
+extend BitSet with Equal {
+    bool equal(ref self, ref BitSet other) {
+        if self.count != other.count || (ref self.words).len() != (ref other.words).len() {
+            return false;
+        }
+        for (int i in 0..(ref self.words).len()) {
+            if self.words[i] != other.words[i] {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+// What `each()` of a `BitSet` gives: the numbers of the set, one by one.
+public type BitSetEach {
+    private ref BitSet set;
+    // The word that is being walked, what is left of it, and its place.
+    private int word;
+    private uint64 left;
+}
+
+extend BitSetEach {
+    BitSetEach over(ref BitSet set) {
+        uint64 first = if (ref set.words).len() > 0 { copy set.words[0]; } else { 0; };
+        return BitSetEach { set = ref set; word = 0; left = copy first; };
+    }
+}
+
+extend BitSetEach with Iterator<int> {
+    int? next(borrow self) {
+        while self.left == 0 {
+            self.word += 1;
+            if self.word >= (ref self.set.words).len() {
+                return none;
+            }
+            self.left = copy self.set.words[self.word];
+        }
+        int place = trailing_zeros(copy self.left);
+        // Takes the lowest 1 away.
+        self.left = self.left & (self.left - 1);
+        return self.word * 64 + place;
+    }
+}

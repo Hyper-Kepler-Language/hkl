@@ -16,6 +16,7 @@ public enum Kw {
     Switch, By, Default, If, Else, While, For, In, Break, Continue, Copy, Deep, Ref,
     Borrow, Move, Dynamic, Function, Failable, Errorable, Heap, Stack, Ptr, Import,
     Public, Private, Unsafe, Extern, As, True, False, NoneValue, SelfValue, Namespace,
+    Null,
 }
 
 // Built-in primitive types. They are keywords, so they may start lowercase.
@@ -119,6 +120,7 @@ public Kw? kw_from_word(ref str word) {
         "true" => { return Kw::True; }
         "false" => { return Kw::False; }
         "none" => { return Kw::NoneValue; }
+        "null" => { return Kw::Null; }
         "self" => { return Kw::SelfValue; }
         "namespace" => { return Kw::Namespace; }
         default => { return none; }
@@ -205,6 +207,7 @@ public str kw_word(copy Kw kw) {
         Kw::True => "true",
         Kw::False => "false",
         Kw::NoneValue => "none",
+        Kw::Null => "null",
         Kw::SelfValue => "self",
         Kw::Namespace => "namespace",
     };

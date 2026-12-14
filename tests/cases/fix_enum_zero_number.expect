@@ -1,0 +1,10 @@
+check: 0
+tests/cases/fix_enum_zero_number.hkl: ok, 6 declarations
+--- messages
+--- run: 0
+number 0
+number 0
+number 0
+none
+open
+--- messages

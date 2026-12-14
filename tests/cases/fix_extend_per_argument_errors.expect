@@ -1,0 +1,38 @@
+check: 1
+--- messages
+tests/cases/fix_extend_per_argument_errors.hkl:28:1: error: `Box<int>` already implements `Named`
+    |
+ 28 | extend Box<int> with Named {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_extend_per_argument_errors.hkl:42:5: error: `Box<K>` already has a function named `weight`
+    |
+ 42 |     int weight(ref self) {
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_extend_per_argument_errors.hkl:48:1: error: `Drop` is implemented for every `Box` or for none, not for some of its generic arguments: write the block for all of them, as `extend<K> Box<K> with Drop`
+    |
+ 48 | extend Box<Pear> with Drop {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_extend_per_argument_errors.hkl:62:5: error: `Lone` already has a function named `name`
+    |
+ 62 |     str name(ref self) {
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_extend_per_argument_errors.hkl:100:13: error: `Only<Plum>` has no method named `name`
+     |
+ 100 |     println((ref plum).name());
+     |             ^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_extend_per_argument_errors.hkl:101:13: error: `title_of` needs `T` to implement `Titled`, but `Only<Plum>` does not
+     |
+ 101 |     println(title_of(ref plum));
+     |             ^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_extend_per_argument_errors.hkl:103:13: error: `Twice` has a function `name` of `Named` and one of `Titled`, so it is not clear which is meant: call it in a generic function whose parameter has one of these interfaces as its bound
+     |
+ 103 |     println((ref twice).name());
+     |             ^^^^^^^^^^^^^^^^^^
+
+7 errors

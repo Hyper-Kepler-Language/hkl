@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/bits_not_whole.hkl:7:16: error: `count_ones` needs `T` to implement `Whole`, but `float` does not
+   |
+ 7 |     int ones = count_ones(1.5);
+   |                ^^^^^^^^^^^^^^^
+
+tests/cases/bits_not_whole.hkl:8:16: error: `test_bit` needs `T` to implement `Whole`, but `bool` does not
+   |
+ 8 |     bool set = test_bit(true, 0);
+   |                ^^^^^^^^^^^^^^^^^
+
+tests/cases/bits_not_whole.hkl:9:22: error: `byte_swap` needs `T` to implement `Whole`, but `float32` does not
+   |
+ 9 |     float32 turned = byte_swap(2.0 as float32);
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/bits_not_whole.hkl:10:19: error: `mask` needs `T` to implement `Whole`, but `char` does not
+    |
+ 10 |     char letter = mask(0, 3);
+    |                   ^^^^^^^^^^
+
+4 errors

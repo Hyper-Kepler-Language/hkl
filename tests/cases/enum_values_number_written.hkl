@@ -1,0 +1,7 @@
+// The number of a variant is written out, not taken from a constant.
+const int32 base = 4;
+enum Result { Success = 0, Later = base }
+
+int main() {
+    return 0;
+}

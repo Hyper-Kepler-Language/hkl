@@ -1,7 +1,8 @@
-check: 1
+check: 0
+tests/cases/eb601fd53227887b.hkl: ok, 11 declarations
 --- messages
-tests/cases/eb601fd53227887b.hkl:12:61: error: `x` is used here, but it may not have a value yet
+tests/cases/eb601fd53227887b.hkl:12:27: info: `x` is used before it is given a value: it is zero (0)
     |
  12 |  void f(copy bool flag) { int x; if flag { x = 1; } int y = copy x; }
-    |                                                             ^^^^^^
+    |                           ^^^^^^
 

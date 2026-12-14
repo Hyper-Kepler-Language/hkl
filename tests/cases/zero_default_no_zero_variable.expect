@@ -1,0 +1,48 @@
+check: 1
+--- messages
+tests/cases/zero_default_no_zero_variable.hkl:22:9: info: `inside` is used before it is given a value: it is zero (every field is zero)
+    |
+ 22 |         Memory inside;
+    |         ^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero_variable.hkl:31:12: error: `value` is used here, but it may not have a value yet: `T` may be any type, so it has no zero: add the bound `T: Zero`
+    |
+ 31 |     return value;
+    |            ^^^^^
+
+tests/cases/zero_default_no_zero_variable.hkl:36:15: error: `h` is used here, but it may not have a value yet: `heap<int>` always points at a value, so it has no zero
+    |
+ 36 |     look(ref *h);
+    |               ^
+
+tests/cases/zero_default_no_zero_variable.hkl:38:15: error: `c` is used here, but it may not have a value yet: `Color` has no variant that is numbered 0, so it has no zero
+    |
+ 38 |     switch by c {
+    |               ^
+
+tests/cases/zero_default_no_zero_variable.hkl:43:18: error: `d` is used here, but it may not have a value yet: `Duration` has fields that this file may not use, so it has no zero here
+    |
+ 43 |     Duration e = copy d;
+    |                  ^^^^^^
+
+tests/cases/zero_default_no_zero_variable.hkl:45:16: error: `m` is used here, but it may not have a value yet: `Memory` has a constructor of its own, so it has no zero outside `extend Memory`
+    |
+ 45 |     int size = copy m.size;
+    |                ^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero_variable.hkl:47:15: error: `failed` is used here, but it may not have a value yet: `int!` holds a value or an error, so it has no zero
+    |
+ 47 |     int got = failed?;
+    |               ^^^^^^
+
+tests/cases/zero_default_no_zero_variable.hkl:49:19: error: `step` is used here, but it may not have a value yet: `function<int(int)>` is always a function that can be called, so it has no zero
+    |
+ 49 |     int stepped = step(1);
+    |                   ^^^^
+
+tests/cases/zero_default_no_zero_variable.hkl:51:10: error: `refers` is used here, but it may not have a value yet: `ref int` always refers to a value, so it has no zero
+    |
+ 51 |     look(ref refers);
+    |          ^^^^^^^^^^
+
+8 errors

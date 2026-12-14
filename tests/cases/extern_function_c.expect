@@ -1,0 +1,16 @@
+check: 0
+tests/cases/extern_function_c/main.hkl: ok, 10 declarations
+--- messages
+--- run: 0
+disk 2: disk full
+disk 3: on fire
+907 707 2 5
+hkl 1: hi
+200 3
+42 42
+true true
+25 true false
+-9
+0 -3 -3 true
+43 6
+--- messages

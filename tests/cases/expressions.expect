@@ -1,10 +1,5 @@
 check: 1
 --- messages
-tests/cases/expressions/main.hkl:9:23: error: every field must be set: missing `y`
-   |
- 9 |     P make() { return Self { x = 1; x = 2; z = 3; }; }
-   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 tests/cases/expressions/main.hkl:9:37: error: the field `x` is set twice
    |
  9 |     P make() { return Self { x = 1; x = 2; z = 3; }; }
@@ -110,11 +105,6 @@ tests/cases/expressions/main.hkl:23:11: error: the constructor of `P` takes 1 ar
  23 |     P p = new P(1, 2); Q q = new Q(); Q q2 = new Q(a); Sh s = new Sh(1); P z = P { x = 1; y = 2; }; Q w = Sh { }; Q v = Q { b = 1; }; Missing m = Missing { }; List<int> xs = new List<int>(a);
     |           ^^^^^^^^^^^
 
-tests/cases/expressions/main.hkl:23:30: error: `Q` has 1 field and its constructor takes 1 argument, but 0 were given
-    |
- 23 |     P p = new P(1, 2); Q q = new Q(); Q q2 = new Q(a); Sh s = new Sh(1); P z = P { x = 1; y = 2; }; Q w = Sh { }; Q v = Q { b = 1; }; Missing m = Missing { }; List<int> xs = new List<int>(a);
-    |                              ^^^^^^^
-
 tests/cases/expressions/main.hkl:23:52: error: a variable must be passed with a mode: write `copy`, `deep`, `ref`, `borrow` or `move` in front of it
     |
  23 |     P p = new P(1, 2); Q q = new Q(); Q q2 = new Q(a); Sh s = new Sh(1); P z = P { x = 1; y = 2; }; Q w = Sh { }; Q v = Q { b = 1; }; Missing m = Missing { }; List<int> xs = new List<int>(a);
@@ -136,11 +126,6 @@ tests/cases/expressions/main.hkl:23:107: error: only a `type` can be built field
     |                                                                                                           ^^
 
 tests/cases/expressions/main.hkl:23:121: error: `Q` can only be built field by field inside `extend Q`; use `new Q(...)` here
-    |
- 23 |     P p = new P(1, 2); Q q = new Q(); Q q2 = new Q(a); Sh s = new Sh(1); P z = P { x = 1; y = 2; }; Q w = Sh { }; Q v = Q { b = 1; }; Missing m = Missing { }; List<int> xs = new List<int>(a);
-    |                                                                                                                         ^^^^^^^^^^^^
-
-tests/cases/expressions/main.hkl:23:121: error: every field must be set: missing `a`
     |
  23 |     P p = new P(1, 2); Q q = new Q(); Q q2 = new Q(a); Sh s = new Sh(1); P z = P { x = 1; y = 2; }; Q w = Sh { }; Q v = Q { b = 1; }; Missing m = Missing { }; List<int> xs = new List<int>(a);
     |                                                                                                                         ^^^^^^^^^^^^
@@ -455,4 +440,4 @@ tests/cases/expressions/main.hkl:42:67: error: a variable must be passed with a 
  42 |         for f in self { for g in self { } (ref f.value).w(); take(f.value); take(f.name); take(move f.value); f.other; }
     |                                                                   ^^^^^^^
 
-87 errors
+84 errors

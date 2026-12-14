@@ -1,0 +1,15 @@
+check: 0
+tests/cases/fix_literal_by_reference.hkl: ok, 8 declarations
+--- messages
+--- run: 0
+0.25 0.25
+0.5 0.5
+200 255
+-300 -1000
+-5 -100
+0.75 201 -2
+0.125
+7
+-32000
+true false
+--- messages

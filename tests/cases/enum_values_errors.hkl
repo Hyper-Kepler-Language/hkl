@@ -1,0 +1,25 @@
+// What is wrong in the declaration of an enum with numbers.
+
+// A variant that carries something has no number, and the others then none either.
+enum Shape { float32 Circle = 1, Empty = 2 }
+
+// Two variants with one number cannot be told apart.
+enum Result { Success = 0, NotReady = 1, Ready = 1, Done }
+enum Again { First, Second = 0 }
+
+// Every number fits the type of number.
+enum Small: uint8 { Low = 0, High = 256 }
+enum Unsigned: uint32 { Below = -1 }
+enum Signed: int8 { Top = 127, After }
+enum Largest: uint64 { Last = 18446744073709551615, Beyond }
+
+// The type of number is a whole number.
+enum Fraction: float32 { Half = 1 }
+enum Truth: bool { Yes = 1 }
+
+// The variants carry nothing, so there is nothing for generic parameters to do.
+enum Holder<T>: int32 { Nothing = 0 }
+
+int main() {
+    return 0;
+}

@@ -1,0 +1,13 @@
+// A value that needs more bits than a field has is not cut short: the program stops.
+import std::io;
+import std::string;
+import std::bits;
+
+int main() {
+    Field nibble = new Field(4, 4);
+    uint8 word = (ref nibble).set(0, 15);
+    println(ref format "{word}");
+    uint8 again = (ref nibble).set(0, 16);
+    println(ref format "{again}");
+    return 0;
+}

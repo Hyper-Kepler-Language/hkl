@@ -1,0 +1,6 @@
+check: 0
+tests/cases/fix_value_given_owned.hkl: ok, 16 declarations
+--- messages
+--- run: 0
+2 5 6 5 9 5 12 5 7
+--- messages

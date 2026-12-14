@@ -1,0 +1,105 @@
+// What is refused around `extend` blocks for some generic arguments of a type, and
+// around two functions of one name.
+import std::io;
+
+interface Named {
+    str name(ref self);
+}
+
+interface Titled {
+    str name(ref self);
+}
+
+type Box<K> {
+    int value;
+}
+
+type Apple {}
+type Pear {}
+type Plum {}
+
+extend<K> Box<K> with Named {
+    str name(ref self) {
+        return "any";
+    }
+}
+
+// Overlaps the block for every `K` above.
+extend Box<int> with Named {
+    str name(ref self) {
+        return "int";
+    }
+}
+
+extend Box<Apple> {
+    int weight(ref self) {
+        return 1;
+    }
+}
+
+// The same `weight` again for every `K`, which includes `Apple`.
+extend<K> Box<K> {
+    int weight(ref self) {
+        return 2;
+    }
+}
+
+// The compiler releases every `Box` the same way.
+extend Box<Pear> with Drop {
+    void drop(borrow self) {}
+}
+
+type Lone {}
+
+// A function of the type's own and one of an interface with one name.
+extend Lone {
+    str name(ref self) {
+        return "own";
+    }
+}
+
+extend Lone with Named {
+    str name(ref self) {
+        return "named";
+    }
+}
+
+type Twice {}
+
+// Two interfaces with a function of one name: allowed, but a call on the type
+// itself cannot tell which is meant.
+extend Twice with Named {
+    str name(ref self) {
+        return "named";
+    }
+}
+
+extend Twice with Titled {
+    str name(ref self) {
+        return "titled";
+    }
+}
+
+type Only<K> {
+    int value;
+}
+
+extend Only<Apple> with Titled {
+    str name(ref self) {
+        return "apple";
+    }
+}
+
+str title_of<T: Titled>(ref T thing) {
+    return (ref thing).name();
+}
+
+int main() {
+    Only<Plum> plum = new Only<Plum>(1);
+    // `Only<Plum>` has no block of its own.
+    println((ref plum).name());
+    println(title_of(ref plum));
+    Twice twice = new Twice();
+    println((ref twice).name());
+    return 0;
+}

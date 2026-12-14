@@ -6,6 +6,7 @@
 // are.
 
 import std::container;
+import std::math;
 import std::sort;
 
 private extern "C" {
@@ -127,6 +128,34 @@ extend<T> List<T> {
             unsafe {
                 T removed = move self.data[self.len];
             }
+        }
+    }
+
+    // A list of `count` elements that all hold `value`: `List<int>::filled(8, 0)`. It
+    // is also how room is made for a function of C to fill: make the elements empty
+    // with `zeroed()` of `std::memory`, hand C `as_ptr()`, then `truncate` the list to
+    // as many as C wrote.
+    public List<T> filled(copy int count, copy T value) {
+        mut List<T> list = new List<T>();
+        (borrow list).resize(copy count, copy value);
+        return list;
+    }
+
+    // Makes the list `count` long: the elements past that are released, or copies of
+    // `value` are added at the end.
+    public void resize(borrow self, copy int count, copy T value) {
+        if count < 0 {
+            panic("a list cannot have fewer than no elements");
+        }
+        (borrow self).truncate(copy count);
+        if count > self.len {
+            (borrow self).reserve(count - self.len);
+        }
+        while self.len < count {
+            unsafe {
+                self.data[self.len] = copy value;
+            }
+            self.len += 1;
         }
     }
 
@@ -291,6 +320,10 @@ extend<T> List<T> with Growable<T> {
 extend<T> List<T> with Sortable<T> {
 }
 
+// A list that is not given is empty.
+extend<T> List<T> with Zero {
+}
+
 extend<T> List<T> with Drop {
     void drop(borrow self) {
         (borrow self).clear();
@@ -299,6 +332,30 @@ extend<T> List<T> with Drop {
                 hkl_mem_free(self.data as ptr<uint8>);
             }
         }
+    }
+}
+
+extend<T: Number> List<T> {
+    // The numbers that `bytes` hold, copied into a list of their own, in the byte order
+    // of this machine: `List<uint32>::from_bytes(ref code)`. The bytes may be anywhere
+    // in memory, at an address a `T` could not be at too; `as_slice_of` of `std::memory`
+    // sees them as numbers where they are, when they are where a `T` can be. Stops the
+    // program unless the bytes are a whole number of `T`s.
+    public List<T> from_bytes(ref uint8[] bytes) {
+        int size = size_of::<T>();
+        int count = (ref bytes).len() / size;
+        if count * size != (ref bytes).len() {
+            panic("from_bytes: the bytes are not a whole number of numbers");
+        }
+        mut List<T> list = List<T>::with_capacity(copy count);
+        if count > 0 {
+            ptr<uint8> from = (ref bytes[0]) as ptr<uint8>;
+            unsafe {
+                list_move_bytes(list.data as ptr<uint8>, copy from, (count * size) as uint64);
+            }
+            list.len = copy count;
+        }
+        return list;
     }
 }
 

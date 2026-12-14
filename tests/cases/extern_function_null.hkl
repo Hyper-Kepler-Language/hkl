@@ -1,0 +1,18 @@
+// Calling a C function as a value that is null stops the program, as an index out of
+// range does, instead of jumping to address zero.
+import std::io;
+import std::string;
+
+extern "C" int32 one() {
+    return 1;
+}
+
+int main() {
+    mut extern function<int32()> step = one;
+    println(ref format "{unsafe { step(); }}");
+    step = unsafe { null<uint8> as extern function<int32()>; };
+    println("before");
+    int32 never = unsafe { step(); };
+    println(ref format "after {never}");
+    return 0;
+}

@@ -1,0 +1,7 @@
+check: 0
+tests/cases/memory_copy_lengths.hkl: ok, 1 declarations
+--- messages
+--- run: 101
+three into three
+--- messages
+hkl: copy_into: the two slices are not of the same length

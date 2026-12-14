@@ -473,6 +473,13 @@ private void collect(borrow Resolver r, ref Module module) {
                     some => true,
                     none => false,
                 };
+                // Blocks for some generic arguments (`extend Box<Apple>`) may each have a
+                // function of one name; the type checker tells which of them meet.
+                bool plain = switch by decl.target.kind {
+                    TypeKind::Path path => (ref path.generics).len() == 0,
+                    TypeKind::Primitive prim => true,
+                    default => false,
+                };
                 for (int k in 0..(ref decl.methods).len()) {
                     ref FnDecl method = ref decl.methods[k];
                     if !(ref r.method_keys).contains(ref key) {
@@ -481,7 +488,7 @@ private void collect(borrow Resolver r, ref Module module) {
                         (borrow inherent).push(new List<String>());
                     }
                     int slot = method_slot(ref r, ref key);
-                    if !for_interface {
+                    if !for_interface && plain {
                         if has_name(ref inherent[slot], ref method.name) {
                             String name = new String(ref method.name);
                             fail(borrow r, ref format "`{key}` already has a function named `{name}`", copy method.span);
@@ -1440,7 +1447,10 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
                     } else if index >= 0 && r.infos[index].shape == Shape::Struct {
                         int count = (ref r.infos[index].members).len();
                         String fields = plural(copy count, "field");
-                        arg_count(borrow r, ref format "`{name}` has {fields} and its constructor", copy count, (ref args).len(), copy span);
+                        // `new Vec2()` gives no values: every field is zero.
+                        if (ref args).len() > 0 {
+                            arg_count(borrow r, ref format "`{name}` has {fields} and its constructor", copy count, (ref args).len(), copy span);
+                        }
                     } else if index >= 0 && r.infos[index].shape == Shape::Enum {
                         fail(borrow r, ref format "an enum value is made from a variant, like `{name}::Variant(...)`, not with `new`", copy span);
                     }
@@ -1845,19 +1855,7 @@ private void resolve_init(borrow Resolver r, ref Type ty, ref List<FieldInit> fi
             (borrow seen).push(new String(ref field));
         }
     }
-    mut String missing = new String("");
-    for (int i in 0..(ref declared).len()) {
-        if !has_name(ref seen, ref declared[i]) {
-            if (ref missing).len() > 0 {
-                (borrow missing).push_str(", ");
-            }
-            String field = new String(ref declared[i]);
-            (borrow missing).push_str(ref format "`{field}`");
-        }
-    }
-    if (ref missing).len() > 0 {
-        fail(borrow r, ref format "every field must be set: missing {missing}", copy span);
-    }
+    // A field that is not given is zero: the type checker says so.
 }
 
 // Resolves a name used as a value. `call` is the number of arguments when the name

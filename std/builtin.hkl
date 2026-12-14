@@ -190,7 +190,10 @@ public void assert(copy bool condition, ref str message) {
     }
 }
 
-// A view of `len` elements starting at `data`. The compiler replaces every call.
+// A view of `len` elements starting at `data`: how memory that C hands over is read
+// and changed as a slice. The compiler replaces every call. Making one needs an
+// `unsafe` block, because nothing checks that `data` points at `len` elements that
+// stay there while the view is in use; using it needs none, as its index is checked.
 public T[] slice_of<T>(copy ptr<T> data, copy int len) {
     return [];
 }
@@ -1192,7 +1195,7 @@ private ptr<str> hkl_arg_list() {
 // The words the program was started with. The first one is the program itself.
 str[] program_args() {
     ptr<str> texts = hkl_arg_list();
-    return slice_of::<str>(copy texts, hkl_arg_count());
+    return unsafe { slice_of::<str>(copy texts, hkl_arg_count()); };
 }
 
 // `error` is the variant of the built-in `Error` enum, in the order it declares them,
@@ -1285,6 +1288,15 @@ public interface Send {
 
 // A type of which several tasks can use one value at the same time.
 public interface Share {
+}
+
+// A type that means its value with every field zero: a value of it that is not given
+// is that one, and the compiler says nothing about it. So it has a zero even with a
+// constructor of its own or fields that others may not use. A type without either
+// has a zero when all its fields do, and says so only to quiet the info.
+// `extend<T> List<T> with Zero { }`: an empty list. As a bound, `T: Zero` takes
+// every type that has a zero, whether it says so or not.
+public interface Zero {
 }
 
 //
@@ -2256,6 +2268,29 @@ extend<F, L> RoutineFunction<F, L> with Send {
 }
 
 extend<F, L> RoutineFunction<F, L> with Share {
+}
+
+// A C function as a value: `extern function<int32(copy ptr<uint8>)>`. `F` is the
+// function type; the compiler writes the type the way a program does. The value is
+// the address of the code and nothing else, so it is laid out as C lays out a
+// pointer to a function, and it is called the way C calls.
+public type ExternFunction<F> {
+    private ptr<uint8> code;
+}
+
+extend<F> ExternFunction<F> with Send {
+}
+
+extend<F> ExternFunction<F> with Share {
+}
+
+// The code of an `extern function<...>` that is called: it stops the program if
+// there is none.
+private ptr<uint8> hkl_extern_code(copy ptr<uint8> code) {
+    if code as uint64 == 0 {
+        hkl_stop("an `extern function` that is null was called");
+    }
+    return code;
 }
 
 // ----- live values -----

@@ -1,0 +1,43 @@
+// `zeroed()` makes only what the zero rule makes: a type without a zero is refused
+// with the words of that rule.
+import std::memory;
+
+enum Shade {
+    Dark,
+    Light,
+}
+
+type Memory {
+    int size;
+}
+
+extend Memory {
+    Memory new(copy int size) {
+        return Memory { size = copy size; };
+    }
+}
+
+type Holder {
+    function<int(copy int)> step;
+}
+
+// A generic function that makes a zero `T` says that `T` has one.
+T made_without_bound<T>() {
+    return zeroed();
+}
+
+T made_with_bound<T: Zero>() {
+    return zeroed();
+}
+
+int main() {
+    int fine = made_with_bound::<int>();
+    heap<int> not_fine = made_with_bound::<heap<int>>();
+    Shade shade = zeroed();
+    heap<int> boxed = zeroed();
+    function<int(copy int)> step = zeroed();
+    int! result = zeroed();
+    Memory memory = zeroed();
+    Holder holder = zeroed();
+    return 0;
+}

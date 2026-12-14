@@ -1,0 +1,65 @@
+// std::bits on single numbers: bits, masks, fields, counting, moving, powers of two
+// and flags, on types of several widths, with and without a sign.
+import std::io;
+import std::string;
+import std::bits;
+
+int main() {
+    uint8 byte = 0b10110010;
+    int8 minus = -2;
+    uint32 word = 0x00F0A005;
+    uint64 wide = 0x8000000000000001;
+
+    println(ref format "test: {test_bit(copy byte, 1)} {test_bit(copy byte, 0)} {test_bit(copy minus, 7)} {test_bit(copy wide, 63)}");
+    println(ref format "set clear toggle assign: {set_bit(copy byte, 0)} {clear_bit(copy byte, 7)} {toggle_bit(copy byte, 1)} {assign_bit(copy byte, 6, true)} {assign_bit(copy byte, 7, false)}");
+    println(ref format "the top bit of a number with a sign: {set_bit(0 as int8, 7)} {clear_bit(copy minus, 7)}");
+
+    uint8 middle = mask(2, 3);
+    uint8 below = mask_below(3);
+    uint8 from = mask_from(6);
+    uint64 all = mask(0, 64);
+    int32 top = mask_from(31);
+    println(ref format "masks: {middle} {below} {from} {all} {top} {mask_below::<uint16>(0)} {mask_from::<uint16>(16)}");
+
+    // A word as C packs it: 24 bits of index, then 8 bits of mask.
+    Field index = new Field(0, 24);
+    Field kind = (ref index).next(8);
+    uint32 packed = (ref kind).set((ref index).set(0, 70000), 255);
+    uint32 kind_mask = (ref kind).mask();
+    println(ref format "packed: {packed:#x}, index {(ref index).get(copy packed)}, kind {(ref kind).get(copy packed)}, ends at {(ref kind).end()}, mask {kind_mask:#x}");
+    uint32 changed = (ref index).set(copy packed, 3);
+    println(ref format "another index: {changed:#x}; fits 24 bits: {fits_field(16777215 as uint32, 24)} {fits_field(16777216 as uint32, 24)}");
+
+    // Small numbers with a sign in a field: five bits hold -16 to 15.
+    Field small = new Field(3, 5);
+    uint16 holder = (ref small).set_wrapping(0xFFFF, (-5) as uint16);
+    println(ref format "with a sign: {holder:#x} reads {(ref small).get_signed(copy holder)} and plain {(ref small).get(copy holder)}; {signed_field(0b01111000 as uint8, 3, 5)} {signed_field(0b10000000 as uint8, 3, 5)}");
+    println(ref format "fields: {field(copy word, 12, 4)} {field(copy word, 16, 8)} {with_field(copy byte, 4, 4, 0)} {field(copy wide, 60, 4)} {field(copy byte, 0, 0)}");
+
+    println(ref format "ones and zeros: {count_ones(copy byte)} {count_zeros(copy byte)} {count_ones(copy minus)} {count_ones(copy wide)} {count_zeros(0 as uint64)}");
+    println(ref format "leading: {leading_zeros(copy byte)} {leading_zeros(copy word)} {leading_zeros(0 as uint16)} {leading_ones(copy minus)} {leading_ones(0xF0 as uint8)} {leading_ones(255 as uint8)}");
+    println(ref format "trailing: {trailing_zeros(copy byte)} {trailing_zeros(copy word)} {trailing_zeros(0 as int32)} {trailing_ones(copy word)} {trailing_ones(0b0111 as uint8)} {trailing_ones(255 as uint8)}");
+    println(ref format "lowest and highest: {lowest_bit(copy byte)} {highest_bit(copy byte)} {highest_bit(copy wide)} {lowest_bit(0 as uint8)} {highest_bit(0 as int)} {highest_bit(copy minus)}");
+    println(ref format "parity: {parity(copy byte)} {parity(7 as uint8)} {parity(0 as int)}");
+
+    println(ref format "shift left: {shift_left(copy byte, 1)} {shift_left(copy byte, 8)} {shift_left(copy byte, 100)} {shift_left(1 as uint64, 63)} {shift_left(1 as uint64, 64)} {shift_left(copy byte, -4)}");
+    println(ref format "shift right: {shift_right(copy byte, 4)} {shift_right(copy byte, 8)} {shift_right(copy minus, 1)} {shift_right(copy wide, 63)} {shift_right(copy wide, 64)} {shift_right(3 as uint8, -2)}");
+    int far_down = -9223372036854775807 - 1;
+    println(ref format "shift by the most negative count: {shift_left(copy byte, copy far_down)} {shift_right(copy byte, copy far_down)} {shift_right_signed(copy minus, copy far_down)}");
+    println(ref format "shift right with the sign: {shift_right_signed(copy minus, 1)} {shift_right_signed(-128 as int8, 3)} {shift_right_signed(copy minus, 50)} {shift_right_signed(100 as int8, 2)} {shift_right_signed(100 as int8, 9)}");
+    println(ref format "rotate: {rotate_left(copy byte, 4)} {rotate_right(copy byte, 1)} {rotate_left(copy byte, 8)} {rotate_left(copy byte, -1)} {rotate_right(copy wide, 1):#x}");
+    println(ref format "reverse: {reverse_bits(copy byte)} {reverse_bits(1 as uint32)} {reverse_bits(copy wide):#x} {reverse_bits(1 as int8)}");
+    println(ref format "byte_swap: {byte_swap(0x1234 as uint16):#x} {byte_swap(copy word):#x} {byte_swap(0x0102030405060708 as uint64):#x} {byte_swap(copy byte)}");
+    uint32 there = to_big_endian(copy word);
+    println(ref format "byte orders: there and back {from_big_endian(copy there) == word} {from_little_endian(to_little_endian(copy word)) == word}, one of the two turns the bytes {(to_big_endian(copy word) == word) != (to_little_endian(copy word) == word)}");
+
+    println(ref format "power of two: {is_power_of_two(64)} {is_power_of_two(0)} {is_power_of_two(12)} {is_power_of_two(-8)} {is_power_of_two(128 as uint8)} {is_power_of_two(copy wide)}");
+    println(ref format "next: {next_power_of_two(0)} {next_power_of_two(1)} {next_power_of_two(17)} {next_power_of_two(64)} {next_power_of_two(65 as uint8)} {next_power_of_two(-3)}");
+    println(ref format "previous: {previous_power_of_two(1)} {previous_power_of_two(17)} {previous_power_of_two(255 as uint8)} {previous_power_of_two(copy wide)}");
+    println(ref format "log2: {log2_floor(1)} {log2_floor(1000)} {log2_ceil(1000)} {log2_ceil(1024)} {log2_ceil(1)} {log2_floor(copy wide)}");
+    println(ref format "align: {align_up(13, 8)} {align_up(16, 8)} {align_up(0, 4096)} {align_down(13, 8)} {align_down(4097, 4096)} {is_aligned(48, 16)} {is_aligned(50, 16)} {align_up(250 as uint8, 2)}");
+
+    uint32 flags = 0b0110;
+    println(ref format "flags: {has_all(copy flags, 0b0110)} {has_all(copy flags, 0b0111)} {has_any(copy flags, 0b1001)} {has_any(copy flags, 0b0011)} {with_flags(copy flags, 0b1000)} {without_flags(copy flags, 0b0010)} {has_all(copy flags, 0)}");
+    return 0;
+}

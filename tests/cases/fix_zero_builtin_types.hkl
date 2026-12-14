@@ -1,0 +1,32 @@
+// The types that have a keyword are spoken of in the zero rule as a program writes
+// them. An `extern function` is null when it is not given, a `live<T>` is empty;
+// a `routine function`, a `group` and a `Task<T>` have no zero.
+routine int work(copy int n) {
+    return n + 1;
+}
+
+type Handler {
+    int id;
+    extern function<int32(copy int32)> call;
+    live<int> seen;
+}
+
+type Starter {
+    routine function<int(copy int)> start;
+}
+
+type Waiter {
+    Task<int> task;
+}
+
+type Grouped {
+    group tasks;
+}
+
+int main() {
+    Handler handler = new Handler();
+    Starter starter = new Starter();
+    Waiter waiter = new Waiter();
+    Grouped grouped = new Grouped();
+    return 0;
+}

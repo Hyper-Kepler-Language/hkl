@@ -1,0 +1,23 @@
+check: 0
+tests/cases/zero_default_fields.hkl: ok, 7 declarations
+--- messages
+tests/cases/zero_default_fields.hkl:47:16: info: these fields are not given, so they are zero: `real` (0), `flag` (false), `letter` (the character with number 0), `label` (an empty text), `data` (a pointer to nothing), `limit` (`none`), `cells` (every element is zero), `at` (every field is zero), `pair` (every part is zero), `lanes` (every lane is zero), `mode_of` (`Mode::Off`) and `view` (an empty slice)
+    |
+ 47 |         return Everything { number = copy number; };
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_fields.hkl:58:16: info: `data` is not given: it is zero (a pointer to nothing)
+    |
+ 58 |         return Memory { size = copy size; };
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+--- run: 0
+7 0 false 0 [] 0
+0 true 0 0 0 0
+0 false
+0 0
+off
+[] 0 0 0 0 0 0
+grown 1 1 1 1
+0 4096
+--- messages

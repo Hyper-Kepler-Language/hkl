@@ -1,0 +1,18 @@
+check: 0
+tests/cases/fix_extern_function_zero.hkl: ok, 3 declarations
+--- messages
+tests/cases/fix_extern_function_zero.hkl:17:18: info: these fields are not given, so they are zero: `kind` (0), `callback` (an `extern function` that is null) and `user` (a pointer to nothing)
+    |
+ 17 |     Info empty = new Info();
+    |                  ^^^^^^^^^^
+
+tests/cases/fix_extern_function_zero.hkl:20:5: info: `later` is used before it is given a value: it is zero (an `extern function` that is null)
+    |
+ 20 |     extern function<int32(copy int32)> later;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+--- run: 0
+left out: 0 true
+read before set: true
+given: -5
+--- messages

@@ -1,0 +1,14 @@
+// A `BitSet` holds numbers from 0 up: asking whether it holds a negative one says no,
+// putting one in stops the program.
+import std::io;
+import std::string;
+import std::bits;
+
+int main() {
+    mut BitSet set = new BitSet();
+    (borrow set).insert(3);
+    println(ref format "{(ref set).contains(-3)} {(borrow set).remove(-3)}");
+    (borrow set).insert(-3);
+    println("not reached");
+    return 0;
+}

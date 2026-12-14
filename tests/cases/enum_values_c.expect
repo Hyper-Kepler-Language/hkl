@@ -1,0 +1,15 @@
+check: 0
+tests/cases/enum_values_c/main.hkl: ok, 9 declarations
+--- messages
+--- run: 0
+size true result true
+fields at the same places: true
+-4 Result::Timeout { } Result::ErrorDeviceLost { } timeout device lost
+2 true true 18446744073709551615
+-104
+1000001003 something else Result { } false
+none of them
+200 Result::ErrorOutOfHostMemory { } 4096 -300 77 18446744073709551615 9
+something else something else true true
+5081
+--- messages

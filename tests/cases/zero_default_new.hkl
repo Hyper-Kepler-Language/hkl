@@ -1,0 +1,50 @@
+// `new T()` with no values, for a type with the automatic constructor: every field
+// is zero, and the compiler says so with an info.
+import std::io;
+import std::string;
+import std::list;
+
+type Vec2 {
+    float32 x;
+    float32 y;
+}
+
+type Pair<T> {
+    T first;
+    T second;
+}
+
+// Big enough that it is set to zero in one step, not field by field.
+type Grid {
+    int[4096] cells;
+    int width;
+    String title;
+}
+
+type Nothing {}
+
+int sum(ref Grid grid) {
+    mut int total = 0;
+    for (int i in 0..4096) {
+        total += grid.cells[i];
+    }
+    return total + grid.width;
+}
+
+int main() {
+    Vec2 v = new Vec2();
+    println(ref format "{v.x} {v.y}");
+    Pair<int> numbers = new Pair<int>();
+    println(ref format "{numbers.first} {numbers.second}");
+    Pair<String> texts = new Pair<String>();
+    println(ref format "[{texts.first}] [{texts.second}]");
+    mut Grid grid = new Grid();
+    grid.cells[10] = 5;
+    (borrow grid.title).push_str("grid");
+    println(ref format "{sum(ref grid)} {grid.title}");
+    Nothing nothing = new Nothing();
+    // With every value given, there is nothing to say.
+    Vec2 given = new Vec2(1.0, 2.0);
+    println(ref format "{given.x} {given.y}");
+    return 0;
+}

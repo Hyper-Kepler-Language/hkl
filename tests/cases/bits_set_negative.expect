@@ -1,0 +1,7 @@
+check: 0
+tests/cases/bits_set_negative.hkl: ok, 1 declarations
+--- messages
+--- run: 101
+false false
+--- messages
+hkl: a `BitSet` holds numbers from 0 up

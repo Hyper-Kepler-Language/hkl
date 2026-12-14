@@ -1,0 +1,5 @@
+// `null` is a word of the language: nothing else can have the name.
+int main() {
+    int null = 3;
+    return null;
+}

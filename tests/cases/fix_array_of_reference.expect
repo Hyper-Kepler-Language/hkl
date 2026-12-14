@@ -1,0 +1,17 @@
+check: 0
+tests/cases/fix_array_of_reference.hkl: ok, 6 declarations
+--- messages
+--- run: 0
+[probe] 5
+[probe] 5
+[probe] 5
+[probe] 5
+[probe] 5
+probe 2
+3 4
+3
+4
+3 9
+[one] 3
+[three] 5
+--- messages

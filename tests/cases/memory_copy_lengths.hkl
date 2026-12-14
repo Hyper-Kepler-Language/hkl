@@ -1,0 +1,15 @@
+// Copying between two slices of different lengths stops the program: nothing is cut
+// short or left over without a word.
+import std::io;
+import std::list;
+import std::memory;
+
+int main() {
+    mut List<int> target = List<int>::filled(4, 0);
+    List<int> source = List<int>::filled(3, 1);
+    copy_into(borrow target[0..3], (ref source).as_slice());
+    println("three into three");
+    copy_into((borrow target).as_mut_slice(), (ref source).as_slice());
+    println("not reached");
+    return 0;
+}

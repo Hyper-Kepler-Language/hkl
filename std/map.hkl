@@ -422,6 +422,10 @@ extend<K: Hash, V> Map<K, V> {
     }
 }
 
+// A map that is not given is empty.
+extend<K, V> Map<K, V> with Zero {
+}
+
 extend<K: Hash, V> Map<K, V> with Container {
     int len(ref self) {
         return (ref self.entries).len();

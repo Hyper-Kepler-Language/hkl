@@ -554,8 +554,9 @@ private ItemKind!Diag parse_item_kind(borrow Parser p, copy Span start, copy Vis
     if at_kw(ref p, Kw::Extend) {
         return parse_extend_decl(borrow p);
     }
-    if at_kw(ref p, Kw::Extern) {
-        return parse_extern_block(borrow p);
+    // `extern function<...> callback = compare;` is a variable, not a declaration of C.
+    if at_kw(ref p, Kw::Extern) && !kw_ahead(ref p, 1, Kw::Function) {
+        return parse_extern_block(borrow p, copy visibility);
     }
     if at_kw(ref p, Kw::Mut) {
         return ItemKind::Global(parse_var_decl(borrow p)?);
@@ -747,6 +748,22 @@ private ItemKind!Diag parse_enum_decl(borrow Parser p) {
     expect_kw(borrow p, Kw::Enum)?;
     String name = type_ident(borrow p, "an enum name")?;
     List<GenericParam> generics = parse_generic_params(borrow p)?;
+    // `enum Flags: uint32 { ... }`: the variants are numbers of that type.
+    mut Prim? number = none;
+    if eat(borrow p, Punct::Colon) {
+        mut bool named = false;
+        switch by p.toks[p.pos].tok {
+            Tok::Primitive prim => {
+                number = copy prim;
+                named = true;
+            }
+            default => {}
+        }
+        if !named {
+            return expected(ref p, "the type of number the variants are, like `uint32`");
+        }
+        bump(borrow p);
+    }
     expect(borrow p, Punct::LBrace)?;
     bool outer = copy p.no_init;
     p.no_init = false;
@@ -759,16 +776,17 @@ private ItemKind!Diag parse_enum_decl(borrow Parser p) {
     }
     expect(borrow p, Punct::RBrace)?;
     p.no_init = copy outer;
-    return ItemKind::Enum(new EnumDecl(move name, move generics, move variants));
+    return ItemKind::Enum(new EnumDecl(move name, move generics, move variants, move number));
 }
 
 // `Empty`, `float32 Circle` or `(float32, float32) Ellipse`.
 private Variant!Diag parse_variant(borrow Parser p) {
     Span start = span(ref p);
     // A lone uppercase name is a variant without payload, not a payload type.
-    if is_type_ident(ref p, 0) && (at_ahead(ref p, 1, Punct::Comma) || at_ahead(ref p, 1, Punct::RBrace)) {
+    if is_type_ident(ref p, 0) && (at_ahead(ref p, 1, Punct::Comma) || at_ahead(ref p, 1, Punct::RBrace) || at_ahead(ref p, 1, Punct::Eq)) {
         String name = type_ident(borrow p, "a variant name")?;
-        return new Variant(move name, new List<Type>(), copy start);
+        EnumNumber? number = parse_variant_number(borrow p)?;
+        return new Variant(move name, new List<Type>(), since(ref p, copy start), move number);
     }
     Type ty = parse_type(borrow p)?;
     String name = type_ident(borrow p, "a variant name")?;
@@ -783,7 +801,30 @@ private Variant!Diag parse_variant(borrow Parser p) {
             (borrow payload).push(deep ty);
         }
     }
-    return new Variant(move name, move payload, since(ref p, copy start));
+    EnumNumber? number = parse_variant_number(borrow p)?;
+    return new Variant(move name, move payload, since(ref p, copy start), move number);
+}
+
+// `= 1` or `= -4` after the name of a variant: the number chosen for it.
+private EnumNumber?!Diag parse_variant_number(borrow Parser p) {
+    if !eat(borrow p, Punct::Eq) {
+        return none;
+    }
+    bool negative = eat(borrow p, Punct::Minus);
+    mut uint64 size = 0;
+    mut bool found = false;
+    switch by p.toks[p.pos].tok {
+        Tok::Int value => {
+            size = copy value;
+            found = true;
+        }
+        default => {}
+    }
+    if !found {
+        return expected(ref p, "a whole number for the variant, written out, like `4` or `-1`");
+    }
+    bump(borrow p);
+    return new EnumNumber(copy negative, copy size);
 }
 
 // One or more interfaces with `+` between them.
@@ -843,7 +884,7 @@ private ItemKind!Diag parse_extend_decl(borrow Parser p) {
     return ItemKind::Extend(new ExtendDecl(move generics, move target, move implements, false, move methods));
 }
 
-private ItemKind!Diag parse_extern_block(borrow Parser p) {
+private ItemKind!Diag parse_extern_block(borrow Parser p, copy Visibility visibility) {
     expect_kw(borrow p, Kw::Extern)?;
     if !at_str(ref p) {
         return expected(ref p, "the calling convention, like `\"C\"`");
@@ -853,7 +894,29 @@ private ItemKind!Diag parse_extern_block(borrow Parser p) {
     if at(ref p, Punct::LBrace) {
         fns = parse_method_list(borrow p, true)?;
     } else {
-        (borrow fns).push(parse_method(borrow p, true)?);
+        mut FnDecl one = parse_method(borrow p, true)?;
+        // `extern "C" int compare(...) { ... }`: a function written here, with a
+        // body, that C can call. It is a function of the program like any other.
+        bool has_body = switch by one.body {
+            some => true,
+            none => false,
+        };
+        if has_body {
+            if !(ref abi).equals("C") {
+                return problem("of the other languages only C can call a function written in hkl: it is declared `extern \"C\"`", copy one.span);
+            }
+            bool is_routine = switch by one.as_routine {
+                some => true,
+                none => false,
+            };
+            if is_routine {
+                return problem("a function is either a `routine` or `extern \"C\"`, not both", copy one.span);
+            }
+            one.c_callable = true;
+            one.visibility = copy visibility;
+            return ItemKind::Fn(move one);
+        }
+        (borrow fns).push(move one);
     }
     for (int i in 0..(ref fns).len()) {
         bool has_body = switch by fns[i].body {
@@ -861,7 +924,7 @@ private ItemKind!Diag parse_extern_block(borrow Parser p) {
             none => false,
         };
         if has_body {
-            return problem("an extern function is defined elsewhere and cannot have a body", copy fns[i].span);
+            return problem("a function in an `extern` block is defined elsewhere and cannot have a body; one that is written here, for C to call, is declared on its own: `extern \"C\" int32 name(...) { ... }`", copy fns[i].span);
         }
     }
     return ItemKind::Extern(new ExternBlock(move abi, move fns));
@@ -1015,7 +1078,7 @@ private FnDecl!Diag fn_rest(borrow Parser p, copy Span start, copy Visibility vi
     if variadic && has_body {
         return problem("only a C function, declared in `extern`, takes more arguments with `...`", since(ref p, copy start));
     }
-    return new FnDecl(copy visibility, move ret, move name, move generics, move params, move body, move c_name, since(ref p, copy start), copy variadic, none);
+    return new FnDecl(copy visibility, move ret, move name, move generics, move params, move body, move c_name, since(ref p, copy start), copy variadic, none, false);
 }
 
 private bool at_mode(ref Parser p) {
@@ -1092,6 +1155,10 @@ private bool can_start_type(ref Parser p) {
     // `function<...>` is a type; `function int(...) { ... }` is a closure.
     if at_kw(ref p, Kw::Function) {
         return at_ahead(ref p, 1, Punct::Lt);
+    }
+    // `extern function<...>` is the type of a C function as a value.
+    if at_kw(ref p, Kw::Extern) {
+        return kw_ahead(ref p, 1, Kw::Function) && at_ahead(ref p, 2, Punct::Lt);
     }
     // `routine function<...>` is the type of a routine as a value. A routine that is
     // declared does not come here: at the top level it is told apart before.
@@ -1194,6 +1261,26 @@ private Type!Diag parse_base_type(borrow Parser p) {
         mut List<String> segments = new List<String>();
         (borrow segments).push(new String("Group"));
         return new Type(TypeKind::Path(new TypePath(move segments, new List<Type>())), since(ref p, copy start));
+    }
+    // `extern function<int32(copy ptr<uint8>)>`: a function of C as a value.
+    if at_kw(ref p, Kw::Extern) {
+        bump(borrow p);
+        if !at_kw(ref p, Kw::Function) {
+            return expected(ref p, "a function type after `extern`: `extern function<int32(copy ptr<uint8>)>`");
+        }
+        Type fn_type = parse_base_type(borrow p)?;
+        bool is_function_type = switch by fn_type.kind {
+            TypeKind::Function function_type => true,
+            default => false,
+        };
+        if !is_function_type {
+            return problem("`extern` in a type is followed by a function type: `extern function<int32(copy ptr<uint8>)>`", copy fn_type.span);
+        }
+        mut List<String> segments = new List<String>();
+        (borrow segments).push(new String("ExternFunction"));
+        mut List<Type> generics = new List<Type>();
+        (borrow generics).push(move fn_type);
+        return new Type(TypeKind::Path(new TypePath(move segments, move generics)), since(ref p, copy start));
     }
     // `routine function<int(copy char)>`: a routine as a value. With the types of its
     // live values: `routine<float, int> function<int(copy char)>`.
@@ -1433,6 +1520,10 @@ private bool only_starts_type(ref Parser p, copy int index) {
         Tok::Primitive => true,
         default => false,
     };
+    // `extern function<...>`: the type of a C function as a value.
+    if tok_is_kw(ref tok, Kw::Extern) {
+        return index + 1 < (ref p.toks).len() && tok_is_kw(ref p.toks[index + 1].tok, Kw::Function);
+    }
     return is_prim || tok_is_kw(ref tok, Kw::Failable) || tok_is_kw(ref tok, Kw::Errorable) || tok_is_kw(ref tok, Kw::Heap) || tok_is_kw(ref tok, Kw::Ptr) || tok_is_kw(ref tok, Kw::Dynamic) || tok_is_kw(ref tok, Kw::Function) || tok_is_kw(ref tok, Kw::Group) || tok_is_kw(ref tok, Kw::Live) || tok_is_kw(ref tok, Kw::Routine);
 }
 
@@ -1726,6 +1817,12 @@ private Expr!Diag parse_cast(borrow Parser p) {
                 ty = new Type(TypeKind::ArrayNamed(heap move ty, move length), since(ref p, copy type_start));
             }
             expect(borrow p, Punct::RBracket)?;
+        }
+        // `number as Kind?`: the variant of an enum with numbers that has this number,
+        // or `none`.
+        if at(ref p, Punct::Question) {
+            bump(borrow p);
+            ty = new Type(TypeKind::Failable(heap move ty), since(ref p, copy type_start));
         }
         value = new Expr(ExprKind::Cast(heap move value, move ty), since(ref p, copy start));
     }
@@ -2156,6 +2253,20 @@ private Expr!Diag parse_primary(borrow Parser p) {
     if at_kw(ref p, Kw::NoneValue) {
         bump(borrow p);
         return new Expr(ExprKind::None, since(ref p, copy start));
+    }
+    // `null<T>`: the pointer to nothing, the same as `0 as ptr<T>`.
+    if at_kw(ref p, Kw::Null) {
+        bump(borrow p);
+        if !at(ref p, Punct::Lt) {
+            return fail(ref p, "`null` is the pointer to nothing and needs the type it would point at: write `null<int>` for a `ptr<int>`");
+        }
+        bump(borrow p);
+        Type inner = parse_type(borrow p)?;
+        expect(borrow p, Punct::Gt)?;
+        Span whole = since(ref p, copy start);
+        Type pointer = new Type(TypeKind::Ptr(heap move inner), copy whole);
+        Expr zero = new Expr(ExprKind::Int(0), copy whole);
+        return new Expr(ExprKind::Cast(heap move zero, move pointer), copy whole);
     }
     // `int8::largest()`: a function of a built-in type, named like one of any other.
     if at_ahead(ref p, 1, Punct::ColonColon) {

@@ -1,0 +1,18 @@
+check: 0
+tests/cases/bits_set.hkl: ok, 2 declarations
+--- messages
+--- run: 0
+numbers: 2 3 5 7 11 13 64 127 200
+how many: 9, new again: false, new: true, now 10
+contains: true false true false false
+smallest 2, largest 200
+removed: true false false, largest now 127, 9 left
+odd: 1 3 5 7 9 11 13 15 17 19
+both: 3 5 7 11 13 17
+either: 1 2 3 5 7 9 11 13 15 17 19 64 127
+primes without odd: 2 64 127
+odd without primes: 1 9 15 19, 4 of them
+equal: true, and not: false
+sum of odd: 100, above ten: 5
+after clear: 0 true none []
+--- messages

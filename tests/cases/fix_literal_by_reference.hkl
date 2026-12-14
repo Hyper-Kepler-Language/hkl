@@ -1,0 +1,57 @@
+// A number written out and passed by `ref` has the type of what the parameter refers
+// to: a `float32` for `ref float32`, and for `ref T` where `T` is a `float32`.
+import std::io;
+import std::string;
+
+void both<T: Show>(ref T first, ref T second) {
+    println(ref format "{first} {second}");
+}
+
+T larger<T: Ordered>(ref T first, ref T second) {
+    if (ref first).less(ref second) {
+        return copy second;
+    }
+    return copy first;
+}
+
+void plain_float(ref float32 value) {
+    println(ref format "{value}");
+}
+
+void plain_byte(ref uint8 value) {
+    println(ref format "{value}");
+}
+
+void plain_short(ref int16 value) {
+    println(ref format "{value}");
+}
+
+type Holder {
+    float32 value;
+}
+
+extend Holder {
+    bool same(ref self, ref float32 other) {
+        return self.value == other;
+    }
+}
+
+int main() {
+    float32 quarter = 0.25;
+    both(ref quarter, ref 0.25);
+    float64 half = 0.5;
+    both(ref half, ref 0.5);
+    uint8 byte = 200;
+    both(ref byte, ref 255);
+    int16 short = -300;
+    both(ref short, ref -1000);
+    int8 tiny = -5;
+    both(ref tiny, ref -100);
+    println(ref format "{larger(ref quarter, ref 0.75)} {larger(ref byte, ref 201)} {larger(ref short, ref -2)}");
+    plain_float(ref 0.125);
+    plain_byte(ref 7);
+    plain_short(ref -32000);
+    Holder holder = new Holder(1.5);
+    println(ref format "{(ref holder).same(ref 1.5)} {(ref holder).same(ref 2.5)}");
+    return 0;
+}

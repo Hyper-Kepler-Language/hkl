@@ -1,0 +1,8 @@
+check: 0
+tests/cases/const_alias_type.hkl: ok, 15 declarations
+--- messages
+--- run: 0
+0 37 -1000001004 38 12 18446744073709551615 1000
+VK_KHR_swapchain true a 3 3 2
+rgba8 undefined another 4 8
+--- messages

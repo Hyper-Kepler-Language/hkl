@@ -1,0 +1,21 @@
+// The alias of a constant's type must stand for a number, a `bool`, a `char` or a
+// `str`, and the value must fit what it stands for.
+type Point {
+    int x;
+    int y;
+}
+
+type Place = Point;
+type Small = uint8;
+type Signed = int8;
+type Many = int[4];
+
+const Place origin = 0;
+const Small too_large = 256;
+const Signed too_low = -129;
+const Many several = 1;
+const Small text = "no";
+
+int main() {
+    return 0;
+}

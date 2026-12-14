@@ -1,0 +1,77 @@
+// A variable declared without a value and used before it is given one is zero from
+// its declaration on, and the compiler says so with an info. One that is given a
+// value on every path before it is used gets neither an info nor any code.
+import std::io;
+import std::string;
+import std::list;
+
+type Point {
+    int x;
+    int y;
+}
+
+int chosen(copy bool flag) {
+    // Given a value on every path: no info.
+    int picked;
+    if flag {
+        picked = 7;
+    } else {
+        picked = 9;
+    }
+    return picked;
+}
+
+int maybe(copy bool flag) {
+    // Given a value on one path only: zero on the other.
+    int picked;
+    if flag {
+        picked = 7;
+    }
+    return picked;
+}
+
+int main() {
+    int count;
+    count += 1;
+    count += 1;
+    println(ref format "{count}");
+
+    String text;
+    (borrow text).push_str("grown");
+    println(ref text);
+
+    List<int> items;
+    (borrow items).push(4);
+    println(ref format "{(ref items).len()}");
+
+    int[8] squares;
+    for (int i in 0..4) {
+        squares[i] = i * i;
+    }
+    println(ref format "{squares[3]} {squares[7]}");
+
+    Point at;
+    at.x = 3;
+    println(ref format "{at.x} {at.y}");
+
+    int? found;
+    switch by found {
+        some value => { println("some"); }
+        none => { println("none"); }
+    }
+
+    bool done;
+    str name;
+    ptr<int> nowhere;
+    println(ref format "{done} [{name}] {nowhere as int}");
+
+    // Inside a loop it is zero every time round.
+    for (int round in 0..3) {
+        int seen;
+        seen += round;
+        println(ref format "{seen}");
+    }
+
+    println(ref format "{chosen(true)} {chosen(false)} {maybe(true)} {maybe(false)}");
+    return 0;
+}

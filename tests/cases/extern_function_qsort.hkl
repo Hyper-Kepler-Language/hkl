@@ -1,0 +1,74 @@
+// An `extern "C"` function with a body is hkl code that C can call. Here C's `qsort`
+// calls one to compare the numbers it sorts.
+import std::io;
+import std::string;
+
+extern "C" {
+    void qsort(copy ptr<uint8> base, copy uint64 count, copy uint64 size, copy extern function<int32(copy ptr<uint8>, copy ptr<uint8>)> compare);
+}
+
+mut int calls = 0;
+
+extern "C" int32 ascending(copy ptr<uint8> a, copy ptr<uint8> b) {
+    calls += 1;
+    int32 x = unsafe { (a as ptr<int32>)[0]; };
+    int32 y = unsafe { (b as ptr<int32>)[0]; };
+    if x < y {
+        return -1;
+    }
+    if x > y {
+        return 1;
+    }
+    return 0;
+}
+
+extern "C" int32 descending(copy ptr<uint8> a, copy ptr<uint8> b) {
+    return ascending(copy b, copy a);
+}
+
+// A plain function value: an `extern "C"` function named right there fits it too.
+int32 compare_twice(copy function<int32(copy ptr<uint8>, copy ptr<uint8>)> compare, copy ptr<uint8> a, copy ptr<uint8> b) {
+    return compare(copy a, copy b) + compare(copy a, copy b);
+}
+
+void show(ref int32[7] numbers) {
+    mut String line = new String("");
+    for (int32 n in ref numbers) {
+        (borrow line).push_str(ref format "{n} ");
+    }
+    println(ref line);
+}
+
+int main() {
+    mut int32[7] numbers = [5, -3, 9, 1, 7, 2, 0];
+    unsafe {
+        qsort((borrow numbers) as ptr<uint8>, 7, size_of::<int32>() as uint64, ascending);
+    }
+    show(ref numbers);
+    println(ref format "compared: {calls > 0}");
+
+    // Through a variable of the type.
+    extern function<int32(copy ptr<uint8>, copy ptr<uint8>)> order = descending;
+    unsafe {
+        qsort((borrow numbers) as ptr<uint8>, 7, size_of::<int32>() as uint64, copy order);
+    }
+    show(ref numbers);
+
+    // Called from hkl: directly, without `unsafe`, and as a plain function value.
+    int32 four = 4;
+    int32 nine = 9;
+    ptr<uint8> at_four = (ref four) as ptr<uint8>;
+    ptr<uint8> at_nine = (ref nine) as ptr<uint8>;
+    println(ref format "{ascending(copy at_four, copy at_nine)} {descending(copy at_four, copy at_nine)}");
+    println(ref format "{compare_twice(ascending, copy at_nine, copy at_four)}");
+
+    // Through the value, the way C calls it: that needs `unsafe`.
+    int32 through = unsafe { order(copy at_four, copy at_nine); };
+    println(ref format "{through}");
+
+    // Compared, copied.
+    extern function<int32(copy ptr<uint8>, copy ptr<uint8>)> same = copy order;
+    extern function<int32(copy ptr<uint8>, copy ptr<uint8>)> other = ascending;
+    println(ref format "{same == order} {other == order} {other == ascending}");
+    return 0;
+}

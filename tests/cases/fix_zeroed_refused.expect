@@ -1,0 +1,53 @@
+check: 1
+--- messages
+tests/cases/fix_zeroed_refused.hkl:26:12: error: `zeroed` needs `T` to implement `Zero`, but `T` does not: add the bound `T: Zero`
+    |
+ 26 |     return zeroed();
+    |            ^^^^^^^^
+
+tests/cases/fix_zeroed_refused.hkl:35:26: error: `made_with_bound` needs `T` to implement `Zero`, but `heap<int>` does not: `heap<int>` always points at a value, so it has no zero
+    |
+ 35 |     heap<int> not_fine = made_with_bound::<heap<int>>();
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_zeroed_refused.hkl:35:26: error: `made_with_bound` copies its `T`, but a `heap<int>` owns a resource and cannot be copied
+    |
+ 35 |     heap<int> not_fine = made_with_bound::<heap<int>>();
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_zeroed_refused.hkl:36:19: error: `zeroed` needs `T` to implement `Zero`, but `Shade` does not: `Shade` has no variant that is numbered 0, so it has no zero
+    |
+ 36 |     Shade shade = zeroed();
+    |                   ^^^^^^^^
+
+tests/cases/fix_zeroed_refused.hkl:37:23: error: `zeroed` needs `T` to implement `Zero`, but `heap<int>` does not: `heap<int>` always points at a value, so it has no zero
+    |
+ 37 |     heap<int> boxed = zeroed();
+    |                       ^^^^^^^^
+
+tests/cases/fix_zeroed_refused.hkl:37:23: error: `zeroed` copies its `T`, but a `heap<int>` owns a resource and cannot be copied
+    |
+ 37 |     heap<int> boxed = zeroed();
+    |                       ^^^^^^^^
+
+tests/cases/fix_zeroed_refused.hkl:38:36: error: `zeroed` needs `T` to implement `Zero`, but `function<int(int)>` does not: `function<int(int)>` is always a function that can be called, so it has no zero
+    |
+ 38 |     function<int(copy int)> step = zeroed();
+    |                                    ^^^^^^^^
+
+tests/cases/fix_zeroed_refused.hkl:39:19: error: `zeroed` needs `T` to implement `Zero`, but `int!` does not: `int!` holds a value or an error, so it has no zero
+    |
+ 39 |     int! result = zeroed();
+    |                   ^^^^^^^^
+
+tests/cases/fix_zeroed_refused.hkl:40:21: error: `zeroed` needs `T` to implement `Zero`, but `Memory` does not: `Memory` has a constructor of its own, so it has no zero outside `extend Memory`
+    |
+ 40 |     Memory memory = zeroed();
+    |                     ^^^^^^^^
+
+tests/cases/fix_zeroed_refused.hkl:41:21: error: `zeroed` needs `T` to implement `Zero`, but `Holder` does not: `Holder` has no zero, because of its field `step`: `function<int(int)>` is always a function that can be called, so it has no zero
+    |
+ 41 |     Holder holder = zeroed();
+    |                     ^^^^^^^^
+
+10 errors

@@ -1,0 +1,103 @@
+// A value whose `drop` may read through its references uses them until it is
+// released: what it refers to cannot be moved, changed or released before that.
+
+import std::io;
+import std::list;
+import std::string;
+
+type Device { int handle; }
+extend Device with Drop {
+    void drop(borrow self) { println(ref format "device {self.handle} goes"); }
+}
+type Buffer { ref Device device; int handle; }
+extend Buffer with Drop {
+    void drop(borrow self) { println(ref format "buffer {self.handle} of device {self.device.handle} goes"); }
+}
+// Holds a buffer, and has no `drop` of its own.
+type Pair { Buffer buffer; int extra; }
+
+Buffer make_buffer(ref Device device, copy int handle) { return new Buffer(ref device, copy handle); }
+void take(move Device device) {}
+void use_up(move Buffer buffer) {}
+
+void moved_after_last_use() {
+    Device device = new Device(1);
+    Buffer a = make_buffer(ref device, 1);
+    println(ref format "{a.handle}");
+    take(move device);
+}
+
+void changed_after_last_use() {
+    mut Device device = new Device(2);
+    Buffer a = make_buffer(ref device, 1);
+    println(ref format "{a.handle}");
+    device = new Device(3);
+}
+
+void in_an_option() {
+    Device device = new Device(4);
+    Buffer? maybe = make_buffer(ref device, 1);
+    take(move device);
+}
+
+void in_a_list() {
+    Device device = new Device(5);
+    mut List<Buffer> buffers = new List<Buffer>();
+    (borrow buffers).push(make_buffer(ref device, 1));
+    take(move device);
+}
+
+void in_a_field() {
+    Device device = new Device(6);
+    Pair pair = new Pair(make_buffer(ref device, 1), 0);
+    take(move device);
+}
+
+void in_an_array() {
+    Device device = new Device(7);
+    Buffer[2] both = [make_buffer(ref device, 1), make_buffer(ref device, 2)];
+    take(move device);
+}
+
+void in_a_closure() {
+    Device device = new Device(8);
+    Buffer a = make_buffer(ref device, 1);
+    heap<function<int()>> keep = heap function int() with (move a) { return a.handle; };
+    take(move device);
+}
+
+// What is declared later is released first.
+void list_declared_first() {
+    mut List<Buffer> buffers = new List<Buffer>();
+    Device device = new Device(9);
+    (borrow buffers).push(make_buffer(ref device, 1));
+}
+
+void holder_declared_first() {
+    Device first = new Device(10);
+    mut Buffer a = make_buffer(ref first, 1);
+    Device second = new Device(11);
+    a = make_buffer(ref second, 2);
+}
+
+int? leaves_early(copy bool flag) {
+    mut List<Buffer> buffers = new List<Buffer>();
+    Device device = new Device(12);
+    (borrow buffers).push(make_buffer(ref device, 1));
+    if flag {
+        return 1;
+    }
+    use_up((borrow buffers).pop()?);
+    return 0;
+}
+
+void in_a_loop() {
+    mut List<Buffer> buffers = new List<Buffer>();
+    for (int i in 0..2) {
+        Device device = new Device(13);
+        (borrow buffers).push(make_buffer(ref device, copy i));
+        if i == 1 {
+            break;
+        }
+    }
+}

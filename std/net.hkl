@@ -1146,7 +1146,8 @@ extend Connection with Writer {
         if count == 0 {
             return;
         }
-        uint8[] bytes = slice_of::<uint8>(str_start(ref text), copy count);
+        ptr<uint8> start = str_start(ref text);
+        uint8[] bytes = unsafe { slice_of::<uint8>(copy start, copy count); };
         mut int done = 0;
         while done < count {
             int taken = send_some(copy self.handle, ref bytes, copy done, copy self.write_limit)?;

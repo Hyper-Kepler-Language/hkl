@@ -1,0 +1,52 @@
+// An array, a tuple or a repeated array made of a name that refers to a value (a
+// `ref` parameter, a loop variable) holds the value, not the reference.
+import std::io;
+import std::string;
+
+type Point {
+    int x;
+    int y;
+}
+
+void show_all(ref str[] texts) {
+    for (str text in ref texts) {
+        println(ref format "[{text}] {(ref text).len()}");
+    }
+}
+
+void texts(ref str name) {
+    show_all(ref [name]);
+    str[1] kept = [name];
+    show_all(ref kept);
+    str[3] three = [name; 3];
+    show_all(ref three);
+    (str, int) pair = (name, 2);
+    println(ref format "{pair.0} {pair.1}");
+}
+
+void points(ref Point point) {
+    Point[2] both = [point, point];
+    println(ref format "{both[0].x} {both[1].y}");
+    Point[2] again = [point; 2];
+    println(ref format "{again[1].x}");
+    (Point, Point) pair = (point, point);
+    println(ref format "{pair.1.y}");
+}
+
+void slices(ref int[] numbers) {
+    int[][2] twice = [numbers, numbers];
+    println(ref format "{(ref twice[1]).len()} {twice[1][2]}");
+}
+
+int main() {
+    texts("probe");
+    points(new Point(3, 4));
+    int[3] numbers = [7, 8, 9];
+    slices(ref numbers);
+    // A loop variable is a view as well.
+    str[2] words = ["one", "three"];
+    for (str word in ref words) {
+        show_all(ref [word]);
+    }
+    return 0;
+}

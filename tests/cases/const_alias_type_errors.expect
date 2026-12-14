@@ -1,0 +1,28 @@
+check: 1
+--- messages
+tests/cases/const_alias_type_errors.hkl:13:7: error: a constant is a number, a `bool`, a `char` or a `str`
+    |
+ 13 | const Place origin = 0;
+    |       ^^^^^
+
+tests/cases/const_alias_type_errors.hkl:14:25: error: 256 does not fit in a `uint8`
+    |
+ 14 | const Small too_large = 256;
+    |                         ^^^
+
+tests/cases/const_alias_type_errors.hkl:15:24: error: -129 does not fit in a `int8`
+    |
+ 15 | const Signed too_low = -129;
+    |                        ^^^^
+
+tests/cases/const_alias_type_errors.hkl:16:7: error: a constant is a number, a `bool`, a `char` or a `str`
+    |
+ 16 | const Many several = 1;
+    |       ^^^^
+
+tests/cases/const_alias_type_errors.hkl:17:20: error: this value is not a `uint8`
+    |
+ 17 | const Small text = "no";
+    |                    ^^^^
+
+5 errors

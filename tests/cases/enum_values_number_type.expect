@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/enum_values_number_type.hkl:3:14: error: expected the type of number the variants are, like `uint32`, found `Format`
+   |
+ 3 | enum Result: Format { Success = 0 }
+   |              ^^^^^^
+

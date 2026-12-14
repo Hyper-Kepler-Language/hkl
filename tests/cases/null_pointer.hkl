@@ -1,0 +1,51 @@
+// `null<T>` is the pointer to nothing of the type `ptr<T>`: the same as `0 as ptr<T>`.
+import std::io;
+import std::list;
+import std::string;
+
+type Node {
+    int value;
+    ptr<Node> next;
+}
+
+type Pair<A, B> {
+    A first;
+    B second;
+}
+
+extern "C" {
+    ptr<uint8> c_getenv(copy ptr<uint8> name) as "getenv";
+    int c_time(copy ptr<int> into) as "time";
+}
+
+bool is_nothing<T>(copy ptr<T> pointer) {
+    return pointer as int == 0;
+}
+
+// In generic code the type may be a parameter.
+ptr<T> nothing_of<T>() {
+    return null<T>;
+}
+
+int main() {
+    ptr<int> a = null<int>;
+    ptr<int> b = 0 as ptr<int>;
+    println(ref format "{a as int} {a == b} {is_nothing(null<uint8>)} {is_nothing(nothing_of::<Node>())}");
+
+    // As a field, in a struct that is made, and compared.
+    mut Node last = new Node(2, null<Node>);
+    Node first = new Node(1, (borrow last) as ptr<Node>);
+    println(ref format "{first.next == null<Node>} {last.next == null<Node>}");
+
+    // Types with arguments, and pointers to pointers.
+    ptr<Pair<int, bool>> pair = null<Pair<int, bool>>;
+    ptr<ptr<uint8>> names = null<ptr<uint8>>;
+    ptr<List<int>> list = null<List<int>>;
+    println(ref format "{pair as int} {names as int} {list as int}");
+
+    // Handed to C: `time(NULL)` gives the seconds since 1970.
+    int now = unsafe { c_time(null<int>); };
+    ptr<uint8> unset = unsafe { c_getenv(str_start("HKL_NO_SUCH_VARIABLE_AT_ALL")); };
+    println(ref format "{now > 1700000000} {unset == null<uint8>}");
+    return 0;
+}

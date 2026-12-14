@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/enum_values_number_written.hkl:3:36: error: expected a whole number for the variant, written out, like `4` or `-1`, found `base`
+   |
+ 3 | enum Result { Success = 0, Later = base }
+   |                                    ^^^^
+

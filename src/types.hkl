@@ -219,6 +219,33 @@ public Ty routine_function_ty(move Ty fn_ty, move List<Ty> lives) {
     return Ty::Named(new String("RoutineFunction"), move args);
 }
 
+// A C function as a value: `extern function<int32(copy int32)>` is the built-in
+// `ExternFunction` of the function type.
+public bool is_extern_function(ref Ty ty) {
+    return switch by ty {
+        Ty::Named (name, args) => (ref name).equals("ExternFunction") && (ref args).len() == 1,
+        default => false,
+    };
+}
+
+// `extern fn_ty`.
+public Ty extern_function_ty(move Ty fn_ty) {
+    mut List<Ty> args = new List<Ty>();
+    (borrow args).push(move fn_ty);
+    return Ty::Named(new String("ExternFunction"), move args);
+}
+
+// The function type of a C function as a value.
+public Ty extern_code_ty(ref Ty ty) {
+    if is_extern_function(ref ty) {
+        switch by ty {
+            Ty::Named (name, args) => { return deep args[0]; }
+            default => {}
+        }
+    }
+    return Ty::Unknown;
+}
+
 // The types of the live values of a routine as a value; none for any other type.
 public List<Ty> routine_lives(ref Ty ty) {
     if is_routine_function(ref ty) {
@@ -290,6 +317,11 @@ public void show_type(ref Ty ty, borrow String out) {
                     default => {}
                 }
                 (borrow out).push_str(" ");
+                show_type(ref args[0], borrow out);
+                return;
+            }
+            if is_extern_function(ref ty) {
+                (borrow out).push_str("extern ");
                 show_type(ref args[0], borrow out);
                 return;
             }
@@ -538,6 +570,69 @@ public int int_bits(copy Prim prim) {
         Prim::Uint64 => 64,
         default => 0,
     };
+}
+
+// ----- enums whose variants are numbers -----
+
+// The type of number the variants of such an enum are: the one written, else `int32`,
+// which is what an enum is in C.
+public Prim enum_prim(ref EnumDecl decl) {
+    switch by decl.number {
+        some prim => { return prim; }
+        none => {}
+    }
+    return Prim::Int32;
+}
+
+// The number of every variant, in the order they are declared: the one written, else
+// one more than that of the variant before, and 0 for the first.
+public List<EnumNumber> enum_numbers(ref EnumDecl decl) {
+    mut List<EnumNumber> numbers = new List<EnumNumber>();
+    mut EnumNumber next = new EnumNumber(false, 0);
+    for (int i in 0..(ref decl.variants).len()) {
+        switch by decl.variants[i].number {
+            some written => { next = copy written; }
+            none => {}
+        }
+        if next.size == 0 {
+            next.negative = false;
+        }
+        (borrow numbers).push(copy next);
+        if next.negative {
+            next.size -= 1;
+        } else {
+            next.size = wrapping_add(copy next.size, 1);
+        }
+    }
+    return numbers;
+}
+
+// A number of a variant as it is written: `-4`, `7`.
+public String enum_number_text(copy EnumNumber number) {
+    mut String out = new String("");
+    if number.negative && number.size != 0 {
+        (borrow out).push_str("-");
+    }
+    (borrow out).push_uint(copy number.size);
+    return out;
+}
+
+// Whether a number of a variant is one the type of number can hold.
+public bool enum_number_fits(copy EnumNumber number, copy Prim prim) {
+    int bits = int_bits(copy prim);
+    if bits == 0 {
+        return false;
+    }
+    if number.negative && number.size != 0 {
+        if !int_signed(copy prim) {
+            return false;
+        }
+        return number.size <= ((1 as uint64) << ((bits - 1) as uint64));
+    }
+    if int_signed(copy prim) {
+        return number.size < ((1 as uint64) << ((bits - 1) as uint64));
+    }
+    return bits == 64 || number.size < ((1 as uint64) << (bits as uint64));
 }
 
 public bool int_signed(copy Prim prim) {
@@ -1023,6 +1118,170 @@ public String key_of(ref Ty ty) {
         default => {}
     }
     return new String("");
+}
+
+// Whether a type that is not known yet, or a literal that has no type yet.
+private bool is_open(ref Ty ty) {
+    return is_unknown(ref ty) || is_never(ref ty) || is_none_lit(ref ty) || is_int_lit(ref ty) || is_float_lit(ref ty);
+}
+
+private bool all_fit(ref List<Ty> patterns, ref List<Ty> given) {
+    // `Box::make()`: the arguments are not written, so they are not known yet.
+    if (ref given).len() == 0 {
+        return true;
+    }
+    if (ref patterns).len() != (ref given).len() {
+        return false;
+    }
+    for (int i in 0..(ref patterns).len()) {
+        if !fits_pattern(ref patterns[i], ref given[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Whether a type is one that an `extend` block names, where the block's generic
+// parameters stand for any type: `Box<Apple>` is a `Box<T>` and a `Box<Apple>`, but
+// not a `Box<Pear>`. A part that is not known yet fits.
+public bool fits_pattern(ref Ty pattern, ref Ty given) {
+    ref Ty actual = strip(ref given);
+    if is_open(ref actual) {
+        return true;
+    }
+    switch by pattern {
+        Ty::Param name => { return true; }
+        Ty::Named (name, params) => {
+            return switch by actual {
+                Ty::Named (other, args) => name == other && all_fit(ref params, ref args),
+                default => false,
+            };
+        }
+        Ty::Primitive prim => {
+            return switch by actual {
+                Ty::Primitive other => normalize(copy prim) == normalize(copy other),
+                // `int8::largest()` names the type as a path.
+                Ty::Named (other, args) => (ref args).len() == 0 && key_of(ref pattern) == other,
+                default => false,
+            };
+        }
+        Ty::Tuple params => {
+            return switch by actual {
+                Ty::Tuple args => all_fit(ref params, ref args),
+                default => false,
+            };
+        }
+        Ty::Failable inner => {
+            return switch by actual {
+                Ty::Failable other => fits_pattern(ref inner, ref other),
+                default => false,
+            };
+        }
+        Ty::Errorable (value, wrong) => {
+            return switch by actual {
+                Ty::Errorable (other_value, other_wrong) => fits_pattern(ref value, ref other_value) && fits_pattern(ref wrong, ref other_wrong),
+                default => false,
+            };
+        }
+        Ty::Heap inner => {
+            return switch by actual {
+                Ty::Heap other => fits_pattern(ref inner, ref other),
+                default => false,
+            };
+        }
+        Ty::Ptr inner => {
+            return switch by actual {
+                Ty::Ptr other => fits_pattern(ref inner, ref other),
+                default => false,
+            };
+        }
+        // An array has the methods of a slice.
+        Ty::Slice inner => {
+            return switch by actual {
+                Ty::Slice other => fits_pattern(ref inner, ref other),
+                Ty::Array (other, length) => fits_pattern(ref inner, ref other),
+                Ty::ArrayOf (other, length) => fits_pattern(ref inner, ref other),
+                default => false,
+            };
+        }
+        default => {}
+    }
+    return type_text(ref pattern) == type_text(ref actual);
+}
+
+private bool all_overlap(ref List<Ty> first, ref List<Ty> second) {
+    if (ref first).len() != (ref second).len() {
+        return false;
+    }
+    for (int i in 0..(ref first).len()) {
+        if !patterns_overlap(ref first[i], ref second[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Whether some type is named by two `extend` blocks, each with its own generic
+// parameters standing for any type: `Box<T>` and `Box<int>` overlap, `Box<int>` and
+// `Box<bool>` do not.
+public bool patterns_overlap(ref Ty first, ref Ty second) {
+    bool any_first = switch by first {
+        Ty::Param name => true,
+        default => is_unknown(ref first),
+    };
+    bool any_second = switch by second {
+        Ty::Param name => true,
+        default => is_unknown(ref second),
+    };
+    if any_first || any_second {
+        return true;
+    }
+    switch by first {
+        Ty::Named (name, params) => {
+            return switch by second {
+                Ty::Named (other, args) => name == other && all_overlap(ref params, ref args),
+                default => false,
+            };
+        }
+        Ty::Tuple params => {
+            return switch by second {
+                Ty::Tuple args => all_overlap(ref params, ref args),
+                default => false,
+            };
+        }
+        Ty::Failable inner => {
+            return switch by second {
+                Ty::Failable other => patterns_overlap(ref inner, ref other),
+                default => false,
+            };
+        }
+        Ty::Errorable (value, wrong) => {
+            return switch by second {
+                Ty::Errorable (other_value, other_wrong) => patterns_overlap(ref value, ref other_value) && patterns_overlap(ref wrong, ref other_wrong),
+                default => false,
+            };
+        }
+        Ty::Heap inner => {
+            return switch by second {
+                Ty::Heap other => patterns_overlap(ref inner, ref other),
+                default => false,
+            };
+        }
+        Ty::Ptr inner => {
+            return switch by second {
+                Ty::Ptr other => patterns_overlap(ref inner, ref other),
+                default => false,
+            };
+        }
+        Ty::Slice inner => {
+            return switch by second {
+                Ty::Slice other => patterns_overlap(ref inner, ref other),
+                default => false,
+            };
+        }
+        default => {}
+    }
+    return type_text(ref first) == type_text(ref second);
 }
 
 public List<String> type_param_names(ref List<GenericParam> generics) {

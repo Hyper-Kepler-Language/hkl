@@ -3,6 +3,7 @@
 import std::io;
 import std::string;
 import std::math;
+import std::bits;
 
 // A number times a thousand, rounded, so that both float types print the same.
 int milli<T: Real>(copy T value) {

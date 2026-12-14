@@ -1,0 +1,25 @@
+check: 0
+tests/cases/zero_default_new.hkl: ok, 6 declarations
+--- messages
+tests/cases/zero_default_new.hkl:35:14: info: these fields are not given, so they are zero: `x` (0) and `y` (0)
+    |
+ 35 |     Vec2 v = new Vec2();
+    |              ^^^^^^^^^^
+
+tests/cases/zero_default_new.hkl:37:25: info: these fields are not given, so they are zero: `first` (0) and `second` (0)
+    |
+ 37 |     Pair<int> numbers = new Pair<int>();
+    |                         ^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_new.hkl:41:21: info: these fields are not given, so they are zero: `cells` (every element is zero) and `width` (0)
+    |
+ 41 |     mut Grid grid = new Grid();
+    |                     ^^^^^^^^^^
+
+--- run: 0
+0 0
+0 0
+[] []
+5 grid
+1 2
+--- messages

@@ -1,0 +1,94 @@
+// Enums with numbers go to and from C as their numbers, and as fields they have the
+// size of their numbers, so a struct with such fields is laid out as C lays it out.
+import std::io;
+import std::string;
+
+enum Result { Success = 0, NotReady = 1, Timeout = 2, ErrorOutOfHostMemory = -1, ErrorDeviceLost = -4 }
+enum Kind: uint8 { Plain = 1, Cube = 200 }
+enum Shift: int16 { Down = -300, Up = 300 }
+enum Flags: uint64 { None = 0, One = 1, All = 18446744073709551615 }
+
+extend Result with Show auto;
+
+type Image {
+    Kind kind;
+    Result result;
+    uint64 size;
+    Shift shift;
+    Result last;
+    Flags flags;
+    uint8 tail;
+}
+
+extern "C" {
+    int64 c_image_size();
+    int64 c_offset(copy int32 field);
+    int64 c_result_size();
+    int32 c_number(copy Result r);
+    Result c_worse(copy Result r);
+    Result c_unknown();
+    Kind c_next_kind(copy Kind kind);
+    Shift c_negate_shift(copy Shift shift);
+    Flags c_flip(copy Flags flags);
+    void c_fill(borrow Image out);
+    int64 c_sum(ref Image image);
+    int64 c_add_all(copy int32 count, ...);
+}
+
+str describe(copy Result r) {
+    return switch by r {
+        Result::Success => "success",
+        Result::Timeout => "timeout",
+        Result::ErrorDeviceLost => "device lost",
+        default => "something else",
+    };
+}
+
+int main() {
+    // The layout, as C has it.
+    int64 c_size = unsafe { c_image_size(); };
+    println(ref format "size {size_of::<Image>() == c_size} result {size_of::<Result>() == unsafe { c_result_size(); }}");
+    mut Image image = new Image(Kind::Plain, Result::Success, 0, Shift::Up, Result::NotReady, Flags::None, 0);
+    int64 base = unsafe { ((ref image) as ptr<Image>) as int64; };
+    int64 kind_at = unsafe { ((ref image.kind) as ptr<Kind>) as int64; } - base;
+    int64 result_at = unsafe { ((ref image.result) as ptr<Result>) as int64; } - base;
+    int64 size_at = unsafe { ((ref image.size) as ptr<uint64>) as int64; } - base;
+    int64 shift_at = unsafe { ((ref image.shift) as ptr<Shift>) as int64; } - base;
+    int64 last_at = unsafe { ((ref image.last) as ptr<Result>) as int64; } - base;
+    int64 flags_at = unsafe { ((ref image.flags) as ptr<Flags>) as int64; } - base;
+    int64 tail_at = unsafe { ((ref image.tail) as ptr<uint8>) as int64; } - base;
+    bool same = kind_at == unsafe { c_offset(0); } && result_at == unsafe { c_offset(1); } && size_at == unsafe { c_offset(2); }
+        && shift_at == unsafe { c_offset(3); } && last_at == unsafe { c_offset(4); } && flags_at == unsafe { c_offset(5); }
+        && tail_at == unsafe { c_offset(6); };
+    println(ref format "fields at the same places: {same}");
+
+    // By value, both ways.
+    int32 lost = unsafe { c_number(Result::ErrorDeviceLost); };
+    Result worse = unsafe { c_worse(Result::Success); };
+    Result worst = unsafe { c_worse(Result::Timeout); };
+    println(ref format "{lost} {worse} {worst} {describe(copy worse)} {describe(copy worst)}");
+    Kind next = unsafe { c_next_kind(Kind::Plain); };
+    Shift back = unsafe { c_negate_shift(Shift::Up); };
+    Flags flipped = unsafe { c_flip(Flags::None); };
+    println(ref format "{next as int} {back == Shift::Down} {flipped == Flags::All} {flipped as uint64}");
+    // After the declared parameters of a C function, too, widened as C does it.
+    int64 all = unsafe { c_add_all(3, Result::ErrorDeviceLost, Kind::Cube, Shift::Down); };
+    println(ref format "{all}");
+
+    // A number that is none of the variants: `switch by` takes `default`, the name is
+    // empty, and it is equal to no variant.
+    Result odd = unsafe { c_unknown(); };
+    println(ref format "{odd as int32} {describe(copy odd)} {odd} {odd == Result::Success}");
+    switch by odd as int32 as Result? {
+        some known => { println("known"); }
+        none => { println("none of them"); }
+    }
+
+    // Through a pointer: C fills a struct, and reads one.
+    unsafe { c_fill(borrow image); }
+    println(ref format "{image.kind as int} {image.result} {image.size} {image.shift as int} {image.last as int} {image.flags as uint64} {image.tail}");
+    println(ref format "{describe(copy image.result)} {describe(copy image.last)} {image.kind == Kind::Cube} {image.shift == Shift::Down}");
+    image.flags = Flags::One;
+    println(ref format "{unsafe { c_sum(ref image); }}");
+    return 0;
+}

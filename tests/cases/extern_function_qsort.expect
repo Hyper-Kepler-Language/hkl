@@ -1,0 +1,12 @@
+check: 0
+tests/cases/extern_function_qsort.hkl: ok, 7 declarations
+--- messages
+--- run: 0
+-3 0 1 2 5 7 9 
+compared: true
+9 7 5 2 1 0 -3 
+-1 1
+2
+1
+true false true
+--- messages

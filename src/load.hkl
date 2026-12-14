@@ -13,7 +13,7 @@ import stdlib;
 import token;
 
 // The modules of the standard library: the name of each after `std::`.
-private const int std_count = 24;
+private const int std_count = 25;
 
 public str std_name(copy int index) {
     return switch by index {
@@ -41,6 +41,7 @@ public str std_name(copy int index) {
         21 => "bytes",
         22 => "queue",
         23 => "test",
+        24 => "bits",
         default => "",
     };
 }
@@ -138,8 +139,27 @@ private String slashes(ref str path) {
     return out;
 }
 
-// A path below a directory. An empty directory is the current one.
+// Whether a path starts at the root and not at a directory: `/usr/lib`, a path of
+// Windows with a drive (`C:/vulkan`, `C:\vulkan`), or of a computer of the network
+// (`\\server\share`).
+private bool is_absolute(ref str path) {
+    int size = (ref path).len();
+    if size > 0 && ((ref path).byte(0) == '/' || (ref path).byte(0) == '\\') {
+        return true;
+    }
+    if size < 2 || (ref path).byte(1) != ':' {
+        return false;
+    }
+    uint8 drive = (ref path).byte(0);
+    return (drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z');
+}
+
+// A path below a directory. An empty directory is the current one; a path that is
+// absolute is below none.
 private String join_path(ref str dir, ref str rest) {
+    if is_absolute(ref rest) {
+        return slashes(ref rest);
+    }
     if (ref dir).len() == 0 {
         return new String(ref rest);
     }

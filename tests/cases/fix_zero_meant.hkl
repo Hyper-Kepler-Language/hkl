@@ -1,0 +1,89 @@
+// A type that says `extend T with Zero { }` means its zero: leaving out a value of it
+// gives no info, nor does leaving out a field inside it. Other types keep the info,
+// which then names only the fields whose types did not say so.
+import std::io;
+import std::string;
+import std::list;
+
+// A structure as C has them, with the zero it documents as its start.
+type Extent {
+    public uint32 width;
+    public uint32 height;
+}
+
+extend Extent with Zero {
+}
+
+type CreateInfo {
+    public uint32 kind;
+    public ptr<uint8> next;
+    public uint32 flags;
+    public Extent size;
+    public Extent[2] corners;
+}
+
+extend CreateInfo with Zero {
+}
+
+extend CreateInfo {
+    // Built field by field with the rest left out: no info, it says `with Zero`.
+    public CreateInfo new() {
+        return CreateInfo { kind = 7; };
+    }
+}
+
+// Its zero is the variant numbered 0, and it says that this zero is meant.
+enum Format {
+    Undefined = 0,
+    Color = 37,
+}
+
+extend Format with Zero {
+}
+
+// Says nothing: the info names `count`, not `size`, `kind` or `names`.
+type Frame {
+    Extent size;
+    Format kind;
+    List<String> names;
+    int count;
+}
+
+// A generic type whose field is its parameter: the bound gives it a zero.
+type Boxed<T> {
+    public T inside;
+    public int tag;
+}
+
+extend<T: Zero> Boxed<T> with Zero {
+}
+
+// With the bound, a `T` read before it is given a value is the zero of `T`.
+T nothing<T: Zero>() {
+    T made;
+    return made;
+}
+
+int main() {
+    Extent from_generic = nothing::<Extent>();
+    println(ref format "generic: {from_generic.width} {nothing::<int>()} {nothing::<Format>() == Format::Undefined}");
+    Extent none_given = new Extent();
+    println(ref format "extent: {none_given.width} {none_given.height}");
+    CreateInfo info = new CreateInfo();
+    println(ref format "info: {info.kind} {(info.next as int) == 0} {info.flags} {info.size.width} {info.corners[1].height}");
+    Frame frame = new Frame();
+    println(ref format "frame: {frame.size.width} {frame.kind == Format::Undefined} {(ref frame.names).len()} {frame.count}");
+    Boxed<Extent> boxed = new Boxed<Extent>();
+    println(ref format "boxed: {boxed.inside.width} {boxed.tag}");
+
+    // Read before they are given a value: zero, without an info.
+    Extent later;
+    mut List<int> items;
+    (borrow items).push(3);
+    println(ref format "read before set: {later.height} {(ref items).len()}");
+    // A number keeps its info.
+    int counted;
+    counted += 1;
+    println(ref format "counted: {counted}");
+    return 0;
+}

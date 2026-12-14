@@ -1,0 +1,63 @@
+// `number as Kind?` finds the variant with a negative number however the number is
+// written: a literal with `-`, a constant, a variable of each type of whole number,
+// or an expression.
+import std::io;
+import std::string;
+
+enum Outcome { Success = 0, Lost = -4, Far = -200 }
+enum Small: int8 { Zero = 0, Low = -128, Minus = -4 }
+enum Middle: int16 { Zero = 0, Minus = -4, Low = -30000 }
+enum Wide: int64 { Zero = 0, Minus = -4, Low = -9223372036854775808 }
+enum Bytes: uint8 { Zero = 0, High = 252 }
+enum Huge: uint64 { Zero = 0, Top = 18446744073709551612 }
+
+const int32 minus_four = -4;
+
+str outcome(copy Outcome? found) {
+    return switch by found {
+        some kind => switch by kind {
+            Outcome::Success => "success",
+            Outcome::Lost => "lost",
+            Outcome::Far => "far",
+            default => "another",
+        },
+        none => "none",
+    };
+}
+
+str small(copy Small? found) {
+    return switch by found {
+        some kind => switch by kind {
+            Small::Zero => "zero",
+            Small::Low => "low",
+            Small::Minus => "minus",
+            default => "another",
+        },
+        none => "none",
+    };
+}
+
+int main() {
+    // Into an enum of `int32` numbers.
+    int8 a = -4;
+    int16 b = -4;
+    int32 c = -4;
+    int32 four = 4;
+    int64 d = -4;
+    int e = -200;
+    uint8 f = 252;
+    uint32 g = 4294967292;
+    uint64 h = 18446744073709551612;
+    println(ref format "{outcome(-4 as Outcome?)} {outcome((-4) as Outcome?)} {outcome(minus_four as Outcome?)} {outcome((0 - 4) as Outcome?)} {outcome(-four as Outcome?)}");
+    println(ref format "{outcome(a as Outcome?)} {outcome(b as Outcome?)} {outcome(c as Outcome?)} {outcome(d as Outcome?)} {outcome(e as Outcome?)}");
+    // A number without a sign is never negative, though its bits may be.
+    println(ref format "{outcome(f as Outcome?)} {outcome(g as Outcome?)} {outcome(h as Outcome?)} {outcome(4294967292 as Outcome?)}");
+    println(ref format "{outcome(-200 as Outcome?)} {outcome(-2147483652 as Outcome?)} {outcome(0 as Outcome?)}");
+
+    // Into enums of other types of numbers.
+    println(ref format "{small(-4 as Small?)} {small(-128 as Small?)} {small(minus_four as Small?)} {small(a as Small?)} {small(d as Small?)} {small(-129 as Small?)} {small(f as Small?)}");
+    println(ref format "{(-4 as Middle?) == Middle::Minus} {(-30000 as Middle?) == Middle::Low} {(b as Middle?) == Middle::Minus} {(-4 as Wide?) == Wide::Minus} {(-9223372036854775808 as Wide?) == Wide::Low} {(d as Wide?) == Wide::Minus}");
+    println(ref format "{(-4 as Bytes?) == none} {(252 as Bytes?) == Bytes::High} {(f as Bytes?) == Bytes::High} {(a as Bytes?) == none}");
+    println(ref format "{(-4 as Huge?) == none} {(18446744073709551612 as Huge?) == Huge::Top} {(h as Huge?) == Huge::Top} {(d as Huge?) == none}");
+    return 0;
+}

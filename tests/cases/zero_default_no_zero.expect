@@ -1,0 +1,68 @@
+check: 1
+--- messages
+tests/cases/zero_default_no_zero.hkl:50:16: error: `boxed` must be given: `heap<int>` always points at a value, so it has no zero
+    |
+ 50 |         return Holder { fine = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:50:16: error: `result` must be given: `int!` holds a value or an error, so it has no zero
+    |
+ 50 |         return Holder { fine = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:50:16: error: `step` must be given: `function<int(int)>` is always a function that can be called, so it has no zero
+    |
+ 50 |         return Holder { fine = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:50:16: error: `color` must be given: `Color` has no variant that is numbered 0, so it has no zero
+    |
+ 50 |         return Holder { fine = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:50:16: error: `level` must be given: `Level` has no variant that is numbered 0, so it has no zero: a numbered enum can say `extend Level with Zero { }` to have the number 0 as its zero
+    |
+ 50 |         return Holder { fine = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:50:16: error: `shape` must be given: `Shape` has no variant that is numbered 0, so it has no zero
+    |
+ 50 |         return Holder { fine = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:50:16: error: `memory` must be given: `Memory` has a constructor of its own, so it has no zero outside `extend Memory`
+    |
+ 50 |         return Holder { fine = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:50:16: error: `pause` must be given: `Duration` has fields that this file may not use, so it has no zero here
+    |
+ 50 |         return Holder { fine = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:50:16: error: `nested` must be given: `Boxed` has no zero, because of its field `inside`: `heap<int>` always points at a value, so it has no zero
+    |
+ 50 |         return Holder { fine = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:50:16: error: `boxes` must be given: `heap<int>[2]` has no zero, because of its elements: `heap<int>` always points at a value, so it has no zero
+    |
+ 50 |         return Holder { fine = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:50:16: error: `pair` must be given: `(int, heap<int>)` has no zero, because of one of its parts: `heap<int>` always points at a value, so it has no zero
+    |
+ 50 |         return Holder { fine = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:61:16: error: `first` must be given: `T` may be any type, so it has no zero: add the bound `T: Zero`
+    |
+ 61 |         return Pair<T> { second = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/zero_default_no_zero.hkl:66:19: error: `inside` must be given: `heap<int>` always points at a value, so it has no zero
+    |
+ 66 |     Boxed boxed = new Boxed();
+    |                   ^^^^^^^^^^^
+
+13 errors

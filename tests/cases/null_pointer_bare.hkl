@@ -1,0 +1,5 @@
+// `null` alone is not a value: it names no type.
+int main() {
+    ptr<int> a = null;
+    return 0;
+}

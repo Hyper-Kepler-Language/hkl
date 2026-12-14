@@ -1,0 +1,6 @@
+check: 0
+tests/cases/fix_extern_function_not_view.hkl: ok, 8 declarations
+--- messages
+--- run: 0
+4 6 4 steps
+--- messages

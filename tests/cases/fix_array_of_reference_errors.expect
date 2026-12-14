@@ -1,0 +1,38 @@
+check: 1
+--- messages
+tests/cases/fix_array_of_reference_errors.hkl:7:25: error: a `String` cannot be taken out of a reference, because it owns a resource: use `deep`, or pass the reference on
+   |
+ 7 |     String[1] listed = [text];
+   |                         ^^^^
+
+tests/cases/fix_array_of_reference_errors.hkl:8:29: error: a `String` cannot be taken out of a reference, because it owns a resource: use `deep`, or pass the reference on
+   |
+ 8 |     (String, int) paired = (text, 1);
+   |                             ^^^^
+
+tests/cases/fix_array_of_reference_errors.hkl:9:27: error: a `String` cannot be taken out of a reference, because it owns a resource: use `deep`, or pass the reference on
+   |
+ 9 |     String[1] repeated = [text; 1];
+   |                           ^^^^
+
+tests/cases/fix_array_of_reference_errors.hkl:10:24: error: a `String` cannot be taken out of a reference, because it owns a resource: use `deep`, or pass the reference on
+    |
+ 10 |     String[1] taken = [move text];
+    |                        ^^^^^^^^^
+
+tests/cases/fix_array_of_reference_errors.hkl:15:25: error: a `String` owns a resource, so putting it here moves it: write `move` in front of it, or `deep` for a copy
+    |
+ 15 |     String[1] listed = [first];
+    |                         ^^^^^
+
+tests/cases/fix_array_of_reference_errors.hkl:17:29: error: a `String` owns a resource, so putting it here moves it: write `move` in front of it, or `deep` for a copy
+    |
+ 17 |     (String, int) paired = (second, 2);
+    |                             ^^^^^^
+
+tests/cases/fix_array_of_reference_errors.hkl:19:27: error: a `String` owns a resource, so putting it here moves it: write `move` in front of it, or `deep` for a copy
+    |
+ 19 |     String[1] repeated = [third; 1];
+    |                           ^^^^^
+
+7 errors

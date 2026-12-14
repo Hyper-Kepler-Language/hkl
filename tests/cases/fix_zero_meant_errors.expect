@@ -1,0 +1,28 @@
+check: 1
+--- messages
+tests/cases/fix_zero_meant_errors.hkl:9:8: error: `Shade` cannot say `with Zero`: `Shade` has no variant that is numbered 0, so it has no zero
+   |
+ 9 | extend Shade with Zero {
+   |        ^^^^^
+
+tests/cases/fix_zero_meant_errors.hkl:36:8: error: `Holder` cannot say `with Zero`: its field `boxed` has no zero: `heap<int>` always points at a value, so it has no zero
+    |
+ 36 | extend Holder with Zero {
+    |        ^^^^^^
+
+tests/cases/fix_zero_meant_errors.hkl:43:8: error: `Callback` cannot say `with Zero`: its field `step` has no zero: `function<int(int)>` is always a function that can be called, so it has no zero
+    |
+ 43 | extend Callback with Zero {
+    |        ^^^^^^^^
+
+tests/cases/fix_zero_meant_errors.hkl:50:11: error: `Boxed<T>` cannot say `with Zero`: its field `inside` has no zero: `T` may be any type, so it has no zero: add the bound `T: Zero`
+    |
+ 50 | extend<T> Boxed<T> with Zero {
+    |           ^^^^^^^^
+
+tests/cases/fix_zero_meant_errors.hkl:63:29: error: `driver` must be given: `Driver` has no variant that is numbered 0, so it has no zero: a numbered enum can say `extend Driver with Zero { }` to have the number 0 as its zero
+    |
+ 63 |     Properties properties = new Properties();
+    |                             ^^^^^^^^^^^^^^^^
+
+5 errors

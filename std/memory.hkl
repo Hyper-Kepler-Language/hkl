@@ -8,9 +8,25 @@
 // An `Arena` hands out memory piece after piece and gives it all back at once. A
 // `Pool<T>` keeps values of one type side by side and names each with a `Handle<T>`
 // that knows when its value is gone.
+//
+// The rest is memory as bytes and slices, for code that works with C: the bytes of a
+// value (`bytes_of`) and of a slice (`as_bytes`), numbers read from bytes
+// (`number_at`), a slice of numbers seen as numbers of another type (`as_slice_of`),
+// copying and comparing elements (`copy_into`, `copy_within`, `fill`,
+// `compare_bytes`), values whose bytes are all zero (`zeroed`), and where a value is
+// (`address_of`, `align_of`). Memory that C hands over becomes a slice with the
+// built-in `slice_of`, in an `unsafe` block; everything here works on slices and needs
+// none.
 
 import std::container;
 import std::list;
+import std::math;
+
+private extern "C" {
+    ptr<uint8> memory_move_bytes(copy ptr<uint8> to, copy ptr<uint8> from, copy uint64 count) as "memmove";
+    ptr<uint8> memory_set_bytes(copy ptr<uint8> to, copy int32 value, copy uint64 count) as "memset";
+    int32 memory_compare_bytes(copy ptr<uint8> first, copy ptr<uint8> second, copy uint64 count) as "memcmp";
+}
 
 // A value that can be changed through a `ref`, for a value that has several owners.
 // The rule that a value is changed from one place at a time still holds: it is
@@ -375,5 +391,230 @@ extend<T> Pool<T> with Container {
 
     bool is_empty(ref self) {
         return self.count == 0;
+    }
+}
+
+// ----- memory as bytes and slices -----
+//
+// What makes these safe: a slice says how many elements it has, and every function
+// here checks that what it reads or writes is inside it. Bytes are only handed out
+// for types that own nothing, so a copy of them can never own something twice, and
+// bytes are only written into numbers, which every pattern of bytes is one of.
+
+// The zero bytes that `zeroed` copies from. A larger value is made in memory of its
+// own.
+private const int zero_words = 512;
+private uint64[zero_words] memory_zeros = [0; zero_words];
+
+// A value of `T` whose bytes are all zero: the zero of `T`, as a value that is not
+// given is zero. It is what a structure of C is before C fills it: C's `= {0}`. Only
+// for a type that has a zero (`T: Zero`: the compiler says why one has none) and
+// that can be copied, so nothing is owned twice; both are checked where it is called.
+public T zeroed<T: Zero>() {
+    int size = size_of::<T>();
+    if size <= zero_words * 8 {
+        ptr<T> place = (ref memory_zeros) as ptr<T>;
+        return unsafe { copy place[0]; };
+    }
+    ptr<uint8> fresh = hkl_mem_alloc(copy size);
+    ptr<T> place = fresh as ptr<T>;
+    unsafe {
+        memory_set_bytes(copy fresh, 0, size as uint64);
+    }
+    T made = unsafe { copy place[0]; };
+    hkl_mem_free(copy fresh);
+    return made;
+}
+
+// Makes the compiler check, where a function that calls this is used, that a `T` can
+// be copied: that it owns nothing. Nothing of it runs.
+private void owns_nothing<T>() {
+    if false {
+        ptr<T> nowhere = 0 as ptr<T>;
+        T never = unsafe { copy nowhere[0]; };
+    }
+}
+
+// The bytes a value is kept in, to read: what a file or the network is sent, or what
+// a hash is worked out from. Only for a type that owns nothing, which the compiler
+// checks where it is called. The bytes that a type leaves free between its fields, so
+// that each is aligned, have no set value.
+public uint8[] bytes_of<T>(ref T value) {
+    owns_nothing::<T>();
+    ptr<uint8> start = (ref value) as ptr<uint8>;
+    return unsafe { slice_of::<uint8>(copy start, size_of::<T>()); };
+}
+
+// The number whose bytes start at place `at` of `bytes`, in the byte order of this
+// machine (`std::bits` turns it round): `uint32 magic = number_at(ref file, 0);`. `at`
+// may be any place, also one a `T` could not be at in memory. Stops the program unless
+// all of its bytes are there, as an index does.
+public T number_at<T: Number>(ref uint8[] bytes, copy int at) {
+    int size = size_of::<T>();
+    if at < 0 || at > (ref bytes).len() - size {
+        panic("number_at: the bytes end before the number does");
+    }
+    mut T made = T::zero();
+    ptr<uint8> to = (borrow made) as ptr<uint8>;
+    ptr<uint8> from = (((ref bytes).as_ptr() as int) + at) as ptr<uint8>;
+    unsafe {
+        memory_move_bytes(copy to, copy from, size as uint64);
+    }
+    return made;
+}
+
+// The bytes before the first zero byte, or all of them if there is none: the text in
+// an array of C, `char name[256]`. `String::from_bytes(until_zero(ref name))` makes a
+// `String` of it.
+public uint8[] until_zero(ref uint8[] bytes) {
+    for (int i in 0..(ref bytes).len()) {
+        if bytes[i] == 0 {
+            return bytes[0..i];
+        }
+    }
+    return bytes[0..(ref bytes).len()];
+}
+
+// Copies the elements of `source` into `target`, which has as many:
+// `copy_into(borrow pixels, ref mapped)`. The two may be the same memory, in part or
+// whole, as memory that C handed over twice can be: the elements come out as they were
+// before. Only for elements that can be copied, which the compiler checks where it is
+// called. Stops the program if the two lengths differ; a part of a slice,
+// `items[4..8]`, copies a part.
+public void copy_into<T>(borrow T[] target, ref T[] source) {
+    owns_nothing::<T>();
+    int count = (ref source).len();
+    if (ref target).len() != count {
+        panic("copy_into: the two slices are not of the same length");
+    }
+    if count > 0 {
+        ptr<uint8> to = (ref target).as_ptr() as ptr<uint8>;
+        ptr<uint8> from = (ref source).as_ptr() as ptr<uint8>;
+        unsafe {
+            memory_move_bytes(copy to, copy from, (count * size_of::<T>()) as uint64);
+        }
+    }
+}
+
+// Copies `count` elements of `items` from place `from` on to place `to` on. The two
+// parts may overlap: this is how elements are moved along a slice, to make room or
+// to close a gap. Only for elements that can be copied. Stops the program unless both
+// parts are inside the slice.
+public void copy_within<T>(borrow T[] items, copy int from, copy int to, copy int count) {
+    owns_nothing::<T>();
+    int length = (ref items).len();
+    if count < 0 || from < 0 || to < 0 || from > length - count || to > length - count {
+        panic("copy_within: the elements are not all inside the slice");
+    }
+    if count > 0 {
+        int start = (ref items).as_ptr() as int;
+        int size = size_of::<T>();
+        unsafe {
+            memory_move_bytes((start + to * size) as ptr<uint8>, (start + from * size) as ptr<uint8>, (count * size) as uint64);
+        }
+    }
+}
+
+// Every element set to `value`. `fill(borrow items, zeroed())` makes every byte zero.
+// `value` is copied into every place, so its type must be one that can be copied.
+public void fill<T>(borrow T[] items, copy T value) {
+    for (int i in 0..(ref items).len()) {
+        items[i] = copy value;
+    }
+}
+
+// The two slices compared byte by byte, as C's `memcmp` does: below 0 if `first`
+// comes first, 0 if their bytes are the same, above 0 if `second` comes first. Of two
+// where one starts with the other, the shorter comes first. For numbers of more than
+// one byte this is not the order of the numbers, as the lowest byte comes first in
+// memory. Only for elements that own nothing.
+public int compare_bytes<T>(ref T[] first, ref T[] second) {
+    owns_nothing::<T>();
+    int mine = (ref first).len() * size_of::<T>();
+    int theirs = (ref second).len() * size_of::<T>();
+    int shared = if mine < theirs { copy mine; } else { copy theirs; };
+    if shared > 0 {
+        ptr<uint8> a = (ref first).as_ptr() as ptr<uint8>;
+        ptr<uint8> b = (ref second).as_ptr() as ptr<uint8>;
+        int32 order = unsafe { memory_compare_bytes(copy a, copy b, shared as uint64); };
+        if order != 0 {
+            return if order < 0 { -1; } else { 1; };
+        }
+    }
+    return if mine < theirs { -1; } else if mine > theirs { 1; } else { 0; };
+}
+
+// Where a value is in memory, as a number: to see whether it is aligned
+// (`is_aligned(address_of(ref x), 16)` of `std::bits`), or to tell two places apart.
+// A number reaches nothing: only `unsafe` code can follow it as a `ptr`.
+public int address_of<T>(ref T value) {
+    ptr<T> place = (ref value) as ptr<T>;
+    return place as int;
+}
+
+// A `T` right behind one byte: it is put at the first place that a `T` can be at.
+private type AlignProbe<T> {
+    uint8 first;
+    T second;
+}
+
+// The alignment of a `T`: a `T` is kept at an address that is a multiple of it. 1, 2,
+// 4 or 8; a type has the largest alignment of its fields. It is worked out when the
+// program is compiled.
+public int align_of<T>() {
+    return size_of::<AlignProbe<T>>() - size_of::<T>();
+}
+
+extend<T> T[] {
+    // Where the elements start, for a function of C that takes them, as `as_ptr` of a
+    // `List` is. A null pointer for an empty slice. Only `unsafe` code can follow it,
+    // and only while the slice is there.
+    public ptr<T> as_ptr(ref self) {
+        if (ref self).len() == 0 {
+            return 0 as ptr<T>;
+        }
+        return (ref self[0]) as ptr<T>;
+    }
+
+    // The bytes the elements are kept in, to read. Only for elements that own
+    // nothing, which the compiler checks where it is called.
+    public uint8[] as_bytes(ref self) {
+        owns_nothing::<T>();
+        ptr<uint8> start = (ref self).as_ptr() as ptr<uint8>;
+        return unsafe { slice_of::<uint8>(copy start, (ref self).len() * size_of::<T>()); };
+    }
+}
+
+extend<T: Number> T[] {
+    // The bytes of the numbers, to change. Any bytes can be written: every pattern of
+    // bytes is a number.
+    public uint8[] as_mut_bytes(borrow self) {
+        ptr<uint8> start = (ref self).as_ptr() as ptr<uint8>;
+        return unsafe { slice_of::<uint8>(copy start, (ref self).len() * size_of::<T>()); };
+    }
+
+    // The numbers seen as numbers of another type, in the same memory:
+    // `uint32[]? words = (ref bytes).as_slice_of();`. None unless the bytes are a whole
+    // number of `U`s and start at an address that a `U` can be at; for that,
+    // `List<U>::from_bytes` copies them into a list of their own.
+    public U[]? as_slice_of<U: Number>(ref self) {
+        int bytes = (ref self).len() * size_of::<T>();
+        int start = (ref self).as_ptr() as int;
+        if bytes % size_of::<U>() != 0 || start % align_of::<U>() != 0 {
+            return none;
+        }
+        ptr<U> first = start as ptr<U>;
+        return unsafe { slice_of::<U>(copy first, bytes / size_of::<U>()); };
+    }
+
+    // The same, to change.
+    public U[]? as_mut_slice_of<U: Number>(borrow self) {
+        int bytes = (ref self).len() * size_of::<T>();
+        int start = (ref self).as_ptr() as int;
+        if bytes % size_of::<U>() != 0 || start % align_of::<U>() != 0 {
+            return none;
+        }
+        ptr<U> first = start as ptr<U>;
+        return unsafe { slice_of::<U>(copy first, bytes / size_of::<U>()); };
     }
 }

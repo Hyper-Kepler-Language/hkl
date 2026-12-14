@@ -1,0 +1,53 @@
+check: 1
+--- messages
+tests/cases/enum_values_errors.hkl:4:14: error: `Circle` carries a value, but the variants of `Shape` are numbers: an enum has either numbers of its own choosing or variants that carry something
+   |
+ 4 | enum Shape { float32 Circle = 1, Empty = 2 }
+   |              ^^^^^^^^^^^^^^^^^^
+
+tests/cases/enum_values_errors.hkl:7:42: error: `Ready` is 1, and so is `NotReady`: every variant has a number of its own, since that is how they are told apart, so a second name for a number is left out
+   |
+ 7 | enum Result { Success = 0, NotReady = 1, Ready = 1, Done }
+   |                                          ^^^^^^^^^
+
+tests/cases/enum_values_errors.hkl:8:21: error: `Second` is 0, and so is `First`: every variant has a number of its own, since that is how they are told apart, so a second name for a number is left out
+   |
+ 8 | enum Again { First, Second = 0 }
+   |                     ^^^^^^^^^^
+
+tests/cases/enum_values_errors.hkl:11:30: error: `High` is 256, which does not fit in a `uint8`: write the type of number after the name of the enum, as in `enum Small: int64`
+    |
+ 11 | enum Small: uint8 { Low = 0, High = 256 }
+    |                              ^^^^^^^^^^
+
+tests/cases/enum_values_errors.hkl:12:25: error: `Below` is -1, which does not fit in a `uint32`: write the type of number after the name of the enum, as in `enum Unsigned: int64`
+    |
+ 12 | enum Unsigned: uint32 { Below = -1 }
+    |                         ^^^^^^^^^^
+
+tests/cases/enum_values_errors.hkl:13:32: error: `After` is 128, which does not fit in a `int8`: write the type of number after the name of the enum, as in `enum Signed: int64`
+    |
+ 13 | enum Signed: int8 { Top = 127, After }
+    |                                ^^^^^
+
+tests/cases/enum_values_errors.hkl:14:53: error: `Beyond` is one more than 18446744073709551615, which does not fit in a `uint64`
+    |
+ 14 | enum Largest: uint64 { Last = 18446744073709551615, Beyond }
+    |                                                     ^^^^^^
+
+tests/cases/enum_values_errors.hkl:17:26: error: the variants of `Fraction` are whole numbers, so the type after its name is one of those, like `int32` or `uint32`, not `float32`
+    |
+ 17 | enum Fraction: float32 { Half = 1 }
+    |                          ^^^^^^^^
+
+tests/cases/enum_values_errors.hkl:18:20: error: the variants of `Truth` are whole numbers, so the type after its name is one of those, like `int32` or `uint32`, not `bool`
+    |
+ 18 | enum Truth: bool { Yes = 1 }
+    |                    ^^^^^^^
+
+tests/cases/enum_values_errors.hkl:21:25: error: `Holder` has numbers for its variants, which carry nothing: it takes no generic parameters
+    |
+ 21 | enum Holder<T>: int32 { Nothing = 0 }
+    |                         ^^^^^^^^^^^
+
+10 errors

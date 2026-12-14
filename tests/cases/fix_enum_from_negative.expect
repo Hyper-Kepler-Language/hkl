@@ -1,0 +1,13 @@
+check: 0
+tests/cases/fix_enum_from_negative.hkl: ok, 10 declarations
+--- messages
+--- run: 0
+lost lost lost lost lost
+lost lost lost lost far
+none none none none
+far none success
+minus low minus minus minus none none
+true true true true true true
+true true true true
+true true true true
+--- messages

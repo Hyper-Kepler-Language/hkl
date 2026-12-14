@@ -1,0 +1,63 @@
+check: 1
+--- messages
+tests/cases/enum_values_use_errors.hkl:8:12: error: a `Result` may hold a number that is none of its variants, since its value may come from C: add a `default` arm
+   |
+ 8 |     return switch by r {
+   |            ^^^^^^^^^^^^^
+
+tests/cases/enum_values_use_errors.hkl:17:12: error: not every case is handled: missing `some`; add it or a `default` arm; some arms only take part of a case
+    |
+ 17 |     return switch by r {
+    |            ^^^^^^^^^^^^^
+
+tests/cases/enum_values_use_errors.hkl:27:11: error: the variants of `Result` are numbers, and a value of it may be none of them: it cannot be `dynamic`
+    |
+ 27 | void each(copy dynamic<Result> r) {}
+    |           ^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/enum_values_use_errors.hkl:31:21: error: a number may be none of the variants of `Result`: write `as Result?`, which gives `none` for such a number
+    |
+ 31 |     Result direct = 1 as Result;
+    |                     ^^^^^^^^^^^
+
+tests/cases/enum_values_use_errors.hkl:32:20: error: expected `Result`, found `whole number`
+    |
+ 32 |     Result given = 1;
+    |                    ^
+
+tests/cases/enum_values_use_errors.hkl:34:20: error: `as` gives the number of a `Result`: it becomes a whole number, not a `float32`
+    |
+ 34 |     float32 half = Result::Success as float32;
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/enum_values_use_errors.hkl:35:16: error: `as` gives the number of a `Result`: it becomes a whole number, not a `bool`
+    |
+ 35 |     bool yes = Result::Success as bool;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/enum_values_use_errors.hkl:36:20: error: only a whole number can become a `Result?`, not a `str`
+    |
+ 36 |     Result? text = "one" as Result?;
+    |                    ^^^^^^^^^^^^^^^^
+
+tests/cases/enum_values_use_errors.hkl:37:24: error: only a whole number can become a `Result?`, not a `decimal number`
+    |
+ 37 |     Result? fraction = 1.5 as Result?;
+    |                        ^^^^^^^^^^^^^^
+
+tests/cases/enum_values_use_errors.hkl:39:19: error: `as` cannot convert a `Plain` to a `int32`
+    |
+ 39 |     int32 plain = Plain::One as int32;
+    |                   ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/enum_values_use_errors.hkl:40:19: error: `as` cannot convert a `whole number` to a `Plain?`
+    |
+ 40 |     Plain? back = 1 as Plain?;
+    |                   ^^^^^^^^^^^
+
+tests/cases/enum_values_use_errors.hkl:44:17: error: a `Result` has no order: implement `Ordered` for it to use `<`
+    |
+ 44 |     bool less = first < second;
+    |                 ^^^^^^^^^^^^^^
+
+12 errors

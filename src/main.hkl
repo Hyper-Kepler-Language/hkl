@@ -152,6 +152,8 @@ int! main(copy str[] args) {
             no_cache = true;
         } else if args[i] == "--verbose" {
             verbose = true;
+        } else if args[i] == "--no-info" {
+            hide_infos();
         } else {
             (borrow words).push(new String(ref args[i]));
         }
@@ -233,6 +235,7 @@ int! main(copy str[] args) {
         eprintln("       hklc ir <file.hkl>");
         eprintln("       hklc ir --units <dir> <file.hkl>");
         eprintln("       --target <system> builds for another system, as in --target x86_64-linux-gnu");
+        eprintln("       --no-info leaves out the infos: what the compiler did where the program left it open");
         return 2;
     }
     if is_ir {

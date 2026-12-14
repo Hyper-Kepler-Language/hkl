@@ -1,0 +1,7 @@
+// The type of the numbers of an enum is written as the number type itself, not an alias.
+type Format = int32;
+enum Result: Format { Success = 0 }
+
+int main() {
+    return 0;
+}

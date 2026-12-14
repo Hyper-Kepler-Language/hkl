@@ -1,0 +1,14 @@
+// A number read from bytes must have all of its bytes there: one that would go past
+// the end stops the program, as an index does.
+import std::io;
+import std::string;
+import std::memory;
+
+int main() {
+    uint8[6] bytes = [1, 2, 3, 4, 5, 6];
+    uint16 last = number_at(ref bytes, 4);
+    println(ref format "{last > 0}");
+    uint32 past = number_at(ref bytes, 3);
+    println(ref format "{past}");
+    return 0;
+}

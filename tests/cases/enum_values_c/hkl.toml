@@ -1,0 +1,4 @@
+name = "enum_values_c"
+
+[link]
+sources = ["native/enums.c"]

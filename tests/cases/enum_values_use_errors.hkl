@@ -1,0 +1,46 @@
+// What is wrong in the use of an enum with numbers.
+enum Result { Success = 0, NotReady = 1, ErrorDeviceLost = -4 }
+enum Plain { One, Two }
+
+// A value may come from C and hold a number that is none of the variants, so a
+// `switch by` has a `default` arm, even when it names every variant.
+int every(copy Result r) {
+    return switch by r {
+        Result::Success => 0,
+        Result::NotReady => 1,
+        Result::ErrorDeviceLost => 2,
+    };
+}
+
+// Also inside a `T?`.
+int inside(copy Result? r) {
+    return switch by r {
+        some Result::Success => 0,
+        some Result::NotReady => 1,
+        some Result::ErrorDeviceLost => 2,
+        none => 3,
+    };
+}
+
+// Such a value cannot be `dynamic`: no compiled copy would fit a number that is none
+// of the variants.
+void each(copy dynamic<Result> r) {}
+
+int main() {
+    // A number is not a variant: `as Result?` gives `none` for one that is none of them.
+    Result direct = 1 as Result;
+    Result given = 1;
+    // `as` gives a whole number, and only a whole number becomes a variant.
+    float32 half = Result::Success as float32;
+    bool yes = Result::Success as bool;
+    Result? text = "one" as Result?;
+    Result? fraction = 1.5 as Result?;
+    // An enum without numbers has no number.
+    int32 plain = Plain::One as int32;
+    Plain? back = 1 as Plain?;
+    // The numbers say nothing about an order.
+    Result first = Result::Success;
+    Result second = Result::NotReady;
+    bool less = first < second;
+    return 0;
+}

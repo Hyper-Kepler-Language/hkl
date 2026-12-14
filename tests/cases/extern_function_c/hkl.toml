@@ -1,0 +1,4 @@
+name = "extern_function_c"
+
+[link]
+sources = ["callbacks.c"]
