@@ -51,23 +51,23 @@ jobs:
       - name: Stage 0
         run: |
           set -eu
-          mkdir -p build stage0
+          mkdir -p build/stage0
           if [ ! -f stage0 ]; then
             echo "the file stage0 names the release that builds the compiler, and there is none" >&2
             exit 1
           fi
           tag=$(head -n 1 stage0 | tr -d ' \r')
           echo "stage 0: the release $tag"
-          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/hkl-linux-x64.tar.gz" -o stage0/hkl-linux-x64.tar.gz
-          (cd stage0 && tail -n +2 ../stage0 | tr -d '\r' | grep ' hkl-linux-x64.tar.gz$' | sha256sum -c -)
-          tar -xzf stage0/hkl-linux-x64.tar.gz -C stage0
-          mv stage0/hkl-linux-x64/hklc stage0/hklc
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/hkl-linux-x64.tar.gz" -o build/stage0/hkl-linux-x64.tar.gz
+          (cd build/stage0 && tail -n +2 ../../stage0 | tr -d '\r' | grep ' hkl-linux-x64.tar.gz$' | sha256sum -c -)
+          tar -xzf build/stage0/hkl-linux-x64.tar.gz -C build/stage0
+          mv build/stage0/hkl-linux-x64/hklc build/stage0/hklc
 
       - name: Stages 1 to 3
         run: |
           set -eu
           unset HKL_STD
-          stage0/hklc build src/main.hkl -o build/hklc1
+          build/stage0/hklc build src/main.hkl -o build/hklc1
           build/hklc1 build src/main.hkl -o build/hklc2
           build/hklc2 build src/main.hkl -o build/hklc
           build/hklc2 ir src/main.hkl > build/stage2.ll
