@@ -1,6 +1,5 @@
 *.exe
 *.pdb
-/examples/*.ll
 build/
 # The archives that dist.ps1 and dist.sh make.
 /dist

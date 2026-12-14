@@ -13,8 +13,8 @@
 # and the std of the release in `stage0` have; something new is used there once a
 # release has it.
 #
-# While bootstrap/ is still in the repository, it is used instead of a release: that
-# is how the first release built this way comes about.
+# Each release also carries the compiler as LLVM IR (hkl-llvm-ir.tar.gz), which
+# hkl-llvm-bootstrap takes in: with it, hkl builds with nothing but clang.
 
 name: release
 
@@ -52,12 +52,6 @@ jobs:
         run: |
           set -eu
           mkdir -p build stage0
-          if [ -f bootstrap/hklc-linux.ll ]; then
-            echo "stage 0: bootstrap/"
-            sh bootstrap.sh
-            mv build/hklc stage0/hklc
-            exit 0
-          fi
           if [ ! -f stage0 ]; then
             echo "the file stage0 names the release that builds the compiler, and there is none" >&2
             exit 1
@@ -92,6 +86,12 @@ jobs:
         run: |
           set -eu
           sh dist.sh
+          mkdir -p ir
+          for system in windows linux macos; do
+            build/hklc ir --target $system src/main.hkl > ir/hklc-$system.ll
+            build/hklc ir-typed --target $system src/main.hkl > ir/hklc-$system-typed.ll
+          done
+          tar -czf dist/hkl-llvm-ir.tar.gz -C ir .
           cd dist
           sha256sum hkl-* > SHA256SUMS
 

@@ -1,0 +1,13 @@
+[submodule "std"]
+	path = std
+	url = ../hkl-stdlib.git
+[submodule "lsp"]
+	path = lsp
+	url = ../hkl-lsp.git
+[submodule "examples"]
+	path = examples
+	url = ../examples.git
+[submodule "bootstrap"]
+	path = bootstrap
+	url = ../hkl-llvm-bootstrap.git
+	update = none

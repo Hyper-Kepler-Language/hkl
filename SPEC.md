@@ -1,8 +1,9 @@
 # hkl language specification (draft 0)
 
 Status: the compiler is written in hkl (`src/`) and compiles itself. `bootstrap.ps1`
-builds it with clang alone; `build\hklc run examples/hello.hkl` then compiles a program
-to LLVM IR, builds it with clang and runs it. See "The compiler" near the end.
+builds it with the compiler of the release named in `stage0`; `build\hklc run
+examples/hello.hkl` then compiles a program to LLVM IR, builds it with clang and runs
+it. See "The compiler" near the end.
 
 ## Purpose
 
@@ -3456,15 +3457,25 @@ The built-in declarations and the standard library are described under "Modules 
 
 The compiler is written in hkl. Its source is the package in `src/`.
 
-- **Building it.** It takes a compiler to build the compiler, so `bootstrap/` holds the
-  LLVM IR that the compiler writes for its own source. `bootstrap.ps1` (or
-  `bootstrap.sh`) lets clang turn that into a first compiler, which builds the real one
-  from `src/` into `build/hklc`. Nothing but clang is needed. With `-Update` (`update`)
-  the script writes `bootstrap/` anew; that is done, and committed, when `src/` starts
-  to use something the compiler in `bootstrap/` does not know. The IR is written for
-  one system, so `bootstrap/` holds it three times, for Windows, Linux and macOS, each
-  in both ways LLVM writes pointers. Any machine writes all of them (`ir --target`),
-  and writes the same bytes as any other.
+- **Building it.** It takes a compiler to build the compiler: that of a release (stage
+  0). The file `stage0` names it, with the SHA-256 of each of its archives.
+  `bootstrap.ps1` (or `bootstrap.sh`) downloads it for this system and checks it, it
+  builds the compiler from `src/` (stage 1), and that builds itself into `build/hklc`
+  (stage 2). So `src/` uses only what the language and the std of that release have:
+  something new is used there once a release has it. After each release, `stage0`
+  moves on to it.
+- **With clang alone.** Each release also carries the compiler as LLVM IR, which the
+  repository hkl-llvm-bootstrap keeps, one tag for each release. It is the submodule
+  `bootstrap/`, which is not fetched by default:
+  `git submodule update --init --checkout bootstrap`. When it is there, the script
+  lets clang build stage 0 from it instead of downloading anything. The IR is written
+  for one system, so it is there three times, for Windows, Linux and macOS, each in
+  both ways LLVM writes pointers. Any machine writes all of them (`ir --target`), and
+  writes the same bytes as any other.
+- **Parts of their own.** The standard library (`std/`, hkl-stdlib), the language
+  server (`lsp/`, hkl-lsp) and the examples (`examples/`, examples) are repositories of
+  their own, here as submodules: `git clone --recursive`, or
+  `git submodule update --init` after a plain clone.
 - **For other machines.** `dist.ps1` (or `dist.sh`) builds the compiler and the
   language server for Windows, Linux and macOS, each for x64 and arm64, and packs
   each pair into an archive in `dist/` (`hkl-linux-x64.tar.gz`, `hkl-windows-arm64.zip`,
@@ -3539,7 +3550,7 @@ The compiler is written in hkl. Its source is the package in `src/`.
   build for that. Each stage
   can also print its result in a fixed form: `tokens`, `tree`, `linked`, `resolved`,
   `expanded`, `typed`, `borrowed`, `ir`. `ir` prints the whole program as one text
-  that clang can compile by itself, which is what `bootstrap/` holds;
+  that clang can compile by itself, which is what `bootstrap/` holds for a release;
   `hklc ir --units <dir> file.hkl` writes the text of every unit into `<dir>`, one
   `.ll` file per unit, the way a build compiles them.
 - `hklc test [file or directory]` finds the files of tests, builds them and runs every
@@ -3558,8 +3569,8 @@ The compiler is written in hkl. Its source is the package in `src/`.
 - **Tests.** `tests/cases` holds programs, each with a `.expect` file that says what
   `hklc check` prints for it and, for a program that is run, what it prints and how it
   ends. `tests/runner.hkl` does all of them; `test.ps1` (`test.sh`) builds and runs it,
-  checks the examples, and says whether `bootstrap/` is up to date for all three
-  systems.
+  and checks the examples. For a release, the compiler must also build itself into
+  the same code twice over (stage 2 and stage 3).
 - **The language server** for editors is written in hkl too, in `lsp/server`, on top
   of the compiler's own stages. It hands every message to the editor at its level: an
   error, a warning, or an info as "information".

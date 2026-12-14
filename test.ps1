@@ -1,6 +1,6 @@
 # Runs the tests of the compiler.
 #
-#   .\test.ps1                 all cases in tests\cases, the examples, and the bootstrap
+#   .\test.ps1                 all cases in tests\cases and the examples
 #   .\test.ps1 -Accept         write what the compiler does now to the .expect files
 #   .\test.ps1 -Only switch    only the cases whose name contains "switch"
 #
@@ -49,25 +49,6 @@ try {
         }
     }
     Write-Host "$($examples.Count - $bad) of $($examples.Count) examples are accepted"
-
-    # The code in bootstrap\ is what the compiler writes for its own source.
-    $stale = $false
-    foreach ($system in @('windows', 'linux', 'macos')) {
-        foreach ($pair in @(@('ir', "hklc-$system.ll"), @('ir-typed', "hklc-$system-typed.ll"))) {
-            $kept = Join-Path $root "bootstrap\$($pair[1])"
-            if (-not (Test-Path $kept)) { $stale = $true; continue }
-            $now = Join-Path $root "build\$($pair[1])"
-            cmd /c "`"$hklc`" $($pair[0]) --target $system src\main.hkl > `"$now`""
-            $same = (Get-FileHash $now).Hash -eq (Get-FileHash $kept).Hash
-            Remove-Item $now -Force
-            if (-not $same) { $stale = $true }
-        }
-    }
-    if ($stale) {
-        Write-Host 'bootstrap\ is behind src\: run .\bootstrap.ps1 -Update and commit it' -ForegroundColor Yellow
-    } else {
-        Write-Host 'bootstrap\ is up to date'
-    }
 
     if ($failed -or $bad -gt 0) { exit 1 }
 } finally {
