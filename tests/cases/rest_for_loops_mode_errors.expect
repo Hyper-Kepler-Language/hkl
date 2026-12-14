@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/rest_for_loops_mode_errors.hkl:10:10: error: a loop variable is a view of each element, or a `ref` or a `borrow` of it: write `for (T name in ref values)`; to take the values out, loop over `(borrow values).drain()`
+    |
+ 10 |     for (move String s in ref texts) {
+    |          ^^^^
+

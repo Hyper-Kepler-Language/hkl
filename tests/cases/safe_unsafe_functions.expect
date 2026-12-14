@@ -1,0 +1,10 @@
+check: 0
+tests/cases/safe_unsafe_functions.hkl: ok, 9 declarations
+--- messages
+--- run: 0
+read 41
+sum 7, second 4
+order -1 1
+seen 12
+hi
+--- messages

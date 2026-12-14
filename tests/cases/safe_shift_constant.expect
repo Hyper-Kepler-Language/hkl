@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/safe_shift_constant.hkl:7:20: error: `<<` by 70 places: a `int` has 64 bits, so it is shifted by 0 to 63
+   |
+ 7 |     int big = 1 << 70;
+   |                    ^^
+
+tests/cases/safe_shift_constant.hkl:9:27: error: `<<` by 32 places: a `int32` has 32 bits, so it is shifted by 0 to 31
+   |
+ 9 |     int32 wide = small << 32;
+   |                           ^^
+
+tests/cases/safe_shift_constant.hkl:10:34: error: `>>` by 40 places: a `int32` has 32 bits, so it is shifted by 0 to 31
+    |
+ 10 |     int32 by_constant = small >> too_many;
+    |                                  ^^^^^^^^
+
+tests/cases/safe_shift_constant.hkl:12:30: error: `<<` by a negative number of places: a `uint8` is shifted by 0 to 7
+    |
+ 12 |     uint8 negative = byte << -1;
+    |                              ^^
+
+4 errors

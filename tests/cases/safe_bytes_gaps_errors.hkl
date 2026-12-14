@@ -1,0 +1,59 @@
+// `bytes_of`, `as_bytes` and `compare_bytes` hand out every byte of a value, so the
+// value may have no bytes that are never written: no room between its fields or after
+// them, and no part that is not a number.
+import std::io;
+import std::string;
+import std::memory;
+
+type Gap {
+    uint8 small;
+    uint64 large;
+}
+
+type Tail {
+    uint64 large;
+    uint8 small;
+}
+
+type Packed {
+    uint64 large;
+    uint32 middle;
+    uint16 half;
+    uint8[2] small;
+}
+
+enum Shape {
+    float32 Circle,
+    Square,
+}
+
+enum Mode: uint8 {
+    Off = 0,
+    On = 1,
+}
+
+// A generic function that hands out the bytes of its `T` needs the same of its `T`.
+int first_byte<T>(ref T value) {
+    return bytes_of(ref value)[0] as int;
+}
+
+int main() {
+    Gap gap = new Gap(1, 2);
+    Tail tail = new Tail(1, 2);
+    Packed packed = new Packed(1, 2, 3, [4, 5]);
+    uint8[] a = bytes_of(ref gap);
+    uint8[] b = bytes_of(ref tail);
+    uint8[] c = bytes_of(ref packed);
+    Gap[2] gaps = [new Gap(1, 2), new Gap(3, 4)];
+    uint8[] d = (ref gaps[0..2]).as_bytes();
+    int order = compare_bytes(ref gaps[0..1], ref gaps[1..2]);
+    int? maybe = 3;
+    uint8[] e = bytes_of(ref maybe);
+    Shape shape = Shape::Square;
+    uint8[] f = bytes_of(ref shape);
+    Mode power = Mode::On;
+    uint8[] g = bytes_of(ref power);
+    int h = first_byte(ref gap);
+    int i = first_byte(ref packed);
+    return 0;
+}

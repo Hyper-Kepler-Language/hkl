@@ -547,7 +547,7 @@ private Value eval(borrow Expander x, ref Expr expr) {
                             if prim == Prim::Char {
                                 bool is_char = !found.negative && found.hi == 0 && found.lo <= 0x10FFFF && (found.lo < 0xD800 || found.lo > 0xDFFF);
                                 if is_char {
-                                    return Value::Char((found.lo as int) as char);
+                                    return Value::Char(unsafe { (found.lo as int) as char; });
                                 }
                                 String shown = wide_text(copy found);
                                 fail(borrow x, ref format "{shown} is not a character", copy span);

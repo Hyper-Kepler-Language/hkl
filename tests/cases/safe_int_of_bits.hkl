@@ -1,0 +1,12 @@
+// `int_of_bits` takes a size of 1 to 8 bytes; another one stops the program.
+import std::io;
+import std::string;
+import std::bytes;
+
+int main(copy str[] args) {
+    println(ref format "{int_of_bits(65535, 2)} {int_of_bits(127, 1)} {int_of_bits(128, 1)} {int_of_bits(5, 8)}");
+    int size = (ref args).len() - 1;
+    int back = int_of_bits(5, copy size);
+    println("not reached");
+    return 0;
+}

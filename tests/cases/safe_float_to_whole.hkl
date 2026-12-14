@@ -1,0 +1,23 @@
+// `as` from a float to a whole number: a value that does not fit becomes the nearest
+// number that fits, and NaN becomes 0, in every build. LLVM's plain conversion would
+// give a value that is not defined.
+import std::io;
+import std::string;
+
+float grow(copy float start) {
+    mut float f = copy start;
+    for (int i in 0..20) {
+        f = f * 1000.0;
+    }
+    return f;
+}
+
+int main() {
+    float huge = grow(1.0);
+    float nan = huge * 0.0 - huge * 0.0 + (huge * huge - huge * huge);
+    println(ref format "{huge as int} {-huge as int} {nan as int}");
+    println(ref format "{huge as uint8} {-huge as uint8} {nan as uint8} {-1.5 as uint32}");
+    println(ref format "{huge as int16} {-huge as int16} {(huge as float32) as int32}");
+    println(ref format "{2.9 as int} {-2.9 as int} {255.9 as uint8} {(nan as float16) as int8}");
+    return 0;
+}

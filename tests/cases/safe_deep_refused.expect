@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/safe_deep_refused.hkl:17:21: error: a `heap<Shape>` cannot be deep-copied: it does not implement `Deepcopy`
+    |
+ 17 |     heap<Shape> d = deep h;
+    |                     ^^^^^^
+
+tests/cases/safe_deep_refused.hkl:20:31: error: a `heap<function<int()>>` cannot be deep-copied: it does not implement `Deepcopy`
+    |
+ 20 |     heap<function<int()>> g = deep f;
+    |                               ^^^^^^
+
+2 errors

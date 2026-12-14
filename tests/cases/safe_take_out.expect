@@ -1,0 +1,12 @@
+check: 0
+tests/cases/safe_take_out.hkl: ok, 12 declarations
+--- messages
+--- run: 0
+10
+42
+5
+5
+counted
+7
+taken
+--- messages

@@ -1,0 +1,10 @@
+check: 0
+tests/cases/safe_deep_parts.hkl: ok, 5 declarations
+--- messages
+--- run: 0
+some maybe none
+ok good
+error NotFound
+n0'
+pair 2 t1 boxed' boxed
+--- messages

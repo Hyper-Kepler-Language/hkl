@@ -1,0 +1,38 @@
+check: 1
+--- messages
+tests/cases/safe_bytes_gaps_errors.hkl:44:17: error: `bytes_of` hands out every byte of its `T`, but a `Gap` is not numbers side by side: it owns something, has room between or after its fields, or has a part that is not a number or that the code here may not use
+    |
+ 44 |     uint8[] a = bytes_of(ref gap);
+    |                 ^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_bytes_gaps_errors.hkl:45:17: error: `bytes_of` hands out every byte of its `T`, but a `Tail` is not numbers side by side: it owns something, has room between or after its fields, or has a part that is not a number or that the code here may not use
+    |
+ 45 |     uint8[] b = bytes_of(ref tail);
+    |                 ^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_bytes_gaps_errors.hkl:48:17: error: `as_bytes` hands out every byte of its `T`, but a `Gap` is not numbers side by side: it owns something, has room between or after its fields, or has a part that is not a number or that the code here may not use
+    |
+ 48 |     uint8[] d = (ref gaps[0..2]).as_bytes();
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_bytes_gaps_errors.hkl:49:17: error: `compare_bytes` hands out every byte of its `T`, but a `Gap` is not numbers side by side: it owns something, has room between or after its fields, or has a part that is not a number or that the code here may not use
+    |
+ 49 |     int order = compare_bytes(ref gaps[0..1], ref gaps[1..2]);
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_bytes_gaps_errors.hkl:51:17: error: `bytes_of` hands out every byte of its `T`, but a `int?` is not numbers side by side: it owns something, has room between or after its fields, or has a part that is not a number or that the code here may not use
+    |
+ 51 |     uint8[] e = bytes_of(ref maybe);
+    |                 ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_bytes_gaps_errors.hkl:53:17: error: `bytes_of` hands out every byte of its `T`, but a `Shape` is not numbers side by side: it owns something, has room between or after its fields, or has a part that is not a number or that the code here may not use
+    |
+ 53 |     uint8[] f = bytes_of(ref shape);
+    |                 ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_bytes_gaps_errors.hkl:56:13: error: `first_byte` hands out every byte of its `T`, but a `Gap` is not numbers side by side: it owns something, has room between or after its fields, or has a part that is not a number or that the code here may not use
+    |
+ 56 |     int h = first_byte(ref gap);
+    |             ^^^^^^^^^^^^^^^^^^^
+
+7 errors

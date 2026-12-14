@@ -26,12 +26,13 @@ public void push_hex_bytes(borrow String out, ref str text) {
 
 // The 64 bits a number with a fraction is stored in, as 16 hex digits.
 public void push_float_bits(borrow String out, copy float value) {
-    ptr<uint8> room = hkl_mem_alloc(8);
+    mut uint64 bits = 0;
     unsafe {
+        ptr<uint8> room = hkl_mem_alloc(8);
         (room as ptr<float>)[0] = copy value;
+        bits = copy (room as ptr<uint64>)[0];
+        hkl_mem_free(copy room);
     }
-    uint64 bits = unsafe { (room as ptr<uint64>)[0]; };
-    hkl_mem_free(copy room);
     for (int k in 0..16) {
         push_hex_digit(borrow out, (bits >> (60 - (k as uint64) * 4)) & 15);
     }

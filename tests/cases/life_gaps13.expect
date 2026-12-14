@@ -1,0 +1,12 @@
+check: 0
+tests/cases/life_gaps13.hkl: ok, 10 declarations
+--- messages
+--- run: 0
+begin pass 3 at 640 with 3 values, first 7
+begin pass 3 at 320 with 1 values, first 5
+wrote 2 at 0
+done
+memory of pool 1 goes with 2 bytes
+commands of pool 1 go after 2
+pool 1 goes
+--- messages

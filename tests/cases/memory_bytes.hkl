@@ -193,7 +193,7 @@ int main() {
 
     // Memory that only a pointer knows, seen as a slice: making the view is `unsafe`,
     // using it is not.
-    ptr<uint8> block = hkl_mem_alloc(16);
+    ptr<uint8> block = unsafe { hkl_mem_alloc(16); };
     {
         mut uint8[] view = unsafe { slice_of::<uint8>(copy block, 16); };
         fill(borrow view, 7);
@@ -201,6 +201,8 @@ int main() {
         uint8[] look = unsafe { slice_of::<uint8>(copy block, 16); };
         println(ref format "foreign memory: {look[0]} {look[15]} {(ref look).len()}");
     }
-    hkl_mem_free(copy block);
+    unsafe {
+        hkl_mem_free(copy block);
+    }
     return 0;
 }

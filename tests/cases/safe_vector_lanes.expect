@@ -1,0 +1,9 @@
+check: 0
+tests/cases/safe_vector_lanes.hkl: ok, 2 declarations
+--- messages
+--- run: 101
+2147483647 -2147483648 2 -2
+0 0 255 255
+-2147483648 -1 1
+--- messages
+hkl: division by zero

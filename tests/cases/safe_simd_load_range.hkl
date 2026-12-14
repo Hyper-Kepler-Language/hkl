@@ -1,0 +1,15 @@
+// `load` and `store` of `std::simd` check that every lane is in the slice, also for a
+// place so far on that adding the lanes to it would not fit an `int`.
+import std::io;
+import std::string;
+import std::simd;
+
+int main() {
+    float32[8] numbers = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+    Vector<float32, 4> first = load::<float32, 4>(ref numbers[0..8], 4);
+    println(ref format "lane {first[0]}");
+    int far = 9223372036854775806;
+    Vector<float32, 4> never = load::<float32, 4>(ref numbers[0..8], copy far);
+    println("not reached");
+    return 0;
+}

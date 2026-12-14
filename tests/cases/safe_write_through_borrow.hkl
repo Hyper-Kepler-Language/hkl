@@ -1,0 +1,58 @@
+// What can still be changed: a place reached through `borrow`, through what a call
+// gives by `borrow`, an element of a list or an array, a value under a key of a map,
+// and the elements of a slice to change. Prints the same on every run.
+import std::io;
+import std::list;
+import std::map;
+import std::string;
+
+type Pair { int count; List<int> numbers; }
+
+type Holder { Pair pair; String text; }
+
+extend Holder {
+    borrow Pair get_mut(borrow self) { return self.pair; }
+    borrow String text_of(borrow self) { return self.text; }
+}
+
+borrow List<int> numbers_of(borrow Holder h) { return h.pair.numbers; }
+
+type Writer { borrow int target; }
+
+void grow(borrow List<int> numbers) {
+    (borrow numbers).push(1);
+}
+
+int main() {
+    mut Holder h = new Holder(new Pair(0, new List<int>()), new String("start"));
+    (borrow h).get_mut().count = 5;
+    (borrow h).get_mut().count += 1;
+    (borrow (borrow h).get_mut().numbers).push(7);
+    grow((borrow h).get_mut().numbers);
+    (borrow h).get_mut().numbers.push(9);
+    (borrow numbers_of(borrow h)).push(11);
+    borrow String text = (borrow h).text_of();
+    text = new String("changed");
+    println(ref format "{h.pair.count} {h.pair.numbers} {h.text}");
+
+    mut List<int> xs = new List<int>();
+    (borrow xs).push(1);
+    (borrow xs).push(2);
+    xs[0] = 10;
+    (borrow xs).as_mut_slice()[1] = 20;
+    mut int[3] fixed = [1, 2, 3];
+    fixed[2] = 30;
+    println(ref format "{xs} {fixed[0]} {fixed[2]}");
+
+    mut Map<int, int> table = new Map<int, int>();
+    (borrow table).insert(4, 1);
+    table[4] = 2;
+    int got = copy table[4];
+    println(ref format "{got}");
+
+    mut int n = 1;
+    mut Writer w = new Writer(borrow n);
+    w.target = 2;
+    println(ref format "{w.target}");
+    return 0;
+}

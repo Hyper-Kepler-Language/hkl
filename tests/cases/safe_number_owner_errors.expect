@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/safe_number_owner_errors.hkl:42:23: error: `List::from_bytes` hands out every byte of its `T`, but a `Evil` is not numbers side by side: it owns something, has room between or after its fields, or has a part that is not a number or that the code here may not use
+    |
+ 42 |     List<Evil> made = List<Evil>::from_bytes(ref raw[0..24]);
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_number_owner_errors.hkl:43:16: error: `number_at` hands out every byte of its `T`, but a `Evil` is not numbers side by side: it owns something, has room between or after its fields, or has a part that is not a number or that the code here may not use
+    |
+ 43 |     Evil one = number_at(ref raw[0..24], 0);
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_number_owner_errors.hkl:45:25: error: `as_mut_bytes` hands out every byte of its `T`, but a `Evil` is not numbers side by side: it owns something, has room between or after its fields, or has a part that is not a number or that the code here may not use
+    |
+ 45 |     mut uint8[] bytes = (borrow some[0..1]).as_mut_bytes();
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+3 errors

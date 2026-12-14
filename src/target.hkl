@@ -12,6 +12,18 @@ private mut int target_number = 0;
 // What `--target` named, as the C compiler is told it. Empty for this machine.
 private mut String target_text = new String("");
 
+// The processor the program is built for: 0 not asked yet, 1 x64, 2 arm64, 3 one
+// that is not known (`--target` named none, or one this does not know).
+private mut int processor_number = 0;
+
+private extern "C" {
+    // Linux and macOS: the names of the system and of the machine, one text after the
+    // other.
+    int32 c_uname(copy ptr<uint8> names) as "uname";
+    // Windows: what the machine is; the first two bytes say the processor.
+    void c_system_info(copy ptr<uint8> info) as "GetSystemInfo";
+}
+
 // Sets what the program is built for from the text after `--target`, such as
 // `x86_64-linux-gnu` or `aarch64-macos`. False if the text names no system that is
 // known.
@@ -31,7 +43,74 @@ bool set_target(ref str triple) {
     }
     target_number = copy number;
     target_text = new String(ref triple);
+    // The processor is the first part of the text, if it names one.
+    if starts_with(ref text, "x86_64") || starts_with(ref text, "amd64") || starts_with(ref text, "x64") {
+        processor_number = 1;
+    } else if starts_with(ref text, "aarch64") || starts_with(ref text, "arm64") {
+        processor_number = 2;
+    } else {
+        processor_number = 3;
+    }
     return true;
+}
+
+// The processor the program is built for, as it is written after the system in
+// `as "name"`: `x64` or `arm64`. Without `--target` it is the processor the compiler
+// runs on, as clang on the same machine builds for it. Empty if it is not known:
+// `--target macos` names none.
+str target_processor() {
+    if processor_number == 0 {
+        processor_number = own_processor();
+    }
+    if processor_number == 1 {
+        return "x64";
+    }
+    if processor_number == 2 {
+        return "arm64";
+    }
+    return "";
+}
+
+// The processor the compiler runs on, as a number of `processor_number`. Asked only
+// when a C name for one processor is met.
+private int own_processor() {
+    ptr<uint8> names = unsafe { hkl_mem_alloc(2048); };
+    for (int i in 0..2048) {
+        unsafe {
+            names[i] = 0;
+        }
+    }
+    mut int number = 3;
+    if on_windows() {
+        unsafe {
+            c_system_info(copy names);
+        }
+        // 9 is x64, 12 arm64.
+        int code = unsafe { names[0] as int + names[1] as int * 256; };
+        if code == 9 {
+            number = 1;
+        } else if code == 12 {
+            number = 2;
+        }
+    } else if unsafe { c_uname(copy names); } == 0 {
+        // Five texts of 256 bytes each on macOS, six of 65 on Linux; the machine is the
+        // fifth.
+        int start = if on_macos() { 1024; } else { 260; };
+        mut String machine = new String("");
+        mut int i = copy start;
+        while i < start + 256 && unsafe { names[i] != 0; } {
+            (borrow machine).push_byte(unsafe { copy names[i]; });
+            i += 1;
+        }
+        str text = (ref machine).as_str();
+        if text == "x86_64" || text == "amd64" {
+            number = 1;
+        } else if text == "arm64" || text == "aarch64" {
+            number = 2;
+        }
+    }
+    unsafe { hkl_mem_free(copy names); }
+    return number;
 }
 
 // Whether `--target` was given.

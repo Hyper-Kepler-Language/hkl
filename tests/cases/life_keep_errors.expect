@@ -1,0 +1,43 @@
+check: 1
+--- messages
+tests/cases/life_keep_errors.hkl:12:46: error: `self` would keep a reference to `name`, but a function keeps nothing it is given unless its declaration says so: give both the same lifetime, like `<a>` after the name of the function and `ref<a>` or `borrow<a>` on both
+    |
+ 12 |     void rename(borrow self, ref str name) { self.name = copy name; }
+    |                                              ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_keep_errors.hkl:17:6: error: `out` would keep a reference to `word`, but a function keeps nothing it is given unless its declaration says so: give both the same lifetime, like `<a>` after the name of the function and `ref<a>` or `borrow<a>` on both
+    |
+ 17 |     (borrow out).push(copy word);
+    |      ^^^^^^^^^^
+
+tests/cases/life_keep_errors.hkl:23:6: error: `out` would keep a reference to `text`, but a function keeps nothing it is given unless its declaration says so: give both the same lifetime, like `<a>` after the name of the function and `ref<a>` or `borrow<a>` on both
+    |
+ 23 |     (borrow into).push((ref text).as_str());
+    |      ^^^^^^^^^^^
+
+tests/cases/life_keep_errors.hkl:28:6: error: `out` would keep a reference to `owned`, but `owned` does not live as long
+    |
+ 28 |     (borrow out).push((ref owned).as_str());
+    |      ^^^^^^^^^^
+
+tests/cases/life_keep_errors.hkl:32:5: error: `holder` would keep a reference to `owned`, but `owned` does not live as long
+    |
+ 32 |     holder.name = (ref owned).as_str();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_keep_errors.hkl:38:6: error: `out` would keep a closure whose captures are kept in this function, which is gone when it returns: make the closure with `heap`, so that it owns what it captures
+    |
+ 38 |     (borrow out).push(function int() with (copy x) { return x; });
+    |      ^^^^^^^^^^
+
+tests/cases/life_keep_errors.hkl:45:6: error: the module-level variable `remembered` would keep a reference to `word`, but it lives as long as the program: store a value that owns its data, like a `String`
+    |
+ 45 |     (borrow remembered).push(copy word);
+    |      ^^^^^^^^^^^^^^^^^
+
+tests/cases/life_keep_errors.hkl:58:9: error: `seen` would keep a reference to `text`, but a closure keeps nothing of its parameters in what it captures, since a call of a function value keeps nothing
+    |
+ 58 |         seen = (ref text).as_str();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+8 errors

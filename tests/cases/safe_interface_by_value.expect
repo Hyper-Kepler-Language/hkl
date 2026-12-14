@@ -1,0 +1,8 @@
+check: 0
+tests/cases/safe_interface_by_value.hkl: ok, 6 declarations
+--- messages
+--- run: 0
+9
+4
+second square
+--- messages

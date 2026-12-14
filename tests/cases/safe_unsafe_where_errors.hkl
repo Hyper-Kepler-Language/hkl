@@ -1,0 +1,39 @@
+// Where `unsafe` is not written in front of a declaration.
+interface Reading {
+    unsafe int read(ref self);
+}
+
+type Box {
+    int value;
+}
+
+interface Named {
+    int name(ref self);
+}
+
+extend Box with Named {
+    unsafe int name(ref self) {
+        return 1;
+    }
+}
+
+extern "C" {
+    unsafe int32 abs(copy int32 value);
+}
+
+unsafe extern "C" {
+    int32 labs(copy int32 value);
+}
+
+extern "C" unsafe int32 twice(copy int32 value) {
+    return value * 2;
+}
+
+unsafe routine void work() {
+}
+
+unsafe int count = 3;
+
+int main() {
+    return 0;
+}

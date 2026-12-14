@@ -1,0 +1,11 @@
+check: 0
+tests/cases/life_generic.hkl: ok, 4 declarations
+--- messages
+--- run: 0
+one two
+first 3
+second 1
+third 4
+two
+6
+--- messages

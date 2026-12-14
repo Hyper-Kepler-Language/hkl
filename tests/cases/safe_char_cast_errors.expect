@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/safe_char_cast_errors.hkl:5:14: error: a `uint32` may be a number that is no character: write `as char?`, which gives `none` for such a number, or turn it into a `char` in an `unsafe` block where it is known to be one
+   |
+ 5 |     char a = wide as char;
+   |              ^^^^^^^^^^^^
+
+tests/cases/safe_char_cast_errors.hkl:7:14: error: a `int` may be a number that is no character: write `as char?`, which gives `none` for such a number, or turn it into a `char` in an `unsafe` block where it is known to be one
+   |
+ 7 |     char b = whole as char;
+   |              ^^^^^^^^^^^^^
+
+tests/cases/safe_char_cast_errors.hkl:8:17: error: 55296 is not a character: a character is a number up to 0x10FFFF, and not one from 0xD800 to 0xDFFF
+   |
+ 8 |     char half = 0xD800 as char;
+   |                 ^^^^^^^^^^^^^^
+
+tests/cases/safe_char_cast_errors.hkl:9:19: error: 1114112 is not a character: a character is a number up to 0x10FFFF, and not one from 0xD800 to 0xDFFF
+   |
+ 9 |     char beyond = 0x110000 as char;
+   |                   ^^^^^^^^^^^^^^^^
+
+4 errors

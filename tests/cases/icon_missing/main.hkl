@@ -1,0 +1,7 @@
+// `icon` in `hkl.toml` names a file that is not there.
+import std::io;
+
+int main() {
+    println("not built");
+    return 0;
+}

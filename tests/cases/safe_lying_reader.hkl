@@ -1,0 +1,41 @@
+// A `Reader` that the program writes says how many bytes it read. The library checks
+// that number before it builds on it: one that is more than the room it gave, or
+// below 0, stops the program.
+import std::io;
+import std::string;
+import std::list;
+
+type Words {
+    int calls;
+    int answer;
+}
+
+extend Words with Reader {
+    int! read(borrow self, borrow uint8[] into) {
+        self.calls += 1;
+        if self.calls > 2 {
+            return 0;
+        }
+        into[0] = 104;
+        into[1] = 105;
+        return copy self.answer;
+    }
+}
+
+int! main() {
+    // An honest one: two bytes each time.
+    mut Words honest = new Words(0, 2);
+    String text = (borrow honest).read_text()?;
+    println(ref format "read_text: {text}");
+    mut uint8[4] four = [0; 4];
+    mut Words again = new Words(0, 2);
+    (borrow again).read_exact(borrow four)?;
+    println(ref format "read_exact: {four[0]} {four[1]} {four[2]} {four[3]}");
+    mut BufferedReader<Words> lines = new BufferedReader<Words>(new Words(0, 2));
+    println(ref format "read_line: {(borrow lines).read_line()}");
+    // One that says it read far more than it was given room for.
+    mut Words liar = new Words(0, 100000);
+    String spoiled = (borrow liar).read_text()?;
+    println("not reached");
+    return 0;
+}

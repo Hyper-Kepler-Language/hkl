@@ -1,0 +1,27 @@
+// A slice made with `borrow` changes what it views; a `borrow` parameter of a slice
+// does too.
+import std::io;
+import std::list;
+import std::string;
+
+void double_all(borrow int[] items) {
+    for (int i in 0..(ref items).len()) {
+        items[i] = items[i] * 2;
+    }
+}
+
+int main() {
+    mut int[4] numbers = [1, 2, 3, 4];
+    mut int[] front = (borrow numbers)[0..2];
+    front[0] = 10;
+    double_all(borrow front);
+    println(ref format "{numbers[0]} {numbers[1]} {numbers[2]} {numbers[3]}");
+    mut List<int> list = new List<int>();
+    (borrow list).push(5);
+    (borrow list).push(6);
+    mut int[] all = (borrow list).as_mut_slice();
+    all[1] = 60;
+    double_all(borrow all);
+    println(ref format "{list[0]} {list[1]}");
+    return 0;
+}

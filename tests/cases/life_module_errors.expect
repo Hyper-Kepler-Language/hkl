@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/life_module_errors.hkl:20:12: error: this hands back a reference into the module-level variable `items`, but the caller cannot see when that changes: hand back a copy
+    |
+ 20 |     return ref items[0];
+    |            ^^^^^^^^^^^^
+
+tests/cases/life_module_errors.hkl:24:6: error: `out` would keep a reference into the module-level variable `items`, but the caller cannot see when that changes: keep a copy
+    |
+ 24 |     (borrow out).push((ref items[0]).as_str());
+    |      ^^^^^^^^^^
+
+tests/cases/life_module_errors.hkl:30:6: error: `items` cannot be borrowed for changing: `v` still refers to it
+    |
+ 30 |     (borrow items).clear();
+    |      ^^^^^^^^^^^^
+
+tests/cases/life_module_errors.hkl:33:5: error: `grow_twice` may change the module-level variable `items`, but `r` still refers into it
+    |
+ 33 |     grow_twice();
+    |     ^^^^^^^^^^^^
+
+4 errors

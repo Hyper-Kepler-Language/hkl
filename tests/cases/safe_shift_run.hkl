@@ -1,0 +1,27 @@
+// A shift by an amount that is worked out while the program runs is checked: by 0 up
+// to one less than the bits of the type is fine, anything else stops the program, in
+// every build. LLVM would give a value that is not defined.
+import std::io;
+import std::string;
+
+int places(copy int base) {
+    mut int n = copy base;
+    for (int i in 0..3) {
+        n += 1;
+    }
+    return n;
+}
+
+int main() {
+    int one = places(-2);
+    int8 small = 1;
+    uint32 bits = 0x80000000;
+    int64 negative = -256;
+    println(ref format "{one << places(60)} {small << (places(3) as int8)}");
+    println(ref format "{bits >> (places(28) as uint32)} {negative >> places(1)}");
+    uint16 changed = 3;
+    println(ref format "{changed << (places(11) as uint16)}");
+    int too_far = one << places(61);
+    println(ref format "not reached {too_far}");
+    return 0;
+}

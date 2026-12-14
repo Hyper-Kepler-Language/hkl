@@ -1,0 +1,43 @@
+check: 1
+--- messages
+tests/cases/safe_reference_exact.hkl:16:9: error: expected `borrow int`, found `borrow int32`
+    |
+ 16 |     set(borrow small);
+    |         ^^^^^^^^^^^^
+
+tests/cases/safe_reference_exact.hkl:18:19: error: expected `ref int[]`, found `ref int32[4]`
+    |
+ 18 |     int t = total(ref four);
+    |                   ^^^^^^^^
+
+tests/cases/safe_reference_exact.hkl:20:22: error: expected `heap<int>`, found `heap<int32>`
+    |
+ 20 |     heap<int> wide = move h;
+    |                      ^^^^^^
+
+tests/cases/safe_reference_exact.hkl:22:11: error: expected `borrow String?`, found `borrow String`
+    |
+ 22 |     clear(borrow text);
+    |           ^^^^^^^^^^^
+
+tests/cases/safe_reference_exact.hkl:23:10: error: expected `ref String?`, found `ref String`
+    |
+ 23 |     look(ref text);
+    |          ^^^^^^^^
+
+tests/cases/safe_reference_exact.hkl:25:18: error: expected `int?`, found `int32?`
+    |
+ 25 |     int? wider = copy maybe;
+    |                  ^^^^^^^^^^
+
+tests/cases/safe_reference_exact.hkl:27:28: error: expected `(int, int)`, found `(int32, int32)`
+    |
+ 27 |     (int, int) pair_wide = copy pair;
+    |                            ^^^^^^^^^
+
+tests/cases/safe_reference_exact.hkl:29:22: error: expected `List<int>`, found `List<int32>`
+    |
+ 29 |     List<int> more = move numbers;
+    |                      ^^^^^^^^^^^^
+
+8 errors

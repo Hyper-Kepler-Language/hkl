@@ -1,0 +1,37 @@
+// An arena keeps what it is given past the call, so it takes only values that refer
+// to nothing: no `str`, slice, reference, function value or type with one in it.
+import std::io;
+import std::string;
+import std::memory;
+
+type Particle {
+    float32 x;
+    float32 y;
+}
+
+type Named {
+    str name;
+    int count;
+}
+
+// A generic function that hands its `T` to an arena needs the same of its `T`.
+borrow T keep<T>(ref Arena arena, copy T value) {
+    return (ref arena).put(copy value);
+}
+
+str dangling(ref Arena arena) {
+    String short = new String("gone when this returns");
+    borrow str kept = (ref arena).put((ref short).as_str());
+    return kept;
+}
+
+int main() {
+    Arena arena = new Arena(1024);
+    borrow Particle spark = (ref arena).put(new Particle(1.0, 2.0));
+    float32[] weights = (ref arena).slice(4, 0.5);
+    str[] texts = (ref arena).slice(2, "x");
+    borrow Named named = (ref arena).put(new Named("x", 1));
+    borrow int number = keep(ref arena, 5);
+    borrow str word = keep(ref arena, "word");
+    return 0;
+}

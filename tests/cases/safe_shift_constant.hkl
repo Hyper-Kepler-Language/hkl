@@ -1,0 +1,14 @@
+// A shift by an amount written out, or by a constant, is checked while compiling: it
+// must be by 0 up to one less than the bits of the type.
+const int32 too_many = 40;
+
+int main() {
+    int fine = 1 << 63;
+    int big = 1 << 70;
+    int32 small = 1;
+    int32 wide = small << 32;
+    int32 by_constant = small >> too_many;
+    uint8 byte = 1;
+    uint8 negative = byte << -1;
+    return 0;
+}

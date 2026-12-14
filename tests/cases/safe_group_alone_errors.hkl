@@ -1,0 +1,29 @@
+// A group is a variable of its own: it cannot be a field, be carried by a variant, or
+// be inside another value, which could be moved away from what its tasks read.
+import std::list;
+
+type Holder { group tasks; }
+
+enum Kept { group Running, Idle }
+
+type Several { List<group> all; }
+
+void many() {
+    List<group> groups = new List<group>();
+}
+
+// A group alone, and one passed by `ref`, are fine.
+routine int work(copy int n) {
+    return n + 1;
+}
+
+void start(ref group tasks) {
+    invoke work(1) in tasks;
+}
+
+int main() {
+    group tasks;
+    start(ref tasks);
+    wait tasks;
+    return 0;
+}

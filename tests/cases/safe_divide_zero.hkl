@@ -1,0 +1,21 @@
+// A whole number divided by zero, or its remainder, stops the program, also in a build
+// with `--release`: LLVM's division by zero is undefined, not a wrong number.
+import std::io;
+import std::string;
+
+uint32 count_down(copy uint32 from) {
+    mut uint32 n = copy from;
+    while n > 0 {
+        n -= 1;
+    }
+    return n;
+}
+
+int main() {
+    uint32 zero = count_down(3);
+    uint32 ten = 10;
+    println(ref format "{ten / (zero + 3)} {ten % (zero + 3)}");
+    uint32 rest = ten % zero;
+    println(ref format "not reached {rest}");
+    return 0;
+}

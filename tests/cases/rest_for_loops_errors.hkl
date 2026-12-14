@@ -1,0 +1,80 @@
+// The shapes of `for` loop that are refused: a variable that would change an element
+// through a view or a `ref`, a reference to a value that is not in a place, elements
+// that are found by what they are, and an `at` that does not give a reference.
+import std::io;
+import std::list;
+import std::string;
+import std::map;
+import std::set;
+import std::container;
+
+type Counter { int n; }
+
+extend Counter {
+    int at(ref self, copy int index) { return index * 10; }
+    int len(ref self) { return self.n; }
+}
+
+void change_any<C: Sequence<String>>(borrow C texts) {
+    for (borrow String text in borrow texts) {
+        (borrow text).push_str("!");
+    }
+}
+
+void first_to<C: Sequence<int>>(borrow C numbers, copy int value) {
+    numbers[0] = copy value;
+}
+
+// A reference to an element neither changes it through `ref` nor takes it out.
+void written(ref List<String> texts, borrow List<String> others) {
+    mut String keep = new String("");
+    for (ref String s in ref texts) {
+        (borrow s).push_str("y");
+        s = new String("z");
+        keep = move s;
+    }
+    for (borrow String s in borrow others) {
+        keep = move s;
+    }
+}
+
+int main() {
+    mut List<String> texts = new List<String>();
+    (borrow texts).push(new String("a"));
+    // A view of an element that owns memory cannot be changed.
+    for (mut String s in ref texts) {
+        (borrow s).push_str("!");
+    }
+    // Nor changed through `ref`.
+    for (borrow String s in ref texts) {
+        (borrow s).push_str("!");
+    }
+    // A reference is never `mut`.
+    for (mut ref String s in ref texts) {
+        println((ref s).as_str());
+    }
+    // The values of a `next` loop belong to their round.
+    for (ref String s in (borrow texts).drain()) {
+        println((ref s).as_str());
+    }
+    // A range gives numbers.
+    for (ref int i in 0..3) {
+        println(ref format "{i}");
+    }
+    // Keys and elements found by what they are stay as they are.
+    mut Map<String, int> counts = new Map<String, int>();
+    for (borrow Entry<String, int> entry in borrow counts) {
+        entry.value = 1;
+    }
+    mut Set<String> seen = new Set<String>();
+    for (borrow String s in borrow seen) {
+        (borrow s).push_str("!");
+    }
+    // `at` must give a reference.
+    Counter counter = new Counter(3);
+    for (int x in ref counter) {
+        println(ref format "{x}");
+    }
+    int y = copy counter[1];
+    return 0;
+}

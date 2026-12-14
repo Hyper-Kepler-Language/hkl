@@ -1,0 +1,69 @@
+// What may still be taken out of a reference: a value that owns nothing is copied,
+// and a value of one's own is taken. Prints the same on every run.
+import std::io;
+import std::string;
+
+enum Why { Bad, Other }
+
+type Counts { int? small; int!Why parsed; String? name; }
+
+extend Counts {
+    ref int? get_small(ref self) { return ref self.small; }
+    ref int!Why get_parsed(ref self) { return ref self.parsed; }
+}
+
+type Token { String text; }
+
+extend Token {
+    String consume(move mut self) { return replace(borrow self.text, new String("")); }
+}
+
+int? small_plus_one(ref Counts c) {
+    ref int? r = ref c.small;
+    int n = r?;
+    int m = (ref c).get_small()?;
+    return n + m;
+}
+
+int!Why parsed_twice(ref Counts c) {
+    int n = (ref c).get_parsed()?;
+    return n * 2;
+}
+
+int small_or(ref Counts c) {
+    return (ref c).get_small().or(-1);
+}
+
+heap<int> boxed(ref int a) {
+    return heap copy a;
+}
+
+String own_name(ref Counts c) {
+    // `switch by` looks inside without taking anything; `deep` makes a value of
+    // one's own.
+    return switch by ref c.name {
+        some found => deep found,
+        none => new String("no name"),
+    };
+}
+
+T or_of<T>(ref T? x, move T other) {
+    return (move x).or(move other);
+}
+
+int main() {
+    Counts c = new Counts(5, 21, new String("counted"));
+    println(ref format "{small_plus_one(ref c).or(0)}");
+    println(ref format "{parsed_twice(ref c).or(0)}");
+    println(ref format "{small_or(ref c)}");
+    int five = 5;
+    heap<int> b = boxed(ref five);
+    println(ref format "{*b}");
+    println(ref own_name(ref c));
+    int? seven = 7;
+    println(ref format "{or_of(ref seven, 0)}");
+    Token t = new Token(new String("taken"));
+    String taken = (move t).consume();
+    println(ref taken);
+    return 0;
+}

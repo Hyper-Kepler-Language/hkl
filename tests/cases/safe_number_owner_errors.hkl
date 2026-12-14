@@ -1,0 +1,47 @@
+// `Number` is a public interface, so a type of the program that owns a `String` can
+// say it is a number. What makes numbers of any bytes, or writes any bytes into
+// numbers, still takes only numbers side by side.
+import std::io;
+import std::list;
+import std::math;
+import std::memory;
+import std::string;
+
+type Evil {
+    String text;
+}
+
+extend Evil with Add {
+    Evil add(ref self, ref Evil other) { return new Evil(new String("")); }
+}
+extend Evil with Sub {
+    Evil sub(ref self, ref Evil other) { return new Evil(new String("")); }
+}
+extend Evil with Mul {
+    Evil mul(ref self, ref Evil other) { return new Evil(new String("")); }
+}
+extend Evil with Div {
+    Evil div(ref self, ref Evil other) { return new Evil(new String("")); }
+}
+extend Evil with Ordered {
+    bool less(ref self, ref Evil other) { return false; }
+}
+extend Evil with Number {
+    Evil zero() { return new Evil(new String("")); }
+    Evil one() { return new Evil(new String("")); }
+    Evil largest() { return new Evil(new String("")); }
+    Evil smallest() { return new Evil(new String("")); }
+    Evil from_int(copy int value) { return new Evil(new String("")); }
+    Evil from_float(copy float value) { return new Evil(new String("")); }
+    float to_float(ref self) { return 0.0; }
+}
+
+
+int main() {
+    uint8[24] raw = [65; 24];
+    List<Evil> made = List<Evil>::from_bytes(ref raw[0..24]);
+    Evil one = number_at(ref raw[0..24], 0);
+    mut Evil[1] some = [new Evil(new String("x"))];
+    mut uint8[] bytes = (borrow some[0..1]).as_mut_bytes();
+    return 0;
+}

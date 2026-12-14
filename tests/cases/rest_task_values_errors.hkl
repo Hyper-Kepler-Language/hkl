@@ -1,0 +1,52 @@
+// What a routine is given goes to another task: by value or by `borrow` it must be
+// something that can be sent (`Send`), by `ref` something that tasks can use together
+// (`Share`). A `borrow` of a list of `Shared` owners would let the task change a
+// `Cell` or a `Checked` while another owner in this task changes it too. A channel
+// carries its values to another task and keeps them until they are received, so it
+// carries no views.
+import std::io;
+import std::list;
+import std::string;
+import std::sync;
+import std::memory;
+
+routine void bump(borrow List<Shared<Cell<int>>> owners) {
+    (ref (ref owners[0]).get()).set(1);
+}
+
+routine void swapper(borrow List<Shared<Checked<String>>> owners) {
+    (ref (ref owners[0]).get()).set(new String("new"));
+}
+
+routine void fill<T>(borrow List<T> items, move T value) {
+    (borrow items).push(move value);
+}
+
+// A `borrow` of what can be sent is fine.
+routine void grow(borrow List<String> items) {
+    (borrow items).push(new String("grown"));
+}
+
+type Label {
+    str text;
+}
+
+int main() {
+    mut List<Shared<Cell<int>>> cells = new List<Shared<Cell<int>>>();
+    group tasks;
+    invoke fill(borrow cells, new Shared<Cell<int>>(new Cell<int>(0))) in tasks;
+    mut List<String> texts = new List<String>();
+    invoke grow(borrow texts) in tasks;
+    wait tasks;
+
+    Channel<str> views = new Channel<str>(4);
+    Sender<str> sender = (ref views).sender();
+    String short = new String("short lived");
+    switch by (ref sender).send((ref short).as_str()) {
+        ok => {}
+        error why => {}
+    }
+    Channel<Label> labels = new Channel<Label>(1);
+    Channel<String> owned = new Channel<String>(1);
+    return 0;
+}

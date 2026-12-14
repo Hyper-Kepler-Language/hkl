@@ -1,0 +1,10 @@
+check: 0
+tests/cases/safe_sizes.hkl: ok, 2 declarations
+--- messages
+--- run: 101
+size_for: 96 0
+list capacity at least 100: true
+deque 20 19
+map 0
+--- messages
+hkl: a size of memory is too large for an `int`

@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/life_spelling_errors.hkl:7:5: error: a field has the lifetimes of the type it is in: leave `a` out here, and name it where `Holder` is used, like `Holder<a>`
+   |
+ 7 |     ref<a> String name;
+   |     ^^^^^^^^^^^^^
+
+tests/cases/life_spelling_errors.hkl:11:5: error: a field has the lifetimes of the type it is in: leave `a` out here, and name it where `Outer` is used, like `Outer<a>`
+    |
+ 11 |     Holder<a> inner;
+    |     ^^^^^^^^^
+
+tests/cases/life_spelling_errors.hkl:15:21: error: `a` after the mode names all that `holder` refers to already: leave it out of the type
+    |
+ 15 | void look<a>(ref<a> Holder<a> holder) {}
+    |                     ^^^^^^^^^
+
+tests/cases/life_spelling_errors.hkl:18:5: error: a lifetime is written only where a function is declared, not in the type of a variable: leave `a` out, the checker follows what it refers to
+    |
+ 18 |     ref<a> str kept = ref text;
+    |     ^^^^^^^^^^
+
+4 errors

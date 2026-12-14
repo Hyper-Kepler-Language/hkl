@@ -1,0 +1,84 @@
+// Lifetimes say what a function keeps and what its result refers to. A holder with a
+// lifetime takes in a text that names the same lifetime; a list takes in texts of a
+// lifetime written on it; a result refers to the arguments that name its lifetime.
+import std::io;
+import std::list;
+import std::map;
+import std::string;
+
+type Holder<a> {
+    str name;
+    int uses;
+}
+
+extend<a> Holder<a> {
+    void rename(borrow self, ref<a> str name) {
+        self.name = copy name;
+        self.uses += 1;
+    }
+
+    str name(ref self) { return self.name; }
+}
+
+ref<a> str longest<a>(ref<a> str x, ref<a> str y) {
+    return if (ref x).len() > (ref y).len() { x; } else { y; };
+}
+
+type Picker { int n; }
+
+extend Picker {
+    // The result refers to `other`, as its lifetime says, and not to `self`.
+    ref<a> str pick<a>(ref self, ref<a> str other) { return other; }
+}
+
+// The words are views of `text`, kept in `words`.
+void split_words<a>(ref<a> str text, borrow<a> List<str> words) {
+    mut int start = 0;
+    for (int i in 0..(ref text).len()) {
+        if (ref text).byte(copy i) == 32 {
+            (borrow words).push(text[start..i]);
+            start = i + 1;
+        }
+    }
+    (borrow words).push(text[start..(ref text).len()]);
+}
+
+int main() {
+    String first = new String("first name");
+    String second = new String("second");
+    mut Holder holder = new Holder("none", 0);
+    (borrow holder).rename((ref first).as_str());
+    (borrow holder).rename((ref second).as_str());
+    println(ref format "{(ref holder).name()} after {holder.uses}");
+
+    String a = new String("short");
+    String b = new String("much longer");
+    str long = longest((ref a).as_str(), (ref b).as_str());
+    println(ref long);
+
+    // The result of `pick` does not keep `picker` borrowed.
+    mut Picker picker = new Picker(1);
+    str picked = (ref picker).pick((ref a).as_str());
+    picker.n = 2;
+    println(ref format "{picked} {picker.n}");
+
+    String text = new String("one two three");
+    mut List<str> words = new List<str>();
+    split_words((ref text).as_str(), borrow words);
+    for (str word in ref words) {
+        println(ref word);
+    }
+
+    // What `get` gives refers to the map's values, not to the key.
+    mut Map<String, str> table = new Map<String, str>();
+    mut String key = new String("k");
+    (borrow table).insert(deep key, (ref a).as_str());
+    switch by (ref table).get(ref key) {
+        some found => {
+            (borrow key).push_str("ey");
+            println(ref format "{found} {key}");
+        }
+        none => {}
+    }
+    return 0;
+}

@@ -204,7 +204,7 @@ private Checked? check_program(borrow Loaded loaded) {
     if only_warnings(ref diags) {
         add_diags(borrow diags, expand(borrow loaded.module));
     }
-    mut TypeInfo info = new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""), new Map<Span, String>(), new Map<Span, String>(), new Map<Span, bool>());
+    mut TypeInfo info = new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""), new Map<Span, String>(), new Map<Span, String>(), new Map<Span, bool>(), new Map<Span, Callee>(), new Map<Span, bool>(), new Map<String, bool>());
     // Types are only checked once every name is known.
     if only_warnings(ref diags) {
         mut Typed result = check_types(ref loaded.module, ref names.block_modes);
@@ -276,9 +276,12 @@ private extern "C" {
 private String run_name() {
     int stamp = now_ms();
     int process = unsafe { c_process_id(); } as int;
-    ptr<uint8> somewhere = hkl_mem_alloc(1);
-    int more = (somewhere as int) % 1000000 + cpu_ms();
-    hkl_mem_free(copy somewhere);
+    mut int more = cpu_ms();
+    unsafe {
+        ptr<uint8> somewhere = hkl_mem_alloc(1);
+        more += (somewhere as int) % 1000000;
+        hkl_mem_free(copy somewhere);
+    }
     return format "{stamp}-{process}-{more}";
 }
 
@@ -611,8 +614,10 @@ private bool rename_file(ref str from, ref str to) {
     ptr<uint8> old_name = hkl_c_string(ref from);
     ptr<uint8> new_name = hkl_c_string(ref to);
     int32 result = unsafe { c_rename(copy old_name, copy new_name); };
-    hkl_c_string_free(copy old_name);
-    hkl_c_string_free(copy new_name);
+    unsafe {
+        hkl_c_string_free(copy old_name);
+        hkl_c_string_free(copy new_name);
+    }
     return result == 0;
 }
 
@@ -621,8 +626,10 @@ private int file_size(ref str path) {
     ptr<uint8> name = hkl_c_string(ref path);
     ptr<uint8> how = hkl_c_string("rb");
     ptr<uint8> file = unsafe { c_open(copy name, copy how); };
-    hkl_c_string_free(copy name);
-    hkl_c_string_free(copy how);
+    unsafe {
+        hkl_c_string_free(copy name);
+        hkl_c_string_free(copy how);
+    }
     if (file as int) == 0 {
         return 0;
     }
@@ -819,7 +826,7 @@ private Generated? compile(borrow Loaded loaded, copy BuildKind kind, copy bool 
             }
             GenOptions options = new GenOptions(copy opaque, kind == BuildKind::Release, move debug, false, replace(borrow loaded.units, no_units()), copy split, copy whole, move places);
             mut Checked found = move checked;
-            TypeInfo info = replace(borrow found.info, new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""), new Map<Span, String>(), new Map<Span, String>(), new Map<Span, bool>()));
+            TypeInfo info = replace(borrow found.info, new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""), new Map<Span, String>(), new Map<Span, String>(), new Map<Span, bool>(), new Map<Span, Callee>(), new Map<Span, bool>(), new Map<String, bool>()));
             mut Generated made = generate(ref loaded.module, move info, ref found.block_modes, move options);
             if (ref made.diags).len() > 0 {
                 report(ref made.diags, ref loaded);
@@ -1003,6 +1010,124 @@ private void push_linking(borrow List<String> words, ref Loaded loaded, copy boo
     }
 }
 
+// Whether a word names zig, which builds C with `zig cc`.
+private bool names_zig(ref str word) {
+    for (int i in 0..(ref word).len() - 2) {
+        if word[i] == 'z' && word[i + 1] == 'i' && word[i + 2] == 'g' {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The program that compiles the description of a resource of Windows: `zig rc` when
+// zig builds the program, else `llvm-rc` from beside clang.
+private List<String> resource_compiler(ref Clang clang) {
+    mut List<String> words = new List<String>();
+    for (int i in 0..(ref clang.words).len()) {
+        if names_zig(ref clang.words[i]) {
+            (borrow words).push(new String(ref clang.words[i]));
+            (borrow words).push(new String("rc"));
+            return words;
+        }
+    }
+    String program = find_program(ref clang.words[0]);
+    if (ref program).len() > 0 {
+        PathParts parts = path_parts(ref program);
+        ref String dir = ref parts.dir;
+        str between = path_separator();
+        String beside = find_program(ref format "{dir}{between}llvm-rc");
+        if (ref beside).len() > 0 {
+            (borrow words).push(move beside);
+            return words;
+        }
+    }
+    (borrow words).push(new String("llvm-rc"));
+    return words;
+}
+
+// The icon of a program for Windows as a resource for the linker, made from the file
+// that `icon` in `hkl.toml` names. Gives the path of the resource, an empty text if
+// there is no icon or the program is not for Windows (other systems keep no icon in
+// a program), or nothing if it could not be made, after saying why. With `cached`,
+// the resource is kept in the cache under a name made from the icon's bytes: the
+// linker's command, which the cache keeps too, changes exactly when the icon does.
+// Otherwise it is made for this build only, and `passing` gets it, to be removed.
+private String? icon_resource(ref Loaded loaded, ref Clang clang, copy bool cached, borrow List<String> passing) {
+    if (ref loaded.icon).len() == 0 || !target_windows() {
+        return new String("");
+    }
+    mut String bytes = new String("");
+    switch by read_file(ref loaded.icon) {
+        ok found => { bytes = move found; }
+        error problem => {
+            ref String icon = ref loaded.icon;
+            eprintln(ref format "cannot read the icon {icon}");
+            return none;
+        }
+    }
+    List<String> compiler = resource_compiler(ref clang);
+    String tool = command_line(ref compiler, "");
+    String key = digest(ref format "{bytes}\n{tool}");
+    String dir = cache_dir();
+    str between = path_separator();
+    mut String resource = temp_path("icon.res");
+    mut String made = new String(ref resource);
+    bool keep = cached && open_cache(ref dir);
+    if keep {
+        resource = format "{dir}{between}icon-{key}.res";
+        if file_exists(ref resource) {
+            return resource;
+        }
+        // Written under a name of its own and then renamed, as objects are.
+        made = temp_path("icon-made.res");
+    }
+    // The icon by its full path: the resource compiler looks for it from elsewhere.
+    String forward = forward_path(ref loaded.icon);
+    str given = (ref forward).as_str();
+    bool rooted = (ref given).len() > 0 && (ref given).byte(0) == '/';
+    bool on_drive = (ref given).len() > 1 && (ref given).byte(1) == ':';
+    mut String icon = new String(ref given);
+    if !rooted && !on_drive {
+        String here = forward_path(ref current_dir());
+        icon = format "{here}/{given}";
+    }
+    String described = temp_path("icon.rc");
+    switch by write_file(ref described, ref format "1 ICON \"{icon}\"\n") {
+        ok => {}
+        error problem => {
+            eprintln(ref format "cannot write {described}");
+            return none;
+        }
+    }
+    mut List<String> words = deep compiler;
+    (borrow words).push(new String("-fo"));
+    (borrow words).push(new String(ref made));
+    (borrow words).push(new String(ref described));
+    int code = run_words(ref words, "");
+    remove_file(ref described);
+    if code != 0 || !file_exists(ref made) {
+        remove_file(ref made);
+        eprintln(ref format "`{tool}` could not make a resource of the icon {icon}");
+        return none;
+    }
+    if !keep {
+        (borrow passing).push(new String(ref resource));
+        return resource;
+    }
+    if !rename_file(ref made, ref resource) {
+        // Another compiler put the same resource there first; or the cache cannot
+        // take it, and this one is used and removed afterwards.
+        if file_exists(ref resource) {
+            remove_file(ref made);
+        } else {
+            (borrow passing).push(new String(ref made));
+            return made;
+        }
+    }
+    return resource;
+}
+
 // Compiles a whole program in one text with clang, straight to the program: the way
 // a debug build and a release build are made.
 private bool build_whole(ref Loaded loaded, ref str ir, ref str exe, ref BuildSetup setup, ref Clang clang) {
@@ -1027,10 +1152,27 @@ private bool build_whole(ref Loaded loaded, ref str ir, ref str exe, ref BuildSe
     push_optimising(borrow words, copy setup.kind);
     (borrow words).push(new String(ref ir_path));
     push_linking(borrow words, ref loaded, copy setup.shared_libc);
+    mut List<String> passing = new List<String>();
+    switch by icon_resource(ref loaded, ref clang, !setup.no_cache, borrow passing) {
+        some resource => {
+            if (ref resource).len() > 0 {
+                (borrow words).push(move resource);
+            }
+        }
+        none => {
+            if !setup.keep {
+                remove_file(ref ir_path);
+            }
+            return false;
+        }
+    }
     (borrow words).push(new String("-o"));
     (borrow words).push(new String(ref exe));
     push_system_libraries(borrow words);
     int code = run_words(ref words, "");
+    for (int i in 0..(ref passing).len()) {
+        remove_file(ref passing[i]);
+    }
     // Kept after a failure too: it is what the message is about.
     if code == 0 {
         if !setup.keep {
@@ -1247,6 +1389,22 @@ private bool build_units(ref Loaded loaded, ref List<GenUnit> units, ref str exe
     push_target(borrow extra);
     push_optimising(borrow extra, copy setup.kind);
     push_linking(borrow extra, ref loaded, copy setup.shared_libc);
+    // The icon is named among the words, so the linker's command that the cache keeps
+    // is another one for another icon.
+    switch by icon_resource(ref loaded, ref clang, copy cached, borrow passing) {
+        some resource => {
+            if (ref resource).len() > 0 {
+                (borrow extra).push(move resource);
+            }
+        }
+        none => {
+            remove_file(ref list_path);
+            for (int i in 0..(ref passing).len()) {
+                remove_file(ref passing[i]);
+            }
+            return false;
+        }
+    }
     if target_macos() {
         (borrow extra).push(new String("-Wl,-dead_strip"));
     } else if !target_windows() {
@@ -1624,13 +1782,14 @@ public int run_command(ref str file, ref BuildSetup setup) {
     }
     mut List<String> words = new List<String>();
     (borrow words).push(new String(ref exe));
-    mut int code = run_words(ref words, "");
+    int code = run_words(ref words, "");
     remove_file(ref exe);
-    if code < 0 {
-        code = 0;
-    }
-    if code > 255 {
-        code = 255;
+    // The exit code is passed on as it is. On Windows a program that crashed ends
+    // with the code of the exception, such as 0xC0000005 for an access to memory it
+    // does not have; elsewhere one that a signal ended gives 128 plus the signal.
+    if on_windows() && code < 0 {
+        uint32 exception = code as uint32;
+        eprintln(ref format "the program crashed with the exception {exception:#X}");
     }
     return code;
 }

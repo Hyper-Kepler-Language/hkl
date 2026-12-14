@@ -38,6 +38,32 @@ Guiding rules:
 | Other | `bool`, `char` (Unicode scalar), `void` | |
 
 - No implicit narrowing conversions; use `as`.
+
+```
+int a = 3.0e30 as int;      // 9223372036854775807, the largest `int`
+uint8 b = -1.5 as uint8;    // 0
+int c = nan as int;         // 0
+int d = -2.9 as int;        // -2: the fraction is dropped
+```
+
+- `as` from a float to a whole number drops the fraction. A value that does not fit
+  the type becomes the nearest number that does: the largest or the smallest. NaN
+  becomes 0. This is the same in every build.
+
+```
+void set(borrow int x) { x = 5; }
+mut int32 small = 1;
+set(borrow small);          // error: expected `borrow int`, found `borrow int32`
+int32? maybe = 5;
+int? wider = copy maybe;    // error
+int widened = copy small;   // fine: a number on its own is widened
+```
+
+- A whole number widens to a larger type of the same kind on its own. Inside another
+  value (`T?`, `T!E`, a tuple, an array, the arguments of a generic type) and behind a
+  reference, a slice, a `heap` or a `ptr`, the types have to be the same: the value is
+  used where it is and nothing converts it. A number or `none` written out still takes
+  the type it is wanted as.
 - Numeric literals adapt to the type they are used with.
 - Integer overflow traps in debug builds.
 
@@ -47,6 +73,20 @@ Guiding rules:
   8-bit types it has to be a character that is a single byte in a text, so `'é'` does
   not fit a `uint8`. This is for working with the bytes of a text. A value of type
   `char` is not a number; it is turned into one with `as`.
+
+```
+char a = byte as char;                 // every `uint8` is a character
+char b = 0x2603 as char;               // a number written out is checked
+char? c = code as char?;               // `none` for a number that is no character
+char d = unsafe { code as char; };     // the program knows it is one
+```
+
+- A character is a number up to 0x10FFFF that is not one from 0xD800 to 0xDFFF.
+  A number becomes a `char` with `as` when it is a `uint8` or a number written out
+  that is a character ("55296 is not a character").
+- Any other whole number may be none: `as char?` gives the character, or `none`.
+  Where the program knows the number is a character, `as char` inside `unsafe` is
+  the same without the check.
 
 ## Compound types
 
@@ -215,7 +255,10 @@ Extent none = new Extent();        // no info: `Extent` means its zero
 - `with Zero` is checked where it is written. Every field must have a zero as seen
   from there, an enum without numbers needs a variant numbered 0, and a field that is
   a generic `T` needs `extend<T: Zero> Box<T> with Zero { }`. Only a `type` or an
-  `enum` says it, and only for all its generic arguments.
+  `enum` says it, and only for all its generic arguments. Only the package that
+  declares a type says `with Zero` for it: a program cannot give `Shared<T>` of the
+  standard library a zero. A type that is not declared (a number, `T?`, a slice)
+  belongs to the standard library.
 - An enum with numbers may hold any number of its type (a `switch` over it needs
   `default`), so one that says `with Zero` has the number 0 as its zero even when no
   variant has it: `enum Driver: int32 { Proprietary = 1, Open = 2 }` with
@@ -482,7 +525,7 @@ omitted for literals and temporaries.
 | Mode | Meaning | Restriction |
 |---|---|---|
 | `copy` | Shallow copy; caller keeps the original | Only types that own no resource |
-| `deep` | Deep copy | Type must implement `Deepcopy` |
+| `deep` | Deep copy | Type must implement `Deepcopy`, or be a `T?`, `T!E`, tuple, array or `heap<T>` of such types |
 | `ref` | Shared read-only reference | |
 | `borrow` | Exclusive mutable reference | Variable must be `mut` |
 | `move` | Ownership transfers; caller cannot use it afterwards | |
@@ -529,8 +572,101 @@ mode borrow (a) {        // only the listed variables
 
 ## Lifetimes
 
-- Syntax: `ref<a> T` and `borrow<a> T`. The names are checked for being declared.
-- Most functions write no lifetime. The borrow checker works without them; see below.
+```
+type Holder<a> {
+    str name;
+}
+
+extend<a> Holder<a> {
+    void rename(borrow self, ref<a> str name) { self.name = copy name; }
+    str name(ref self) { return self.name; }
+}
+
+ref<a> str longest<a>(ref<a> str x, ref<a> str y) {
+    return if (ref x).len() > (ref y).len() { x; } else { y; };
+}
+
+void split_words<a>(ref<a> str text, borrow<a> List<str> words) { ... }
+
+extend Picker {
+    ref<a> str pick<a>(ref self, ref<a> str other) { return other; }
+}
+```
+
+- A function keeps nothing it is given, unless its declaration says so. It may not
+  store what a parameter refers to in what another parameter refers to (`self`
+  included), nor in a module-level variable: "`self` would keep a reference to `name`,
+  but a function keeps nothing it is given unless its declaration says so: give both
+  the same lifetime, like `<a>` after the name of the function and `ref<a>` or
+  `borrow<a>` on both".
+- A lifetime is a lowercase name declared with the generic parameters: `longest<a>`,
+  `extend<a> Holder<a>`, `type Holder<a>`. It is written after `ref` or `borrow`
+  (`ref<a> str`), or as an argument of a type that declares one (`Holder<a>`), and
+  only where a function is declared (see "Where a lifetime is written" below).
+- Parameters that name the same lifetime are joined: what one refers to may be stored
+  in the other, if that one is a `borrow`, or a `ref` to a type that holds a `Cell`
+  (`(ref cell).set(view)` keeps `view` in `cell`).
+- A generic parameter is a name too: `List<T>::push(borrow self, move T value)` keeps
+  `value`, since both name `T`. In an interface, `self` names the parameters of the
+  interface.
+- A `ref` or `borrow` parameter is a reference to a place of the caller, and the value
+  in that place may refer to more. A name in the type (`ref List<T> items`) joins only
+  what the value refers to; a lifetime after the mode (`ref<a> String text`) joins the
+  place as well: `borrow<a> List<str> words` names the list and the texts in it. A
+  value taken out of the place, by `copy` (`copy items[0]`) or by `move` (which only a
+  value that can be copied allows), refers to what that value refers to, not to the
+  place.
+- At a call, the arguments keep what the declaration says and nothing else:
+  `(borrow names).push(copy view)` keeps what `view` refers to borrowed while `names`
+  is in use; `(borrow commands).begin(ref pass, ref [background])` keeps nothing.
+- A method of an `extend ... with` block keeps and hands back what the method of the
+  interface says, whatever its own declaration says: calls through the interface
+  trust that. A `next` of `Iterator<T>` hands out what the iterator refers to, so it
+  cannot hand out a view of a list the iterator owns.
+- A call of a function value keeps nothing of its arguments. A function whose
+  lifetimes let it keep something cannot be used as a value: "`put` may keep what it
+  is given, as its lifetimes say, so it cannot be used as a value".
+- A type's lifetimes are names for joining parameters, nothing more: a value with
+  references keeps all it refers to borrowed while it is in use, whatever lifetimes its
+  type has.
+
+What a result refers to:
+
+- A result whose type names a lifetime (`ref<a> str`, `Holder<a>`) refers to the
+  parameters that name it; with the lifetime after `ref`, to their places too.
+- A result whose type names a generic parameter (`T?`, `List<U>`) refers to what every
+  parameter that names a generic parameter refers to: a value of one generic parameter
+  may have been made of a value of another by the functions of their interfaces.
+- A result that is a reference or view and names nothing (`str`, `ref Item`, a type
+  with a reference field and no lifetime written) refers to `self` and to what is
+  handed over by `copy` or `move`, if there is a `self` that refers to anything;
+  without one, to every parameter that refers to anything.
+- A function may return only references that come from what its result refers to:
+  "this returns a reference to `other`, but the result of a method refers to `self`
+  only: give `other` and the result the same lifetime, like `<a>` after `pick`, and
+  `ref<a>` on the result and on `other`".
+
+Where a lifetime is written:
+
+```
+void look<a>(ref<a> Holder holder) {}      // `a` names the place and all inside it
+void read<a>(ref Holder<a> holder) {}      // `a` names what is inside only
+void both<a>(ref<a> Holder<a> holder) {}   // error: `a` after the mode says it all
+type Pair<a> { ref<a> String left; }       // error: no lifetime on a field
+ref<a> str kept = ref text;                // error: no lifetime in the type of a variable
+```
+
+- A lifetime after `ref` or `borrow` names the place the parameter points at and all
+  that the value there refers to. A lifetime in the type (`Holder<a>`) names only what
+  the value refers to. Writing the same name in both places is an error: "`a` after
+  the mode names all that `holder` refers to already: leave it out of the type".
+- A field has the lifetimes of the type it is in. A lifetime is not written on a
+  field, but where the type is used: "a field has the lifetimes of the type it is in:
+  leave `a` out here, and name it where `Holder` is used, like `Holder<a>`".
+- A lifetime is written only where a function is declared. In the type of a variable
+  or of a closure it is an error, since it would say nothing: "a lifetime is written
+  only where a function is declared, not in the type of a variable: leave `a` out, the
+  checker follows what it refers to".
 
 ## Borrow checking
 
@@ -612,26 +748,143 @@ str part = first_part(make_text());             // `first_part(ref String text)`
 Holder held = new Holder(copy step, fresh());   // `fresh()` belongs to `held`
 ```
 
-- The result of a method refers to its receiver; the result of a function may refer to
-  any of its reference arguments. A value made right there and given without a mode
-  where the call takes `ref` or `borrow` (`look(make())`, `make().as_str()`, a `ref`
-  field in `new`) is a temporary that the result may refer to. A value given by `copy`
-  or `move` belongs to the callee, or to what `new` makes: nothing refers to it.
+- What a call gives back refers to the arguments its declaration says (see
+  "Lifetimes"): `(ref table).get(ref key)` refers to the values of `table`, not to
+  `key`, and does not keep `table` borrowed when `get` hands out a copy of a value. A
+  value made right there and given without a mode where the call takes `ref` or
+  `borrow` (`look(make())`, `make().as_str()`, a `ref` field in `new`) is a temporary
+  that the result may refer to. A value given by `copy` or `move` belongs to the
+  callee, or to what `new` makes: nothing refers to it. `new`, tuples and arrays refer
+  to all their values; a call of a function value to what all its arguments refer to
+  (and to the places they hand over, if its result is a view that no generic parameter
+  names), and to what it captured.
 - A closure that captures refers to what it captures; a plain function and an
   `extern function` refer to nothing.
 - A reference cannot be stored in something that lives longer than the value it points
   at: `(borrow names).push((ref s).as_str())` is an error when `s` dies before `names`.
-- A reference cannot be pointed somewhere else. Assigning to a `ref` or `borrow` variable,
-  or to a field of that type, writes through it.
+- Storing through a `borrow` variable stores in what it points at:
+  `borrow List<str> into = borrow names; (borrow into).push(view);` keeps `view` in
+  `names`.
+- A module-level variable cannot keep a reference to anything: it lives as long as the
+  program.
+- What a function owns, a parameter passed by `copy` or `move` and what a closure made
+  in it captures, is gone when the function returns: nothing the caller lent may keep
+  a reference to it.
+- A reference to an element of a slice, or to what a `ref` field points at, refers to
+  where the slice or the field points, not to the variable that holds it.
+- `deep` copies what a value owns, not what it refers to: `deep` of a `List<str>`
+  refers to the same texts.
+
+```
+type Cursor { ref String target; }
+
+cursor.target = new String("x");      // error: `target` is a `ref` field
+(ref h).get().count = 5;              // error: what `get` gives is a `ref`
+(borrow (ref h).get().numbers).push(5);   // error
+borrow String text_of(ref self) { return self.text; }   // error: `self` is a `ref`
+(borrow h).get_mut().count = 5;       // fine: `get_mut` gives a `borrow`
+```
+
+- A reference cannot be pointed somewhere else. Assigning to a `borrow` variable, or
+  to a `borrow` field, writes through it.
+- Nothing is changed through a `ref`, wherever it is in a place: a `ref` variable, a
+  `ref` field, what a call gives by `ref`, or `(ref x)`. This holds for assigning,
+  for `+=` and the like, for `borrow` of the place, for a receiver or an argument
+  that is taken by `borrow`, and for a `borrow` result or variable made from the
+  place.
+- A place may start from what a call gives by `borrow`. A part of what a call gives
+  by value is no place: assigning to it is an error, since the value is gone at the
+  end of the statement. A slice that a call gives (`as_mut_slice()[0] = 1`) is a
+  view, and its elements are places.
 - A function declared `ref T f(...)` cannot return a temporary: `return new Res(1);`.
 - Nothing may refer to a temporary after its statement. Storing a view of one in
   something that lives on (`(borrow names).push((ref text()).as_str())`), assigning it to
   an existing variable, returning it, or using it as the value of a block is an error.
   Declaring a new variable is fine, because that keeps the temporary for the block.
-- A value that owns a resource cannot be taken out through a reference: with
-  `ref Res a`, both `take(move a)` and `Res mine = move a;` are errors. Use `deep`, or
-  pass the reference on. A value that owns nothing is simply copied out. For a generic
-  `T` this is checked where the function is used.
+
+```
+String? kept(ref String? name, ref String text) {
+    String n = name?;                        // error: `?` would take the value out
+    String m = (move name).or(new String("x"));   // error: `or` takes it
+    heap<String> b = heap move text;         // error
+    return none;
+}
+```
+
+- A value that owns a resource cannot be taken out through a reference, on any path
+  that takes a value: storing or passing it (`take(move a)`, `Res mine = move a;`),
+  `?` (it takes the value, or hands the error on), a method that takes `move self` or
+  `copy self` (as `or`, `ok` and `error` do), `heap`, a `move` capture of a `heap`
+  closure, a part of a tuple or an array, `return` and the value of a block. Use
+  `deep`, `switch by` to look inside, or pass the reference on.
+- A value that owns nothing is simply copied out, also by `move`. It refers to what
+  that value refers to, not to the place it was in. For a generic `T` this is checked
+  where the function is used: "`opt_or` copies its `T`, but a `String` owns a
+  resource and cannot be copied".
+
+A value and itself:
+
+```
+n.view = (ref n.name).as_str();     // error
+text = text[2..(ref text).len()];   // fine: `text` views what it viewed before
+```
+
+- A value cannot keep a reference to itself or to a part of itself: it is moved and
+  changed as a whole. This holds for an assignment to a part (`n.view = ...`), to the
+  whole (`n = new Node(..., (ref n.name).as_str())`), and for a call that keeps an
+  argument in its receiver (`(borrow list).push((ref list[0]).as_str())`).
+- What a `str` or a slice views is not the variable that holds it.
+
+Module-level variables:
+
+```
+mut List<String> items = new List<String>();
+
+void grow() { (borrow items).push(new String("more")); }
+
+ref String r = ref items[0];
+grow();                 // error: `grow` may change `items`, but `r` still refers into it
+println(ref r);
+```
+
+- A reference into a `mut` module-level variable is followed like one into a local
+  variable: while it is in use, the variable cannot be changed.
+- No call may happen while it is in use that may change the variable. What a call may
+  change is worked out from the code: the `mut` module-level variables a function
+  borrows for changing, moves or assigns to, and those of every function it calls; a
+  method of an interface counts as all its implementations; operators, `deep`, `for`
+  over an iterator and texts with values count as the methods they call; every `drop`
+  counts everywhere; a call of a function value may change anything. That holds also
+  for a parameter or a variable that has the name of a function of the program: the
+  variable is what is called.
+- Such a reference cannot be handed back, nor kept in what the caller lent: the caller
+  cannot see when the variable changes.
+
+Slices that change:
+
+```
+mut int[] part = (borrow numbers)[0..2];
+part[0] = 10;                               // fine
+int[] seen = (ref numbers)[0..2];
+seen[0] = 10;                               // error: made with `ref`
+void double_all(borrow int[] items) { items[0] = items[0] * 2; }
+```
+
+- What a slice views is changed through it (`items[0] = v`, `borrow items[0]`,
+  `borrow items` handed to a call) only if the slice was made with `borrow`: from a
+  `borrow` of an array or a list (`(borrow numbers)[0..2]`,
+  `(borrow list).as_mut_slice()`). A slice made from a `ref` only reads. A slice made
+  in `unsafe` with `slice_of` refers to nothing the checker follows, and is changed
+  through as its variable allows.
+- A slice that a parameter holds only reads: a parameter passed by `copy` or `move`,
+  or a field of any parameter. A parameter that is a `borrow` of a slice
+  (`borrow int[] items`) can change what it views; to hand one over, the caller's
+  slice must have been made with `borrow`.
+- A slice made by a call of what it only reads, like `(ref list).as_slice()`, is not
+  changed through, not even right where it is made: `sort(borrow (ref
+  list).as_slice())` is refused, as it is for such a slice kept in a variable;
+  `sort(borrow (borrow list).as_mut_slice())` is fine.
+- `Arena::slice` takes the arena by `ref`, so what it hands out only reads.
 
 Limits:
 
@@ -640,7 +893,11 @@ Limits:
   changing or moving the whole value, and the other way round. The elements of an
   array or a list are not told apart: `xs[0]` and `xs[1]` count as all of `xs`.
 - What is behind a `ptr<T>` is not tracked. `unsafe` code is responsible for it.
-- A generic `T` is assumed not to be a reference when its uses are checked.
+- Inside a generic function, a value of a generic parameter is taken to be a view: it
+  may refer to what the arguments refer to. Where the function is used, the types are
+  known.
+- What the arguments of one call refer to is kept as one: a call that may keep `value`
+  in `list` keeps all that the argument `value` refers to.
 
 ## Functions and blocks
 
@@ -658,9 +915,38 @@ float32 area(ref Shape s) {
 - `switch by` must be exhaustive. An arm `Variant name => ...` binds the payload;
   `Variant (a, b) => ...` binds several values; `Variant => ...` binds nothing.
   `default => ...` is the catch-all arm.
-- `for` is always a for-each: `for (int index in 0..n) { ... }`. The loop variable is declared
-  with its type and is immutable like any other variable; `for (mut T x in ref xs)` opts in.
-  A variable used as the collection needs a mode: `for (uint8 b in ref bytes)`.
+```
+for (String name in ref names) { println(ref name); }             // a view of each
+for (ref Person who in ref people) { show(ref who); }             // a `ref` of each
+for (borrow String name in borrow names) { (borrow name).push_str("!"); }
+for (mut int x in ref numbers) { x += 1; }                        // a copy, changed here
+for (String word in (borrow words).drain()) { (borrow kept).push(move word); }
+```
+
+- `for` is always a for-each: `for (int index in 0..n) { ... }`. The loop variable is
+  declared with its type. A variable used as the collection needs a mode:
+  `for (uint8 b in ref bytes)`.
+- A loop that walks places (an array, a slice, a list, anything with `len` and `at`)
+  gives a view of each element: the collection keeps owning it, so the variable is
+  not moved out and not kept past its round.
+- Written `ref T`, the variable is a reference to the element in its place. Written
+  `borrow T`, it is one that changes the element there; the collection is then given
+  with `borrow`, and its elements must be ones that can be changed in their places:
+  not those of a `Set`, not the keys of a `Map` (its `entries()` only read), and of a
+  generic `C` only if `C` is `Contiguous` or `Associative`.
+- `mut T` makes the variable changeable. Of a loop that walks places this is only for
+  a `T` that can be copied bit by bit (numbers, `str`, plain types): changed, a view of
+  an element that owns memory would leave the collection with memory that is gone.
+  `ref` and `borrow` variables are never `mut`. Changing the variable of a range
+  changes where the loop goes on.
+- A loop that takes values with `next` (`drain()`, `each()`, an `Iterator` of the
+  program) gives the variable the value of its round, which it owns: it may be `mut`
+  and moved on, and it is not a `ref` or `borrow`. A range gives numbers, never a
+  reference.
+- A collection given by value, made there or moved in (`for (String s in move names)`),
+  belongs to the loop and is released when the loop ends; its elements are views too.
+- The variable is never written `move`, `copy` or `deep`: to take the values out of a
+  collection, loop over `(borrow values).drain()`.
 - Control flow: `if`, `else`, `while`, `for`, `break`, `continue`, all usable as expressions.
 
 ## dynamic
@@ -700,10 +986,12 @@ show(chosen(4));
 - A function value is called like a function. One held in a field is called as
   `(button.on_press)(50)`.
 - Function values can be compared with `==`, and copied freely.
-- A generic function and a function of C declared in an `extern` block cannot be used
-  as values; wrap them in an ordinary function. A function declared `extern "C"` with
-  a body is a value of type `extern function<...>` (see "Unsafe and C interop"), and
-  fits a plain `function<...>` too.
+- A generic function, a function of C declared in an `extern` block, a function
+  declared `unsafe` and a function whose lifetimes let it keep something (see
+  "Lifetimes") cannot be used as values; wrap them in an ordinary function. A function
+  declared `extern "C"` with a body is a value of type `extern function<...>` (see
+  "Unsafe and C interop"), and fits a plain `function<...>` too, unless it is declared
+  `unsafe extern "C"`.
 
 ### Closures
 
@@ -736,6 +1024,10 @@ function<int(copy int)> square = function int(copy int x) { return x * x; };
 - A variable captured with `ref` or `borrow` stays borrowed for as long as the closure is
   used, by the same rules as a reference: while a closure holds `borrow total`, `total`
   cannot be read or changed directly.
+- A closure may store what it captures in another of its captures: the place that
+  makes the closure counts as keeping each in the others. It keeps nothing of its
+  parameters, as a call of a function value keeps nothing: what a parameter points to
+  lives for one call.
 - A closure made with `heap` owns what it captures and can go anywhere:
 
   ```
@@ -830,6 +1122,9 @@ int size = switch by find(items, 3) {
   - `or`, `ok` and `error` take the value they are called on: written on a variable
     they need `move` or `copy`, as in `(move maybe).or(0)`; on the result of a call
     they need nothing. What is not handed back is released. Nothing is allocated.
+    On a reference they copy the value out, so there they work only for a value that
+    owns nothing: `(ref counts).small().or(0)` is fine, `(ref h).name().or(...)` of a
+    `String?` is an error.
   - They work in generic code like any method, and one after the other:
     `first().or(second().or(0))`.
 - `replace(borrow place, value)` puts a new value in a place and hands back the one that
@@ -875,6 +1170,18 @@ extend Vec2 {
   A deep copy reaches through what a value holds: a `heap<T>` gets an allocation of its
   own, and a `T?`, `T!E`, tuple or array has its parts copied.
   It requires every field to implement `Deepcopy`. Write the body by hand for special cases.
+
+  ```
+  String? copied = deep maybe;           // a `T?`, `T!E`, tuple, array or `heap<T>`
+  (String, int) pair_copy = deep pair;   // copies every part that owns something
+  heap<Shape> d = deep shape;            // error: a `heap<Shape>` cannot be deep-copied
+  ```
+
+  - `deep` works on a `T?`, a `T!E`, a tuple, an array and a `heap<T>` when every part
+    in them can be deep-copied; the built-in `Error` of `T!` owns nothing and always
+    can.
+  - A `heap` value of an interface and a `heap` closure cannot be deep-copied: what is
+    behind them is not known where the copy is made.
 - `auto` works with every built-in interface. User interfaces can support it too; see
   "`auto` for your own interfaces".
 - `extend` can also give methods to the shapes that are built in:
@@ -1019,13 +1326,33 @@ measure(ref some_square);
   type say that it implements the interface: with `<T: Shape>`, a `ref T` is a
   `ref Shape` and a `heap<T>` a `heap<Shape>`. Without the bound it is an error that
   names the bound to declare.
+
+```
+heap<Speaker> escape() {
+    String s = new String("hello");
+    return heap new Talker((ref s).as_str());   // error
+}
+
+heap<Speaker> boxed<T: Speaker>(move T value) { return heap move value; }
+boxed(new Talker((ref text).as_str()));         // error: `T` refers to `text`
+```
+
+- A `heap` value of an interface hides the type behind it, and so what that type
+  refers to: a value that refers to something cannot become one. "this value refers
+  to `s`, so it cannot become a `heap` value of an interface".
+- A value that refers to nothing can: one made of owned values, or of texts written
+  in the program.
+- In generic code a value of a generic parameter may become one. Where the function
+  is used, that parameter must stand for a type that refers to nothing.
 - The methods of the interface can be called on it, also the ones whose body is
   written in the interface, and the methods of the interfaces it requires: with
   `interface Component: EventHandler`, a `heap<Component>` has the methods of
   `EventHandler` too, and of what that requires in turn. A method cannot be called
-  this way if it has generic parameters or uses `Self` besides `self`, because that
-  depends on the type behind the value. Use a generic parameter `<T: Shape>` where
-  those are needed.
+  this way if it has generic parameters, uses `Self` besides `self`, or takes `self`
+  by `move`, `copy` or `deep`, because that depends on the type behind the value:
+  "`into_name` cannot be called on a value of the interface `Shape`: it takes
+  `move self`, which needs the type behind the value". Use a generic parameter
+  `<T: Shape>` where those are needed.
 - A `switch by` over a value of an interface asks which type is behind it. An arm
   names a type that implements the interface, and may give the value a name:
 
@@ -1153,6 +1480,21 @@ tools = { path = "../tools" }
 
   Paths are relative to the package. What the packages a program imports from ask for
   is linked too.
+- `hkl.toml` may give the program an icon, under `[package]`:
+
+  ```
+  [package]
+  name = "app"
+  icon = "art/app.ico"
+  ```
+
+  The path is relative to the package, unless it is absolute. The file must be there
+  and be an icon file of Windows (`.ico`); else `check` and a build stop with an error
+  that names it. A program built for Windows carries the icon, and Explorer and the
+  taskbar show it. Programs of other systems have no icon inside them: there the key
+  is checked the same way and does nothing else.
+- Only the package of the main file gives the program its icon; the icon of a package
+  it imports from is not used, and not checked.
 - A package only sees its own dependencies, not those of the packages it depends on.
 - Which package a file of the program belongs to follows how it is imported. The main
   file is in the main package. A module imported with a dependency's name in front is
@@ -1174,8 +1516,8 @@ The standard library:
 - Only what belongs to the language itself needs no import: `Error` (behind `T!`),
   `Equal` and `Ordered` (behind `==` and `<`) with their implementations for the
   primitive types, `Drop`, `Deepcopy`, `From`, `Zero`, the methods of `str` (`len`,
-  `is_empty`, `byte`), `panic`, `assert`, `size_of` and `slice_of`. They are written
-  down in `std/builtin.hkl`, which is not a module and cannot be imported.
+  `is_empty`, `byte`), `panic`, `assert`, `size_of`, `size_for` and `slice_of`. They
+  are written down in `std/builtin.hkl`, which is not a module and cannot be imported.
 
 | Module | What it has |
 |---|---|
@@ -1228,10 +1570,13 @@ The standard library:
 - `set_env_var(name, value)` (`std::env`) gives a variable of the environment a value,
   for this program and for the programs it starts from then on; `remove_env_var(name)`
   takes one out. A name that is empty or has `=` in it fails with
-  `Error::InvalidArgument`. The environment belongs to the whole program: a program
-  sets its variables before it starts tasks. `env_vars()` gives every variable with
-  its value as a `Map<String, String>`. `program_path()` is the path of the file of
-  the running program, where `args()[0]` is the word it was started with.
+  `Error::InvalidArgument`. `set_env_var` and `remove_env_var` are `unsafe`: the
+  environment belongs to the whole program, and the C library reads it without a lock,
+  also inside other functions of C, so changing it while another task runs is
+  undefined. A program sets its variables in `unsafe`, before it starts tasks.
+  `env_vars()` gives every variable with its value as a `Map<String, String>`.
+  `program_path()` is the path of the file of the running program, where `args()[0]`
+  is the word it was started with.
 - All of it is written in hkl, the runtime included. There is no C code in the
   compiler or in a program: where something needs the operating system, it calls the
   C library (`malloc`, `putchar`, `fopen`, ...) through `extern "C"`.
@@ -1289,7 +1634,10 @@ one on top of the other:
   counted from the front.
 - A `Set<T>` holds each element once: `insert` says whether it was new, `remove`
   whether it was there, `contains`, and `set[i]` and `for` loops walk the elements
-  in the order they were added. It is a `Map` underneath.
+  in the order they were added. An element of a set is also its key, so it cannot be
+  changed in its place: `numbers[0] = 2` and `borrow numbers[0]` are errors. The same
+  holds for every type that finds its elements by what they are (it is `Lookup` but
+  not `Associative`). It is a `Map` underneath.
 - A `Map<K, V>` keeps its entries side by side, in the order they were added. A table
   of slots finds them; each slot holds the place of an entry and half of its key's
   hash, so that most keys that do not match are told apart without looking at the
@@ -1495,8 +1843,9 @@ manager, their parent and the code of the game all hold, these types are for it.
   program that runs an `invoke for` now and then counts the plain way again once its
   parts are done.
   The built-in `count_add`, `count_load` and `count_claim` do this, for types that
-  keep such a count themselves. A thread that C code starts on its own is not known
-  to hkl: what it calls must not touch a `Shared` of the program.
+  keep such a count themselves; they are `unsafe`, as they write through a pointer.
+  A thread that C code starts on its own is not known to hkl: what it calls must not
+  touch a `Shared` of the program.
 - A `Cell<T>` holds a value that can be copied, like a number: `get()` gives a copy
   and `set` puts a new value in, without any check, because nothing can refer into
   it. It is the type everything above is built on.
@@ -1533,8 +1882,13 @@ Most values are an allocation of their own, or a place in a list. These two type
 - What an arena hands out refers to the arena. While any of it is in use, the arena
   cannot be reset, moved or released: "`arena` cannot be borrowed for changing: `a`
   still refers to it". Nothing has to be freed and nothing can be used too late.
-- An arena holds values that can be copied (numbers, and types made of them), since
-  nothing in it is released one by one. One task has all of an arena.
+- An arena holds values that own nothing and refer to nothing: numbers, and types
+  made of them. Nothing in it is released one by one, and what a value refers to is
+  not known to live as long as the arena. Both are checked where `put` and `slice`
+  are called: "`put` keeps its `T` after the call, but a `str` refers to memory it
+  does not own, which may be gone by then". What refers: a `ref`, a `borrow`, a
+  slice, a `str`, a function value, a value of an interface, and a type with one of
+  those in it; a `ptr` is a number here. One task has all of an arena.
 - A `Pool<T>` keeps values of one type side by side. `insert(value)` gives a
   `Handle<T>`, `pool[handle]` is the value, `remove(handle)` takes it out as a `T?`,
   and `contains(handle)` says whether it is still there. `handles()` lists the handles
@@ -1593,9 +1947,20 @@ call: what each reads or writes is inside a slice, and is checked.
   the list as long as what C wrote.
 - `bytes_of(ref value)` is the bytes a value is kept in, as a `uint8[]` to read, and
   `(ref items).as_bytes()` those of the elements of a slice. Both are for types that
-  own nothing, which the compiler checks where they are called, so that no copy of
-  the bytes owns something twice. The bytes a type leaves free between its fields have
-  no set value.
+  are numbers side by side: every byte is written when a value is made, and every
+  pattern of bytes is a value. That is a number, a `ptr`, a C function as a value, an
+  enum with numbers whose variants carry nothing, and arrays, tuples and `type`s of
+  those with no room between the parts or after them, that own nothing (no `drop`)
+  and whose fields the code may use. Not a `bool` or a `char`, a `str` or a slice, a
+  `T?`, an enum whose variants carry values or have no numbers, nor a `Vector` whose
+  lanes are not a power of two. The compiler checks it where they are called:
+  "`bytes_of` hands out every byte of its `T`, but a `Gap` is not numbers side by
+  side: ...". A `type Gap { uint8 small; uint64 large; }` has seven bytes of room; put
+  the large fields first, or name the room as a field (`uint8[7] unused;`).
+- The same rule holds for `compare_bytes`, `as_mut_bytes`, `as_slice_of`,
+  `as_mut_slice_of`, `number_at` and `List<T>::from_bytes`: a type of the program that
+  says `with Number` is a number for arithmetic, but these take it only when it is
+  numbers side by side.
 - `number_at(ref bytes, at)` is the number whose bytes start at `at`, in the byte order
   of this machine (`std::bits` turns it round). `at` may be any place, also one where
   the number could not be in memory. A number that goes past the end stops the
@@ -1651,9 +2016,10 @@ that the processor works on all at once. The compiler keeps it in the vector reg
   A range does not take a part of a vector: turn it into an array first.
 - `+`, `-`, `*`, `/` and `%` work lane by lane on two vectors of the same type with
   number lanes, and so does `-` in front of one. Whole-number lanes follow the rules
-  of single numbers: a lane that does not fit its type, a division by zero and the
-  smallest number divided by -1 stop the program, and `--release` leaves these checks
-  out.
+  of single numbers: a lane that does not fit its type stops the program, and
+  `--release` leaves that check out; a lane divided by zero, the smallest number
+  divided by -1, and a lane shifted by less than 0 places or by its width or more stop
+  the program in every build.
 - `&`, `|`, `^`, `<<`, `>>` and `~` work lane by lane on whole-number lanes. On `bool`
   lanes, `&`, `|`, `^` and `!` combine masks lane by lane.
 - `as` from one vector to another with the same number of lanes converts every lane
@@ -1845,10 +2211,10 @@ mut BitSet seen = new BitSet();
   the whole width for 0), `leading_ones`, `trailing_ones`, and `parity` (whether the
   count of ones is odd). `lowest_bit` and `highest_bit` give the place of the lowest
   or highest 1 as an `int?`, `none` for 0.
-- Moving: `value << n` is only defined for `n` below the width of the type.
-  `shift_left(value, n)` and `shift_right(value, n)` are defined for every `n`: what
-  is moved out is gone, the width or more leaves 0, and a negative `n` moves the other
-  way. `shift_right` brings in zeros also for a negative number;
+- Moving: `value << n` stops the program for an `n` below 0 or not below the width of
+  the type. `shift_left(value, n)` and `shift_right(value, n)` are defined for every
+  `n`: what is moved out is gone, the width or more leaves 0, and a negative `n` moves
+  the other way. `shift_right` brings in zeros also for a negative number;
   `shift_right_signed` brings in copies of the highest bit, as `>>` does on a type
   with a sign. `rotate_left` and `rotate_right` take any count. `reverse_bits` turns
   the order of the bits round, `byte_swap` that of the bytes.
@@ -2137,6 +2503,10 @@ the program, the pipes of a program that was started, and a `Bytes` in memory.
   reader: `read_exact(borrow into)` fills the slice or fails with
   `Error::InvalidData`, `read_all()` gives everything that is left as a
   `List<uint8>`, and `read_text()` gives it as a `String`.
+- What a `read` that the program writes says it read is checked where the library
+  builds on it (`read_exact`, `read_all`, `read_text`, a `BufferedReader`): a number
+  below 0 or above the room it was given stops the program: "a `Reader` said it read
+  100000 bytes into room for 4096".
 - A `Writer` has `write(ref data)`, which writes all of the data, and `flush()`,
   which hands on what is held back on the way (nothing, for most of them). Written
   once for every writer: `write_text(text)` and `write_line(text)`, which adds `\n`.
@@ -2223,7 +2593,12 @@ int code = (borrow process).join()?;
   empty and its error output that of this program.
 - On Windows the program is started with `CreateProcess`, and the arguments are
   quoted the way programs there take their command line apart. Elsewhere this
-  program is doubled (`fork`) and the copy becomes the new program (`execvp`).
+  program is doubled (`fork`) and the copy becomes the new program (`execv`, or
+  `execve` when the command gives variables of the environment). Everything the copy
+  needs is made before the `fork`: the arguments, the environment, and the places
+  along `PATH` where the program may be. The copy then only calls what C allows at any
+  moment in a program with threads (`dup2`, `close`, `chdir`, `execve`, `_exit`, ...),
+  and asks for no memory.
 
 ## The network
 
@@ -2439,9 +2814,9 @@ How the implementation differs from the text below so far:
 
 - An `invoke` gives a handle wherever it is not assigned to a place of the result's
   type, not used as a statement, and not behind `wait`.
-- For a generic type, the bounds of `extend ... with Send { }` and
-  `extend ... with Share { }` say when it can be sent or shared:
-  `extend<T: Send> Lock<T> with Share { }`.
+- For a generic type, the bounds of `unsafe extend ... with Send { }` and
+  `unsafe extend ... with Share { }` say when it can be sent or shared:
+  `unsafe extend<T: Send> Lock<T> with Share { }`.
 - `cancel tasks;` is a call of `hkl_cancel(ref tasks)` in the built-in file, so
   `cancel 5;` gets the message of any argument of a wrong type. A task finds out that
   it was asked to stop in `pause` (`std::time`) and in `send` and `receive` of a
@@ -2496,8 +2871,9 @@ How the implementation differs from the text below so far:
   for some tens of microseconds before it sleeps, and so does the loop while its parts
   run. One loop uses these threads at a time; a loop that starts while another uses
   them, in a part of it or in another task, starts threads of its own.
-- The `mut` module-level variables that the body of an `invoke for` uses are warned
-  about where the body uses them. Calls are not followed, as they are for a routine.
+- The body of an `invoke for` is checked together with every function it calls, as a
+  routine is: the `mut` module-level variables it uses are warned about, where the
+  body uses them or at the call they go through.
 
 A program does several things at once by starting routines as tasks. There is no
 `async` and no `await`: a task has a stack of its own, so a function is the same
@@ -2527,14 +2903,18 @@ int sum = checksum("abc");               // an ordinary call, it runs right here
   - a `copy`, `deep` or `move` parameter, and the result, need a type that can be sent
     to another task;
   - a `ref` parameter needs a type that can be shared between tasks;
-  - a `borrow` parameter is allowed as it is: the borrow checker keeps everything else
-    away from the value while the task runs.
+  - a `borrow` parameter needs a type that can be sent to another task: the borrow
+    checker keeps everything else away from the value while the task runs, but not
+    from what the value shares with others, like a `Shared` owner whose other owners
+    stay behind. `routine void grow(borrow List<String> items)` is fine;
+    `routine void bump(borrow List<Shared<Cell<int>>> owners)` is refused.
 
   For a generic `T` this is checked where the routine is used.
 - Whether a type can be sent, and whether it can be shared, follows from its fields.
   There is no annotation, as with copying. A `ptr<T>` can be neither; a type that is
-  built on `unsafe` says so itself, with the interfaces `Send` (can be sent) and
-  `Share` (can be shared): `extend T with Send { }`.
+  built on `ptr` says so itself, with the interfaces `Send` (can be sent) and `Share`
+  (can be shared), and with `unsafe`, since the compiler cannot check it:
+  `unsafe extend T with Send { }`.
 - A method can be a routine; `self` counts as a parameter.
 - Only a named function can be a routine. There is no routine closure.
 
@@ -2620,7 +3000,9 @@ wait tasks;
 ```
 
 - `routine<Type name = value>` declares a live value. Inside the routine the name is a
-  variable that can be assigned to. Nothing else can change it.
+  variable that can be assigned to. Nothing else can change it. `attach`, `publish`
+  and `finish` of `Live<T>`, which the compiler calls where an `invoke` names a live
+  value, where the routine assigns to it and where it ends, are not public.
 - The starting value is required. If it holds a comparison, it stands in parentheses,
   because `>` ends the list.
 - The type must be one that can be copied.
@@ -2709,6 +3091,9 @@ int! main() {
   program, or as a module-level variable. There are no tasks that belong to nothing.
 - A group is never moved. It is passed by `ref`, also to routines, so a task can put
   more tasks into the group it is in.
+- A group is a variable of its own: it cannot be a field, be carried by a variant, or
+  be inside another value (`List<group>`, `group?`), which could be moved away from
+  what its tasks read.
 - A group holds on to the tasks that still run. A task that is done is let go of
   when the next one is started in the group, so a group that gets a task for every
   connection of a server does not grow with the connections it has had.
@@ -2742,6 +3127,8 @@ int! main() {
 
 - A `mut` module-level variable exists once for every task. Each task starts with the
   declared value. A program without tasks works as before.
+- A task has its own copy of every `mut` module-level variable, so nothing another
+  task does changes it. A reference into one is followed as in "Borrow checking".
 - The compiler warns where a routine, or something a routine calls, uses one: the
   change is not seen by the other tasks.
 - A module-level variable without `mut` exists once and is read by all tasks. If its
@@ -2757,6 +3144,9 @@ These are in the standard library, written in hkl.
 - Nothing is changed through a `ref`, also not in `unsafe`, except inside one built-in
   cell type, `Cell<T>`. The compiler may rely on that. Everything below is built on
   the cell.
+- `Send` and `Share` are said for a type only in the package that declares it:
+  "`Cell<T>` is declared in another package, so only that package can say `with
+  Share` for it".
 - A lock, `Lock<T>`, owns the value it guards. The value is reached only while the
   lock is held.
 - Atomic numbers: `Atomic`.
@@ -2780,6 +3170,10 @@ These are in the standard library, written in hkl.
   `Sender<T>`, and a receiving end, `Receiver<T>`, each a value that is owned. It is
   closed when the last sending end dies. Receiving gives a `T?`, so a `for` loop takes
   values until the channel is closed.
+- A value in a channel goes to another task and waits there until it is received, so
+  a channel carries no views: a `T` that is a reference, a slice, a `str`, a function
+  value or a value of an interface, or holds one, is refused by `Channel<T>::new` and
+  by `send`, `try_send` and `send_within`. Send a `String` instead of a `str`.
 - A pointer that counts its owners across tasks: `Shared<T>`. Making one is written
   out, like `heap`. A `Weak<T>` looks at its value without owning it. Both are
   described under "Values with several owners".
@@ -2808,10 +3202,11 @@ invoke for (int i in 0..1000) {
   machine, or the whole number in the environment variable `HKL_THREADS`. An empty
   range does nothing.
 - A part is a task like any other, also on a thread that ran parts before. It has its
-  own `mut` module-level variables, which start with the declared value; the compiler warns where the body uses one,
-  because what the loop does to it is not seen after the loop. `cancelled()` works
-  in a part: the parts are in a group that is in the group of the task that runs
-  the loop, so what stops that task stops them. `panic` stops the whole program.
+  own `mut` module-level variables, which start with the declared value; the compiler
+  warns where the body uses one, also through a call, because what the loop does to it
+  is not seen after the loop. `cancelled()` works in a part: the parts are in a group
+  that is in the group of the task that runs the loop, so what stops that task stops
+  them. `panic` stops the whole program.
 
 The parts run at the same time, so the body follows the rules of a routine that
 several tasks run at once:
@@ -2841,6 +3236,11 @@ several tasks run at once:
 - A task started in the body goes into a group from around the loop:
   `invoke work(i) in tasks`. An `invoke` without a group would belong to the
   function, from several tasks at once. `wait invoke ...` is fine.
+- What the body calls is checked as for a routine: no function it calls, also
+  further down, may get to a module-level variable that cannot be shared between
+  tasks: "the body of this `invoke for` calls `bump_total`, which gets to the
+  module-level variable `total`: that is a `Cell<int>`, which cannot be shared
+  between tasks". A `mut` one gets the warning a routine gets.
 
 ### Order of work
 
@@ -2867,6 +3267,7 @@ several tasks run at once:
       int32 snprintf(copy ptr<uint8> buffer, copy uint64 size, copy ptr<uint8> pattern, ...);
       float c_sqrt(copy float value) as "sqrt";
       int write_bytes(copy int32 file, copy ptr<uint8> data, copy uint64 count) as "write" windows "_write";
+      int32 c_stat(copy ptr<uint8> path, copy ptr<uint8> out) as "stat" macos x64 "stat$INODE64";
   }
   ```
 
@@ -2874,16 +3275,85 @@ several tasks run at once:
   `printf`. What is passed there is a number, a `ptr` or an enum with numbers; small
   numbers are widened the way C does it.
 - `as "name"` gives the name the function has in C when it should have another one in
-  hkl. A name for one system can follow: `windows`, `linux` or `macos`.
+  hkl. A name for one system can follow: `windows`, `linux` or `macos`. After the
+  system a processor can follow, `x64` or `arm64`, for a name on that system and
+  processor only. Where both fit, the one with the processor is used.
+- The processor is the one `--target` names (`x86_64-...` and `amd64-...` are `x64`;
+  `aarch64-...` and `arm64-...` are `arm64`). Without `--target` it is the processor
+  the compiler runs on. A `--target` that names no processor, like `--target macos`,
+  uses no name for one processor.
 - A text written in the program is followed by a zero byte in memory, so
   `str_start("%d\n")` is also a text as C wants it. A `str` that was cut out of another
   one is not: `hkl_c_string(ref text)` makes a copy that is, to be given back with
   `hkl_c_string_free`.
 - For code at this level the built-in declarations have: `str_start(ref text)` and
-  `str_from(start, len)` to get at the bytes of a text and to make a text from bytes;
-  `hkl_mem_alloc`, `hkl_mem_realloc` and `hkl_mem_free` for raw memory that the leak
-  check counts (`hkl_mem_realloc` of a null pointer is new memory); `wrapping_add`, `wrapping_sub` and `wrapping_mul` on every whole-number type, which
-  wrap around instead of stopping the program; `on_windows()` and `on_macos()`; and `program_args()`.
+  `str_length(ref text)` to get at the bytes of a text, and `str_from(start, len)` to
+  make a text from bytes, which is `unsafe` (nothing checks that the bytes are there,
+  or that they stay); `hkl_mem_alloc`, `hkl_mem_realloc` and `hkl_mem_free` for raw
+  memory that the leak check counts (`hkl_mem_realloc` of a null pointer is new
+  memory), and `hkl_c_string_free`, all `unsafe`; the `atomic_...` and `count_...`
+  functions, `unsafe` because they write through any pointer; `wrapping_add`,
+  `wrapping_sub` and `wrapping_mul` on every whole-number type, which wrap around
+  instead of stopping the program; `size_for::<T>(count)`, the size in bytes of
+  `count` values of `T`, which stops the program in every build when `count` is
+  negative or the size does not fit an `int`; `on_windows()` and `on_macos()`; and
+  `program_args()`.
+
+### Functions that need `unsafe`
+
+```
+public unsafe int read_at(copy ptr<int> place) {
+    return copy place[0];                       // the body is an `unsafe` block
+}
+
+extend Ring {
+    unsafe void put_unchecked(borrow self, copy int at, copy int value) { ... }
+}
+
+unsafe extern "C" int32 ascending(copy ptr<uint8> a, copy ptr<uint8> b) { ... }
+
+int first = unsafe { read_at(copy start); };
+int wrong = read_at(copy start);                // error: `read_at` is declared `unsafe`: calling it needs an `unsafe` block
+function<int(copy ptr<int>)> f = read_at;       // error: `read_at` is declared `unsafe`, so it cannot be used as a value: ...
+
+type Counter {
+    ptr<int> count;
+}
+
+unsafe extend Counter with Share {
+}
+```
+
+- A function or a method declared `unsafe` can be called only inside an `unsafe`
+  block, also from another `unsafe` function. It is for a function whose caller must
+  keep a promise that the compiler cannot check: that a pointer leads to a live
+  value, that no other task reads the environment, that memory is freed once.
+- The word stands after `public` or `private` and before everything else:
+  `public unsafe void atomic_store(...)`, `unsafe extern "C" int32 f(...) { }`.
+- The body of an `unsafe` function is an `unsafe` block: it may do there what needs
+  one without writing one. A closure in it is not part of that block, as in any
+  `unsafe` block.
+- A function that C declares in an `extern "C" { }` block is called only in `unsafe`
+  already; that is the same rule, and `unsafe` is not written there ("a function of C
+  is always called in an `unsafe` block, so it is not declared `unsafe`"). A function
+  with a body that C calls, `extern "C" int32 f(...) { }`, is called from hkl without
+  `unsafe` unless it says `unsafe extern "C"`.
+- A function declared `unsafe` is not a value of a `function<...>` type: a call
+  through the value would not need `unsafe`. Wrap the call in a function of your own
+  that keeps the promise. `unsafe extern "C"` still makes a C function as a value
+  (`extern function<...>`): that is called only in `unsafe` anyway, but it does not
+  fit a plain `function<...>`.
+- A method of an interface is not declared `unsafe`, nor a method in `extend ... with`
+  an interface: a call through the interface or through a generic parameter would not
+  see it. A routine is not declared `unsafe` either: what needs `unsafe` is called
+  inside it.
+- Whether a type can be sent to another task (`Send`) or shared between tasks
+  (`Share`) follows from what it is made of. A type built on `ptr` that is one anyway
+  says so with a promise: `unsafe extend Counter with Share { }`. Without `unsafe`
+  that is an error ("a type can be `Share` only by what it is made of, or by a promise
+  that the compiler cannot check: write `unsafe extend ... with Share { }`"), and
+  `unsafe` goes in front of no other `extend` block. Only the package that declares
+  the type makes that promise (see "What tasks share").
 
 ### The pointer to nothing
 
@@ -2904,9 +3374,9 @@ int now = unsafe { c_time(null<int>); };     // C's `time(NULL)`
 ### Functions that C calls
 
 ```
-extern "C" int32 ascending(copy ptr<uint8> a, copy ptr<uint8> b) {
-    int32 x = unsafe { (a as ptr<int32>)[0]; };
-    int32 y = unsafe { (b as ptr<int32>)[0]; };
+unsafe extern "C" int32 ascending(copy ptr<uint8> a, copy ptr<uint8> b) {
+    int32 x = (a as ptr<int32>)[0];
+    int32 y = (b as ptr<int32>)[0];
     return if x < y { -1; } else if x > y { 1; } else { 0; };
 }
 
@@ -2920,6 +3390,8 @@ int32 nine = triple(3);                   // an ordinary call, without `unsafe`
 - `extern "C"` in front of a function with a body makes it a function that C can
   call. It is hkl code like any other function: hkl calls it as always, without
   `unsafe`.
+- One that reads or writes through the pointers it is given says `unsafe extern "C"`,
+  so that hkl code calls it only in `unsafe` (see "Functions that need `unsafe`").
 - C passes numbers and pointers the same way hkl does, and nothing else, so such a
   function takes and gives only those: whole numbers, `float32` and `float64`, enums
   whose variants are numbers, `ptr<T>`, and C functions as values (below). Its
@@ -2980,8 +3452,9 @@ ptr<uint8> address = unsafe { c_cos as ptr<uint8>; };
   `GetProcAddress` is called. Both need `unsafe`. The null value is
   `null<uint8> as extern function<...>`. One that is not given is null (see "Zero").
 - A function declared `extern "C"` named right there also fits a plain
-  `function<...>` of the same parameters and result, since it is hkl code. A value of
-  type `extern function<...>` does not: it is called only in `unsafe`.
+  `function<...>` of the same parameters and result, since it is hkl code, unless it
+  is declared `unsafe extern "C"`. A value of type `extern function<...>` does not: it
+  is called only in `unsafe`.
 - A function of C declared in an `extern` block is not a value, and a C function
   that takes more arguments with `...` cannot be called through a value.
 - `extern function<...>` is the type `ExternFunction<F>` of the built-in file
@@ -3032,7 +3505,8 @@ These were not discussed; they are the parser's current behaviour and open to ch
   `copy` and `deep`, which hand over a copy and keep the caller's value.
 - A name may not be declared twice in the same block; an inner block may reuse it.
 - A pattern may leave out the names to ignore the payload: `Shape::Circle => ...`.
-- A lifetime argument may be left out: `Parser` for `type Parser<a>`.
+- A lifetime argument may be left out: `Parser` for `type Parser<a>`. Outside the
+  declaration of a function it is always left out (see "Lifetimes").
 - An interface is not a type: `void f(ref Named n)` is an error, `void f<T: Named>(ref T n)` is right.
 - An `extend ... with I` block must contain exactly the methods of `I`; methods with a
   body in the interface are optional.
@@ -3054,14 +3528,22 @@ These were not discussed; they are the parser's current behaviour and open to ch
   where `T` is a `float32`.
 - Widening keeps the kind: signed to larger signed, unsigned to larger unsigned, float to
   larger float. `uint8` to `int` needs `as`.
-- `as` converts between numbers, `char` and whole numbers, `bool` to a whole number,
-  between pointers and whole numbers, a variant of an enum with numbers to a whole
-  number, a whole number to `Kind?` of such an enum (`none` when no variant has the
-  number), and between an `extern function<...>` and a `ptr<...>`.
-- Calling a function of C declared in an `extern` block or through an
-  `extern function<...>`, turning an `extern function<...>` into a pointer or back,
-  following a `ptr` with `*`, and making a slice of memory with `slice_of` need an
-  `unsafe` block.
+- `as` converts between numbers, a `char` to a whole number, a `uint8` or a
+  character written out to a `char`, a whole number to `char?` (`none` for a number
+  that is no character), `bool` to a whole number, between pointers and whole
+  numbers, a variant of an enum with numbers to a whole number, a whole number to
+  `Kind?` of such an enum (`none` when no variant has the number), and between an
+  `extern function<...>` and a `ptr<...>`. A generic parameter is neither side of
+  `as`: what it does depends on the type. For numbers the bound `Number` has
+  `from_int`, `from_float` and `to_float`.
+- Calling a function declared `unsafe`, a function of C declared in an `extern` block
+  or a function through an `extern function<...>`, turning an `extern function<...>`
+  into a pointer or back, following a `ptr` with `*`, and making a slice of memory
+  with `slice_of` need an `unsafe` block.
+- The built-in `hkl_empty<T>()`, a value whose every byte is zero, is what the parser
+  writes for `live<T> name;` without a value. It is `unsafe`, and the parser writes
+  the call inside an `unsafe` block; a program that calls it needs one too.
+  `hkl_parallel` (`invoke for`) is not public: the compiler calls it by name.
 - Only a `mut` variable can be assigned to or passed with `borrow`. A variable declared
   without a value (`int x;`) may be assigned later without `mut`.
 - Nothing can be changed through a `ref`; a method with `borrow self` needs a `borrow` receiver.
@@ -3186,6 +3668,10 @@ extend<K> Box<K> { int doubled(ref self) { return self.value * 2; } }
 The compiler generates LLVM IR and has clang turn it into a program:
 `hklc build file.hkl [-o program]`. `hklc run file.hkl` builds and runs.
 
+- `hklc run` ends with the exit code of the program. On Windows a program that
+  crashed ends with the code of the exception, and `hklc run` says which one, as in
+  "the program crashed with the exception 0XC0000005"; elsewhere a program ended by a
+  signal gives 128 plus the signal.
 - The IR is an in-between step that nobody needs to see. It is written where temporary
   files go and removed after the build; the only thing a build leaves is the program
   (and, for `--debug`, what the debugger needs). `hklc build --keep-llvm` leaves the IR
@@ -3222,9 +3708,11 @@ The compiler generates LLVM IR and has clang turn it into a program:
   compiler has to be able to build for it: `HKL_CC="zig cc"` can for every system
   from any one; clang alone needs the C library of the other system. `run` takes no
   `--target`. For the commands that only print code (`ir`, `emit-llvm`), the name of
-  the system is enough: `hklc ir --target linux file.hkl`.
-- The generated code is the same for every processor of a system. A Linux program
-  for x64 and one for arm64 come from the same IR.
+  the system is enough: `hklc ir --target linux file.hkl`; that code has no C names
+  for one processor.
+- The generated code is the same for every processor of a system, except the C names
+  given for one processor (`as "stat" macos x64 "stat$INODE64"`). A Linux program for
+  x64 and one for arm64 come from the same IR.
 - On Windows a program carries its own copy of the C library, so it runs on any
   machine; that copy is about 108 KB, also for a program that does nothing. What the
   hkl code itself adds is small: about 1 KB for a program that prints one line, since
@@ -3283,6 +3771,10 @@ Rules that came with collections:
 
 - `value[i]` on a `type` calls its `at` method, which must return a reference:
   `ref T at(ref self, copy int index)`. It is used for reading and for `value[i] = x`.
+  An `at` that gives a value is refused where `value[i]` or a `for` loop uses it.
+- Through a generic `C`, `c[i] = x` and `(borrow c[i])` need a `C` whose elements can
+  be changed in their places: one bound by `Contiguous` or `Associative`. A
+  `Sequence` may be a `Set`, whose elements are found by what they are.
 - `for (T x in ref value)` works on any `type` that has `len` and an `at` that takes
   a whole number, and on one whose `entries()` gives such a type.
 - `for (T x in borrow value)` works on any `type` that has a method
@@ -3292,8 +3784,9 @@ Rules that came with collections:
   released at the end of the round otherwise. The thing that hands them out is changed
   by the loop, so it is passed with `borrow`, or made right there:
   `for (String word in new Words(text)) { ... }`.
-- The loop variable and the names in a `switch by` arm are views: the collection or value
-  keeps owning what they show.
+- The loop variable and the names in a `switch by` arm are views: the collection or
+  value keeps owning what they show. A loop variable written `ref T` or `borrow T` is a
+  reference to the element in its place (see "Functions and blocks").
 - An array passed where a slice is expected becomes a view of all its elements.
 
 ```
@@ -3314,8 +3807,19 @@ String[1] kept = [move text];          // written out: a move
   cannot be taken out of a reference, because it owns a resource").
 - A variable that owns something is put into an array or a tuple with `move` (or a
   copy with `deep`): `[text]` for a `String text` is an error that says so.
-- `ref [...]` and `borrow [...]` show the parts for the call without taking them:
-  `ref [text]` is fine for a `String text` and for a `ref String text`.
+```
+String text = new String("x");
+show_all(ref [text, new String("y")]);   // `text` is shown; the made one is released after the call
+change_all(borrow [text]);                // error: write `move text`, or `deep text`
+change_all(borrow [move text]);           // fine
+```
+
+- `ref [...]` and `ref (...)` show the parts for the call without taking them:
+  `ref [text]` is fine for a `String text` and for a `ref String text`. The variable
+  keeps its value; what was made in the literal is released after the statement.
+- `borrow [...]` takes its parts as any array does: the call may change them, which
+  a variable that is only shown would not see. A part that owns something is written
+  with `move` or `deep`.
 - `(ref xs).len()` works on arrays and slices.
 - A `ptr<T>` can be indexed inside `unsafe`: `data[i]`. There is no check.
 - What a raw pointer leads to is not tracked. Writing through one does not release the old
@@ -3369,6 +3873,9 @@ How it works:
   `move x` and `return x` hand the value on instead. A by-value parameter is released by
   the function that received it. Assigning to a variable releases its old value first.
 - A call result that nobody takes is released right away.
+- An element taken by value out of an array that is a temporary, as in
+  `String first = make()[0];`, is moved out: the other elements are released right
+  away.
 - Temporaries: a value that owns something and is not stored in a variable (the result of
   a call, a deep copy, a value made only to be passed by reference) is released at the end
   of its statement, unless something took it over by value before that. So
@@ -3394,9 +3901,25 @@ How it works:
   "main returned the error NotFound".
 - Unary `-` is checked like the other arithmetic: negating the smallest number of a type
   stops the program.
-- `+`, `-`, `*`, `/` and `%` on whole numbers stop the program (exit code 101) when the
-  result does not fit the type or the divisor is zero. `hklc build --release` and
-  `hklc run --release` leave these checks out.
+
+```
+int q = 10 / zero;          // stops the program: division by zero
+int8 r = -128 / minus_one;  // stops the program: the result does not fit
+int8 s = -128 % minus_one;  // 0
+int t = 1 << places;        // stops the program unless places is 0 to 63
+```
+
+- `+`, `-`, `*` and `-` in front of a whole number stop the program (exit code 101)
+  when the result does not fit the type. `hklc build --release` and
+  `hklc run --release` leave these checks out: the result then wraps around.
+- `/` and `%` stop the program when the divisor is zero, and `/` when it divides the
+  smallest number of a type by -1, whose result does not fit. These checks stay in a
+  `--release` build: without them the result is not defined at all. The remainder of
+  the smallest number divided by -1 is 0.
+- `<<` and `>>` stop the program when the number of places is below 0, or as large as
+  the number of bits of the type or larger, in every build. A number of places that is
+  written out, or a constant, is checked when the program is compiled: "`<<` by 70
+  places: a `int` has 64 bits, so it is shifted by 0 to 63".
 
 How values are represented:
 
@@ -3435,7 +3958,11 @@ How values are represented:
   is set with `llvm.memset`, one step however big it is. A variable that is given a
   value on every path before it is used gets no code for its zero.
 - Arithmetic on whole numbers uses LLVM's overflow-checking operations; `--release`
-  generates the plain ones.
+  generates the plain `add`, `sub` and `mul`, which wrap. Division, the remainder and
+  shifts are compares and a jump to the runtime in every build, since LLVM's `sdiv`,
+  `udiv`, `srem`, `urem`, `shl`, `lshr` and `ashr` are undefined or poison outside
+  their range. `as` from a float to a whole number is `llvm.fptosi.sat` or
+  `llvm.fptoui.sat`.
 - The function of the runtime that stops the program is marked `cold` and `noinline`
   for LLVM. A check that may stop the program (an index, a `Checked` value, `panic`)
   is then a compare and a jump to a call at the end of the function, out of the way
@@ -3530,6 +4057,10 @@ The compiler is written in hkl. Its source is the package in `src/`.
   build that finds everything in the cache does not start clang at all (unless C
   files of `[link]` are compiled along); if the remembered linker fails, clang links
   instead, and it is asked again the next time.
+  The icon of a program for Windows is compiled into a resource (by `llvm-rc` from
+  beside clang, or by `zig rc` when `HKL_CC` is zig) and kept in the cache under a key
+  made from the icon's bytes, so the remembered linker command changes exactly when
+  the icon does.
   Nothing is ever removed from the cache by itself: `hklc cache clear` empties it.
 - **Commands.** `check`, `emit-llvm`, `build [-o exe]`, `run`, with `--release`,
   `--debug`, `--shared-libc`, `--keep-llvm` and `--target <system>`. `--no-cache` compiles every unit and
@@ -3584,6 +4115,4 @@ The compiler is written in hkl. Its source is the package in `src/`.
 - Exact contents of the built-in `Error` enum: to be extended while writing the standard library.
 - Standard library scope needed for self-hosting.
 - Package versions and downloading packages: deferred.
-- Concurrency, still to be decided:
-  - the usual stack size of a task;
-  - whether a group can be a field of a type.
+- Concurrency, still to be decided: the usual stack size of a task.

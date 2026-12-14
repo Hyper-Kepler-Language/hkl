@@ -1,0 +1,34 @@
+// A value cannot keep a reference to itself or to a part of itself: it is moved and
+// changed as a whole, and the reference would point at what is no longer there.
+import std::io;
+import std::string;
+
+type Node {
+    String name;
+    str view;
+}
+
+extend Node {
+    void link(borrow self) {
+        self.view = (ref self.name).as_str();
+    }
+}
+
+type Inline { int[4] data; int[] view; }
+
+Inline make() {
+    mut Inline made = new Inline([11, 22, 33, 44], []);
+    made.view = (ref made.data)[0..4];
+    return made;
+}
+
+int main() {
+    mut Node n = new Node(new String("the first name of the node"), "");
+    n.view = (ref n.name).as_str();
+    n = new Node(new String("new"), (ref n.name).as_str());
+    // A view of what a `str` views is not a view of the variable.
+    mut str text = "  some words ";
+    text = text[2..(ref text).len()];
+    println(ref text);
+    return 0;
+}

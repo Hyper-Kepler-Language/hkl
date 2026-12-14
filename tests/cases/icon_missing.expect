@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/icon_missing/main.hkl:1:1: error: the icon `tests/cases/icon_missing/nowhere.ico` that `tests/cases/icon_missing/hkl.toml` names is not there
+   |
+ 1 | // `icon` in `hkl.toml` names a file that is not there.
+   | ^
+

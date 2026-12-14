@@ -79,6 +79,9 @@ public type Loaded {
     public List<Diag> errors;
     // What the packages of the program ask to be linked with it.
     public Link link;
+    // The icon a program for Windows carries: the file that `icon = "app.ico"` under
+    // `[package]` names in the `hkl.toml` of the main file's package, or an empty text.
+    public String icon;
     // The units the program is compiled in: its files and its namespaces.
     public CodeUnits units;
 }
@@ -91,6 +94,9 @@ private type Package {
     // The packages named under `[dependencies]` in `hkl.toml`.
     List<Dependency> dependencies;
     Link link;
+    // What `icon = "..."` under `[package]` names, below the package's directory, or an
+    // empty text.
+    String icon;
 }
 
 private type Dependency {
@@ -259,6 +265,7 @@ private Package open_package(move String root) {
     mut List<Dependency> dependencies = new List<Dependency>();
     mut Link link = no_link();
     mut String package_name = new String("");
+    mut String icon = new String("");
     mut String text = new String("");
     if read_into(ref join_path(ref root, manifest), borrow text) {
         mut String section = new String("");
@@ -285,6 +292,15 @@ private Package open_package(move String root) {
                 List<str> quoted = split(ref value, '"');
                 if (ref quoted).len() >= 2 {
                     package_name = new String(ref quoted[1]);
+                }
+                continue;
+            }
+            // `icon = "app.ico"` under `[package]`: a path below the package, or one
+            // that starts at the root.
+            if name == "icon" && (ref section).equals("[package]") {
+                List<str> quoted = split(ref value, '"');
+                if (ref quoted).len() >= 2 {
+                    icon = join_path(ref root, ref quoted[1]);
                 }
                 continue;
             }
@@ -323,7 +339,7 @@ private Package open_package(move String root) {
             }
         }
     }
-    return new Package(move root, move package_name, move dependencies, move link);
+    return new Package(move root, move package_name, move dependencies, move link, move icon);
 }
 
 // ----- units -----
@@ -581,7 +597,7 @@ public Loaded load_with(ref str main_file, ref str added) {
     if !file_exists(ref main_path) {
         mut List<Diag> unread = new List<Diag>();
         (borrow unread).push(problem(ref format "cannot read `{main_file}`", new Span(0, 0)));
-        return new Loaded(new List<SourceFile>(), module_of(new List<Item>()), move unread, no_link(), no_units());
+        return new Loaded(new List<SourceFile>(), module_of(new List<Item>()), move unread, no_link(), new String(""), no_units());
     }
     mut String dir = new String(".");
     if has_parent(ref main_path) && last_slash(ref main_path) >= 0 {
@@ -680,8 +696,14 @@ public Loaded load_with(ref str main_file, ref str added) {
             }
         }
     }
+    // Only the main file's package gives the program its icon.
+    String icon = new String(ref packages[0].icon);
+    String wrong_icon = icon_problem(ref icon, ref packages[0].root);
+    if (ref wrong_icon).len() > 0 {
+        (borrow errors).push(problem(ref wrong_icon, new Span(0, 0)));
+    }
     if (ref errors).len() > 0 {
-        return new Loaded(move sources, module_of(new List<Item>()), move errors, no_link(), no_units());
+        return new Loaded(move sources, module_of(new List<Item>()), move errors, no_link(), new String(""), no_units());
     }
 
     // Everything the packages of the program want linked, the main package first.
@@ -720,7 +742,7 @@ public Loaded load_with(ref str main_file, ref str added) {
     }
     CodeUnits units = link_units(borrow files, copy builtin_file, ref names, ref file_units, ref file_spans, borrow errors);
     if (ref errors).len() > 0 {
-        return new Loaded(move sources, module_of(new List<Item>()), move errors, move asked_link, no_units());
+        return new Loaded(move sources, module_of(new List<Item>()), move errors, move asked_link, move icon, no_units());
     }
 
     mut List<Item> items = new List<Item>();
@@ -738,7 +760,40 @@ public Loaded load_with(ref str main_file, ref str added) {
         move_all(borrow files[i].items, borrow items);
     }
     Module module = new Module(move items, move file_starts, move file_imports, move names, move file_packages, copy builtin_file, new List<Written>());
-    return new Loaded(move sources, move module, move errors, move asked_link, move units);
+    return new Loaded(move sources, move module, move errors, move asked_link, move icon, move units);
+}
+
+// What is wrong with the icon that a package's `hkl.toml` names, or an empty text:
+// the file must be there and be an icon file of Windows, an `.ico`.
+private String icon_problem(ref str icon, ref str root) {
+    if (ref icon).len() == 0 {
+        return new String("");
+    }
+    String toml = join_path(ref root, manifest);
+    // `icon = ""`
+    if (ref icon).byte((ref icon).len() - 1) == '/' {
+        return format "`icon` in `{toml}` names no file";
+    }
+    mut String text = new String("");
+    if !read_into(ref icon, borrow text) {
+        return format "the icon `{icon}` that `{toml}` names is not there";
+    }
+    int size = (ref icon).len();
+    bool named = size >= 4 && (ref icon).byte(size - 4) == '.' && lower_byte((ref icon).byte(size - 3)) == 'i' && lower_byte((ref icon).byte(size - 2)) == 'c' && lower_byte((ref icon).byte(size - 1)) == 'o';
+    // An `.ico` file starts with 0, 0, 1, 0 and the number of its pictures.
+    str head = (ref text).as_str();
+    bool marked = (ref head).len() >= 6 && (ref head).byte(0) == 0 && (ref head).byte(1) == 0 && (ref head).byte(2) == 1 && (ref head).byte(3) == 0;
+    if !named || !marked {
+        return format "the icon `{icon}` that `{toml}` names is not an `.ico` file";
+    }
+    return new String("");
+}
+
+private uint8 lower_byte(copy uint8 b) {
+    if b >= 'A' && b <= 'Z' {
+        return b + 32;
+    }
+    return b;
 }
 
 private List<String>? copy_listed(ref List<String>? names) {

@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/life_interface_heap_errors.hkl:18:12: error: this value refers to `s`, so it cannot become a `heap` value of an interface, which hides its type and so what it refers to: keep it as its own type, or make it of values it owns
+    |
+ 18 |     return heap new Talker((ref s).as_str());
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_interface_heap_errors.hkl:31:46: error: this value refers to `device`, so it cannot become a `heap` value of an interface, which hides its type and so what it refers to: keep it as its own type, or make it of values it owns
+    |
+ 31 | heap<Thing> make(ref Device device) { return heap new Buffer(ref device); }
+    |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_interface_heap_errors.hkl:41:28: error: this call makes a `heap` value of an interface of a `T`, so `T` must be a type that refers to nothing, but here it is `Talker`, which refers to other values
+    |
+ 41 |     heap<Speaker> talker = boxed(new Talker((ref text).as_str()));
+    |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+3 errors

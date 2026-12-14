@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/life_values_errors.hkl:18:10: error: `named` was moved away and cannot be used any more
+    |
+ 18 |     take(move named);
+    |          ^^^^^^^^^^
+
+tests/cases/life_values_errors.hkl:22:54: error: `put` may keep what it is given, as its lifetimes say, so it cannot be used as a value: a call of a function value keeps nothing. Wrap it in a function that keeps nothing
+    |
+ 22 |     function<void(borrow List<str>, ref str)> kept = put;
+    |                                                      ^^^
+
+tests/cases/life_values_errors.hkl:29:9: error: `copies` would keep a reference to `text`, but `text` does not live as long
+    |
+ 29 |         copies = deep views;
+    |         ^^^^^^^^^^^^^^^^^^^
+
+3 errors

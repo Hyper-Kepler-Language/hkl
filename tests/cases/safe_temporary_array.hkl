@@ -1,0 +1,52 @@
+// Temporaries that own something are released after their statement, also an array
+// passed by reference as a slice, and one whose element is taken out by value: the
+// element is then released by whoever took it and the other elements right away. A
+// name in an array or tuple written right after `ref` only shows its value: the
+// variable keeps it, and only the parts made there are released.
+import std::io;
+import std::string;
+import std::list;
+
+type Pair { String a; String b; }
+
+void show_all(ref String[] items) { println(ref format "{(ref items).len()} {items[1]}"); }
+void show_array(ref String[2] items) { println(ref items[1]); }
+void show_tuple(ref (String, int) t) { println(ref t.0); }
+void show_pair(ref Pair p) { println(ref p.b); }
+void change_pair(borrow Pair p) { p.a = new String("changed"); }
+void change_all(borrow String[] items) { items[0] = new String("z"); }
+int count(ref List<String> xs) { return (ref xs).len(); }
+String[2] make() { return [new String("m0"), new String("m1")]; }
+
+int main() {
+    show_all(ref [new String("x"), new String("y")]);
+    show_array(ref [new String("x2"), new String("y2")]);
+    show_tuple(ref (new String("t"), 1));
+    show_pair(ref new Pair(new String("pa"), new String("pb")));
+    change_pair(borrow new Pair(new String("qa"), new String("qb")));
+    change_all(borrow [new String("x"), new String("y")]);
+    show_all(ref make());
+    println(ref format "{count(ref new List<String>())}");
+    println(ref format "{(ref [new String("a"), new String("b"), new String("c")]).len()}");
+    String[2] kept = [new String("k0"), new String("k1")];
+    println(ref format "{kept[0]} {kept[1]}");
+    String[2] made = make();
+    println(ref format "{made[0]} {made[1]}");
+    for (String s in [new String("f0"), new String("f1")]) {
+        println(ref s);
+    }
+    String first = [new String("i0"), new String("i1")][1];
+    String second = make()[0];
+    int at = (ref kept).len() - 1;
+    String third = make()[at];
+    println(ref format "{first} {second} {third}");
+    println(ref make()[1]);
+    String a = new String("a");
+    String b = new String("b");
+    show_array(ref [a, b]);
+    show_tuple(ref (a, 3));
+    show_all(ref [a, new String("made")]);
+    show_all(ref [new String("made first"), b]);
+    println(ref format "{a} {b}");
+    return 0;
+}

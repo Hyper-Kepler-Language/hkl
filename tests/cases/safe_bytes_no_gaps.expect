@@ -1,0 +1,9 @@
+check: 0
+tests/cases/safe_bytes_no_gaps.hkl: ok, 4 declarations
+--- messages
+--- run: 0
+header 1 2 3 4 5 6 7 8
+level 1 2
+numbers 1 0 0 1 4 3
+slice 16 bytes, order -1
+--- messages

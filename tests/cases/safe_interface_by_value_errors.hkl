@@ -1,0 +1,31 @@
+// A method that takes `self` by `move`, `copy` or `deep` cannot be called on a value
+// of an interface: only the type behind the value knows how to hand it over.
+import std::io;
+import std::string;
+
+interface Shape {
+    int area(ref self);
+    String into_name(move self);
+    int copied_area(copy self);
+    int deep_area(deep self);
+}
+
+type Square { int side; }
+
+extend Square with Deepcopy auto;
+
+extend Square with Shape {
+    int area(ref self) { return self.side * self.side; }
+    String into_name(move self) { return new String("square"); }
+    int copied_area(copy self) { return self.side * self.side; }
+    int deep_area(deep self) { return self.side * self.side; }
+}
+
+String from_heap(move heap<Shape> h) { return (move h).into_name(); }
+String from_ref(ref Shape s) { return (move s).into_name(); }
+int copied(ref Shape s) { return (ref s).copied_area(); }
+int deeply(ref Shape s) { return (ref s).deep_area(); }
+
+int main() {
+    return 0;
+}

@@ -1,0 +1,7 @@
+// A package with an icon builds and runs on every system.
+import std::io;
+
+int main() {
+    println("built with an icon");
+    return 0;
+}

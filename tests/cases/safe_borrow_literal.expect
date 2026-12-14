@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/safe_borrow_literal.hkl:14:24: error: a `String` owns a resource, so putting it here moves it: write `move` in front of it, or `deep` for a copy
+    |
+ 14 |     change_all(borrow [a, new String("made")]);
+    |                        ^
+

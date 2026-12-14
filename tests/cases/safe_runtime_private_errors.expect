@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/safe_runtime_private_errors.hkl:5:5: error: `hkl_parallel` belongs to another package: declare it `public` to use it here
+   |
+ 5 |     hkl_parallel(function void(copy int low, copy int high) with (borrow total) {
+   |     ^^^^^^^^^^^^
+

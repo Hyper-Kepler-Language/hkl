@@ -1,3 +1,7 @@
-check: 0
-tests/cases/2545a2617e7abca3.hkl: ok, 8 declarations
+check: 1
 --- messages
+tests/cases/2545a2617e7abca3.hkl:13:34: error: a `int` may be a number that is no character: write `as char?`, which gives `none` for such a number, or turn it into a `char` in an `unsafe` block where it is known to be one
+    |
+ 13 |  void f() { int i = 65; char c = i as char; int back = c as int; float f = i as float; bool b = true; int n = b as int; }
+    |                                  ^^^^^^^^^
+

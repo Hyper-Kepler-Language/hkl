@@ -1,0 +1,60 @@
+// Calls through the table of a value of an interface: `ref self` and `borrow self`
+// methods, results that own something, a method with a body in the interface, one of
+// an interface it requires, and the type's `drop` when a `heap` value of the
+// interface dies.
+import std::io;
+import std::string;
+
+interface Named {
+    String name(ref self);
+    String loud(ref self) {
+        mut String n = (ref self).name();
+        (borrow n).push_str("!");
+        return n;
+    }
+}
+
+interface Shape: Named {
+    int area(ref self);
+    void grow(borrow self, copy int amount);
+    (int, String) both(ref self, ref String suffix);
+}
+
+type Square { int side; String label; }
+
+extend Square with Named {
+    String name(ref self) { return new String(ref self.label); }
+}
+
+extend Square with Shape {
+    int area(ref self) { return self.side * self.side; }
+    void grow(borrow self, copy int amount) { self.side += amount; }
+    (int, String) both(ref self, ref String suffix) {
+        mut String s = new String(ref self.label);
+        (borrow s).push_str(ref suffix);
+        return (self.side, move s);
+    }
+}
+
+extend Square with Drop {
+    void drop(borrow self) { println(ref format "dropping {self.label}"); }
+}
+
+void look(ref Shape s) {
+    String suffix = new String("?");
+    (int, String) b = (ref s).both(ref suffix);
+    String l = (ref s).loud();
+    println(ref format "{(ref s).area()} {b.0} {b.1} {l}");
+}
+
+int main() {
+    mut heap<Shape> h = heap new Square(3, new String("first"));
+    (borrow h).grow(2);
+    look(ref h);
+    mut Square plain = new Square(4, new String("second"));
+    look(ref plain);
+    heap<Named> named = heap new Square(1, new String("third"));
+    String n = (ref named).loud();
+    println(ref n);
+    return 0;
+}

@@ -1,0 +1,83 @@
+check: 1
+--- messages
+tests/cases/safe_unsafe_functions_errors.hkl:30:1: error: a type can be `Share` only by what it is made of, or by a promise that the compiler cannot check: write `unsafe extend ... with Share { }`
+    |
+ 30 | extend Pointer with Share {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:34:1: error: only an `extend` block for `Send` or `Share` is declared `unsafe`
+    |
+ 34 | unsafe extend Counter {
+    | ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:38:5: error: the method `attach` of `Live` belongs to another package: declare it `public` to use it here
+    |
+ 38 |     (ref slot).attach(-1);
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:44:13: error: `read_at` is declared `unsafe`: calling it needs an `unsafe` block
+    |
+ 44 |     int a = read_at(copy place);
+    |             ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:46:5: error: `bump` is declared `unsafe`: calling it needs an `unsafe` block
+    |
+ 46 |     (borrow counter).bump();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:47:15: error: `c_read` is declared `unsafe`: calling it needs an `unsafe` block
+    |
+ 47 |     int32 b = c_read(place as ptr<int32>);
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:48:38: error: `read_at` is declared `unsafe`, so it cannot be used as a value: a call through the value would not need `unsafe`. Wrap the call in a function
+    |
+ 48 |     function<int(copy ptr<int>)> f = read_at;
+    |                                      ^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:49:42: error: this function is declared `unsafe`, so it does not fit a plain `function<...>`: a call through that would not need `unsafe`
+    |
+ 49 |     function<int32(copy ptr<int32>)> g = c_read;
+    |                                          ^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:51:5: error: `atomic_store` is declared `unsafe`: calling it needs an `unsafe` block
+    |
+ 51 |     atomic_store(copy place, 1);
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:52:13: error: `count_add` is declared `unsafe`: calling it needs an `unsafe` block
+    |
+ 52 |     int c = count_add(copy place, 1);
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:53:22: error: `hkl_mem_alloc` is declared `unsafe`: calling it needs an `unsafe` block
+    |
+ 53 |     ptr<uint8> raw = hkl_mem_alloc(8);
+    |                      ^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:54:5: error: `hkl_mem_free` is declared `unsafe`: calling it needs an `unsafe` block
+    |
+ 54 |     hkl_mem_free(copy raw);
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:55:5: error: `hkl_c_string_free` is declared `unsafe`: calling it needs an `unsafe` block
+    |
+ 55 |     hkl_c_string_free(hkl_c_string("x"));
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:56:16: error: `str_from` is declared `unsafe`: calling it needs an `unsafe` block
+    |
+ 56 |     str text = str_from(copy raw, 1);
+    |                ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:57:20: error: `hkl_empty` is declared `unsafe`: calling it needs an `unsafe` block
+    |
+ 57 |     String empty = hkl_empty::<String>();
+    |                    ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_unsafe_functions_errors.hkl:58:5: error: `set_env_var` is declared `unsafe`: calling it needs an `unsafe` block
+    |
+ 58 |     set_env_var("HKL_NAME", "x");
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+16 errors

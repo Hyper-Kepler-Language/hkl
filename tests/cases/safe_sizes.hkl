@@ -1,0 +1,30 @@
+// Sizes of memory are worked out so that they stop the program, in every build, when
+// they do not fit an `int`, instead of wrapping around to too little memory.
+import std::io;
+import std::string;
+import std::list;
+import std::deque;
+import std::map;
+
+type Big {
+    int[4] parts;
+}
+
+int main() {
+    println(ref format "size_for: {size_for::<Big>(3)} {size_for::<uint8>(0)}");
+    mut List<int> numbers = List<int>::with_capacity(10);
+    (borrow numbers).reserve(100);
+    println(ref format "list capacity at least 100: {(ref numbers).capacity() >= 100}");
+    mut Deque<int> queue = new Deque<int>();
+    (borrow queue).reserve(20);
+    for (int i in 0..20) {
+        (borrow queue).push_back(copy i);
+    }
+    println(ref format "deque {(ref queue).len()} {queue[19]}");
+    Map<int, int> table = Map<int, int>::with_capacity(100);
+    println(ref format "map {(ref table).len()}");
+    // 2^60 elements of 8 bytes do not fit.
+    mut List<int> huge = List<int>::with_capacity(1 << 60);
+    println("not reached");
+    return 0;
+}

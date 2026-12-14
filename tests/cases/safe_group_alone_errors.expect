@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/safe_group_alone_errors.hkl:5:15: error: a group is a variable of its own, declared where its tasks should live: it cannot be a part of another value, so a `group` cannot be here
+   |
+ 5 | type Holder { group tasks; }
+   |               ^^^^^^^^^^^^
+
+tests/cases/safe_group_alone_errors.hkl:7:13: error: a group is a variable of its own, declared where its tasks should live: it cannot be a part of another value, so a `group` cannot be here
+   |
+ 7 | enum Kept { group Running, Idle }
+   |             ^^^^^^^^^^^^^
+
+tests/cases/safe_group_alone_errors.hkl:9:16: error: a group is a variable of its own, declared where its tasks should live: it cannot be a part of another value, so a `List<group>` cannot be here
+   |
+ 9 | type Several { List<group> all; }
+   |                ^^^^^^^^^^^^^^^^
+
+tests/cases/safe_group_alone_errors.hkl:12:5: error: a group is a variable of its own, declared where its tasks should live: it cannot be a part of another value, so a `List<group>` cannot be here
+    |
+ 12 |     List<group> groups = new List<group>();
+    |     ^^^^^^^^^^^
+
+4 errors

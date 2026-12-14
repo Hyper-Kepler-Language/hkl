@@ -1,0 +1,58 @@
+check: 1
+--- messages
+tests/cases/rest_for_loops_borrow_errors.hkl:16:10: error: `views` would keep a reference to a temporary value, which is gone at the end of the statement
+    |
+ 16 |         (borrow views).push((ref s).as_str());
+    |          ^^^^^^^^^^^^
+
+tests/cases/rest_for_loops_borrow_errors.hkl:22:10: error: `views` would keep a reference to `s`, but `s` does not live as long
+    |
+ 22 |         (borrow views).push((ref s).as_str());
+    |          ^^^^^^^^^^^^
+
+tests/cases/rest_for_loops_borrow_errors.hkl:28:10: error: `texts` cannot be borrowed for changing: `s` still refers to it
+    |
+ 28 |         (borrow texts).push(new String("x"));
+    |          ^^^^^^^^^^^^
+
+tests/cases/rest_for_loops_borrow_errors.hkl:32:10: error: `texts` cannot be borrowed for changing: `s` still refers to it
+    |
+ 32 |         (borrow texts).clear();
+    |          ^^^^^^^^^^^^
+
+tests/cases/rest_for_loops_borrow_errors.hkl:40:16: error: `s` is only a view of a value that something else owns, so it cannot be moved: use `deep` or `ref`
+    |
+ 40 |         keep = move s;
+    |                ^^^^^^
+
+tests/cases/rest_for_loops_borrow_errors.hkl:55:13: error: `labels` would keep a reference to `inner`, but `inner` does not live as long
+    |
+ 55 |             label.text = (ref inner).as_str();
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_for_loops_borrow_errors.hkl:60:10: error: `s` cannot be borrowed for changing: `seen` still refers to it
+    |
+ 60 |         (borrow s).push_str(" and a long text so that the bytes move elsewhere");
+    |          ^^^^^^^^
+
+tests/cases/rest_for_loops_borrow_errors.hkl:65:6: error: `first` cannot be borrowed for changing: `seen` still refers to it
+    |
+ 65 |     (borrow first).push_str(" and a long text so that the bytes move elsewhere");
+    |      ^^^^^^^^^^^^
+
+tests/cases/rest_for_loops_borrow_errors.hkl:71:29: error: what this slice views cannot be changed through it: it is a slice of `texts` that only reads. Make it with `borrow`, like `(borrow numbers)[0..4]` or `(borrow list).as_mut_slice()`
+    |
+ 71 |     for (borrow String s in borrow (ref texts).as_slice()) {
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_for_loops_borrow_errors.hkl:74:10: error: what this slice views cannot be changed through it: it is a slice of `numbers` that only reads. Make it with `borrow`, like `(borrow numbers)[0..4]` or `(borrow list).as_mut_slice()`
+    |
+ 74 |     sort(borrow (ref numbers).as_slice());
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_for_loops_borrow_errors.hkl:75:6: error: what this slice views cannot be changed through it: it is a slice of `numbers` that only reads. Make it with `borrow`, like `(borrow numbers)[0..4]` or `(borrow list).as_mut_slice()`
+    |
+ 75 |     (borrow (ref numbers).as_slice())[0] = 5;
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+11 errors

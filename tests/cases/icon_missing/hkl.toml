@@ -1,0 +1,3 @@
+[package]
+name = "icon_missing"
+icon = "nowhere.ico"

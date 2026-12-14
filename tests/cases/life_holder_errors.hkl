@@ -1,0 +1,30 @@
+// What a declaration says a call keeps, the caller keeps borrowed: while the holder
+// is in use, what it took in cannot be moved or changed, and it must live as long.
+import std::io;
+import std::string;
+
+type Holder<a> {
+    str name;
+}
+
+extend<a> Holder<a> {
+    void rename(borrow self, ref<a> str name) { self.name = copy name; }
+}
+
+void take(move String text) {}
+
+int main() {
+    mut Holder holder = new Holder("none");
+    String first = new String("first");
+    (borrow holder).rename((ref first).as_str());
+    take(move first);
+    println(ref holder.name);
+
+    mut Holder other = new Holder("none");
+    {
+        String inner = new String("inner");
+        (borrow other).rename((ref inner).as_str());
+    }
+    println(ref other.name);
+    return 0;
+}

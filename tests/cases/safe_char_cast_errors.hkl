@@ -1,0 +1,13 @@
+// `as char` of a number that may be no character: a run-time number wider than a
+// byte, and numbers written out that are not characters.
+int main() {
+    uint32 wide = 0x41;
+    char a = wide as char;
+    int whole = 66;
+    char b = whole as char;
+    char half = 0xD800 as char;
+    char beyond = 0x110000 as char;
+    // Fine: a `char?`, which is `none` for a number that is no character.
+    char? maybe = wide as char?;
+    return 0;
+}

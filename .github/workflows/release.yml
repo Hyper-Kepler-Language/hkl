@@ -15,6 +15,9 @@
 #
 # Each release also carries the compiler as LLVM IR (hkl-llvm-ir.tar.gz), which
 # hkl-llvm-bootstrap takes in: with it, hkl builds with nothing but clang.
+#
+# And the VS Code extension, one .vsix per system (hkl-<target>-<version>.vsix).
+# hkl-lsp publishes it to the Marketplace from the same archives.
 
 name: release
 
@@ -171,8 +174,68 @@ jobs:
         shell: powershell
         run: .\test.ps1
 
-  release:
+  # The VS Code extension, one package per system, each with that system's compiler
+  # and language server from the archives. They go into the release, which shows
+  # that they can be made. Publishing them to the Marketplace is the work of
+  # .github/workflows/publish.yml in hkl-lsp, which finds the release by itself.
+  vscode:
     needs: [build, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # vsce 4 needs node 22.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: lsp/vscode/package-lock.json
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      # The extension has the version of the release: v0.3.0 gives 0.3.0. The
+      # Marketplace takes only major.minor.patch, so v0.3.0-rc1 gives 0.3.0 marked
+      # as a pre-release. Run by hand, the version in package.json.
+      - name: Version
+        id: version
+        run: |
+          set -eu
+          pre=""
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=${GITHUB_REF_NAME#v}
+            case "$version" in *-*) pre="--pre-release"; version=${version%%-*} ;; esac
+          else
+            version=$(node -p "require('./lsp/vscode/package.json').version")
+          fi
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "the extension's version must be major.minor.patch, and $GITHUB_REF_NAME gives $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "pre=$pre" >> "$GITHUB_OUTPUT"
+
+      - name: Tests
+        working-directory: lsp/vscode
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
+      - name: Packages
+        run: sh lsp/vscode/package-all.sh "${{ steps.version.outputs.version }}" dist vsix ${{ steps.version.outputs.pre }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vscode
+          path: vsix/
+          if-no-files-found: error
+
+  release:
+    needs: [build, test, vscode]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     steps:
@@ -182,6 +245,11 @@ jobs:
         with:
           name: dist
           path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vscode
+          path: vsix
 
       - name: Release
         env:
@@ -197,7 +265,7 @@ jobs:
             echo "the release $tag is there already"
             exit 0
           fi
-          gh release create "$tag" dist/hkl-* dist/SHA256SUMS \
+          gh release create "$tag" dist/hkl-* dist/SHA256SUMS vsix/*.vsix \
             --verify-tag --title "hkl ${tag#v}" --generate-notes $pre
 
       # The next builds take this release as their stage 0: a pull request says so.

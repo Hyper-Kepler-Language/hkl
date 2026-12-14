@@ -1,0 +1,7 @@
+check: 0
+tests/cases/safe_divide_least.hkl: ok, 2 declarations
+--- messages
+--- run: 101
+0 -100 -3 -1
+--- messages
+hkl: a whole number left the range of its type

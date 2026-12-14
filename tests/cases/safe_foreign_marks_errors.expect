@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/safe_foreign_marks_errors.hkl:5:1: error: `Cell<T>` is declared in another package, so only that package can say `with Share` for it: it is a promise about what is inside the type
+   |
+ 5 | unsafe extend<T> Cell<T> with Share {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_foreign_marks_errors.hkl:8:1: error: `Cell<T>` is declared in another package, so only that package can say `with Send` for it: it is a promise about what is inside the type
+   |
+ 8 | unsafe extend<T> Cell<T> with Send {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_foreign_marks_errors.hkl:11:1: error: `Shared<T>` is declared in another package, so only that package can say `with Zero` for it: it is a promise about what is inside the type
+    |
+ 11 | extend<T> Shared<T> with Zero {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+3 errors

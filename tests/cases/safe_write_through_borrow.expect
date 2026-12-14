@@ -1,0 +1,9 @@
+check: 0
+tests/cases/safe_write_through_borrow.hkl: ok, 7 declarations
+--- messages
+--- run: 0
+6 [7, 1, 9, 11] changed
+[10, 20] 1 30
+2
+2
+--- messages

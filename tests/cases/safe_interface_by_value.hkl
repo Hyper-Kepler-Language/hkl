@@ -1,0 +1,31 @@
+// A method that takes `move self` is called through a generic parameter with the
+// interface as its bound, and the `ref self` methods on a value of the interface.
+// Prints the same on every run.
+import std::io;
+import std::string;
+
+interface Shape {
+    int area(ref self);
+    String into_name(move self);
+}
+
+type Square { int side; String name; }
+
+extend Square with Shape {
+    int area(ref self) { return self.side * self.side; }
+    String into_name(move mut self) { return replace(borrow self.name, new String("")); }
+}
+
+String name_of<S: Shape>(move S shape) { return (move shape).into_name(); }
+
+int measure(ref Shape s) { return (ref s).area(); }
+
+int main() {
+    heap<Shape> h = heap new Square(3, new String("boxed square"));
+    println(ref format "{measure(ref h)}");
+    Square sq = new Square(2, new String("second square"));
+    println(ref format "{measure(ref sq)}");
+    String n = name_of(move sq);
+    println(ref n);
+    return 0;
+}

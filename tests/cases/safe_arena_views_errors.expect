@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/safe_arena_views_errors.hkl:24:23: error: `put` keeps its `T` after the call, but a `str` refers to memory it does not own, which may be gone by then
+    |
+ 24 |     borrow str kept = (ref arena).put((ref short).as_str());
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_arena_views_errors.hkl:32:19: error: `slice` keeps its `T` after the call, but a `str` refers to memory it does not own, which may be gone by then
+    |
+ 32 |     str[] texts = (ref arena).slice(2, "x");
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_arena_views_errors.hkl:33:26: error: `put` keeps its `T` after the call, but a `Named` refers to memory it does not own, which may be gone by then
+    |
+ 33 |     borrow Named named = (ref arena).put(new Named("x", 1));
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_arena_views_errors.hkl:35:23: error: `keep` keeps its `T` after the call, but a `str` refers to memory it does not own, which may be gone by then
+    |
+ 35 |     borrow str word = keep(ref arena, "word");
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^
+
+4 errors

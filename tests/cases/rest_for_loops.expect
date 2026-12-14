@@ -1,0 +1,51 @@
+check: 0
+tests/cases/rest_for_loops.hkl: ok, 18 declarations
+--- messages
+--- run: 0
+11 21 31 10 20 30 
+a and a text long enough to move the bytes elsewhere
+bb and a text long enough to move the bytes elsewhere
+52
+53
+ann smith: [3, 100]
+bob smith: [4, 100]
+ann smith has 2
+bob smith has 2
+x-and-more-text-to-grow-the-string
+y-and-more-text-to-grow-the-string
+z-and-more-text-to-grow-the-string
+34 34 34 
+one+
+two+
+one+
+two+
+2 3 
+front of the line, grown long enough
+back of the line, grown long enough
+36
+35
+ann -> ann [1]
+cy -> cy [2]
+ann
+cy
+red
+blue
+3
+4
+sum 12
+pqrpqr
+word1
+word2
+word3
+[word1 kept, word2 kept]
+longest 6
+total 22
+total 14
+[word1 kept!, word2 kept!]
+[alpha][beta]<alpha><beta>
+beta 4
+moved in
+made one
+made two
+[drained] 0
+--- messages

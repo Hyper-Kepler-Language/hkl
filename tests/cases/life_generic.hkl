@@ -1,0 +1,55 @@
+// Generic code with `T` a view: a list of texts keeps them borrowed, an iterator hands
+// out views of what it walks without keeping itself borrowed, and a generic result
+// refers to the arguments that name a generic parameter.
+import std::io;
+import std::container;
+import std::list;
+import std::string;
+
+void keep<T>(borrow List<T> list, copy T value) {
+    (borrow list).push(move value);
+}
+
+T? first_of<T, I: Iterator<T>>(borrow I source) {
+    return (borrow source).next();
+}
+
+T pick<T>(copy bool first, copy T a, copy T b) {
+    if first {
+        return a;
+    }
+    return b;
+}
+
+int main() {
+    String one = new String("one");
+    String two = new String("two");
+    mut List<str> names = new List<str>();
+    keep(borrow names, (ref one).as_str());
+    keep(borrow names, (ref two).as_str());
+    println(ref format "{names[0]} {names[1]}");
+
+    int[4] numbers = [3, 1, 4, 1];
+    int[] part = numbers[0..4];
+    mut SliceEach<int> walk = each(copy part);
+    View<int>? a = (borrow walk).next();
+    View<int>? b = (borrow walk).next();
+    switch by a {
+        some view => { println(ref format "first {view.value}"); }
+        none => {}
+    }
+    switch by b {
+        some view => { println(ref format "second {view.value}"); }
+        none => {}
+    }
+    switch by first_of(borrow walk) {
+        some view => { println(ref format "third {view.value}"); }
+        none => {}
+    }
+    str chosen = pick(false, (ref one).as_str(), (ref two).as_str());
+    println(ref chosen);
+
+    int total = (ref names).each().fold(0, function int(move int sum, move View<str> v) { return sum + (ref v.value).len(); });
+    println(ref format "{total}");
+    return 0;
+}

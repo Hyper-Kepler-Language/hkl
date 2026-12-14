@@ -1,0 +1,80 @@
+// A loop variable refers to its collection, which stays borrowed for the whole loop,
+// and it does not live past its round: nothing keeps it, and it is not moved out.
+import std::io;
+import std::list;
+import std::string;
+import std::sort;
+
+List<String> made() {
+    mut List<String> out = new List<String>();
+    (borrow out).push(new String("made"));
+    return out;
+}
+
+void kept_from_temporary(borrow List<str> views) {
+    for (ref String s in made()) {
+        (borrow views).push((ref s).as_str());
+    }
+}
+
+void kept_from_moved(move List<String> owned, borrow List<str> views) {
+    for (String s in move owned) {
+        (borrow views).push((ref s).as_str());
+    }
+}
+
+void changed_while_walked(borrow List<String> texts) {
+    for (borrow String s in borrow texts) {
+        (borrow texts).push(new String("x"));
+        (borrow s).push_str("y");
+    }
+    for (ref String s in ref texts) {
+        (borrow texts).clear();
+        println((ref s).as_str());
+    }
+}
+
+void moved_out(move List<String> texts) {
+    mut String keep = new String("");
+    for (String s in move texts) {
+        keep = move s;
+    }
+    println((ref keep).as_str());
+}
+
+// What is stored through a `borrow` variable is kept by the collection, and a view
+// taken through one keeps the element from being changed through it.
+type Label {
+    str text;
+}
+
+void stored_through_borrow(borrow List<Label> labels, borrow List<String> texts) {
+    {
+        String inner = new String("inner text that goes away");
+        for (borrow Label label in borrow labels) {
+            label.text = (ref inner).as_str();
+        }
+    }
+    for (borrow String s in borrow texts) {
+        str seen = (ref s).as_str();
+        (borrow s).push_str(" and a long text so that the bytes move elsewhere");
+        println(ref seen);
+    }
+    borrow String first = (borrow texts)[0];
+    str seen = (ref first).as_str();
+    (borrow first).push_str(" and a long text so that the bytes move elsewhere");
+    println(ref seen);
+}
+
+// A slice made of what is only read is not changed through, in a loop or anywhere.
+void through_read_slice(ref List<String> texts, ref List<int> numbers) {
+    for (borrow String s in borrow (ref texts).as_slice()) {
+        (borrow s).push_str("!");
+    }
+    sort(borrow (ref numbers).as_slice());
+    (borrow (ref numbers).as_slice())[0] = 5;
+}
+
+int main() {
+    return 0;
+}

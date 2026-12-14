@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/safe_generic_cast_errors.hkl:4:12: error: `as` cannot convert a generic `T`: what it does depends on the type `T` stands for. For numbers, give `T` the bound `Number` and use its `from_int`, `from_float` and `to_float`
+   |
+ 4 |     return value as U;
+   |            ^^^^^^^^^^
+
+tests/cases/safe_generic_cast_errors.hkl:8:12: error: `as` cannot convert a generic `T`: what it does depends on the type `T` stands for. For numbers, give `T` the bound `Number` and use its `from_int`, `from_float` and `to_float`
+   |
+ 8 |     return value as int;
+   |            ^^^^^^^^^^^^
+
+tests/cases/safe_generic_cast_errors.hkl:12:12: error: `as` cannot convert a generic `T`: what it does depends on the type `T` stands for. For numbers, give `T` the bound `Number` and use its `from_int`, `from_float` and `to_float`
+    |
+ 12 |     return value as T;
+    |            ^^^^^^^^^^
+
+3 errors

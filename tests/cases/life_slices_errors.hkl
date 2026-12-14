@@ -1,0 +1,29 @@
+// What a slice views is changed through it only if the slice was made with `borrow`.
+import std::io;
+import std::list;
+import std::string;
+
+void sneaky(ref List<int> xs) {
+    mut int[] s = (ref xs).as_slice();
+    s[0] = 99;
+}
+
+void by_value(copy mut int[] items) {
+    items[0] = 1;
+}
+
+type Window { int[] seen; }
+
+void through_field(borrow Window window) {
+    window.seen[0] = 2;
+}
+
+void sort_all(borrow int[] items) {}
+
+int main() {
+    int[4] numbers = [4, 3, 2, 1];
+    mut int[] part = (ref numbers)[0..4];
+    part[1] = 7;
+    sort_all(borrow part);
+    return 0;
+}

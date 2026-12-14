@@ -1,0 +1,9 @@
+check: 0
+tests/cases/safe_float_to_whole.hkl: ok, 2 declarations
+--- messages
+--- run: 0
+9223372036854775807 -9223372036854775808 0
+255 0 0 0
+32767 -32768 2147483647
+2 -2 255 0
+--- messages

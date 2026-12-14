@@ -1,0 +1,36 @@
+// A reference into a `mut` module-level variable is followed like one into any
+// variable: nothing may change the variable while the reference is in use, and no
+// call that may change it, in its own code or in what it calls.
+import std::io;
+import std::list;
+import std::string;
+
+mut List<String> items = new List<String>();
+
+void grow() {
+    for (int i in 0..50) { (borrow items).push(new String("more")); }
+}
+
+void grow_twice() {
+    grow();
+    grow();
+}
+
+ref String first() {
+    return ref items[0];
+}
+
+void keep_first(borrow List<str> out) {
+    (borrow out).push((ref items[0]).as_str());
+}
+
+int main() {
+    (borrow items).push(new String("the first item"));
+    str v = (ref items[0]).as_str();
+    (borrow items).clear();
+    println(ref v);
+    ref String r = ref items[0];
+    grow_twice();
+    println(ref r);
+    return 0;
+}

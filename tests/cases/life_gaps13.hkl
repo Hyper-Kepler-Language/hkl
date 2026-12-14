@@ -1,0 +1,58 @@
+// A method that borrows a value with a reference in it keeps nothing of its
+// arguments unless its declaration says so: the call trusts the declaration. A
+// command buffer refers to its pool; recording a command keeps neither the pass nor
+// the array of clear values, and writing bytes into memory keeps no bytes.
+import std::io;
+import std::list;
+import std::string;
+
+type Pool { int handle; }
+extend Pool with Drop {
+    void drop(borrow self) { println(ref format "pool {self.handle} goes"); }
+}
+
+type Commands { ref Pool pool; int count; }
+extend Commands with Drop {
+    void drop(borrow self) { println(ref format "commands of pool {self.pool.handle} go after {self.count}"); }
+}
+
+type Pass { int id; }
+
+extend Commands {
+    void begin(borrow self, ref Pass pass, copy int width, ref int[] clear) {
+        self.count += 1;
+        println(ref format "begin pass {pass.id} at {width} with {(ref clear).len()} values, first {clear[0]}");
+    }
+}
+
+type Memory { ref Pool pool; List<uint8> bytes; }
+extend Memory with Drop {
+    void drop(borrow self) { println(ref format "memory of pool {self.pool.handle} goes with {(ref self.bytes).len()} bytes"); }
+}
+
+extend Memory {
+    void write(borrow self, copy int offset, copy uint8[] data) {
+        for (uint8 b in ref data) {
+            (borrow self.bytes).push(copy b);
+        }
+        println(ref format "wrote {(ref data).len()} at {offset}");
+    }
+}
+
+int main() {
+    Pool pool = new Pool(1);
+    mut Commands commands = new Commands(ref pool, 0);
+    Pass pass = new Pass(3);
+    // The array is a temporary: the call keeps nothing, so that is fine.
+    (borrow commands).begin(ref pass, 640, ref [7, 8, 9]);
+    (borrow commands).begin(ref pass, 320, ref [5]);
+    mut Memory memory = new Memory(ref pool, new List<uint8>());
+    // `sent` is declared after `memory`: `write` does not keep it.
+    List<uint8> sent = new List<uint8>();
+    mut List<uint8> filled = move sent;
+    (borrow filled).push(1);
+    (borrow filled).push(2);
+    (borrow memory).write(0, (ref filled).as_slice());
+    println("done");
+    return 0;
+}

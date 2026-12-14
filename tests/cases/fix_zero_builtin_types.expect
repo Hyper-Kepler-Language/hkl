@@ -1,5 +1,10 @@
 check: 1
 --- messages
+tests/cases/fix_zero_builtin_types.hkl:23:5: error: a group is a variable of its own, declared where its tasks should live: it cannot be a part of another value, so a `group` cannot be here
+    |
+ 23 |     group tasks;
+    |     ^^^^^^^^^^^^
+
 tests/cases/fix_zero_builtin_types.hkl:27:23: info: these fields are not given, so they are zero: `id` (0) and `call` (an `extern function` that is null)
     |
  27 |     Handler handler = new Handler();
@@ -20,4 +25,4 @@ tests/cases/fix_zero_builtin_types.hkl:30:23: error: `tasks` must be given: a `g
  30 |     Grouped grouped = new Grouped();
     |                       ^^^^^^^^^^^^^
 
-3 errors
+4 errors

@@ -1,0 +1,53 @@
+check: 1
+--- messages
+tests/cases/safe_take_out_errors.hkl:25:16: error: a `String?` cannot be taken out of a reference, because it owns a resource: `?` takes the value or the error out of it; use `switch by` to look inside
+    |
+ 25 |     String n = r?;
+    |                ^^
+
+tests/cases/safe_take_out_errors.hkl:30:16: error: a `String?` cannot be taken out of a reference, because it owns a resource: `?` takes the value or the error out of it; use `switch by` to look inside
+    |
+ 30 |     String n = name?;
+    |                ^^^^^
+
+tests/cases/safe_take_out_errors.hkl:35:13: error: a `int!Why` cannot be taken out of a reference, because it owns a resource: `?` takes the value or the error out of it; use `switch by` to look inside
+    |
+ 35 |     int n = (ref h).get_result()?;
+    |             ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_take_out_errors.hkl:42:12: error: a `String?` cannot be taken out of a reference, because it owns a resource, and `or` takes its receiver by `move`: call it on a value of your own, or on `deep` of this one
+    |
+ 42 |     return (ref h).get_name().or(new String("other"));
+    |            ^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_take_out_errors.hkl:46:13: error: a `String?` cannot be taken out of a reference, because it owns a resource, and `or` takes its receiver by `move`: call it on a value of your own, or on `deep` of this one
+    |
+ 46 |     return (move r).or(new String("other"));
+    |             ^^^^^^
+
+tests/cases/safe_take_out_errors.hkl:50:13: error: a `Token` cannot be taken out of a reference, because it owns a resource, and `consume` takes its receiver by `move`: call it on a value of your own, or on `deep` of this one
+    |
+ 50 |     return (ref t).consume();
+    |             ^^^^^
+
+tests/cases/safe_take_out_errors.hkl:55:17: error: a `String` cannot be taken out of a reference, because it owns a resource: use `deep`, or pass the reference on
+    |
+ 55 |     return heap move a;
+    |                 ^^^^^^
+
+tests/cases/safe_take_out_errors.hkl:60:38: error: a `String` cannot be taken out of a reference, because it owns a resource: use `deep`, or capture it with `ref`
+    |
+ 60 |     return heap function int() with (move a) { return (ref a).len(); };
+    |                                      ^^^^^^
+
+tests/cases/safe_take_out_errors.hkl:75:16: error: `or_of` copies its `T`, but a `String` owns a resource and cannot be copied
+    |
+ 75 |     String d = or_of(ref o, new String("other"));
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_take_out_errors.hkl:76:17: error: `question_of` copies its `T`, but a `String` owns a resource and cannot be copied
+    |
+ 76 |     String? e = question_of(ref o);
+    |                 ^^^^^^^^^^^^^^^^^^
+
+10 errors

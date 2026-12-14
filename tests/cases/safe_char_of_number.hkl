@@ -1,0 +1,39 @@
+// `as char?` gives the character with a number, or `none` when no character has it:
+// a number below 0, above 0x10FFFF, or from 0xD800 to 0xDFFF.
+import std::io;
+import std::string;
+
+int grow(copy int base) {
+    mut int n = copy base;
+    for (int i in 0..2) {
+        n += 1;
+    }
+    return n;
+}
+
+String shown(copy char? maybe) {
+    return switch by maybe {
+        some c => format "{c as uint32}",
+        none => new String("none"),
+    };
+}
+
+int main() {
+    int letter = grow(63);
+    int32 snow = 0x2601 as int32 + (grow(0) as int32);
+    uint16 low = 0xD7FD + (grow(0) as uint16);
+    uint16 surrogate = 0xD7FE + (grow(0) as uint16);
+    uint32 last = 0xDFFD + (grow(0) as uint32);
+    uint32 after = 0xDFFE + (grow(0) as uint32);
+    int top = 0x10FFFD + grow(0);
+    int beyond = 0x10FFFE + grow(0);
+    int negative = grow(-3);
+    uint64 huge = 18446744073709551613 + (grow(0) as uint64);
+    println(ref format "{shown(letter as char?)} {shown(snow as char?)} {shown(low as char?)} {shown(surrogate as char?)}");
+    println(ref format "{shown(last as char?)} {shown(after as char?)} {shown(top as char?)} {shown(beyond as char?)}");
+    println(ref format "{shown(negative as char?)} {shown(huge as char?)} {shown(65 as char?)}");
+    char a = (letter as char?).or('?');
+    char b = (beyond as char?).or('?');
+    println(ref format "{a}{b}");
+    return 0;
+}

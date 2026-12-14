@@ -1,0 +1,17 @@
+// `as` cannot convert a generic parameter: what it does depends on the type the
+// parameter stands for, which the function does not know.
+U convert<T, U>(copy T value) {
+    return value as U;
+}
+
+int to_int<T>(copy T value) {
+    return value as int;
+}
+
+T from_int<T>(copy int value) {
+    return value as T;
+}
+
+int main() {
+    return 0;
+}

@@ -1,0 +1,29 @@
+check: 0
+tests/cases/safe_list_directory.hkl: ok, 3 declarations
+--- messages
+--- run: 0
+a name with blanks.dat: file, 10 bytes, info says file
+    is_file true, is_dir false, exists true
+alpha.txt: file, 0 bytes, info says file
+    is_file true, is_dir false, exists true
+beta.txt: file, 5 bytes, info says file
+    is_file true, is_dir false, exists true
+empty: directory, info says directory
+    is_file false, is_dir true, exists true
+inner: directory, info says directory
+    is_file false, is_dir true, exists true
+inner: [deeper][zeta.bin]
+empty: 0 entries
+below: a name with blanks.dat (file)
+below: alpha.txt (file)
+below: beta.txt (file)
+below: empty (directory)
+below: inner (directory)
+below: inner/deeper (directory)
+below: inner/deeper/last.txt (file)
+below: inner/zeta.bin (file)
+a directory that is not there: NotFound true
+a file is not listed
+missing: exists false, is_dir false
+removed: true
+--- messages

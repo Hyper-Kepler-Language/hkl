@@ -1,0 +1,11 @@
+check: 0
+tests/cases/safe_interface_table.hkl: ok, 8 declarations
+--- messages
+--- run: 0
+25 5 first? first!
+16 4 second? second!
+third!
+dropping third
+dropping second
+dropping first
+--- messages

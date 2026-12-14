@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/safe_interface_by_value_errors.hkl:24:47: error: `into_name` cannot be called on a value of the interface `Shape`: it takes `move self`, which needs the type behind the value. Call it in a generic function whose parameter has `Shape` as its bound
+    |
+ 24 | String from_heap(move heap<Shape> h) { return (move h).into_name(); }
+    |                                               ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_interface_by_value_errors.hkl:25:39: error: `into_name` cannot be called on a value of the interface `Shape`: it takes `move self`, which needs the type behind the value. Call it in a generic function whose parameter has `Shape` as its bound
+    |
+ 25 | String from_ref(ref Shape s) { return (move s).into_name(); }
+    |                                       ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_interface_by_value_errors.hkl:26:34: error: `copied_area` cannot be called on a value of the interface `Shape`: it takes `copy self`, which needs the type behind the value. Call it in a generic function whose parameter has `Shape` as its bound
+    |
+ 26 | int copied(ref Shape s) { return (ref s).copied_area(); }
+    |                                  ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_interface_by_value_errors.hkl:27:34: error: `deep_area` cannot be called on a value of the interface `Shape`: it takes `deep self`, which needs the type behind the value. Call it in a generic function whose parameter has `Shape` as its bound
+    |
+ 27 | int deeply(ref Shape s) { return (ref s).deep_area(); }
+    |                                  ^^^^^^^^^^^^^^^^^^^
+
+4 errors

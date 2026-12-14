@@ -444,6 +444,9 @@ public type ExtendDecl {
     // `extend Player with Deepcopy auto;`: then there are no methods.
     public bool is_auto;
     public List<FnDecl> methods;
+    // `unsafe extend Counter with Share { }`: the program says itself what the
+    // compiler cannot check.
+    public bool is_unsafe;
 }
 
 // The result of a function: how it is handed back, and its type.
@@ -494,6 +497,9 @@ public type FnDecl {
     // `extern "C" int compare(...) { ... }`: a function with a body that C can call.
     // Its name is a value of the type `extern function<...>`.
     public bool c_callable;
+    // `public unsafe void atomic_store(...)`: a call of it needs an `unsafe` block,
+    // and its body is one.
+    public bool is_unsafe;
 }
 
 public type Param {

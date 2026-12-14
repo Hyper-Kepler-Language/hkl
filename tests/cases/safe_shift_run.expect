@@ -1,0 +1,9 @@
+check: 0
+tests/cases/safe_shift_run.hkl: ok, 2 declarations
+--- messages
+--- run: 101
+-9223372036854775808 64
+1 -16
+49152
+--- messages
+hkl: a shift by less than 0 places, or by as many as the number has bits or more

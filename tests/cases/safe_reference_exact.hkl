@@ -1,0 +1,36 @@
+// Behind a reference, and as a part of another value, a value is used where it is:
+// nothing converts it. A `ref int32` is not a `ref int`, a `ref String` is not a
+// `ref String?`, an `int32?` is not an `int?`. A number written out still takes the
+// type it is wanted as.
+import std::list;
+import std::string;
+
+void set(borrow int x) { x = 1234567890123; }
+int total(ref int[] xs) { return (ref xs).len(); }
+void clear(borrow String? m) { m = none; }
+void look(ref String? m) { }
+void scale(ref float32 factor) { }
+
+int main() {
+    mut int32 small = 1;
+    set(borrow small);
+    int32[4] four = [1, 2, 3, 4];
+    int t = total(ref four);
+    heap<int32> h = heap 5;
+    heap<int> wide = move h;
+    mut String text = new String("text");
+    clear(borrow text);
+    look(ref text);
+    int32? maybe = 5;
+    int? wider = copy maybe;
+    (int32, int32) pair = (1, 2);
+    (int, int) pair_wide = copy pair;
+    mut List<int32> numbers = new List<int32>();
+    List<int> more = move numbers;
+    int[2] written = [1, 2];
+    int? given = 5;
+    scale(ref 0.25);
+    int32 one = 1;
+    int as_int = copy one;
+    return 0;
+}

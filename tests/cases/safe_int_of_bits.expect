@@ -1,0 +1,7 @@
+check: 0
+tests/cases/safe_int_of_bits.hkl: ok, 1 declarations
+--- messages
+--- run: 101
+-1 127 -128 5
+--- messages
+hkl: int_of_bits: the size is a number of bytes from 1 to 8

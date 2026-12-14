@@ -1,0 +1,42 @@
+// A function hands back only references that come from the parameters its result
+// refers to: a method's result that names nothing refers to `self` (and to what is
+// handed over by `copy` or `move`), and a result with a lifetime to the parameters
+// with that lifetime.
+import std::io;
+import std::container;
+import std::list;
+import std::string;
+
+type Picker { int n; }
+
+extend Picker {
+    // The result refers to `self` only, not to `other`.
+    str pick(ref self, ref String other) { return (ref other).as_str(); }
+}
+
+// The result has the lifetime `a`; `y` has none.
+ref<a> str first_or_second<a>(ref<a> str x, ref str y) {
+    if (ref x).len() > 0 {
+        return x;
+    }
+    return y;
+}
+
+// A call through `Iterator` takes what `next` hands out to refer to what the iterator
+// refers to, not to the iterator itself: `next` cannot hand out a view of a list the
+// iterator owns.
+type Owning { List<int> items; int at; }
+
+extend Owning with Iterator<View<int>> {
+    View<int>? next(borrow self) {
+        if self.at >= (ref self.items).len() {
+            return none;
+        }
+        self.at += 1;
+        return new View<int>(ref self.items[self.at - 1]);
+    }
+}
+
+int main() {
+    return 0;
+}

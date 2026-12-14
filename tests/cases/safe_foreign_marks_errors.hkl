@@ -1,0 +1,25 @@
+// `Send`, `Share` and `Zero` are promises about what is inside a type: only the
+// package that declares the type can make them.
+import std::sync;
+
+unsafe extend<T> Cell<T> with Share {
+}
+
+unsafe extend<T> Cell<T> with Send {
+}
+
+extend<T> Shared<T> with Zero {
+}
+
+// A type of the program's own may say them.
+type Counter { int count; }
+
+unsafe extend Counter with Share {
+}
+
+extend Counter with Zero {
+}
+
+int main() {
+    return 0;
+}

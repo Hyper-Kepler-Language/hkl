@@ -1,0 +1,78 @@
+check: 1
+--- messages
+tests/cases/rest_for_loops_errors.hkl:19:10: error: the elements of a `C` may be found by what they are, as in a `Set`, so they cannot be changed in their places: add the bound `C: Contiguous<...>` to change them
+    |
+ 19 |     for (borrow String text in borrow texts) {
+    |          ^^^^^^^^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:25:5: error: this cannot be assigned to: the elements of a `C` may be found by what they are, as in a `Set`, so they cannot be changed in their places: add the bound `C: Contiguous<...>` to change them
+    |
+ 25 |     numbers[0] = copy value;
+    |     ^^^^^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:32:10: error: `s` is a `ref`, so it cannot be borrowed for changing
+    |
+ 32 |         (borrow s).push_str("y");
+    |          ^^^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:33:9: error: `s` is a `ref`, so nothing can be changed through it: it would have to be a `borrow`
+    |
+ 33 |         s = new String("z");
+    |         ^
+
+tests/cases/rest_for_loops_errors.hkl:34:16: error: a `String` cannot be taken out of a reference, because it owns a resource: use `deep`, or pass the reference on
+    |
+ 34 |         keep = move s;
+    |                ^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:37:16: error: a `String` cannot be taken out of a reference, because it owns a resource: use `deep`, or pass the reference on
+    |
+ 37 |         keep = move s;
+    |                ^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:45:14: error: `s` is a view of each element, which the collection keeps owning, so it cannot be `mut`: to change the elements write `for (borrow String s in borrow ...)`, or make a `mut` copy of it in the loop
+    |
+ 45 |     for (mut String s in ref texts) {
+    |              ^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:49:29: error: the elements can be changed only if the collection is given with `borrow`: write `for (borrow String s in borrow ...)`
+    |
+ 49 |     for (borrow String s in ref texts) {
+    |                             ^^^^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:53:14: error: a loop variable that is a `ref` or a `borrow` cannot be `mut`: write `for (ref String s in ...)`
+    |
+ 53 |     for (mut ref String s in ref texts) {
+    |              ^^^^^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:57:10: error: each value of this loop belongs to the variable for its round, so it is not a reference: write `for (String s in ...)`
+    |
+ 57 |     for (ref String s in (borrow texts).drain()) {
+    |          ^^^^^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:61:10: error: the variable of a loop over a range is a number, not a reference: write `for (int i in ...)`
+    |
+ 61 |     for (ref int i in 0..3) {
+    |          ^^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:66:10: error: what `entries` gives is a `ref`, so nothing can be changed through it: a key is found by what it is
+    |
+ 66 |     for (borrow Entry<String, int> entry in borrow counts) {
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:70:10: error: an element of a `Set<String>` is found by what it is, so it cannot be changed in its place: take it out and put the new one in
+    |
+ 70 |     for (borrow String s in borrow seen) {
+    |          ^^^^^^^^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:75:19: error: `xs[i]` and `for` loops find an element of a `Counter` in its place through its `at`, so `at` must give a reference: `ref int at(ref self, ...)`
+    |
+ 75 |     for (int x in ref counter) {
+    |                   ^^^^^^^^^^^
+
+tests/cases/rest_for_loops_errors.hkl:78:18: error: `xs[i]` and `for` loops find an element of a `Counter` in its place through its `at`, so `at` must give a reference: `ref int at(ref self, ...)`
+    |
+ 78 |     int y = copy counter[1];
+    |                  ^^^^^^^^^^
+
+15 errors

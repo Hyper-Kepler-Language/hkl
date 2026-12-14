@@ -1,0 +1,23 @@
+check: 0
+tests/cases/safe_temporary_array.hkl: ok, 10 declarations
+--- messages
+--- run: 0
+2 y
+y2
+t
+pb
+2 m1
+0
+3
+k0 k1
+m0 m1
+f0
+f1
+i1 m0 m1
+m1
+b
+a
+2 made
+2 b
+a b
+--- messages

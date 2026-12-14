@@ -691,16 +691,68 @@ private str option_name(ref Ty option) {
     return "";
 }
 
-private bool all_assignable(ref List<Ty> expected, ref List<Ty> actual) {
+private bool all_same_inside(ref List<Ty> expected, ref List<Ty> actual) {
     if (ref expected).len() != (ref actual).len() {
         return false;
     }
     for (int i in 0..(ref expected).len()) {
-        if !assignable(ref expected[i], ref actual[i]) {
+        if !same_inside(ref expected[i], ref actual[i]) {
             return false;
         }
     }
     return true;
+}
+
+// Whether a value of type `actual` may be used where `expected` is wanted, as a part
+// of another value or behind a reference. Nothing is converted there: the value is
+// used where it is, so a `ref int32` is not a `ref int`, an `int32?` not an `int?` and
+// a `ref String` not a `ref String?`. A number or `none` written out still is: it
+// gets a place of its own.
+private bool same_inside(ref Ty expected, ref Ty actual) {
+    if expected == actual || is_unknown(ref expected) || is_unknown(ref actual) || is_never(ref actual) {
+        return true;
+    }
+    switch by actual {
+        Ty::IntLit => { return assignable(ref expected, ref actual); }
+        Ty::FloatLit => { return assignable(ref expected, ref actual); }
+        Ty::NoneLit => { return assignable(ref expected, ref actual); }
+        default => {}
+    }
+    switch by expected {
+        Ty::Primitive to => { return false; }
+        Ty::Failable inner => {
+            return switch by actual {
+                Ty::Failable other => same_inside(ref inner, ref other),
+                default => false,
+            };
+        }
+        Ty::Errorable (value, wrong) => {
+            return switch by actual {
+                Ty::Errorable (value2, wrong2) => same_inside(ref value, ref value2) && same_inside(ref wrong, ref wrong2),
+                default => false,
+            };
+        }
+        Ty::Tuple xs => {
+            return switch by actual {
+                Ty::Tuple ys => all_same_inside(ref xs, ref ys),
+                default => false,
+            };
+        }
+        Ty::Array (x, length) => {
+            return switch by actual {
+                Ty::Array (y, other_length) => length == other_length && same_inside(ref x, ref y),
+                default => false,
+            };
+        }
+        Ty::ArrayOf (x, length) => {
+            return switch by actual {
+                Ty::ArrayOf (y, other_length) => length == other_length && same_inside(ref x, ref y),
+                default => false,
+            };
+        }
+        default => {}
+    }
+    return assignable(ref expected, ref actual);
 }
 
 // Whether a value of type `actual` may be used where `expected` is wanted.
@@ -714,7 +766,7 @@ public bool assignable(ref Ty expected, ref Ty actual) {
     // A reference to a `heap<T>` can be used as a reference to the `T` it holds.
     if is_reference(ref expected) && !is_heap(ref e) {
         switch by a {
-            Ty::Heap held => { return assignable(ref e, ref held); }
+            Ty::Heap held => { return same_inside(ref e, ref held); }
             default => {}
         }
     }
@@ -727,6 +779,10 @@ public bool assignable(ref Ty expected, ref Ty actual) {
     }
     if is_unknown(ref e) || is_unknown(ref a) || is_never(ref a) {
         return true;
+    }
+    // Behind a reference the value is used where it is.
+    if is_reference(ref expected) && is_reference(ref actual) {
+        return same_inside(ref e, ref a);
     }
     switch by e {
         Ty::Primitive to => {
@@ -753,13 +809,13 @@ public bool assignable(ref Ty expected, ref Ty actual) {
         Ty::Failable inner => {
             switch by a {
                 Ty::NoneLit => { return true; }
-                Ty::Failable other => { return assignable(ref inner, ref other); }
+                Ty::Failable other => { return same_inside(ref inner, ref other); }
                 default => { return assignable(ref inner, ref a); }
             }
         }
         Ty::Errorable (value, wrong) => {
             switch by a {
-                Ty::Errorable (value2, wrong2) => { return assignable(ref value, ref value2) && assignable(ref wrong, ref wrong2); }
+                Ty::Errorable (value2, wrong2) => { return same_inside(ref value, ref value2) && same_inside(ref wrong, ref wrong2); }
                 // A function that returns `T!E` may return a `T` or an `E`.
                 default => { return assignable(ref value, ref a) || assignable(ref wrong, ref a); }
             }
@@ -767,7 +823,7 @@ public bool assignable(ref Ty expected, ref Ty actual) {
         Ty::Named (name, xs) => {
             switch by a {
                 // Generic arguments may be left out where only lifetimes were declared.
-                Ty::Named (other, ys) => { return name == other && ((ref xs).len() != (ref ys).len() || all_assignable(ref xs, ref ys)); }
+                Ty::Named (other, ys) => { return name == other && ((ref xs).len() != (ref ys).len() || all_same_inside(ref xs, ref ys)); }
                 Ty::Variant (other, variant) => { return name == other; }
                 Ty::Dynamic options => {
                     for (int i in 0..(ref options).len()) {
@@ -814,45 +870,45 @@ public bool assignable(ref Ty expected, ref Ty actual) {
         }
         Ty::Tuple xs => {
             switch by a {
-                Ty::Tuple ys => { return all_assignable(ref xs, ref ys); }
+                Ty::Tuple ys => { return all_same_inside(ref xs, ref ys); }
                 default => {}
             }
         }
         Ty::Array (x, length) => {
             switch by a {
-                Ty::Array (y, other_length) => { return length == other_length && assignable(ref x, ref y); }
+                Ty::Array (y, other_length) => { return length == other_length && same_inside(ref x, ref y); }
                 default => {}
             }
         }
         Ty::ArrayOf (x, length) => {
             switch by a {
-                Ty::ArrayOf (y, other_length) => { return length == other_length && assignable(ref x, ref y); }
+                Ty::ArrayOf (y, other_length) => { return length == other_length && same_inside(ref x, ref y); }
                 default => {}
             }
         }
         Ty::Slice x => {
             switch by a {
-                Ty::Slice y => { return assignable(ref x, ref y); }
-                Ty::Array (y, length) => { return assignable(ref x, ref y); }
-                Ty::ArrayOf (y, length) => { return assignable(ref x, ref y); }
+                Ty::Slice y => { return same_inside(ref x, ref y); }
+                Ty::Array (y, length) => { return same_inside(ref x, ref y); }
+                Ty::ArrayOf (y, length) => { return same_inside(ref x, ref y); }
                 default => {}
             }
         }
         Ty::Heap x => {
             switch by a {
-                Ty::Heap y => { return assignable(ref x, ref y); }
+                Ty::Heap y => { return same_inside(ref x, ref y); }
                 default => {}
             }
         }
         Ty::Ptr x => {
             switch by a {
-                Ty::Ptr y => { return assignable(ref x, ref y); }
+                Ty::Ptr y => { return same_inside(ref x, ref y); }
                 default => {}
             }
         }
         Ty::Range x => {
             switch by a {
-                Ty::Range y => { return assignable(ref x, ref y); }
+                Ty::Range y => { return same_inside(ref x, ref y); }
                 default => {}
             }
         }

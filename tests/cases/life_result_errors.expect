@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/life_result_errors.hkl:14:51: error: this returns a reference to `other`, but the result of a method refers to `self` only: give `other` and the result the same lifetime, like `<a>` after `pick`, and `ref<a>` on the result and on `other`
+    |
+ 14 |     str pick(ref self, ref String other) { return (ref other).as_str(); }
+    |                                                   ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_result_errors.hkl:22:12: error: this returns a reference to `y`, but the result of `first_or_second` refers only to `x`: give `y` the lifetime of the result, like `<a>` after `first_or_second`, and `ref<a>` on the result and on `y`
+    |
+ 22 |     return y;
+    |            ^
+
+tests/cases/life_result_errors.hkl:36:16: error: this returns a reference to the place `self` points at, but `next` of the interface `Iterator` says its result does not refer to that, and a call through the interface trusts it
+    |
+ 36 |         return new View<int>(ref self.items[self.at - 1]);
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+3 errors

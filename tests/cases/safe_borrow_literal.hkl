@@ -1,0 +1,19 @@
+// `ref [text]` shows a variable for the call without taking it. `borrow [...]` cannot
+// do that for a value that owns something: the call could change or release the part,
+// and the variable would not see it. Such a part is moved in, which is written out.
+import std::string;
+
+void change_all(borrow String[] items) { items[0] = new String("z"); }
+void bump(borrow int[] numbers) { numbers[0] += 1; }
+void look(ref String[] items) { }
+
+int main() {
+    String a = new String("a");
+    String b = new String("b");
+    look(ref [a, b]);
+    change_all(borrow [a, new String("made")]);
+    change_all(borrow [move b, new String("made")]);
+    int n = 1;
+    bump(borrow [n, 2]);
+    return 0;
+}

@@ -1,0 +1,44 @@
+// A `heap` value of an interface hides the type behind it, and so what that type
+// refers to: a value that refers to something cannot become one.
+import std::io;
+import std::string;
+
+interface Speaker {
+    void speak(ref self);
+}
+
+type Talker { str words; }
+
+extend Talker with Speaker {
+    void speak(ref self) { println(ref self.words); }
+}
+
+heap<Speaker> escape() {
+    String s = new String("hello from a dead string");
+    return heap new Talker((ref s).as_str());
+}
+
+interface Thing { int id(ref self); }
+
+type Device { String name; }
+
+type Buffer { ref Device device; }
+extend Buffer with Drop {
+    void drop(borrow self) { println(ref format "buffer of {self.device.name} goes"); }
+}
+extend Buffer with Thing { int id(ref self) { return 1; } }
+
+heap<Thing> make(ref Device device) { return heap new Buffer(ref device); }
+
+// A generic value may become one: where the function is used, the type must refer
+// to nothing.
+heap<Speaker> boxed<T: Speaker>(move T value) {
+    return heap move value;
+}
+
+int main() {
+    String text = new String("words");
+    heap<Speaker> talker = boxed(new Talker((ref text).as_str()));
+    (ref talker).speak();
+    return 0;
+}

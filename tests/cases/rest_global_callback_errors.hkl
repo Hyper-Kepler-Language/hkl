@@ -1,0 +1,35 @@
+// A call that may change a `mut` module-level variable is refused while a reference
+// into it is handed to the call or kept. A function that calls a function value it
+// is given may run any code, even when the parameter has the name of a function of
+// the program, as `keep` of `List::retain` has here.
+import std::io;
+import std::list;
+import std::string;
+
+mut List<String> names;
+
+bool keep(ref String name) {
+    (borrow names).clear();
+    return true;
+}
+
+void forget() {
+    (borrow names).clear();
+}
+
+// A parameter with the name of a function of the program.
+void each_name(borrow List<String> list, copy function<bool(ref String)> keep) {
+    for (ref String name in ref list) {
+        keep(ref name);
+    }
+}
+
+int main() {
+    (borrow names).push(new String("first"));
+    (borrow names).retain(keep);
+    each_name(borrow names, keep);
+    ref String first = (ref names).first();
+    forget();
+    println(ref first);
+    return 0;
+}

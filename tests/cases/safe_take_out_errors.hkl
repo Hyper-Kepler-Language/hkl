@@ -1,0 +1,78 @@
+// A value that owns a resource cannot be taken out of a reference, on any path that
+// takes a value: `?`, a method that takes `move self`, `heap`, a `move` capture, and
+// generic code used with such a value.
+import std::io;
+import std::string;
+
+enum Why { String Text, Other }
+
+type Holder { String? name; int!Why result; }
+
+extend Holder {
+    ref String? get_name(ref self) { return ref self.name; }
+    ref int!Why get_result(ref self) { return ref self.result; }
+}
+
+type Token { String text; }
+
+extend Token {
+    String consume(move mut self) { return replace(borrow self.text, new String("")); }
+}
+
+// `?` on a `ref` variable, a `ref` parameter, and a call that gives a `ref`.
+String? question_on_variable(ref Holder h) {
+    ref String? r = ref h.name;
+    String n = r?;
+    return n;
+}
+
+String? question_on_parameter(ref String? name) {
+    String n = name?;
+    return n;
+}
+
+int!Why question_on_result(ref Holder h) {
+    int n = (ref h).get_result()?;
+    return n;
+}
+
+// A method that takes `move self`: on a call that gives a `ref`, on `move` of a
+// `ref` parameter, and on `ref` of a value.
+String or_on_result(ref Holder h) {
+    return (ref h).get_name().or(new String("other"));
+}
+
+String or_on_parameter(ref String? r) {
+    return (move r).or(new String("other"));
+}
+
+String consume_on_ref(ref Token t) {
+    return (ref t).consume();
+}
+
+// `heap` of a `ref`.
+heap<String> boxed(ref String a) {
+    return heap move a;
+}
+
+// A `heap` closure that captures a `ref` parameter with `move`.
+heap<function<int()>> keeper(ref String a) {
+    return heap function int() with (move a) { return (ref a).len(); };
+}
+
+// Generic code is checked where it is used.
+T or_of<T>(ref T? x, move T other) {
+    return (move x).or(move other);
+}
+
+T? question_of<T>(ref T? x) {
+    T v = x?;
+    return v;
+}
+
+int main() {
+    String? o = new String("in an option");
+    String d = or_of(ref o, new String("other"));
+    String? e = question_of(ref o);
+    return 0;
+}

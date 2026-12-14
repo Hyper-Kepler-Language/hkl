@@ -1,0 +1,4 @@
+[package]
+name = "icon_package"
+# Built for Windows, the program carries this icon; elsewhere it is not used.
+icon = "../../../icon/hkl.ico"

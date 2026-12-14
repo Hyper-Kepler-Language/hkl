@@ -1,0 +1,14 @@
+// A loop variable is not written with `move`, `copy` or `deep`: it is a view of each
+// element, or a `ref` or a `borrow` of it.
+import std::io;
+import std::list;
+import std::string;
+
+int main() {
+    mut List<String> texts = new List<String>();
+    (borrow texts).push(new String("a"));
+    for (move String s in ref texts) {
+        println((ref s).as_str());
+    }
+    return 0;
+}

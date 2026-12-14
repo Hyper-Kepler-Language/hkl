@@ -1,0 +1,3 @@
+[package]
+name = "icon_not_ico"
+icon = "notes.txt"

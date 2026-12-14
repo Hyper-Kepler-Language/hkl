@@ -1,0 +1,93 @@
+// Functions and methods declared `unsafe`: they are called in `unsafe` blocks, their
+// bodies are `unsafe` blocks, and a type built on `ptr` says with `unsafe extend` that
+// tasks may share it.
+import std::io;
+import std::string;
+import std::list;
+
+// Reads the number a pointer leads to: the caller promises that it leads to one.
+unsafe int read_at(copy ptr<int> place) {
+    return copy place[0];
+}
+
+type Slots {
+    List<int> numbers;
+}
+
+extend Slots {
+    // Without the check of the index: the caller promises that it is inside.
+    unsafe int get_unchecked(ref self, copy int at) {
+        ptr<int> start = (ref self.numbers).as_ptr();
+        return copy start[at];
+    }
+
+    // Every slot, through the method above, which needs `unsafe` here too.
+    int sum(ref self) {
+        mut int total = 0;
+        for (int i in 0..(ref self.numbers).len()) {
+            total += unsafe { (ref self).get_unchecked(copy i); };
+        }
+        return total;
+    }
+}
+
+// C calls it with two pointers to `int32`; hkl code calls it only in `unsafe`.
+unsafe extern "C" int32 compare_at(copy ptr<uint8> a, copy ptr<uint8> b) {
+    int32 x = (a as ptr<int32>)[0];
+    int32 y = (b as ptr<int32>)[0];
+    return if x < y { -1; } else if x > y { 1; } else { 0; };
+}
+
+// A number that tasks share through a pointer: the type cannot tell, so it says so.
+type SharedNumber {
+    ptr<int> place;
+}
+
+unsafe extend SharedNumber with Send {
+}
+
+unsafe extend SharedNumber with Share {
+}
+
+routine int look(ref SharedNumber number) {
+    return unsafe { atomic_load(copy number.place); };
+}
+
+int main() {
+    mut int value = 41;
+    ptr<int> place = (borrow value) as ptr<int>;
+    int read = unsafe { read_at(copy place); };
+    println(ref format "read {read}");
+
+    mut List<int> numbers = new List<int>();
+    (borrow numbers).push(3);
+    (borrow numbers).push(4);
+    Slots slots = new Slots(move numbers);
+    println(ref format "sum {(ref slots).sum()}, second {unsafe { (ref slots).get_unchecked(1); }}");
+
+    mut int32 small = 2;
+    mut int32 large = 9;
+    int32 order = unsafe { compare_at((borrow small) as ptr<uint8>, (borrow large) as ptr<uint8>); };
+    extern function<int32(copy ptr<uint8>, copy ptr<uint8>)> through = compare_at;
+    int32 back = unsafe { through((borrow large) as ptr<uint8>, (borrow small) as ptr<uint8>); };
+    println(ref format "order {order} {back}");
+
+    mut int count = 0;
+    unsafe {
+        atomic_store((borrow count) as ptr<int>, 7);
+        count_add((borrow count) as ptr<int>, 5);
+    }
+    SharedNumber shared = new SharedNumber((borrow count) as ptr<int>);
+    int seen = wait invoke look(ref shared);
+    println(ref format "seen {seen}");
+
+    ptr<uint8> raw = unsafe { hkl_mem_alloc(16); };
+    unsafe {
+        raw[0] = 104;
+        raw[1] = 105;
+        str text = str_from(copy raw, 2);
+        println(ref text);
+        hkl_mem_free(copy raw);
+    }
+    return 0;
+}

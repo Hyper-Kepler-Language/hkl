@@ -1,0 +1,6 @@
+check: 0
+tests/cases/icon_package/main.hkl: ok, 1 declarations
+--- messages
+--- run: 0
+built with an icon
+--- messages

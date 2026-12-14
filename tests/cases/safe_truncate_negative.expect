@@ -1,0 +1,8 @@
+check: 0
+tests/cases/safe_truncate_negative.hkl: ok, 1 declarations
+--- messages
+--- run: 0
+list 0
+list 1 c
+text [] 0
+--- messages

@@ -1,0 +1,9 @@
+check: 0
+tests/cases/safe_lying_reader.hkl: ok, 3 declarations
+--- messages
+--- run: 101
+read_text: hihi
+read_exact: 104 105 104 105
+read_line: hihi
+--- messages
+hkl: a `Reader` said it read 100000 bytes into room for 4096

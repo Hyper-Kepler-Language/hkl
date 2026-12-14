@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/rest_global_callback_errors.hkl:29:5: error: `retain` may change the module-level variable `names`, so a reference into it cannot be handed to it: hand a copy
+    |
+ 29 |     (borrow names).retain(keep);
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_global_callback_errors.hkl:30:5: error: `each_name` may change the module-level variable `names`, so a reference into it cannot be handed to it: hand a copy
+    |
+ 30 |     each_name(borrow names, keep);
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_global_callback_errors.hkl:32:5: error: `forget` may change the module-level variable `names`, but `first` still refers into it
+    |
+ 32 |     forget();
+    |     ^^^^^^^^
+
+3 errors

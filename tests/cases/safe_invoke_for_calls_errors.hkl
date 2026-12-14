@@ -1,0 +1,27 @@
+// The parts of an `invoke for` run as tasks: what the body calls may not get to a
+// module-level variable that cannot be shared between tasks, as for a routine.
+Cell<int> total = new Cell<int>(0);
+
+void bump_total() {
+    (ref total).set((ref total).get() + 1);
+}
+
+void bump_through() {
+    bump_total();
+}
+
+int add(copy int a, copy int b) {
+    return a + b;
+}
+
+int main() {
+    invoke for (int i in 0..100) {
+        bump_through();
+    }
+    // A function that uses nothing from the module is fine.
+    mut int[100] sums;
+    invoke for (int i in 0..100) {
+        sums[i] = add(copy i, 1);
+    }
+    return 0;
+}

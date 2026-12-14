@@ -1,0 +1,7 @@
+check: 0
+tests/cases/safe_divide_zero.hkl: ok, 2 declarations
+--- messages
+--- run: 101
+3 1
+--- messages
+hkl: division by zero

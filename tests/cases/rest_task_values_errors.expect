@@ -1,0 +1,38 @@
+check: 1
+--- messages
+tests/cases/rest_task_values_errors.hkl:13:19: error: a routine cannot take a `List<Shared<Cell<int>>>` by `borrow`: it cannot be sent to another task
+    |
+ 13 | routine void bump(borrow List<Shared<Cell<int>>> owners) {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_task_values_errors.hkl:17:22: error: a routine cannot take a `List<Shared<Checked<String>>>` by `borrow`: it cannot be sent to another task
+    |
+ 17 | routine void swapper(borrow List<Shared<Checked<String>>> owners) {
+    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_task_values_errors.hkl:37:12: error: a routine cannot take a `List<Shared<Cell<int>>>` by `borrow`: it cannot be sent to another task
+    |
+ 37 |     invoke fill(borrow cells, new Shared<Cell<int>>(new Cell<int>(0))) in tasks;
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_task_values_errors.hkl:37:12: error: a routine cannot take a `Shared<Cell<int>>`: it cannot be sent to another task
+    |
+ 37 |     invoke fill(borrow cells, new Shared<Cell<int>>(new Cell<int>(0))) in tasks;
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_task_values_errors.hkl:42:26: error: the constructor of `Channel` keeps its `T` after the call, but a `str` refers to memory it does not own, which may be gone by then
+    |
+ 42 |     Channel<str> views = new Channel<str>(4);
+    |                          ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_task_values_errors.hkl:45:15: error: `send` keeps its `T` after the call, but a `str` refers to memory it does not own, which may be gone by then
+    |
+ 45 |     switch by (ref sender).send((ref short).as_str()) {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/rest_task_values_errors.hkl:49:29: error: the constructor of `Channel` keeps its `T` after the call, but a `Label` refers to memory it does not own, which may be gone by then
+    |
+ 49 |     Channel<Label> labels = new Channel<Label>(1);
+    |                             ^^^^^^^^^^^^^^^^^^^^^
+
+7 errors

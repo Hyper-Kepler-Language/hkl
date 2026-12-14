@@ -220,7 +220,7 @@ public void ir(borrow Loaded loaded, ref str how, borrow String out) {
                 (borrow options.debug).push(debug_file(ref loaded.files[i].name, copy loaded.files[i].start, ref loaded.files[i].text));
             }
         }
-        TypeInfo info = replace(borrow result.info, new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""), new Map<Span, String>(), new Map<Span, String>(), new Map<Span, bool>()));
+        TypeInfo info = replace(borrow result.info, new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""), new Map<Span, String>(), new Map<Span, String>(), new Map<Span, bool>(), new Map<Span, Callee>(), new Map<Span, bool>(), new Map<String, bool>()));
         mut Generated made = generate(ref loaded.module, move info, ref names.block_modes, move options);
         diags = replace(borrow made.diags, new List<Diag>());
         text = replace(borrow made.text, new String(""));
@@ -604,6 +604,9 @@ private void dump_item(borrow String out, copy int outer, ref Item item) {
         }
         ItemKind::Extend decl => {
             line(borrow out, copy depth, "extend");
+            if decl.is_unsafe {
+                line(borrow out, depth + 1, "unsafe");
+            }
             dump_generics(borrow out, depth + 1, ref decl.generics);
             dump_type(borrow out, depth + 1, ref decl.target);
             switch by decl.implements {
@@ -681,6 +684,9 @@ private void dump_function(borrow String out, copy int depth, ref FnDecl decl) {
     close(borrow out, copy decl.span);
     if decl.c_callable {
         line(borrow out, depth + 1, "c_callable");
+    }
+    if decl.is_unsafe {
+        line(borrow out, depth + 1, "unsafe");
     }
     switch by decl.as_routine {
         some spec => {

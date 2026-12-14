@@ -1,0 +1,80 @@
+// std::fs reads what the C library says about a directory and its entries in the
+// form the system has for them; a wrong form gives wrong names, kinds or sizes. A
+// directory with files of known sizes and directories in it is made in the temporary
+// directory, listed, looked at, and removed again.
+
+import std::fs;
+import std::io;
+import std::list;
+import std::string;
+
+void! make(ref str home) {
+    create_dir_all(ref path_join(ref home, "inner/deeper"))?;
+    write_file(ref path_join(ref home, "beta.txt"), "12345")?;
+    write_file(ref path_join(ref home, "alpha.txt"), "")?;
+    write_file(ref path_join(ref home, "a name with blanks.dat"), "1234567890")?;
+    write_file(ref path_join(ref home, "inner/zeta.bin"), "123")?;
+    write_file(ref path_join(ref home, "inner/deeper/last.txt"), "1234567")?;
+    create_dir(ref path_join(ref home, "empty"))?;
+    return;
+}
+
+void! show(ref str home) {
+    for (DirectoryEntry entry in ref list_entries(ref home)?) {
+        String path = path_join(ref home, ref entry.name);
+        FileInfo info = file_info(ref path)?;
+        if entry.kind == FileKind::File {
+            println(ref format "{entry.name}: {entry.kind}, {info.size} bytes, info says {info.kind}");
+        } else {
+            println(ref format "{entry.name}: {entry.kind}, info says {info.kind}");
+        }
+        println(ref format "    is_file {is_file(ref path)}, is_dir {is_dir(ref path)}, exists {exists(ref path)}");
+    }
+    mut String names = new String("");
+    for (String name in ref list_dir(ref path_join(ref home, "inner"))?) {
+        (borrow names).push_str(ref format "[{name}]");
+    }
+    println(ref format "inner: {names}");
+    println(ref format "empty: {(ref list_entries(ref path_join(ref home, "empty"))?).len()} entries");
+    for (DirectoryEntry entry in ref walk_dir(ref home)?) {
+        println(ref format "below: {entry.name} ({entry.kind})");
+    }
+    switch by list_entries(ref path_join(ref home, "missing")) {
+        ok found => { println("listed a directory that is not there"); }
+        error why => { println(ref format "a directory that is not there: NotFound {why == Error::NotFound}"); }
+    }
+    switch by list_entries(ref path_join(ref home, "beta.txt")) {
+        ok found => { println("listed a file"); }
+        error why => { println("a file is not listed"); }
+    }
+    println(ref format "missing: exists {exists(ref path_join(ref home, "missing"))}, is_dir {is_dir(ref path_join(ref home, "missing"))}");
+    return;
+}
+
+int main() {
+    String home = path_join(ref temp_dir(), "hkl_safe_list_directory");
+    // What an earlier run that stopped half way left behind.
+    if exists(ref home) {
+        switch by remove_dir_all(ref home) {
+            error why => { println("could not remove what an earlier run left"); return 1; }
+            default => {}
+        }
+    }
+    mut bool failed = false;
+    switch by make(ref home) {
+        error why => { println("making the directory failed"); failed = true; }
+        default => {}
+    }
+    if !failed {
+        switch by show(ref home) {
+            error why => { println("a step failed"); failed = true; }
+            default => {}
+        }
+    }
+    switch by remove_dir_all(ref home) {
+        error why => { println("removing it failed"); failed = true; }
+        default => {}
+    }
+    println(ref format "removed: {!exists(ref home)}");
+    return if failed { 1; } else { 0; };
+}

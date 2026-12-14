@@ -563,12 +563,13 @@ private String num_ll(ref Num n) {
 
 // A floating-point number as LLVM writes it: the bits of the `double`.
 private String float_const(copy float value) {
-    ptr<uint8> room = hkl_mem_alloc(8);
+    mut uint64 bits = 0;
     unsafe {
+        ptr<uint8> room = hkl_mem_alloc(8);
         (room as ptr<float>)[0] = copy value;
+        bits = copy (room as ptr<uint64>)[0];
+        hkl_mem_free(copy room);
     }
-    uint64 bits = unsafe { (room as ptr<uint64>)[0]; };
-    hkl_mem_free(copy room);
     mut String out = new String("0x");
     for (int k in 0..16) {
         uint64 digit = (bits >> (60 - (k as uint64) * 4)) & 15;
@@ -1067,11 +1068,47 @@ private String convert(borrow Gen g, ref str op, ref Ty from, ref Ty to) {
     } else if !a.is_float && b.is_float {
         how = if a.signed { "sitofp"; } else { "uitofp"; };
     } else if a.is_float && !b.is_float {
-        how = if b.signed { "fptosi"; } else { "fptoui"; };
+        return float_to_whole(borrow g, ref op, ref from_ll, ref to_ll, 0, copy b.signed);
     } else {
         how = if a.bits > b.bits { "fptrunc"; } else { "fpext"; };
     }
     return def(borrow g, ref format "{how} {from_ll} {op} to {to_ll}");
+}
+
+// How an LLVM intrinsic names a number type: `i32`, `f64`.
+private String intrinsic_type_name(ref str number_ll) {
+    if number_ll == "double" {
+        return new String("f64");
+    }
+    if number_ll == "float" {
+        return new String("f32");
+    }
+    if number_ll == "half" {
+        return new String("f16");
+    }
+    return new String(ref number_ll);
+}
+
+// A float turned into a whole number with `as`, for one value (`count` 0) or for
+// every lane of a vector. LLVM's plain `fptosi` and `fptoui` give poison for a value
+// that does not fit the type; the `sat` ones give the nearest number that fits, and
+// 0 for NaN.
+private String float_to_whole(borrow Gen g, ref str op, ref str from_ll, ref str to_ll, copy uint64 count, copy bool signed) {
+    str sign = if signed { "s"; } else { "u"; };
+    String from_name = intrinsic_type_name(ref from_ll);
+    String to_name = intrinsic_type_name(ref to_ll);
+    mut String from_type = new String(ref from_ll);
+    mut String to_type = new String(ref to_ll);
+    mut String name = format "llvm.fpto{sign}i.sat.{to_name}.{from_name}";
+    if count > 0 {
+        from_type = format "<{count} x {from_ll}>";
+        to_type = format "<{count} x {to_ll}>";
+        name = format "llvm.fpto{sign}i.sat.v{count}{to_name}.v{count}{from_name}";
+    }
+    if !(ref g.piece_at).contains(ref name) {
+        add_piece(borrow g, ref name, PieceKind::Intrinsic, -1, "", ref format "declare {to_type} @{name}({from_type})\n");
+    }
+    return call(borrow g, ref to_type, ref format "@{name}", ref one_arg(ref from_type, ref op));
 }
 
 private bool is_literal_ty(ref Ty ty) {
@@ -1667,25 +1704,36 @@ private void preamble_ops(borrow Gen g, ref str name, copy int bits, copy bool s
         }
         add_piece(borrow g, ref helper, PieceKind::Helper, -1, "", ref out);
     }
+    // Division keeps its checks in a release build too: LLVM's division by zero, and
+    // of the smallest number by -1, is undefined, not a wrong number.
     for (int i in 0..2) {
         str op = if i == 0 { "div"; } else { "rem"; };
         String helper = format "hkl_{op}_{name}";
         mut String out = format "define internal {t} @{helper}({t} %a, {t} %b) alwaysinline {{\n";
         String plain = format "{sign}{op}";
-        if release {
-            (borrow out).push_str(ref format "  %v = {plain} {t} %a, %b\n  ret {t} %v\n}}\n\n");
-        } else {
-            (borrow out).push_str(ref format "  %z = icmp eq {t} %b, 0\n  br i1 %z, label %zero, label %some\nzero:\n  call void @hkl_f_hkl_div_zero()\n  br label %some\nsome:\n");
-            if signed {
-                // The smallest number divided by -1 does not fit; the remainder is 0.
-                mut String special = format "  ret {t} 0\n";
-                if i == 0 {
-                    special = format "  %n = call {t} @hkl_sub_{name}({t} 0, {t} %a)\n  ret {t} %n\n";
-                }
-                (borrow out).push_str(ref format "  %m = icmp eq {t} %b, -1\n  br i1 %m, label %minus, label %plain\nminus:\n{special}plain:\n");
+        (borrow out).push_str(ref format "  %z = icmp eq {t} %b, 0\n  br i1 %z, label %zero, label %some\nzero:\n  call void @hkl_f_hkl_div_zero()\n  br label %some\nsome:\n");
+        if signed {
+            // The smallest number divided by -1 does not fit; the remainder is 0.
+            mut String special = format "  ret {t} 0\n";
+            if i == 0 {
+                str least = smallest_signed(copy bits);
+                special = format "  %l = icmp eq {t} %a, {least}\n  br i1 %l, label %bad, label %negate\nbad:\n  call void @hkl_f_hkl_overflow()\n  br label %negate\nnegate:\n  %n = sub {t} 0, %a\n  ret {t} %n\n";
             }
-            (borrow out).push_str(ref format "  %v = {plain} {t} %a, %b\n  ret {t} %v\n}}\n\n");
+            (borrow out).push_str(ref format "  %m = icmp eq {t} %b, -1\n  br i1 %m, label %minus, label %plain\nminus:\n{special}plain:\n");
         }
+        (borrow out).push_str(ref format "  %v = {plain} {t} %a, %b\n  ret {t} %v\n}}\n\n");
+        add_piece(borrow g, ref helper, PieceKind::Helper, -1, "", ref out);
+    }
+    // A shift by a negative number of places, or by the width of the type or more,
+    // is poison in LLVM: it stops the program instead, in every build. An amount
+    // without a sign that is that large, or one with a sign that is below 0, is not
+    // below the width when it is compared without a sign.
+    for (int i in 0..2) {
+        str op = if i == 0 { "shl"; } else { "shr"; };
+        String helper = format "hkl_{op}_{name}";
+        str how = if i == 0 { "shl"; } else if signed { "ashr"; } else { "lshr"; };
+        mut String out = format "define internal {t} @{helper}({t} %a, {t} %b) alwaysinline {{\n";
+        (borrow out).push_str(ref format "  %o = icmp uge {t} %b, {bits}\n  br i1 %o, label %bad, label %ok\nbad:\n  call void @hkl_f_hkl_shift_range()\n  br label %ok\nok:\n  %v = {how} {t} %a, %b\n  ret {t} %v\n}}\n\n");
         add_piece(borrow g, ref helper, PieceKind::Helper, -1, "", ref out);
     }
 }
@@ -1706,8 +1754,8 @@ private void preamble_declares(borrow Gen g, copy int bits, copy bool signed) {
 }
 
 // Arithmetic on whole numbers. It stops the program when a result does not fit its type or a
-// division is by zero; a release build leaves the checks out. Each unit has the
-// helpers it uses.
+// division is by zero; a release build leaves out the checks of `+`, `-` and `*`, whose
+// results then wrap. Each unit has the helpers it uses.
 private void preamble(borrow Gen g) {
     bool release = copy g.options.release;
     // What `store` sets a value to zero with.
@@ -3194,6 +3242,24 @@ private String variant_of_number(borrow Gen g, ref Module module, ref str op, re
     return def(borrow g, ref format "insertvalue {{ i1, {enum_type} }} {flagged}, {enum_type} {variant}, 1");
 }
 
+// `number as char?`: the character with this number, or `none` when no character has
+// it: a number below 0, above 0x10FFFF, or from 0xD800 to 0xDFFF. The number is
+// looked at as 64 bits without a sign, where a negative one is above 0x10FFFF.
+private String char_of_number(borrow Gen g, ref Module module, ref str op, ref Ty from, ref Ty to, copy Span span) {
+    String wide = convert(borrow g, ref op, ref from, ref prim_ty(Prim::Uint64));
+    String in_range = def(borrow g, ref format "icmp ule i64 {wide}, 1114111");
+    String from_low = def(borrow g, ref format "icmp uge i64 {wide}, 55296");
+    String to_high = def(borrow g, ref format "icmp ule i64 {wide}, 57343");
+    String surrogate = def(borrow g, ref format "and i1 {from_low}, {to_high}");
+    String not_surrogate = def(borrow g, ref format "xor i1 {surrogate}, true");
+    String found = def(borrow g, ref format "and i1 {in_range}, {not_surrogate}");
+    String narrow = def(borrow g, ref format "trunc i64 {wide} to i32");
+    String held = def(borrow g, ref format "select i1 {found}, i32 {narrow}, i32 0");
+    String option_ll = ll(borrow g, ref module, ref to, copy span);
+    String flagged = def(borrow g, ref format "insertvalue {option_ll} zeroinitializer, i1 {found}, 0");
+    return def(borrow g, ref format "insertvalue {option_ll} {flagged}, i32 {held}, 1");
+}
+
 // A pointer to part `index` of what a variant carries, in the enum value at `at`.
 private String payload_ptr(borrow Gen g, ref Module module, ref Ty ty, ref str at, ref List<Ty> payload, copy int index, copy Span span) {
     String whole_ll = ll(borrow g, ref module, ref ty, copy span);
@@ -4027,6 +4093,7 @@ private void gen_module(borrow Gen g, ref Module module) {
     reach(borrow g, "main");
     reach(borrow g, "hkl_overflow");
     reach(borrow g, "hkl_div_zero");
+    reach(borrow g, "hkl_shift_range");
     // Generate in the order the instances were asked for.
     glue_run_pending(borrow g, ref module);
 
@@ -5411,8 +5478,8 @@ private String coerce(borrow Gen g, ref Module module, move Val value, ref Ty to
         }
     }
     // Used by value, a temporary is taken over: it is not released at the end of
-    // the statement.
-    bool by_value = !is_pointer_mode(ref to) && !is_pointer_mode(ref value.ty);
+    // the statement. A slice made of an array is a view of it, which takes nothing.
+    bool by_value = !is_pointer_mode(ref to) && !is_pointer_mode(ref value.ty) && !stmt_is_slice(strip(ref to));
     bool takes = by_value && droppable(ref g, ref module, ref value.ty);
     Val current = if takes { stmt_take_part(borrow g, ref module, move value, copy span); } else { move value; };
     if by_value && current.mem {
@@ -5563,7 +5630,9 @@ private Val apply_mode(borrow Gen g, ref Module module, copy Mode passing, move 
     }
     if passing == Mode::Deep {
         Val held = deref(borrow g, ref module, move value);
-        if is_named_ty(ref held.ty) {
+        // A `type` or `enum`, and a `T?`, `T!E`, tuple, array or `heap` that holds
+        // something to copy: `deep_fn` copies every part that owns something.
+        if is_named_ty(ref held.ty) || droppable(ref g, ref module, ref held.ty) {
             String f = deep_fn(borrow g, ref module, ref held.ty, copy span);
             Ty held_ref = ty_ref(ref held.ty);
             String pointer = coerce(borrow g, ref module, deep held, ref held_ref, copy span);
@@ -5874,6 +5943,19 @@ private Val expr1_expr_inner(borrow Gen g, ref Module module, ref Expr expr, cop
             return immediate(ref cast_op, move to);
         }
         ExprKind::Passed (passing, inner) => {
+            if passing == Mode::Ref || passing == Mode::Borrow {
+                switch by inner.kind {
+                    ExprKind::Array items => {
+                        Val shown = expr1_viewed_literal(borrow g, ref module, ref items, ref inner, true);
+                        return apply_mode(borrow g, ref module, copy passing, move shown, ref inner, copy span);
+                    }
+                    ExprKind::Tuple items => {
+                        Val shown = expr1_viewed_literal(borrow g, ref module, ref items, ref inner, false);
+                        return apply_mode(borrow g, ref module, copy passing, move shown, ref inner, copy span);
+                    }
+                    default => {}
+                }
+            }
             Val value = gen_expr(borrow g, ref module, ref inner, true);
             return apply_mode(borrow g, ref module, copy passing, move value, ref inner, copy span);
         }
@@ -6066,6 +6148,21 @@ private Val expr1_method_call(borrow Gen g, ref Module module, ref Expr recv, re
             return nothing();
         }
         GenSig sig = signature(ref gen_interface_at(ref module, copy slots[index].item).methods[slots[index].index], ref behind, no_types());
+        // The table holds the type's own method, which takes `self` through a pointer
+        // only when it is `ref self` or `borrow self`. One that takes the value itself
+        // cannot be called through the pointer the interface value holds.
+        mut bool self_by_pointer = false;
+        if (ref sig.params).len() > 0 {
+            self_by_pointer = switch by sig.params[0] {
+                Ty::Ref inner => true,
+                Ty::Borrow inner => true,
+                default => false,
+            };
+        }
+        if !self_by_pointer {
+            unsupported(borrow g, ref format "the method `{name}` on a value of the interface `{iface}`: it takes `self` by value", copy span);
+            return nothing();
+        }
         String value = coerce(borrow g, ref module, move recv_val, ty_ref(ref behind), copy recv.span);
         String pointer = p(ref g);
         String pair = format "{{ {pointer}, {pointer} }}";
@@ -6393,6 +6490,9 @@ private String expr1_cast(borrow Gen g, ref Module module, ref str op, ref Ty fr
     }
     switch by to {
         Ty::Failable kind => {
+            if from_num && is_prim(ref kind, Prim::Char) {
+                return char_of_number(borrow g, ref module, ref op, ref from, ref to, copy span);
+            }
             if from_num && numbered_item(ref g, ref module, ref kind) >= 0 {
                 return variant_of_number(borrow g, ref module, ref op, ref from, ref kind, copy span);
             }
@@ -6562,6 +6662,10 @@ private String checked_op(copy BinOp op, ref Ty ty) {
         name = "div";
     } else if op == BinOp::Rem {
         name = "rem";
+    } else if op == BinOp::Shl {
+        name = "shl";
+    } else if op == BinOp::Shr {
+        name = "shr";
     } else {
         return new String("");
     }
@@ -6784,6 +6888,25 @@ private String vector_division_helper(borrow Gen g, ref str op, ref Ty vector) {
     return helper;
 }
 
+// The helper that shifts whole-number lanes (`how` is `shl`, `ashr` or `lshr`) and
+// stops the program when a lane is shifted by less than 0 places or by its width or
+// more, in every build.
+private String vector_shift_helper(borrow Gen g, ref str how, ref Ty vector) {
+    String raw = raw_ll(ref vector);
+    String lane = lane_ll(ref vector);
+    uint64 count = lane_count(ref vector);
+    String suffix = vector_suffix(copy count, ref lane);
+    String helper = format "hkl_v{how}_{suffix}";
+    if (ref g.piece_at).contains(ref helper) {
+        return helper;
+    }
+    Num lane_num = num(ref lane_type(ref vector));
+    String width = splat(copy count, ref lane, ref format "{lane_num.bits}");
+    String text = format "define internal {raw} @{helper}({raw} %a, {raw} %b) alwaysinline {{\n  %o = icmp uge {raw} %b, {width}\n  %ob = bitcast <{count} x i1> %o to i{count}\n  %any = icmp ne i{count} %ob, 0\n  br i1 %any, label %bad, label %ok\nbad:\n  call void @hkl_f_hkl_shift_range()\n  br label %ok\nok:\n  %v = {how} {raw} %a, %b\n  ret {raw} %v\n}}\n\n";
+    add_piece(borrow g, ref helper, PieceKind::Helper, -1, "", ref text);
+    return helper;
+}
+
 // `left op right` lane by lane, for two values of the vector type `vector`.
 private String vector_arithmetic(borrow Gen g, copy BinOp op, ref Ty vector, ref str left, ref str right, copy Span span) {
     if !vector_fits(borrow g, ref vector, copy span) {
@@ -6796,6 +6919,9 @@ private String vector_arithmetic(borrow Gen g, copy BinOp op, ref Ty vector, ref
     bool is_float = is_float_num(ref lane);
     bool is_signed = !is_unsigned(ref lane) && !bool_lanes(ref vector);
     bool checked = !g.options.release && !is_float;
+    // Division and shifts are checked in every build: what LLVM does there otherwise
+    // is undefined, not a wrong number.
+    bool whole = !is_float && !bool_lanes(ref vector);
     mut String result = new String("");
     if op == BinOp::Add || op == BinOp::Sub || op == BinOp::Mul {
         str name = if op == BinOp::Add { "add"; } else if op == BinOp::Sub { "sub"; } else { "mul"; };
@@ -6808,7 +6934,7 @@ private String vector_arithmetic(borrow Gen g, copy BinOp op, ref Ty vector, ref
         }
     } else if op == BinOp::Div || op == BinOp::Rem {
         str name = if op == BinOp::Div { "div"; } else { "rem"; };
-        if checked {
+        if whole {
             String helper = vector_division_helper(borrow g, ref name, ref vector);
             result = call(borrow g, ref raw, ref format "@{helper}", ref two_args(ref raw, ref a, ref raw, ref b));
         } else {
@@ -6830,6 +6956,11 @@ private String vector_arithmetic(borrow Gen g, copy BinOp op, ref Ty vector, ref
         } else {
             unsupported(borrow g, "this operator on vectors", copy span);
             return new String("undef");
+        }
+        if op == BinOp::Shl || op == BinOp::Shr {
+            String helper = vector_shift_helper(borrow g, ref how, ref vector);
+            result = call(borrow g, ref raw, ref format "@{helper}", ref two_args(ref raw, ref a, ref raw, ref b));
+            return wrap_vector(borrow g, ref vector, ref result);
         }
         result = def(borrow g, ref format "{how} {raw} {a}, {b}");
     }
@@ -6916,7 +7047,7 @@ private String vector_convert(borrow Gen g, ref str raw, ref Ty from, ref Ty to,
     } else if !a.is_float && b.is_float {
         how = if a.signed { "sitofp"; } else { "uitofp"; };
     } else if a.is_float && !b.is_float {
-        how = if b.signed { "fptosi"; } else { "fptoui"; };
+        return float_to_whole(borrow g, ref raw, ref a_ll, ref b_ll, copy count, copy b.signed);
     } else {
         how = if a.bits > b.bits { "fptrunc"; } else { "fpext"; };
     }
@@ -7162,6 +7293,82 @@ private Val in_place(borrow Gen g, ref Module module, move Val value, copy Span 
     return place(ref slot, deep v.ty);
 }
 
+// `ref [a, make()]` and `ref (a, 1)`: an array or tuple written right after `ref` or
+// `borrow`. A part written as a name only shows that value for the call: its bits are
+// put in, nothing is taken, and the literal must not release it. When there is such
+// a part that owns something, the literal is not released as a whole; the parts
+// that were made for it are, each on its own, after the statement.
+private Val expr1_viewed_literal(borrow Gen g, ref Module module, ref List<Expr> items, ref Expr expr, copy bool is_array) {
+    Ty ty = ty_of(ref g, ref expr);
+    mut List<Ty> parts = new List<Ty>();
+    switch by ty {
+        Ty::Array (inner, length) => {
+            for (uint64 i in 0..length) {
+                (borrow parts).push(same(ref inner));
+            }
+        }
+        Ty::Tuple found => { parts = deep found; }
+        default => { return gen_expr(borrow g, ref module, ref expr, true); }
+    }
+    String ll_type = ll(borrow g, ref module, ref ty, copy expr.span);
+    String slot = alloca(borrow g, ref ll_type);
+    mut List<int> made = new List<int>();
+    mut bool any_view = false;
+    mut int count = (ref items).len();
+    if (ref parts).len() < count {
+        count = (ref parts).len();
+    }
+    for (int i in 0..count) {
+        bool passed = switch by items[i].kind {
+            ExprKind::Passed (passing, inner) => true,
+            default => false,
+        };
+        Val value = gen_expr(borrow g, ref module, ref items[i], true);
+        bool view = !passed && value.lvalue && !is_owned(ref g, ref value.op);
+        bool owns = droppable(ref g, ref module, ref parts[i]);
+        mut String op = new String("");
+        if view {
+            Val held = deref(borrow g, ref module, move value);
+            String bits = operand(borrow g, ref module, ref held, copy items[i].span);
+            op = convert(borrow g, ref bits, ref held.ty, ref parts[i]);
+            if owns {
+                any_view = true;
+            }
+        } else {
+            op = coerce(borrow g, ref module, move value, ref parts[i], copy items[i].span);
+            if owns {
+                (borrow made).push(copy i);
+            }
+        }
+        String part_ll = ll(borrow g, ref module, ref parts[i], copy items[i].span);
+        String at = expr1_literal_part(borrow g, ref module, ref ty, ref slot, copy i, copy is_array, copy expr.span);
+        store(borrow g, ref part_ll, ref op, ref at);
+    }
+    if !any_view {
+        return val(ref slot, move ty, true, false);
+    }
+    for (int k in 0..(ref made).len()) {
+        int i = copy made[k];
+        String at = expr1_literal_part(borrow g, ref module, ref ty, ref slot, copy i, copy is_array, copy expr.span);
+        own(borrow g, ref module, ref at, ref parts[i]);
+    }
+    return place(ref slot, move ty);
+}
+
+// A pointer to part `index` of the array or tuple at `slot`.
+private String expr1_literal_part(borrow Gen g, ref Module module, ref Ty ty, ref str slot, copy int index, copy bool is_array, copy Span span) {
+    if is_array {
+        Ty element_ty = switch by ty {
+            Ty::Array (inner, length) => same(ref inner),
+            default => Ty::Unknown,
+        };
+        String element_ll = ll(borrow g, ref module, ref element_ty, copy span);
+        return element(borrow g, ref element_ll, ref slot, ref format "{index}");
+    }
+    PartAt found = part_ptr(borrow g, ref module, ref ty, ref slot, copy index, copy span);
+    return new String(ref found.at);
+}
+
 private Val expr1_array_literal(borrow Gen g, ref Module module, ref List<Expr> items, ref Expr expr) {
     Ty ty = ty_of(ref g, ref expr);
     if !expr1_is_array(ref ty) {
@@ -7244,6 +7451,9 @@ private Val expr1_index(borrow Gen g, ref Module module, ref Expr recv, ref Expr
             String checked = call(borrow g, "i64", "@hkl_f_hkl_index", ref checks);
             String ll_type = ll(borrow g, ref module, ref inner, copy span);
             String at = element(borrow g, ref ll_type, ref r.op, ref checked);
+            if is_owned(ref g, ref r.op) && droppable(ref g, ref module, ref inner) {
+                return expr1_element_of_temporary(borrow g, ref module, ref r.op, ref inner, copy count, ref checked, ref at, copy span);
+            }
             return place(ref at, same(ref inner));
         }
         Ty::Ptr inner => {
@@ -7297,6 +7507,34 @@ private Val expr1_index(borrow Gen g, ref Module module, ref Expr recv, ref Expr
     }
     unsupported(borrow g, ref format "indexing a `{recv_ty}`", copy span);
     return nothing();
+}
+
+// `make()[i]`: an element that owns something, of an array that is a temporary. The
+// element becomes a temporary of its own, which may be taken by value, and the other
+// elements are released right away; the array is then no longer released as a whole.
+private Val expr1_element_of_temporary(borrow Gen g, ref Module module, ref str array_at, ref Ty element_ty, copy uint64 count, ref str index, ref str at, copy Span span) {
+    String ll_type = ll(borrow g, ref module, ref element_ty, copy span);
+    String loaded = load(borrow g, ref ll_type, ref at);
+    String part_at = temp(borrow g, ref module, ref loaded, ref element_ty, copy span);
+    own(borrow g, ref module, ref part_at, ref element_ty);
+    String f = drop_fn(borrow g, ref module, ref element_ty, copy span);
+    String pointer = p(ref g);
+    Counting counting = count_begin(borrow g, ref format "{count}");
+    String other = def(borrow g, ref format "icmp ne i64 {counting.i}, {index}");
+    String release = fresh(borrow g, "release");
+    String kept = fresh(borrow g, "kept");
+    cond_br(borrow g, ref other, ref release, ref kept);
+    start(borrow g, ref release);
+    String element_at = element(borrow g, ref ll_type, ref array_at, ref counting.i);
+    call(borrow g, "void", ref format "@{f}", ref one_arg(ref pointer, ref element_at));
+    br(borrow g, ref kept);
+    start(borrow g, ref kept);
+    count_end(borrow g, ref counting);
+    String alive = owned_flag(ref g, ref array_at);
+    if (ref alive).len() > 0 {
+        store(borrow g, "i1", "false", ref alive);
+    }
+    return place(ref part_at, same(ref element_ty));
 }
 
 // `for` over an array, a slice, or a type with `len` and `at` methods.
@@ -7404,6 +7642,19 @@ private Val expr1_for_each(borrow Gen g, ref Module module, ref Type ty, ref str
     Ty var_ty = lower_here(ref g, ref ty);
     String var_ll = ll(borrow g, ref module, ref var_ty, copy ty.span);
     mut Val collection = gen_expr(borrow g, ref module, ref iter, true);
+    // A collection moved into the loop belongs to the loop: it is released at the end
+    // of the statement, like a value a call gives.
+    bool moved_in = switch by iter.kind {
+        ExprKind::Passed (passing, inner) => passing == Mode::Move,
+        default => false,
+    };
+    if moved_in && !is_pointer_mode(ref collection.ty) && droppable(ref g, ref module, ref collection.ty) {
+        Ty held_ty = deep collection.ty;
+        String held = operand(borrow g, ref module, ref collection, copy span);
+        String kept = temp(borrow g, ref module, ref held, ref held_ty, copy span);
+        own(borrow g, ref module, ref kept, ref held_ty);
+        collection = place(ref kept, move held_ty);
+    }
     // A type that is not walked by its places itself, like a map, whose `at` takes a
     // key, is walked through what its `entries()` gives.
     Ty given_ty = stripped(ref collection.ty);
@@ -7425,14 +7676,19 @@ private Val expr1_for_each(borrow Gen g, ref Module module, ref Type ty, ref str
     Ty collection_ty = stripped(ref collection.ty);
     mut String count = new String("");
     mut Expr1Source source = new Expr1Source(false, new String(""), new String(""), new String(""), new List<Ty>());
+    // The type of the elements: the loop variable is a view of one, or a reference
+    // to it in its place.
+    mut Ty element_ty = Ty::Unknown;
     switch by collection_ty {
         Ty::Array (inner, length) => {
+            element_ty = same(ref inner);
             Val r = in_place(borrow g, ref module, move collection, copy span);
             uint64 places = copy length;
             count = format "{places}";
             source.start = new String(ref r.op);
         }
         Ty::Slice inner => {
+            element_ty = same(ref inner);
             Val r = in_place(borrow g, ref module, move collection, copy span);
             Val start_val = part(borrow g, ref module, ref r, 0, copy span);
             Val len_val = part(borrow g, ref module, ref r, 1, copy span);
@@ -7455,6 +7711,7 @@ private Val expr1_for_each(borrow Gen g, ref Module module, ref Type ty, ref str
                             List<Arg> one = one_arg(ref pointer_ll, ref pointer);
                             count = call(borrow g, "i64", ref format "@{len_c}", ref one);
                             GenSig sig = signature_of(ref module, ref at_method);
+                            element_ty = stripped(ref sig.ret);
                             source = new Expr1Source(true, new String(""), new String(ref at_method.c), move pointer, deep sig.params);
                         }
                         none => {}
@@ -7494,10 +7751,15 @@ private Val expr1_for_each(borrow Gen g, ref Module module, ref Type ty, ref str
         String c = new String(ref source.c);
         at = call(borrow g, ref pointer_ll, ref format "@{c}", ref typed_args);
     } else {
-        at = element(borrow g, ref var_ll, ref source.start, ref i);
+        String element_ll = ll(borrow g, ref module, ref element_ty, copy span);
+        at = element(borrow g, ref element_ll, ref source.start, ref i);
     }
-    // The loop variable is a view of the element, which the collection keeps owning.
-    String seen = load(borrow g, ref var_ll, ref at);
+    // The loop variable is a view of the element, which the collection keeps owning,
+    // or, written `ref T` or `borrow T`, a reference to it in its place.
+    mut String seen = new String(ref at);
+    if !is_pointer_mode(ref var_ty) || is_pointer_mode(ref element_ty) {
+        seen = load(borrow g, ref var_ll, ref at);
+    }
     String slot = temp(borrow g, ref module, ref seen, ref var_ty, copy span);
     dbg_variable(borrow g, ref module, ref var, ref slot, ref var_ty, copy span);
     declare_local(borrow g, gen_local(ref var, ref slot, move var_ty, ""));

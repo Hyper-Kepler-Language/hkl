@@ -1,0 +1,33 @@
+// A function whose lifetimes let it keep something is not a value, a view passed by
+// value is moved like any other value, and `deep` copies what a value owns but not
+// what it refers to.
+import std::io;
+import std::list;
+import std::string;
+
+void put<a>(borrow<a> List<str> words, ref<a> str word) {
+    (borrow words).push(copy word);
+}
+
+type Named { String owned; str view; }
+
+void take(move Named named) { println(ref named.owned); }
+
+void twice(move Named named) {
+    take(move named);
+    take(move named);
+}
+
+int main() {
+    function<void(borrow List<str>, ref str)> kept = put;
+
+    mut List<str> copies = new List<str>();
+    {
+        String text = new String("gone");
+        mut List<str> views = new List<str>();
+        (borrow views).push((ref text).as_str());
+        copies = deep views;
+    }
+    println(ref copies[0]);
+    return 0;
+}

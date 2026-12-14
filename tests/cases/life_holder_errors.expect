@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/life_holder_errors.hkl:20:10: error: `first` cannot be moved: `holder` still refers to it
+    |
+ 20 |     take(move first);
+    |          ^^^^^^^^^^
+
+tests/cases/life_holder_errors.hkl:26:10: error: `other` would keep a reference to `inner`, but `inner` does not live as long
+    |
+ 26 |         (borrow other).rename((ref inner).as_str());
+    |          ^^^^^^^^^^^^
+
+2 errors

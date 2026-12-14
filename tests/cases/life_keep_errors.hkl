@@ -1,0 +1,65 @@
+// A function keeps nothing it is given unless its declaration says so. Each of these
+// would keep something the caller handed in, or something of its own, in what
+// outlives the call.
+import std::io;
+import std::list;
+import std::string;
+
+type Holder { str name; }
+
+extend Holder {
+    // `self` would keep `name`: no lifetime says so.
+    void rename(borrow self, ref str name) { self.name = copy name; }
+}
+
+// `out` would keep what `word` refers to.
+void add_word(borrow List<str> out, ref str word) {
+    (borrow out).push(copy word);
+}
+
+// Through a `borrow` variable it is the same.
+void add_through(borrow List<str> out, ref String text) {
+    borrow List<str> into = borrow out;
+    (borrow into).push((ref text).as_str());
+}
+
+// What the function owns is gone when it returns.
+void add_owned(borrow List<str> out, move String owned) {
+    (borrow out).push((ref owned).as_str());
+}
+
+void name_owned(borrow Holder holder, move String owned) {
+    holder.name = (ref owned).as_str();
+}
+
+// What a closure captures with `copy` is kept in the function that makes it.
+void add_closure(borrow List<function<int()>> out, copy int value) {
+    int x = copy value;
+    (borrow out).push(function int() with (copy x) { return x; });
+}
+
+// A module-level variable lives as long as the program.
+mut List<str> remembered = new List<str>();
+
+void remember(ref str word) {
+    (borrow remembered).push(copy word);
+}
+
+// A closure keeps nothing of its parameters in what it captures.
+void each(ref List<String> texts, copy function<void(ref String)> action) {
+    for (String text in ref texts) {
+        action(ref text);
+    }
+}
+
+void last_of(ref List<String> texts) {
+    mut str seen = "";
+    each(ref texts, function void(ref String text) with (borrow seen) {
+        seen = (ref text).as_str();
+    });
+    println(ref seen);
+}
+
+int main() {
+    return 0;
+}

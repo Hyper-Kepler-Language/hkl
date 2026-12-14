@@ -1,0 +1,23 @@
+// What does not change a `mut` module-level variable may be called while a reference
+// into it is in use.
+import std::io;
+import std::list;
+import std::string;
+
+mut List<String> items = new List<String>();
+mut String name = new String("start");
+
+int count() {
+    return (ref items).len();
+}
+
+int main() {
+    (borrow items).push(new String("the first item"));
+    (borrow name).push_str("!");
+    ref String r = ref items[0];
+    println(ref r);
+    println(ref format "{count()} {r}");
+    String copied = new String(ref name);
+    println(ref copied);
+    return 0;
+}

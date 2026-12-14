@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/life_generic_errors.hkl:15:43: error: this returns a reference to the place `text` points at, but `make` of the interface `Maker` says its result does not refer to that, and a call through the interface trusts it
+    |
+ 15 |     Talker make(ref String text) { return new Talker((ref text).as_str()); }
+    |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_generic_errors.hkl:32:6: error: `out` would keep a reference to `value`, but a function keeps nothing it is given unless its declaration says so: give both the same lifetime, like `<a>` after the name of the function and `ref<a>` or `borrow<a>` on both
+    |
+ 32 |     (borrow out).push(change(copy value));
+    |      ^^^^^^^^^^
+
+tests/cases/life_generic_errors.hkl:40:10: error: `kept` would keep a reference to `short`, but `short` does not live as long
+    |
+ 40 |         (ref kept).set((ref short).as_str());
+    |          ^^^^^^^^
+
+tests/cases/life_generic_errors.hkl:50:14: error: `names` would keep a reference to `text`, but `text` does not live as long
+    |
+ 50 |         keep(borrow names, (ref text).as_str());
+    |              ^^^^^^^^^^^^
+
+4 errors

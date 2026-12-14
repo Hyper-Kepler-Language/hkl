@@ -1,0 +1,73 @@
+check: 1
+--- messages
+tests/cases/safe_write_through_ref_errors.hkl:21:46: error: `self` is a `ref`, so it cannot be borrowed for changing
+    |
+ 21 |     borrow String text_of(ref self) { return self.text; }
+    |                                              ^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:25:52: error: `h` is a `ref`, so it cannot be borrowed for changing
+    |
+ 25 | borrow List<int> numbers_of(ref Holder h) { return h.pair.numbers; }
+    |                                                    ^^^^^^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:33:5: error: this cannot be assigned to: the field `target` is a `ref`, so nothing can be changed through it: it would have to be a `borrow`
+    |
+ 33 |     r.target = new String("replaced");
+    |     ^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:37:5: error: this cannot be assigned to: what `get` gives is a `ref`, so nothing can be changed through it
+    |
+ 37 |     (ref h).get().count = 5;
+    |     ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:38:5: error: this cannot be assigned to: what `get` gives is a `ref`, so nothing can be changed through it
+    |
+ 38 |     (ref h).get().count += 1;
+    |     ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:39:5: error: this cannot be assigned to: what `get` gives is a `ref`, so nothing can be changed through it
+    |
+ 39 |     (ref h).get().numbers = new List<int>();
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:40:6: error: this cannot be borrowed for changing: what `get` gives is a `ref`, so nothing can be changed through it
+    |
+ 40 |     (borrow (ref h).get().numbers).push(5);
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:41:10: error: this cannot be borrowed for changing: what `get` gives is a `ref`, so nothing can be changed through it
+    |
+ 41 |     grow((ref h).get().numbers);
+    |          ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:42:5: error: this cannot be borrowed for changing: what `get` gives is a `ref`, so nothing can be changed through it
+    |
+ 42 |     (ref h).get().numbers.push(5);
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:43:29: error: this cannot be borrowed for changing: what `get` gives is a `ref`, so nothing can be changed through it
+    |
+ 43 |     borrow List<int> kept = (ref h).get().numbers;
+    |                             ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:47:5: error: this cannot be assigned to: it is passed with `ref`, so nothing can be changed through it: write `borrow`
+    |
+ 47 |     (ref h).pair.count = 3;
+    |     ^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:53:5: error: this cannot be assigned to: an element of a `Set<int>` is found by what it is, so it cannot be changed in its place: take it out and put the new one in
+    |
+ 53 |     numbers[0] = 2;
+    |     ^^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:56:5: error: this cannot be assigned to: what `entries` gives is a `ref`, so nothing can be changed through it
+    |
+ 56 |     (borrow table).entries()[0].key = 2;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/safe_write_through_ref_errors.hkl:60:5: error: this cannot be assigned to: this is a value made here, not a place: what is assigned to it is lost at the end of the statement
+    |
+ 60 |     (ref h).made().count = 2;
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+14 errors

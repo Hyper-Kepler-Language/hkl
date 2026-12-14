@@ -1,0 +1,8 @@
+check: 0
+tests/cases/life_module.hkl: ok, 4 declarations
+--- messages
+--- run: 0
+the first item
+1 the first item
+start!
+--- messages

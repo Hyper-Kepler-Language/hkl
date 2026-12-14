@@ -1,2 +1,3 @@
 [package]
 name = "hklc"
+icon = "../icon/hkl.ico"

@@ -167,7 +167,9 @@ public uint64? parse_uint(ref str text, copy uint64 radix) {
 private float parse_float(ref str text) {
     ptr<uint8> c_text = hkl_c_string(ref text);
     float value = unsafe { strtod(copy c_text, 0 as ptr<ptr<uint8>>); };
-    hkl_c_string_free(copy c_text);
+    unsafe {
+        hkl_c_string_free(copy c_text);
+    }
     return value;
 }
 
@@ -277,7 +279,10 @@ private char!LexError literal_char(ref str src, borrow Cursor c, copy int litera
             code = code * 64 + ((peek(ref src, ref c) & 63) as int);
             c.pos += 1;
         }
-        return code as char;
+        if code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF) {
+            return fail(ref c, "this is not a character: the file is not UTF-8 here", copy literal_start);
+        }
+        return unsafe { code as char; };
     }
 
     int escape_start = copy c.pos;
@@ -311,7 +316,7 @@ private char!LexError literal_char(ref str src, borrow Cursor c, copy int litera
                 some value => {
                     if value < 128 {
                         c.pos += 2;
-                        return (value as int) as char;
+                        return (value as uint8) as char;
                     }
                 }
                 none => {}
@@ -331,7 +336,7 @@ private char!LexError literal_char(ref str src, borrow Cursor c, copy int litera
                         // Every code point but the halves of a surrogate pair is a character.
                         if value <= 0x10FFFF && (value < 0xD800 || value > 0xDFFF) {
                             c.pos = close + 1;
-                            return (value as int) as char;
+                            return unsafe { (value as int) as char; };
                         }
                     }
                     none => {}

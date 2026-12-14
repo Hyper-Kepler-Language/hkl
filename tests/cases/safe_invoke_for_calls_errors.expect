@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/safe_invoke_for_calls_errors.hkl:18:34: error: the body of this `invoke for` calls `bump_through`, which gets to the module-level variable `total`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 18 |     invoke for (int i in 0..100) {
+    |                                  ^
+

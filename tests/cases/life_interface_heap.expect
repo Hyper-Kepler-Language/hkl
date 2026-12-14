@@ -1,0 +1,7 @@
+check: 0
+tests/cases/life_interface_heap.hkl: ok, 7 declarations
+--- messages
+--- run: 0
+written in the program
+owned
+--- messages

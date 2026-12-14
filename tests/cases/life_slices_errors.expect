@@ -1,0 +1,28 @@
+check: 1
+--- messages
+tests/cases/life_slices_errors.hkl:8:5: error: what `s` views cannot be changed through it: it is a slice of `xs` that only reads. Make it with `borrow`, like `(borrow numbers)[0..4]` or `(borrow list).as_mut_slice()`
+   |
+ 8 |     s[0] = 99;
+   |     ^^^^
+
+tests/cases/life_slices_errors.hkl:12:5: error: what a slice of `items` views cannot be changed here: a slice that a parameter holds only reads, unless the parameter is a `borrow` of a slice, like `borrow int[] items`
+    |
+ 12 |     items[0] = 1;
+    |     ^^^^^^^^
+
+tests/cases/life_slices_errors.hkl:18:5: error: what a slice of `window` views cannot be changed here: a slice that a parameter holds only reads, unless the parameter is a `borrow` of a slice, like `borrow int[] items`
+    |
+ 18 |     window.seen[0] = 2;
+    |     ^^^^^^^^^^^^^^
+
+tests/cases/life_slices_errors.hkl:26:5: error: what `part` views cannot be changed through it: it is a slice of `numbers` that only reads. Make it with `borrow`, like `(borrow numbers)[0..4]` or `(borrow list).as_mut_slice()`
+    |
+ 26 |     part[1] = 7;
+    |     ^^^^^^^
+
+tests/cases/life_slices_errors.hkl:27:14: error: what `part` views cannot be changed through it: it is a slice of `numbers` that only reads. Make it with `borrow`, like `(borrow numbers)[0..4]` or `(borrow list).as_mut_slice()`
+    |
+ 27 |     sort_all(borrow part);
+    |              ^^^^^^^^^^^
+
+5 errors

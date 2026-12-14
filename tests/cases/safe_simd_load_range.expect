@@ -1,0 +1,7 @@
+check: 0
+tests/cases/safe_simd_load_range.hkl: ok, 1 declarations
+--- messages
+--- run: 101
+lane 5
+--- messages
+hkl: load: the lanes are not all in the slice

@@ -1,0 +1,22 @@
+// `deep` of a `heap` value of an interface or of a `heap` closure is refused: what is
+// behind it is not known where the copy is made, so nothing could copy it.
+import std::string;
+
+interface Shape {
+    int area(ref self);
+}
+
+type Square { int side; }
+
+extend Square with Shape {
+    int area(ref self) { return self.side * self.side; }
+}
+
+int main() {
+    heap<Shape> h = heap new Square(3);
+    heap<Shape> d = deep h;
+    String s = new String("x");
+    heap<function<int()>> f = heap function int() with (move s) { return (ref s).len(); };
+    heap<function<int()>> g = deep f;
+    return 0;
+}

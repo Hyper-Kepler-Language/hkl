@@ -16,26 +16,33 @@ String shown(ref str name) {
 
 int! main() {
     println(ref format "before: {shown("HKL_TEST_FIRST")}");
-    set_env_var("HKL_TEST_FIRST", "one")?;
-    set_env_var("HKL_TEST_SECOND", "two = 2")?;
+    // Changing the environment is `unsafe`: no other task may read it meanwhile.
+    unsafe {
+        set_env_var("HKL_TEST_FIRST", "one")?;
+        set_env_var("HKL_TEST_SECOND", "two = 2")?;
+    }
     println(ref format "set: {shown("HKL_TEST_FIRST")} {shown("HKL_TEST_SECOND")}");
-    set_env_var("HKL_TEST_FIRST", "another")?;
+    unsafe {
+        set_env_var("HKL_TEST_FIRST", "another")?;
+    }
     println(ref format "set again: {shown("HKL_TEST_FIRST")}");
 
     Map<String, String> all = env_vars();
     println(ref format "among all: {(ref all).contains(new String("HKL_TEST_FIRST"))} {(ref all).contains(new String("HKL_TEST_SECOND"))}, with the value: {all[new String("HKL_TEST_SECOND")]}");
     println(ref format "more than these two: {(ref all).len() > 2}, PATH or Path is one: {(ref all).contains(new String("PATH")) || (ref all).contains(new String("Path"))}");
 
-    remove_env_var("HKL_TEST_FIRST")?;
-    remove_env_var("HKL_TEST_NEVER_WAS")?;
+    unsafe {
+        remove_env_var("HKL_TEST_FIRST")?;
+        remove_env_var("HKL_TEST_NEVER_WAS")?;
+    }
     println(ref format "taken out: {shown("HKL_TEST_FIRST")}, the other stays: {shown("HKL_TEST_SECOND")}");
     println(ref format "no longer among all: {!(ref env_vars()).contains(new String("HKL_TEST_FIRST"))}");
 
-    switch by set_env_var("", "x") {
+    switch by unsafe { set_env_var("", "x"); } {
         ok => { println("a variable without a name"); }
         error why => { println(ref format "without a name: InvalidArgument {why == Error::InvalidArgument}"); }
     }
-    switch by set_env_var("A=B", "x") {
+    switch by unsafe { set_env_var("A=B", "x"); } {
         ok => { println("a name with `=` in it"); }
         error why => { println(ref format "a name with `=` in it: InvalidArgument {why == Error::InvalidArgument}"); }
     }

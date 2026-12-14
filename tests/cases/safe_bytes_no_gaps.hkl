@@ -1,0 +1,40 @@
+// The bytes of values whose every byte is written: numbers side by side, an enum of
+// numbers, arrays of them, and a slice of them.
+import std::io;
+import std::string;
+import std::memory;
+
+type Header {
+    uint32 magic;
+    uint16 version;
+    uint8 kind;
+    uint8 flags;
+}
+
+enum Level: uint16 {
+    Low = 1,
+    High = 513,
+}
+
+String shown(ref uint8[] bytes) {
+    mut String out = new String("");
+    for (int i in 0..(ref bytes).len()) {
+        if i > 0 {
+            (borrow out).push_str(" ");
+        }
+        (borrow out).push_str(ref format "{bytes[i]}");
+    }
+    return out;
+}
+
+int main() {
+    Header header = new Header(0x04030201, 0x0605, 7, 8);
+    println(ref format "header {shown(bytes_of(ref header))}");
+    Level level = Level::High;
+    println(ref format "level {shown(bytes_of(ref level))}");
+    uint16[3] numbers = [1, 256, 772];
+    println(ref format "numbers {shown(bytes_of(ref numbers))}");
+    Header[2] two = [new Header(1, 2, 3, 4), new Header(1, 2, 3, 5)];
+    println(ref format "slice {(ref two[0..2]).as_bytes().len()} bytes, order {compare_bytes(ref two[0..1], ref two[1..2])}");
+    return 0;
+}

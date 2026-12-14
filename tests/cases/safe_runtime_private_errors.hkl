@@ -1,0 +1,9 @@
+// The runtime's `hkl_parallel`, which an `invoke for` is made of, is not public: the
+// compiler calls it by name.
+int main() {
+    mut int total = 0;
+    hkl_parallel(function void(copy int low, copy int high) with (borrow total) {
+        total += high - low;
+    }, 0, 100);
+    return 0;
+}

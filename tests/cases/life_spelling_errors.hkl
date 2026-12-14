@@ -1,0 +1,24 @@
+// One spelling for each meaning: a lifetime is written where a function is declared,
+// once for each parameter; a field has the lifetimes of its type.
+import std::io;
+import std::string;
+
+type Holder<a> {
+    ref<a> String name;
+}
+
+type Outer<a> {
+    Holder<a> inner;
+}
+
+// `a` after `ref` already names all that `holder` refers to.
+void look<a>(ref<a> Holder<a> holder) {}
+
+ref<a> str pick<a>(ref<a> str text) {
+    ref<a> str kept = ref text;
+    return text;
+}
+
+int main() {
+    return 0;
+}

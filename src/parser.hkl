@@ -531,11 +531,31 @@ private bool import_ahead(ref Parser p) {
 private Item!Diag parse_item(borrow Parser p) {
     Span start = span(ref p);
     Visibility visibility = parse_visibility(borrow p);
-    ItemKind kind = parse_item_kind(borrow p, copy start, copy visibility)?;
+    bool is_unsafe = parse_unsafe_word(borrow p);
+    ItemKind kind = parse_item_kind(borrow p, copy start, copy visibility, copy is_unsafe)?;
     return new Item(copy visibility, move kind, since(ref p, copy start));
 }
 
-private ItemKind!Diag parse_item_kind(borrow Parser p, copy Span start, copy Visibility visibility) {
+// `unsafe` in front of a function, a method or an `extend` block, after `public` or
+// `private`.
+private bool parse_unsafe_word(borrow Parser p) {
+    if at_kw(ref p, Kw::Unsafe) && !at_ahead(ref p, 1, Punct::LBrace) {
+        bump(borrow p);
+        return true;
+    }
+    return false;
+}
+
+private ItemKind!Diag parse_item_kind(borrow Parser p, copy Span start, copy Visibility visibility, copy bool is_unsafe) {
+    if is_unsafe {
+        bool fits = at_kw(ref p, Kw::Extend) || at_kw(ref p, Kw::Extern) || at_mode(ref p) || (can_start_type(ref p) && !at_kw(ref p, Kw::Mut) && !at_kw(ref p, Kw::Const));
+        if at_kw(ref p, Kw::Routine) {
+            return fail(ref p, "a routine is not declared `unsafe`: call what needs `unsafe` inside it");
+        }
+        if !fits {
+            return fail(ref p, "only a function, a method, or an `extend` block for `Send` or `Share`, is declared `unsafe`");
+        }
+    }
     if at_kw(ref p, Kw::Import) {
         return parse_import(borrow p);
     }
@@ -552,11 +572,11 @@ private ItemKind!Diag parse_item_kind(borrow Parser p, copy Span start, copy Vis
         return parse_interface_decl(borrow p);
     }
     if at_kw(ref p, Kw::Extend) {
-        return parse_extend_decl(borrow p);
+        return parse_extend_decl(borrow p, copy is_unsafe);
     }
     // `extern function<...> callback = compare;` is a variable, not a declaration of C.
     if at_kw(ref p, Kw::Extern) && !kw_ahead(ref p, 1, Kw::Function) {
-        return parse_extern_block(borrow p, copy visibility);
+        return parse_extern_block(borrow p, copy visibility, copy is_unsafe);
     }
     if at_kw(ref p, Kw::Mut) {
         return ItemKind::Global(parse_var_decl(borrow p)?);
@@ -566,7 +586,7 @@ private ItemKind!Diag parse_item_kind(borrow Parser p, copy Span start, copy Vis
         Routine spec = parse_routine_spec(borrow p)?;
         RetSpec ret = parse_ret_spec(borrow p)?;
         String name = ident(borrow p, "a name")?;
-        mut FnDecl decl = fn_rest(borrow p, copy start, copy visibility, move ret, move name, false)?;
+        mut FnDecl decl = fn_rest(borrow p, copy start, copy visibility, move ret, move name, false, false)?;
         decl.as_routine = move spec;
         return ItemKind::Fn(move decl);
     }
@@ -586,16 +606,19 @@ private ItemKind!Diag parse_item_kind(borrow Parser p, copy Span start, copy Vis
         if at(ref p, Punct::Eq) || at(ref p, Punct::Semi) {
             return problem("a variable declaration cannot start with a passing mode", copy mode_span);
         }
-        return ItemKind::Fn(fn_rest(borrow p, copy start, copy visibility, move ret, move name, false)?);
+        return ItemKind::Fn(fn_rest(borrow p, copy start, copy visibility, move ret, move name, false, copy is_unsafe)?);
     }
     if can_start_type(ref p) {
         Type ty = parse_type(borrow p)?;
         String name = ident(borrow p, "a name")?;
         if at(ref p, Punct::Eq) || at(ref p, Punct::Semi) {
+            if is_unsafe {
+                return fail(ref p, "only a function, a method, or an `extend` block for `Send` or `Share`, is declared `unsafe`");
+            }
             return ItemKind::Global(var_decl_rest(borrow p, copy start, false, false, Storage::Auto, move ty, move name)?);
         }
         RetSpec ret = new RetSpec(Mode::Move, none, move ty, false);
-        return ItemKind::Fn(fn_rest(borrow p, copy start, copy visibility, move ret, move name, false)?);
+        return ItemKind::Fn(fn_rest(borrow p, copy start, copy visibility, move ret, move name, false, copy is_unsafe)?);
     }
     return expected(ref p, "a declaration");
 }
@@ -858,11 +881,13 @@ private ItemKind!Diag parse_interface_decl(borrow Parser p) {
             (borrow methods).push(parse_method(borrow p, true)?);
         }
     }
+    no_unsafe_methods(borrow p, ref methods, "a method of an interface is not declared `unsafe`: a call through the interface or a generic parameter would not see it");
+    no_unsafe_methods(borrow p, ref autos, "a method of an interface is not declared `unsafe`: a call through the interface or a generic parameter would not see it");
     expect(borrow p, Punct::RBrace)?;
     return ItemKind::Interface(new InterfaceDecl(move name, move generics, move supers, move methods, move autos));
 }
 
-private ItemKind!Diag parse_extend_decl(borrow Parser p) {
+private ItemKind!Diag parse_extend_decl(borrow Parser p, copy bool is_unsafe) {
     expect_kw(borrow p, Kw::Extend)?;
     List<GenericParam> generics = parse_generic_params(borrow p)?;
     Type target = parse_type(borrow p)?;
@@ -878,13 +903,28 @@ private ItemKind!Diag parse_extend_decl(borrow Parser p) {
         }
         bump(borrow p);
         expect(borrow p, Punct::Semi)?;
-        return ItemKind::Extend(new ExtendDecl(move generics, move target, move implements, true, new List<FnDecl>()));
+        return ItemKind::Extend(new ExtendDecl(move generics, move target, move implements, true, new List<FnDecl>(), copy is_unsafe));
     }
     List<FnDecl> methods = parse_method_list(borrow p, false)?;
-    return ItemKind::Extend(new ExtendDecl(move generics, move target, move implements, false, move methods));
+    // A method that an interface asks for is called through the interface too,
+    // where `unsafe` would not be seen.
+    if has_interface {
+        no_unsafe_methods(borrow p, ref methods, "a method for an interface is not declared `unsafe`: a call through the interface or a generic parameter would not see it");
+    }
+    return ItemKind::Extend(new ExtendDecl(move generics, move target, move implements, false, move methods, copy is_unsafe));
 }
 
-private ItemKind!Diag parse_extern_block(borrow Parser p, copy Visibility visibility) {
+// Reports a method declared `unsafe` where that cannot be. The declaration is read on.
+private void no_unsafe_methods(borrow Parser p, ref List<FnDecl> methods, ref str message) {
+    for (int i in 0..(ref methods).len()) {
+        if methods[i].is_unsafe {
+            (borrow p.diags).push(problem(ref message, copy methods[i].span));
+        }
+    }
+}
+
+private ItemKind!Diag parse_extern_block(borrow Parser p, copy Visibility visibility, copy bool is_unsafe) {
+    Span start = span(ref p);
     expect_kw(borrow p, Kw::Extern)?;
     if !at_str(ref p) {
         return expected(ref p, "the calling convention, like `\"C\"`");
@@ -901,6 +941,12 @@ private ItemKind!Diag parse_extern_block(borrow Parser p, copy Visibility visibi
             some => true,
             none => false,
         };
+        if one.is_unsafe {
+            (borrow p.diags).push(problem("`unsafe` is written before `extern`: `unsafe extern \"C\" int32 name(...) { ... }`", copy one.span));
+        }
+        if is_unsafe && !has_body {
+            (borrow p.diags).push(problem("a function of C is always called in an `unsafe` block, so it is not declared `unsafe`", copy one.span));
+        }
         if has_body {
             if !(ref abi).equals("C") {
                 return problem("of the other languages only C can call a function written in hkl: it is declared `extern \"C\"`", copy one.span);
@@ -913,11 +959,16 @@ private ItemKind!Diag parse_extern_block(borrow Parser p, copy Visibility visibi
                 return problem("a function is either a `routine` or `extern \"C\"`, not both", copy one.span);
             }
             one.c_callable = true;
+            one.is_unsafe = copy is_unsafe;
             one.visibility = copy visibility;
             return ItemKind::Fn(move one);
         }
         (borrow fns).push(move one);
     }
+    if is_unsafe {
+        (borrow p.diags).push(problem("a function of C is always called in an `unsafe` block, so an `extern` block is not declared `unsafe`", since(ref p, copy start)));
+    }
+    no_unsafe_methods(borrow p, ref fns, "a function of C is always called in an `unsafe` block, so it is not declared `unsafe`");
     for (int i in 0..(ref fns).len()) {
         bool has_body = switch by fns[i].body {
             some => true,
@@ -943,8 +994,12 @@ private List<FnDecl>!Diag parse_method_list(borrow Parser p, copy bool allow_no_
 private FnDecl!Diag parse_method(borrow Parser p, copy bool allow_no_body) {
     Span start = span(ref p);
     Visibility visibility = parse_visibility(borrow p);
+    bool is_unsafe = parse_unsafe_word(borrow p);
     mut Routine? spec = none;
     if at_kw(ref p, Kw::Routine) {
+        if is_unsafe {
+            return fail(ref p, "a routine is not declared `unsafe`: call what needs `unsafe` inside it");
+        }
         spec = parse_routine_spec(borrow p)?;
     }
     RetSpec ret = parse_ret_spec(borrow p)?;
@@ -953,7 +1008,7 @@ private FnDecl!Diag parse_method(borrow Parser p, copy bool allow_no_body) {
     if !eat_kw(borrow p, Kw::New) {
         name = ident(borrow p, "a function name")?;
     }
-    mut FnDecl decl = fn_rest(borrow p, copy start, copy visibility, move ret, move name, copy allow_no_body)?;
+    mut FnDecl decl = fn_rest(borrow p, copy start, copy visibility, move ret, move name, copy allow_no_body, copy is_unsafe)?;
     decl.as_routine = move spec;
     return decl;
 }
@@ -1019,7 +1074,7 @@ private RetSpec!Diag parse_ret_spec(borrow Parser p) {
 }
 
 // Everything after the return type and name of a function.
-private FnDecl!Diag fn_rest(borrow Parser p, copy Span start, copy Visibility visibility, move RetSpec ret, move String name, copy bool allow_no_body) {
+private FnDecl!Diag fn_rest(borrow Parser p, copy Span start, copy Visibility visibility, move RetSpec ret, move String name, copy bool allow_no_body, copy bool is_unsafe) {
     List<GenericParam> generics = parse_generic_params(borrow p)?;
     if !at(ref p, Punct::LParen) {
         return expected(ref p, "`(` to start the parameter list");
@@ -1042,25 +1097,43 @@ private FnDecl!Diag fn_rest(borrow Parser p, copy Span start, copy Visibility vi
     }
     expect(borrow p, Punct::RParen)?;
     // `as "name"`: what the function is called in C, if not the same. A name may be
-    // given for one system only: `as "write" windows "_write"`.
+    // given for one system only: `as "write" windows "_write"`, or for one processor of
+    // a system: `as "stat" macos x64 "stat$INODE64"`, which comes first where it fits.
     mut String? c_name = none;
     if allow_no_body && eat_kw(borrow p, Kw::As) {
         if !at_str(ref p) {
             return expected(ref p, "the name the function has in C, as a text");
         }
         c_name = take_str(borrow p);
+        mut bool for_processor = false;
         while is_ident(ref p, 0) {
+            Span system_at = span(ref p);
             String system = take_name(borrow p);
+            if !(ref system).equals("windows") && !(ref system).equals("linux") && !(ref system).equals("macos") {
+                return problem(ref format "`{system}` is not a system this knows: `windows`, `linux` or `macos`", copy system_at);
+            }
+            mut String processor = new String("");
+            if is_ident(ref p, 0) {
+                Span processor_at = span(ref p);
+                processor = take_name(borrow p);
+                if !(ref processor).equals("x64") && !(ref processor).equals("arm64") {
+                    return problem(ref format "`{processor}` is not a processor this knows: `x64` or `arm64`", copy processor_at);
+                }
+            }
             if !at_str(ref p) {
                 return expected(ref p, "the name the function has on that system, as a text");
             }
             String special = take_str(borrow p);
-            if (ref system).equals("windows") || (ref system).equals("linux") || (ref system).equals("macos") {
-                if (ref system).equals(target_system()) {
+            bool has_processor = (ref processor).len() > 0;
+            if (ref system).equals(target_system()) {
+                if has_processor {
+                    if (ref processor).equals(target_processor()) {
+                        c_name = move special;
+                        for_processor = true;
+                    }
+                } else if !for_processor {
                     c_name = move special;
                 }
-            } else {
-                return fail(ref p, ref format "`{system}` is not a system this knows: `windows`, `linux` or `macos`");
             }
         }
     }
@@ -1078,7 +1151,7 @@ private FnDecl!Diag fn_rest(borrow Parser p, copy Span start, copy Visibility vi
     if variadic && has_body {
         return problem("only a C function, declared in `extern`, takes more arguments with `...`", since(ref p, copy start));
     }
-    return new FnDecl(copy visibility, move ret, move name, move generics, move params, move body, move c_name, since(ref p, copy start), copy variadic, none, false);
+    return new FnDecl(copy visibility, move ret, move name, move generics, move params, move body, move c_name, since(ref p, copy start), copy variadic, none, false, copy is_unsafe);
 }
 
 private bool at_mode(ref Parser p) {
@@ -1611,7 +1684,10 @@ private VarDecl!Diag var_decl_rest(borrow Parser p, copy Span start, copy bool c
         mut List<PathSegment> segments = new List<PathSegment>();
         (borrow segments).push(new PathSegment(new String("hkl_empty"), move generics));
         Expr callee = new Expr(ExprKind::Path(move segments), copy ty.span);
-        init = new Expr(ExprKind::Call(heap move callee, new List<Expr>()), copy ty.span);
+        // `hkl_empty` is `unsafe`: it makes a value of any type out of zero bytes.
+        mut List<Stmt> calls = new List<Stmt>();
+        (borrow calls).push(Stmt::Run(new Expr(ExprKind::Call(heap move callee, new List<Expr>()), copy ty.span)));
+        init = new Expr(ExprKind::Unsafe(new Block(move calls, copy ty.span)), copy ty.span);
     }
     expect(borrow p, Punct::Semi)?;
     return new VarDecl(copy constant, copy mutable, copy storage, move ty, move name, move init, since(ref p, copy start));
@@ -2423,6 +2499,9 @@ private Expr!Diag parse_primary(borrow Parser p) {
             return fail(ref p, "a `for` loop is written `for (Type name in values) { ... }`");
         }
         bool mutable = eat_kw(borrow p, Kw::Mut);
+        if at_kw(ref p, Kw::Move) || at_kw(ref p, Kw::Copy) || at_kw(ref p, Kw::Deep) {
+            return fail(ref p, "a loop variable is a view of each element, or a `ref` or a `borrow` of it: write `for (T name in ref values)`; to take the values out, loop over `(borrow values).drain()`");
+        }
         Type ty = parse_type(borrow p)?;
         String name = ident(borrow p, "a loop variable name")?;
         expect_kw(borrow p, Kw::In)?;

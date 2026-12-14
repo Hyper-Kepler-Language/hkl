@@ -1,0 +1,294 @@
+// Every shape of `for` loop: the variable is a view of each element, a `ref` of it or
+// a `borrow` of it in its place, or owns the value of its round; over lists, arrays,
+// slices, deques, maps, sets, ranges, types of the program and generic code; of
+// numbers, texts, types that own memory, and views. Run with the leak check.
+import std::io;
+import std::list;
+import std::string;
+import std::deque;
+import std::map;
+import std::set;
+import std::container;
+
+type Person {
+    String name;
+    List<int> scores;
+}
+
+Person person(ref str name, copy int score) {
+    mut List<int> scores = new List<int>();
+    (borrow scores).push(copy score);
+    return new Person(new String(ref name), move scores);
+}
+
+// A type of the program that is walked by its places.
+type Trio {
+    String[3] items;
+}
+
+extend Trio with Container {
+    int len(ref self) { return 3; }
+}
+
+extend Trio with Sequence<String> {
+    ref String at(ref self, copy int index) { return ref self.items[index]; }
+}
+
+// A type of the program that hands out texts it makes, one by one.
+type Words {
+    int at;
+    int end;
+}
+
+extend Words with Iterator<String> {
+    String? next(borrow self) {
+        if self.at >= self.end {
+            return none;
+        }
+        self.at += 1;
+        return format "word{self.at}";
+    }
+}
+
+// A type that refers to a text.
+type Label {
+    str text;
+    int size;
+}
+
+int total<C: Sequence<int>>(ref C numbers) {
+    mut int sum = 0;
+    for (ref int x in ref numbers) {
+        sum += x;
+    }
+    for (int x in ref numbers) {
+        sum += x;
+    }
+    return sum;
+}
+
+void shout<C: Contiguous<String>>(borrow C texts) {
+    for (borrow String text in borrow texts) {
+        (borrow text).push_str("!");
+    }
+}
+
+int longest<I: Iterator<String>>(borrow I texts) {
+    mut int most = 0;
+    for (String text in borrow texts) {
+        if (ref text).len() > most {
+            most = (ref text).len();
+        }
+    }
+    return most;
+}
+
+List<String> made() {
+    mut List<String> out = new List<String>();
+    (borrow out).push(new String("made one"));
+    (borrow out).push(new String("made two"));
+    return out;
+}
+
+void lists() {
+    mut List<int> numbers = new List<int>();
+    for (int i in 1..4) {
+        (borrow numbers).push(copy i);
+    }
+    for (borrow int x in borrow numbers) {
+        x = x * 10;
+    }
+    for (mut int x in ref numbers) {
+        x += 1;
+        print(ref format "{x} ");
+    }
+    for (ref int x in ref numbers) {
+        print(ref format "{x} ");
+    }
+    println("");
+
+    mut List<String> texts = new List<String>();
+    (borrow texts).push(new String("a"));
+    (borrow texts).push(new String("bb"));
+    for (borrow String s in borrow texts) {
+        (borrow s).push_str(" and a text long enough to move the bytes elsewhere");
+    }
+    for (ref String s in ref texts) {
+        println((ref s).as_str());
+    }
+    for (String s in ref texts) {
+        println(ref format "{(ref s).len()}");
+    }
+
+    mut List<Person> people = new List<Person>();
+    (borrow people).push(person("ann", 3));
+    (borrow people).push(person("bob", 4));
+    for (borrow Person who in borrow people) {
+        (borrow who.name).push_str(" smith");
+        (borrow who.scores).push(100);
+    }
+    for (ref Person who in ref people) {
+        println(ref format "{who.name}: {who.scores}");
+    }
+    for (Person who in ref people) {
+        println(ref format "{who.name} has {(ref who.scores).len()}");
+    }
+}
+
+void arrays_and_slices() {
+    mut String[3] three = [new String("x"), new String("y"), new String("z")];
+    for (borrow String s in borrow three) {
+        (borrow s).push_str("-and-more-text-to-grow-the-string");
+    }
+    for (ref String s in ref three) {
+        println((ref s).as_str());
+    }
+    for (String s in ref three) {
+        print(ref format "{(ref s).len()} ");
+    }
+    println("");
+
+    mut List<String> texts = new List<String>();
+    (borrow texts).push(new String("one"));
+    (borrow texts).push(new String("two"));
+    for (borrow String s in borrow (borrow texts).as_mut_slice()) {
+        (borrow s).push_str("+");
+    }
+    for (ref String s in (ref texts).as_slice()) {
+        println((ref s).as_str());
+    }
+    for (String s in (ref texts).as_slice()) {
+        println((ref s).as_str());
+    }
+    int[4] small = [1, 2, 3, 4];
+    for (ref int x in ref small[1..3]) {
+        print(ref format "{x} ");
+    }
+    println("");
+}
+
+void deques_maps_sets() {
+    mut Deque<String> line = new Deque<String>();
+    (borrow line).push_back(new String("back"));
+    (borrow line).push_front(new String("front"));
+    for (borrow String s in borrow line) {
+        (borrow s).push_str(" of the line, grown long enough");
+    }
+    for (ref String s in ref line) {
+        println((ref s).as_str());
+    }
+    for (String s in ref line) {
+        println(ref format "{(ref s).len()}");
+    }
+
+    mut Map<String, Person> by_name = new Map<String, Person>();
+    (borrow by_name).insert(new String("ann"), person("ann", 1));
+    (borrow by_name).insert(new String("cy"), person("cy", 2));
+    for (ref Entry<String, Person> entry in ref by_name) {
+        println(ref format "{entry.key} -> {entry.value.name} {entry.value.scores}");
+    }
+    for (Entry<String, Person> entry in ref by_name) {
+        println(ref format "{entry.key}");
+    }
+
+    mut Set<String> seen = new Set<String>();
+    (borrow seen).insert(new String("red"));
+    (borrow seen).insert(new String("blue"));
+    for (ref String s in ref seen) {
+        println((ref s).as_str());
+    }
+    for (String s in ref seen) {
+        println(ref format "{(ref s).len()}");
+    }
+}
+
+void ranges_and_own_types() {
+    mut int sum = 0;
+    for (int i in 0..5) {
+        sum += i;
+    }
+    for (mut int i in 0..3) {
+        i *= 2;
+        sum += i;
+    }
+    println(ref format "sum {sum}");
+
+    mut Trio trio = new Trio([new String("p"), new String("q"), new String("r")]);
+    for (ref String s in ref trio) {
+        print((ref s).as_str());
+    }
+    for (String s in ref trio) {
+        print((ref s).as_str());
+    }
+    println("");
+
+    for (String w in new Words(0, 3)) {
+        println((ref w).as_str());
+    }
+    mut List<String> kept = new List<String>();
+    for (mut String w in new Words(0, 2)) {
+        (borrow w).push_str(" kept");
+        (borrow kept).push(move w);
+    }
+    println(ref format "{kept}");
+    mut Words words = new Words(0, 12);
+    println(ref format "longest {longest(borrow words)}");
+
+    mut List<int> numbers = new List<int>();
+    (borrow numbers).push(5);
+    (borrow numbers).push(6);
+    println(ref format "total {total(ref numbers)}");
+    mut Deque<int> queue = new Deque<int>();
+    (borrow queue).push_back(7);
+    println(ref format "total {total(ref queue)}");
+    shout(borrow kept);
+    println(ref format "{kept}");
+}
+
+void views_and_moves() {
+    String text = new String("alpha beta");
+    mut List<str> parts = new List<str>();
+    (borrow parts).push(text[0..5]);
+    (borrow parts).push(text[6..10]);
+    for (str part in ref parts) {
+        print(ref format "[{part}]");
+    }
+    for (ref str part in ref parts) {
+        print(ref format "<{part}>");
+    }
+    println("");
+    mut List<Label> labels = new List<Label>();
+    (borrow labels).push(new Label(text[0..5], 5));
+    for (borrow Label label in borrow labels) {
+        label.text = text[6..10];
+        label.size = 4;
+    }
+    for (ref Label label in ref labels) {
+        println(ref format "{label.text} {label.size}");
+    }
+
+    mut List<String> owned = new List<String>();
+    (borrow owned).push(new String("moved in"));
+    for (String s in move owned) {
+        println((ref s).as_str());
+    }
+    for (ref String s in made()) {
+        println((ref s).as_str());
+    }
+    mut List<String> source = new List<String>();
+    (borrow source).push(new String("drained"));
+    mut List<String> taken = new List<String>();
+    for (String s in (borrow source).drain()) {
+        (borrow taken).push(move s);
+    }
+    println(ref format "{taken} {(ref source).len()}");
+}
+
+int main() {
+    lists();
+    arrays_and_slices();
+    deques_maps_sets();
+    ranges_and_own_types();
+    views_and_moves();
+    return 0;
+}

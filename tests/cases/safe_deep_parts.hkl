@@ -1,0 +1,64 @@
+// `deep` copies a `T?`, a `T!E`, a tuple, an array and a `heap<T>` of values that
+// implement `Deepcopy`: every part that owns something is copied, so the copy and the
+// original are released on their own.
+import std::io;
+import std::string;
+
+type Named { String name; }
+
+extend Named with Deepcopy {
+    Named deepcopy(ref self) { return new Named(format "{self.name}'"); }
+}
+
+String! text_or_error(copy bool good) {
+    if good {
+        return new String("good");
+    }
+    return Error::NotFound;
+}
+
+String show_maybe(ref String? maybe) {
+    return switch by ref maybe {
+        some text => format "some {text}",
+        none => new String("none"),
+    };
+}
+
+int main() {
+    mut String? maybe = new String("maybe");
+    String? copied = deep maybe;
+    maybe = none;
+    String? nothing = none;
+    String? still_nothing = deep nothing;
+    println(ref format "{show_maybe(ref copied)} {show_maybe(ref still_nothing)}");
+
+    String! good = text_or_error(true);
+    String! bad = text_or_error(false);
+    String! good_copy = deep good;
+    String! bad_copy = deep bad;
+    switch by ref good_copy {
+        ok text => { println(ref format "ok {text}"); }
+        error e => { println("error"); }
+    }
+    switch by ref bad_copy {
+        ok text => { println(ref text); }
+        error e => { println(ref format "error {e}"); }
+    }
+
+    (String, int) pair = (new String("pair"), 2);
+    (String, int) pair_copy = deep pair;
+    String[2] texts = [new String("t0"), new String("t1")];
+    String[2] texts_copy = deep texts;
+    heap<Named> boxed = heap new Named(new String("boxed"));
+    heap<Named> boxed_copy = deep boxed;
+    Named? first = new Named(new String("n0"));
+    Named? second = none;
+    Named?[2] maybes = [move first, move second];
+    Named?[2] maybes_copy = deep maybes;
+    switch by ref maybes_copy[0] {
+        some n => { println(ref n.name); }
+        none => {}
+    }
+    println(ref format "{pair_copy.0} {pair_copy.1} {texts_copy[1]} {boxed_copy.name} {boxed.name}");
+    return 0;
+}

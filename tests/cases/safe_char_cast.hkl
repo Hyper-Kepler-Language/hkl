@@ -1,0 +1,27 @@
+// What becomes a `char` with `as`: a byte, a number written out that is a character,
+// and a number the program knows to be one, inside `unsafe`. Text that is not UTF-8
+// gives U+FFFD where a character is read out of it. Prints the same on every run.
+import std::io;
+import std::string;
+import std::text;
+
+int main() {
+    uint8 byte = 72;
+    char h = byte as char;
+    char i = 0x69 as char;
+    char snow = 0x2603 as char;
+    uint32 code = 0x1F600;
+    mut char face = 'x';
+    if code <= 0x10FFFF && (code < 0xD800 || code > 0xDFFF) {
+        face = unsafe { code as char; };
+    }
+    println(ref format "{h}{i} {snow} {face as uint32}");
+    mut String bad = new String("ok");
+    (borrow bad).push_byte(0xED);
+    (borrow bad).push_byte(0xA0);
+    (borrow bad).push_byte(0x80);
+    for (char c in chars((ref bad).as_str())) {
+        println(ref format "{c as uint32}");
+    }
+    return 0;
+}

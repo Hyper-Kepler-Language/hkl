@@ -1,0 +1,54 @@
+// Inside a generic function a value of a generic parameter may be a view: what it
+// refers to is followed like any other reference. Where the function is used, `T`
+// may be `str`.
+import std::io;
+import std::list;
+import std::string;
+
+interface Maker {
+    Self make(ref String text);
+}
+
+type Talker { str words; }
+
+extend Talker with Maker {
+    Talker make(ref String text) { return new Talker((ref text).as_str()); }
+}
+
+// `made` may refer to `local`, which is gone when the function returns.
+T build<T: Maker>(copy int unused) {
+    String local = new String("hello");
+    T made = T::make(ref local);
+    return made;
+}
+
+// `List<T>::push` keeps its value: `T` may be a view of what dies first.
+void keep<T>(borrow List<T> list, copy T value) {
+    (borrow list).push(move value);
+}
+
+// `out` names `U`, not `T`: a `T` cannot be kept in it.
+void keep_other<T, U>(borrow List<U> out, copy T value, copy function<U(copy T)> change) {
+    (borrow out).push(change(copy value));
+}
+
+// A `Cell` is changed through a `ref`: it keeps what it is given.
+void stored() {
+    Cell<str> kept = new Cell<str>("long lived");
+    {
+        String short = new String("freed at the end of this block");
+        (ref kept).set((ref short).as_str());
+    }
+    str now = (ref kept).get();
+    println(ref now);
+}
+
+int main() {
+    mut List<str> names = new List<str>();
+    {
+        String text = new String("gone");
+        keep(borrow names, (ref text).as_str());
+    }
+    println(ref names[0]);
+    return 0;
+}

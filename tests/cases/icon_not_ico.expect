@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/icon_not_ico/main.hkl:1:1: error: the icon `tests/cases/icon_not_ico/notes.txt` that `tests/cases/icon_not_ico/hkl.toml` names is not an `.ico` file
+   |
+ 1 | // `icon` in `hkl.toml` names a file that is not an `.ico`.
+   | ^
+

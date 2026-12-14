@@ -1,0 +1,7 @@
+// `icon` in `hkl.toml` names a file that is not an `.ico`.
+import std::io;
+
+int main() {
+    println("not built");
+    return 0;
+}

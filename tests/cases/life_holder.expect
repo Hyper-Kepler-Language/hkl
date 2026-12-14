@@ -1,0 +1,12 @@
+check: 0
+tests/cases/life_holder.hkl: ok, 7 declarations
+--- messages
+--- run: 0
+second after 2
+much longer
+short 2
+one
+two
+three
+short key
+--- messages

@@ -1,0 +1,65 @@
+// Nothing can be changed through a `ref`: not through a `ref` field, not through what
+// a call gives by `ref`, not through `(ref x)`, and a `borrow` cannot be made from
+// a place that is reached through one. An element of a `Set` is its key and is not
+// changed in its place, and a part of a value made in the statement is no place.
+import std::io;
+import std::list;
+import std::map;
+import std::set;
+import std::string;
+
+type Reader { ref String target; }
+
+type Pair { int count; List<int> numbers; }
+
+type Holder { Pair pair; String text; }
+
+extend Holder {
+    ref Pair get(ref self) { return ref self.pair; }
+    Pair made(ref self) { return new Pair(1, new List<int>()); }
+    // A `borrow` result from a field of `ref self`.
+    borrow String text_of(ref self) { return self.text; }
+}
+
+// A `borrow` result from a field of a `ref` parameter.
+borrow List<int> numbers_of(ref Holder h) { return h.pair.numbers; }
+
+void grow(borrow List<int> numbers) {
+    (borrow numbers).push(1);
+}
+
+void through_field(ref String s) {
+    mut Reader r = new Reader(ref s);
+    r.target = new String("replaced");
+}
+
+void through_call(ref Holder h) {
+    (ref h).get().count = 5;
+    (ref h).get().count += 1;
+    (ref h).get().numbers = new List<int>();
+    (borrow (ref h).get().numbers).push(5);
+    grow((ref h).get().numbers);
+    (ref h).get().numbers.push(5);
+    borrow List<int> kept = (ref h).get().numbers;
+}
+
+void through_ref_mode(borrow Holder h) {
+    (ref h).pair.count = 3;
+}
+
+void set_and_map() {
+    mut Set<int> numbers = new Set<int>();
+    (borrow numbers).insert(1);
+    numbers[0] = 2;
+    mut Map<int, int> table = new Map<int, int>();
+    (borrow table).insert(1, 10);
+    (borrow table).entries()[0].key = 2;
+}
+
+void made_here(ref Holder h) {
+    (ref h).made().count = 2;
+}
+
+int main() {
+    return 0;
+}

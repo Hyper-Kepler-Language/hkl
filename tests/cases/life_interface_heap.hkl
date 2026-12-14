@@ -1,0 +1,33 @@
+// A value that refers to nothing becomes a `heap` value of an interface, also through
+// generic code.
+import std::io;
+import std::string;
+
+interface Speaker {
+    void speak(ref self);
+}
+
+type Talker { str words; }
+
+extend Talker with Speaker {
+    void speak(ref self) { println(ref self.words); }
+}
+
+type Owner { String words; }
+
+extend Owner with Speaker {
+    void speak(ref self) { println(ref self.words); }
+}
+
+heap<Speaker> boxed<T: Speaker>(move T value) {
+    return heap move value;
+}
+
+int main() {
+    // A text written in the program lives as long as the program.
+    heap<Speaker> first = heap new Talker("written in the program");
+    heap<Speaker> second = boxed(new Owner(new String("owned")));
+    (ref first).speak();
+    (ref second).speak();
+    return 0;
+}

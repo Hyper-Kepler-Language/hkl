@@ -1,0 +1,60 @@
+// What a function declared `unsafe` refuses outside an `unsafe` block, and the
+// built-in functions that are `unsafe` or not public.
+import std::io;
+import std::string;
+import std::env;
+
+unsafe int read_at(copy ptr<int> place) {
+    return copy place[0];
+}
+
+unsafe extern "C" int32 c_read(copy ptr<int32> place) {
+    return copy place[0];
+}
+
+type Counter {
+    int count;
+}
+
+extend Counter {
+    unsafe void bump(borrow self) {
+        self.count += 1;
+    }
+}
+
+type Pointer {
+    ptr<int> place;
+}
+
+// A type built on `ptr` says only with `unsafe` that tasks may share it.
+extend Pointer with Share {
+}
+
+// And `unsafe` is only for that.
+unsafe extend Counter {
+}
+
+routine void spoil(ref live<int> slot) {
+    (ref slot).attach(-1);
+}
+
+int main() {
+    mut int value = 4;
+    ptr<int> place = (borrow value) as ptr<int>;
+    int a = read_at(copy place);
+    mut Counter counter = new Counter(0);
+    (borrow counter).bump();
+    int32 b = c_read(place as ptr<int32>);
+    function<int(copy ptr<int>)> f = read_at;
+    function<int32(copy ptr<int32>)> g = c_read;
+
+    atomic_store(copy place, 1);
+    int c = count_add(copy place, 1);
+    ptr<uint8> raw = hkl_mem_alloc(8);
+    hkl_mem_free(copy raw);
+    hkl_c_string_free(hkl_c_string("x"));
+    str text = str_from(copy raw, 1);
+    String empty = hkl_empty::<String>();
+    set_env_var("HKL_NAME", "x");
+    return 0;
+}

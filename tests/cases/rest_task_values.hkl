@@ -1,0 +1,65 @@
+// What a routine may still be given by `borrow`, and what a channel may carry: values
+// that can be sent to another task. Run with the leak check.
+import std::io;
+import std::list;
+import std::string;
+import std::sync;
+
+routine void grow(borrow List<String> items, copy int count) {
+    for (int i in 0..count) {
+        (borrow items).push(format "item {i}");
+    }
+}
+
+routine void fill<T>(borrow List<T> items, move T value) {
+    (borrow items).push(move value);
+}
+
+void add_one(borrow int value) {
+    value += 1;
+}
+
+routine void count_on(borrow Shared<Lock<int>> total, copy int rounds) {
+    for (int i in 0..rounds) {
+        (ref (ref total).get()).change(add_one);
+    }
+}
+
+routine void produce(move Sender<String> sender, copy int count) {
+    for (int i in 0..count) {
+        switch by (ref sender).send(format "message {i}") {
+            ok => {}
+            error why => { return; }
+        }
+    }
+}
+
+int main() {
+    mut List<String> texts = new List<String>();
+    mut List<int> numbers = new List<int>();
+    group tasks;
+    invoke grow(borrow texts, 3) in tasks;
+    invoke fill(borrow numbers, 7) in tasks;
+    wait tasks;
+    println(ref format "{texts} {numbers}");
+
+    Shared<Lock<int>> total = new Shared<Lock<int>>(new Lock<int>(0));
+    mut Shared<Lock<int>> mine = (ref total).share();
+    group counters;
+    invoke count_on(borrow mine, 1000) in counters;
+    wait counters;
+    println(ref format "total {(ref (ref total).get()).get()}");
+
+    Channel<String> channel = new Channel<String>(2);
+    Receiver<String> receiver = (ref channel).receiver();
+    group senders;
+    invoke produce((ref channel).sender(), 4) in senders;
+    for (int i in 0..4) {
+        switch by (ref receiver).receive() {
+            ok text => { println(ref text); }
+            error why => {}
+        }
+    }
+    wait senders;
+    return 0;
+}
