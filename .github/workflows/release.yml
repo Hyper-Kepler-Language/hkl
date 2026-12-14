@@ -192,12 +192,18 @@ jobs:
           # A version with a `-` (v1.0.0-rc1) is a pre-release.
           pre=""
           case "$tag" in *-*) pre="--prerelease" ;; esac
+          # Run again, the job leaves a release that is there as it is.
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "the release $tag is there already"
+            exit 0
+          fi
           gh release create "$tag" dist/hkl-* dist/SHA256SUMS \
             --verify-tag --title "hkl ${tag#v}" --generate-notes $pre
 
       # The next builds take this release as their stage 0: a pull request says so.
-      # (It needs "Allow GitHub Actions to create pull requests" in the settings of
-      # the repository; without it, the step says what to write instead.)
+      # (It needs "Allow GitHub Actions to create and approve pull requests" in the
+      # settings of the organization and of the repository; without it, the step says
+      # what to write instead.) Run again, it changes nothing that is done already.
       - name: Move stage0 on
         if: ${{ !contains(github.ref_name, '-') }}
         continue-on-error: true
@@ -210,11 +216,21 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch -q origin main
-          git switch -q -c "$branch" origin/main
-          { echo "$tag"; cat dist/SHA256SUMS; } > stage0
+          git switch -q -C "$branch" origin/main
+          gh release download "$tag" -p SHA256SUMS -O sums --clobber
+          { echo "$tag"; cat sums; } > stage0
+          rm sums
+          if git diff --quiet -- stage0; then
+            echo "stage0 on main names $tag already"
+            exit 0
+          fi
           git add stage0
           git commit -q -m "Build the compiler with $tag"
-          git push -q origin "$branch"
+          git push -q -f origin "$branch"
+          if gh pr view "$branch" > /dev/null 2>&1; then
+            echo "the pull request for $tag is there already"
+            exit 0
+          fi
           gh pr create --base main --head "$branch" --title "Build the compiler with $tag" \
             --body "The release $tag becomes stage 0: src/ may now use what it has." \
             || { echo "no pull request could be made: write this into stage0 on main:"; cat stage0; exit 1; }
