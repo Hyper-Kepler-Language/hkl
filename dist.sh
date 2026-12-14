@@ -53,7 +53,6 @@ for entry in $systems; do
     "$hklc" build src/main.hkl --target "$triple" -o "$dir/hklc$ending"
     echo "== $name: the language server"
     "$hklc" build lsp/server/main.hkl --target "$triple" -o "$dir/hkl-lsp$ending"
-    cp SPEC.md "$dir/"
     # A zip for Windows; elsewhere a tar, which keeps that the programs may be run.
     if [ -n "$ending" ]; then
         rm -f "dist/hkl-$name.zip"

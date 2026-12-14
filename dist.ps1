@@ -66,7 +66,6 @@ try {
         New-Item -ItemType Directory -Force $dir | Out-Null
         Invoke-Step "${name}: the compiler" { & $hklc build 'src/main.hkl' --target $triple -o (Join-Path $dir "hklc$ending") }
         Invoke-Step "${name}: the language server" { & $hklc build 'lsp/server/main.hkl' --target $triple -o (Join-Path $dir "hkl-lsp$ending") }
-        Copy-Item (Join-Path $root 'SPEC.md') $dir
         if ($ending) {
             # A zip for Windows.
             $archive = Join-Path $dist "hkl-$name.zip"
@@ -81,8 +80,7 @@ try {
                 '#mtree',
                 "hkl-$name type=dir mode=0755",
                 "hkl-$name/hklc type=file mode=0755 content=dist/hkl-$name/hklc",
-                "hkl-$name/hkl-lsp type=file mode=0755 content=dist/hkl-$name/hkl-lsp",
-                "hkl-$name/SPEC.md type=file mode=0644 content=dist/hkl-$name/SPEC.md"
+                "hkl-$name/hkl-lsp type=file mode=0755 content=dist/hkl-$name/hkl-lsp"
             )
             [System.IO.File]::WriteAllText($list, ($lines -join "`n") + "`n", (New-Object System.Text.ASCIIEncoding))
             Invoke-Step "${name}: the archive" { & $tar -czf $archive "@$list" }
