@@ -1,16 +1,17 @@
 # Builds hkl for every system when a tag `v...` is pushed, tests it on each system,
 # and makes a release of it.
 #
-# The compiler is written in hkl, so it takes a compiler to build it: the one of the
-# release before this tag (stage 0). It builds the compiler from src/ (stage 1), which
-# builds itself (stage 2), which builds itself once more (stage 3). Stages 2 and 3
-# must write the same code: a compiler that builds itself into something different
-# is wrong somewhere.
+# The compiler is written in hkl, so it takes a compiler to build it: that of the
+# release named in the file `stage0` (stage 0). It builds the compiler from src/
+# (stage 1), which builds itself (stage 2), which builds itself once more (stage 3).
+# Stages 2 and 3 must write the same code: a compiler that builds itself into
+# something different is wrong somewhere.
 #
-# Which release is stage 0: the file `stage0` at the top of the repository, if there
-# is one (one line, a tag: `v0.2.0`); else the newest release before this tag. The
-# source of the compiler must build with it: a feature of the language or of std is
-# used in src/ only once a release has it.
+# `stage0` is one line with the tag of the release, then the SHA-256 of each archive
+# of it, as in its SHA256SUMS. An archive that does not match is not used. After a
+# release, a pull request moves `stage0` on to it. So src/ uses only what the language
+# and the std of the release in `stage0` have; something new is used there once a
+# release has it.
 #
 # While bootstrap/ is still in the repository, it is used instead of a release: that
 # is how the first release built this way comes about.
@@ -20,12 +21,12 @@ name: release
 on:
   push:
     tags: ['v*']
-  # Run by hand on a branch: everything but the release, with the newest release as
-  # stage 0.
+  # Run by hand on a branch: everything but the release.
   workflow_dispatch:
 
 permissions:
   contents: write
+  pull-requests: write
 
 env:
   ZIG_VERSION: 0.14.0
@@ -34,7 +35,9 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       - name: Tools
         run: |
@@ -46,33 +49,23 @@ jobs:
           version: ${{ env.ZIG_VERSION }}
 
       - name: Stage 0
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           mkdir -p build stage0
-          tag="$GITHUB_REF_NAME"
           if [ -f bootstrap/hklc-linux.ll ]; then
             echo "stage 0: bootstrap/"
             sh bootstrap.sh
             mv build/hklc stage0/hklc
             exit 0
           fi
-          if [ -f stage0 ]; then
-            previous=$(tr -d ' \r\n' < stage0)
-          elif [ "$GITHUB_REF_TYPE" != tag ]; then
-            previous=$(gh release list --exclude-drafts --limit 200 --json tagName -q '.[].tagName' | sort -V | tail -n 1)
-          else
-            previous=$( { gh release list --exclude-drafts --limit 200 --json tagName -q '.[].tagName'; echo "$tag"; } \
-              | sort -u -V | grep -B1 -x -F "$tag" | head -n 1)
-            [ "$previous" = "$tag" ] && previous=""
-          fi
-          if [ -z "$previous" ]; then
-            echo "there is no release before $tag to build the compiler with: write its tag into the file stage0" >&2
+          if [ ! -f stage0 ]; then
+            echo "the file stage0 names the release that builds the compiler, and there is none" >&2
             exit 1
           fi
-          echo "stage 0: the release $previous"
-          gh release download "$previous" -p 'hkl-linux-x64.tar.gz' -D stage0
+          tag=$(head -n 1 stage0 | tr -d ' \r')
+          echo "stage 0: the release $tag"
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/hkl-linux-x64.tar.gz" -o stage0/hkl-linux-x64.tar.gz
+          (cd stage0 && tail -n +2 ../stage0 | tr -d '\r' | grep ' hkl-linux-x64.tar.gz$' | sha256sum -c -)
           tar -xzf stage0/hkl-linux-x64.tar.gz -C stage0
           mv stage0/hkl-linux-x64/hklc stage0/hklc
 
@@ -102,7 +95,7 @@ jobs:
           cd dist
           sha256sum hkl-* > SHA256SUMS
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -126,9 +119,16 @@ jobs:
     # stop the release. Make them required once they pass.
     continue-on-error: ${{ !matrix.required }}
     steps:
-      - uses: actions/checkout@v4
+      # The files as they are in the repository: Windows would otherwise get each line
+      # ending with "\r\n", which changes what the tests read and embed.
+      - name: Line endings as they are
+        run: git config --global core.autocrlf false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist
@@ -176,9 +176,9 @@ jobs:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist
@@ -189,8 +189,32 @@ jobs:
         run: |
           set -eu
           tag="$GITHUB_REF_NAME"
-          # Version 0 and versions with a `-` (v1.0.0-rc1) are pre-releases.
+          # A version with a `-` (v1.0.0-rc1) is a pre-release.
           pre=""
-          case "$tag" in v0.* | *-*) pre="--prerelease" ;; esac
+          case "$tag" in *-*) pre="--prerelease" ;; esac
           gh release create "$tag" dist/hkl-* dist/SHA256SUMS \
             --verify-tag --title "hkl ${tag#v}" --generate-notes $pre
+
+      # The next builds take this release as their stage 0: a pull request says so.
+      # (It needs "Allow GitHub Actions to create pull requests" in the settings of
+      # the repository; without it, the step says what to write instead.)
+      - name: Move stage0 on
+        if: ${{ !contains(github.ref_name, '-') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="$GITHUB_REF_NAME"
+          branch="stage0-$tag"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin main
+          git switch -q -c "$branch" origin/main
+          { echo "$tag"; cat dist/SHA256SUMS; } > stage0
+          git add stage0
+          git commit -q -m "Build the compiler with $tag"
+          git push -q origin "$branch"
+          gh pr create --base main --head "$branch" --title "Build the compiler with $tag" \
+            --body "The release $tag becomes stage 0: src/ may now use what it has." \
+            || { echo "no pull request could be made: write this into stage0 on main:"; cat stage0; exit 1; }
