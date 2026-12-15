@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/task_reach_drop_errors.hkl:11:1: error: the routine `work` may run `drop` of `Noisy` when it releases a value, which gets to the module-level variable `released`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 11 | routine int work(copy int n) {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+

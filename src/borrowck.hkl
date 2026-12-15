@@ -208,6 +208,10 @@ private type Borrows {
     // Whether a `type` or `enum` holds a reference, by its name: worked out once for
     // each. A cell, so that what only reads the checker can remember an answer too.
     Cell<Map<String, bool>> view_answers;
+    // What the type checker found for tasks, and what every function may run, worked
+    // out once when a routine or an `invoke for` is first met.
+    TaskUses task_uses;
+    TaskGraph tasks;
 }
 
 // What a function may do with the references it is given, as its declaration says.
@@ -264,10 +268,8 @@ private Map<Span, String> texts_by_span(ref Map<Span, String> table) {
     return out;
 }
 
-// Checks the borrows of a module whose types are right. Keeps in `info.zero_lets`
-// only the variables that are used before they are given a value: those are zero
-// from their declaration on.
-public List<Diag> check_borrows(ref Module module, borrow TypeInfo info, ref List<BlockMode> block_modes) {
+// The checker for a module, with the names it declares.
+private Borrows start_borrows(ref Module module, ref TypeInfo info, ref List<BlockMode> block_modes, move TaskUses task_uses) {
     mut Map<Span, Mode> modes = new Map<Span, Mode>();
     for (int i in 0..(ref block_modes).len()) {
         (borrow modes).insert(copy block_modes[i].span, copy block_modes[i].passing);
@@ -282,7 +284,8 @@ public List<Diag> check_borrows(ref Module module, borrow TypeInfo info, ref Lis
         texts_by_span(ref info.zero_lets), texts_by_span(ref info.no_zero_lets), new Map<Span, bool>(),
         new Map<String, bool>(), new Map<String, int>(), new Map<String, int>(), new List<Flow>(), new Map<String, int>(),
         no_flow(), new String(""), new List<String>(), new Span(0, 0), new List<Loan>(), false, new Map<String, int>(), new List<List<String>>(), new List<Loan>(),
-        new List<String>(), new List<String>(), new Cell<Map<String, bool>>(new Map<String, bool>()));
+        new List<String>(), new List<String>(), new Cell<Map<String, bool>>(new Map<String, bool>()),
+        move task_uses, no_tasks());
     for (int i in 0..(ref module.items).len()) {
         switch by module.items[i].kind {
             ItemKind::Type decl => { (borrow c.structs).insert(new String(ref decl.name), copy i); }
@@ -301,6 +304,14 @@ public List<Diag> check_borrows(ref Module module, borrow TypeInfo info, ref Lis
             default => {}
         }
     }
+    return c;
+}
+
+// Checks the borrows of a module whose types are right. Keeps in `info.zero_lets`
+// only the variables that are used before they are given a value: those are zero
+// from their declaration on.
+public List<Diag> check_borrows(ref Module module, borrow TypeInfo info, ref List<BlockMode> block_modes) {
+    mut Borrows c = start_borrows(ref module, ref info, ref block_modes, no_task_uses());
     for (int i in 0..(ref module.items).len()) {
         switch by module.items[i].kind {
             ItemKind::Type decl => {
@@ -1780,6 +1791,26 @@ private type ReachScan {
     List<String> calls;
     List<String> implicit;
     bool any;
+    // It makes a closure: what the closure does is counted as done here.
+    bool closure;
+    // The methods it calls by their name without writing the call: `at` and `len` of
+    // what it indexes or loops over.
+    List<String> by_name;
+    // The bodies of the `invoke for` loops in it, each looked at on its own as well.
+    List<TaskBody> parallels;
+}
+
+// What the body of an `invoke for` names and calls, and where it is.
+private type TaskBody {
+    Span span;
+    List<String> calls;
+    List<String> implicit;
+    List<String> by_name;
+    bool any;
+}
+
+private ReachScan no_scan() {
+    return new ReachScan(new List<String>(), new List<String>(), new List<String>(), new List<String>(), false, false, new List<String>(), new List<TaskBody>());
 }
 
 private String fn_key(copy int item, copy int index) {
@@ -1866,7 +1897,11 @@ private void reach_scan(ref Borrows c, ref TypeInfo info, ref Expr expr, borrow 
         }
         ExprKind::Field (receiver, name) => { reach_scan(ref c, ref info, ref receiver, borrow scan); }
         ExprKind::TupleField (receiver, index) => { reach_scan(ref c, ref info, ref receiver, borrow scan); }
-        ExprKind::Try inner => { reach_scan(ref c, ref info, ref inner, borrow scan); }
+        ExprKind::Try inner => {
+            // `?` may convert the error with `From`.
+            add_name(borrow scan.implicit, "From");
+            reach_scan(ref c, ref info, ref inner, borrow scan);
+        }
         ExprKind::Cast (inner, ty) => { reach_scan(ref c, ref info, ref inner, borrow scan); }
         ExprKind::Passed (passing, inner) => {
             if passing == Mode::Deep && not_primitive(ref info, ref inner) {
@@ -1884,6 +1919,10 @@ private void reach_scan(ref Borrows c, ref TypeInfo info, ref Expr expr, borrow 
         ExprKind::Wait inner => { reach_scan(ref c, ref info, ref inner, borrow scan); }
         ExprKind::Invoke (call, tasks, lives) => { reach_scan(ref c, ref info, ref call, borrow scan); }
         ExprKind::Index (receiver, index) => {
+            if found_by_method(ref info, ref receiver) {
+                add_name(borrow scan.by_name, "at");
+                add_name(borrow scan.by_name, "len");
+            }
             reach_scan(ref c, ref info, ref receiver, borrow scan);
             reach_scan(ref c, ref info, ref index, borrow scan);
         }
@@ -1928,6 +1967,18 @@ private void reach_scan(ref Borrows c, ref TypeInfo info, ref Expr expr, borrow 
         ExprKind::For loop => {
             if (ref info.iterations).contains(ref loop.iter.span) {
                 add_name(borrow scan.implicit, "Iterator");
+            } else if found_by_method(ref info, ref loop.iter) {
+                add_name(borrow scan.by_name, "at");
+                add_name(borrow scan.by_name, "len");
+            }
+            if loop.parallel {
+                mut ReachScan part = no_scan();
+                reach_scan_block(ref c, ref info, ref loop.body, borrow part);
+                (borrow scan.parallels).push(new TaskBody(copy loop.body.span, deep part.calls, deep part.implicit, deep part.by_name, copy part.any));
+                for (int i in 0..(ref part.parallels).len()) {
+                    ref TaskBody inner = ref part.parallels[i];
+                    (borrow scan.parallels).push(new TaskBody(copy inner.span, deep inner.calls, deep inner.implicit, deep inner.by_name, copy inner.any));
+                }
             }
             reach_scan(ref c, ref info, ref loop.iter, borrow scan);
             reach_scan_block(ref c, ref info, ref loop.body, borrow scan);
@@ -1952,6 +2003,7 @@ private void reach_scan(ref Borrows c, ref TypeInfo info, ref Expr expr, borrow 
             }
         }
         ExprKind::Closure closure => {
+            scan.closure = true;
             reach_scan_each(ref c, ref info, ref closure.captures, borrow scan);
             reach_scan_block(ref c, ref info, ref closure.body, borrow scan);
         }
@@ -1967,6 +2019,26 @@ private void reach_scan(ref Borrows c, ref TypeInfo info, ref Expr expr, borrow 
         }
         default => {}
     }
+}
+
+// Whether the elements of what is indexed or looped over are found by methods of its
+// type (`at` and `len`), not by the compiler: a type of the program or of the library,
+// or a generic parameter.
+private bool found_by_method(ref TypeInfo info, ref Expr collection) {
+    if !(ref info.types).contains(ref collection.span) {
+        return false;
+    }
+    Ty ty = stripped((ref info.types).at(ref collection.span));
+    return switch by ty {
+        Ty::Named (name, args) => true,
+        Ty::Param name => true,
+        Ty::Heap inner => switch by strip(ref inner) {
+            Ty::Named (name, args) => true,
+            Ty::Param name => true,
+            default => false,
+        },
+        default => false,
+    };
 }
 
 // Where the next space is in a text, from `from` on, or -1.
@@ -2097,7 +2169,7 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
             default => {}
         }
         for (int k in 0..count) {
-            mut ReachScan scan = new ReachScan(new List<String>(), new List<String>(), new List<String>(), new List<String>(), false);
+            mut ReachScan scan = no_scan();
             switch by fn_at(ref module, copy i, copy k).body {
                 some body => { reach_scan_block(ref c, ref info, ref body, borrow scan); }
                 none => {}
@@ -2182,6 +2254,363 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
     c.drop_reach = move drops;
     List<String> operators = reach_of_impls(ref c, ref module, false);
     c.operator_reach = move operators;
+}
+
+// ----- what a task may get to -----
+//
+// A routine, and the body of an `invoke for`, run at the same time as other tasks.
+// The type checker refuses a module-level variable that cannot be shared between
+// tasks in them, and in every function they call by name. Here the calls it does not
+// see are followed, as for what a call may change: a call of a function value may run
+// any function whose name is used as a value and any closure (which counts as part of
+// the function that makes it, and of what a module-level variable starts with); a
+// method of an interface may run each implementation of it; operators, `deep`, `for`
+// over an iterator and texts with values run the methods of their interfaces; and a
+// task may run every `drop`.
+
+private type TaskGraph {
+    bool built;
+    // Each function, by "item index", and "init" for what module-level variables
+    // start with; how it is named in a message.
+    Map<String, int> at;
+    List<String> shown;
+    // What each one may run, and how, for a message: empty for a call by name.
+    List<List<int>> edges;
+    List<List<String>> whys;
+    // What a call of a function value may run, and every `drop`.
+    List<int> values;
+    List<int> drops;
+    // The methods of `extend` blocks, by name, for what is called by name only.
+    List<String> named;
+    List<int> named_nodes;
+    // The bodies of the `invoke for` loops of the program.
+    List<TaskBody> parallels;
+    // The module-level variables that cannot be shared which each one uses, and their
+    // types as they are shown.
+    List<List<String>> uses;
+    List<List<String>> use_types;
+}
+
+private TaskGraph no_tasks() {
+    return new TaskGraph(false, new Map<String, int>(), new List<String>(), new List<List<int>>(), new List<List<String>>(), new List<int>(), new List<int>(), new List<String>(), new List<int>(), new List<TaskBody>(), new List<List<String>>(), new List<List<String>>());
+}
+
+// How a function is named in a message.
+private String shown_fn(ref Module module, copy int item, copy int index) {
+    ref String name = ref fn_at(ref module, copy item, copy index).name;
+    switch by module.items[item].kind {
+        ItemKind::Extend block => {
+            switch by block.target.kind {
+                TypeKind::Path path => {
+                    ref String owner = ref path.segments[0];
+                    return format "`{name}` of `{owner}`";
+                }
+                default => {}
+            }
+        }
+        ItemKind::Interface block => {
+            ref String owner = ref block.name;
+            return format "`{name}` of the interface `{owner}`";
+        }
+        default => {}
+    }
+    return format "`{name}`";
+}
+
+// How a task gets to the methods of an interface that the code uses without naming
+// them.
+private String implicit_why(ref str interface_name) {
+    if interface_name == "Deepcopy" {
+        return new String("through `deep`");
+    }
+    if interface_name == "Neg" {
+        return new String("through `-`");
+    }
+    if interface_name == "Iterator" {
+        return new String("through a `for` loop");
+    }
+    if interface_name == "Show" {
+        return new String("through a text with values");
+    }
+    if interface_name == "From" {
+        return new String("through `?`");
+    }
+    return new String("through an operator");
+}
+
+private void task_edge(borrow TaskGraph graph, copy int from, ref str key, ref str why) {
+    int to = table_index(ref graph.at, ref key);
+    if to >= 0 && to != from {
+        (borrow graph.edges[from]).push(copy to);
+        (borrow graph.whys[from]).push(new String(ref why));
+    }
+}
+
+// The edges a scan of code gives: the functions it calls by name, the methods its
+// operators, `deep`, `for` loops and texts with values call, and with `values` what
+// its calls of function values may run.
+private void scan_edges(borrow TaskGraph graph, copy int from, ref ReachScan scan, ref ImplIndex index, copy bool values) {
+    for (int k in 0..(ref scan.calls).len()) {
+        task_edge(borrow graph, copy from, ref scan.calls[k], "");
+    }
+    for (int n in 0..(ref scan.implicit).len()) {
+        mut List<String> methods = new List<String>();
+        indexed_impl_keys(ref index, ref scan.implicit[n], "", borrow methods);
+        String why = implicit_why(ref scan.implicit[n]);
+        for (int k in 0..(ref methods).len()) {
+            task_edge(borrow graph, copy from, ref methods[k], ref why);
+        }
+    }
+    // A method found by its name may be that of any type.
+    for (int n in 0..(ref scan.by_name).len()) {
+        for (int k in 0..(ref graph.named).len()) {
+            if (ref graph.named[k]).equals(ref scan.by_name[n]) {
+                int to = copy graph.named_nodes[k];
+                if to != from {
+                    (borrow graph.edges[from]).push(copy to);
+                    (borrow graph.whys[from]).push(new String("through indexing"));
+                }
+            }
+        }
+    }
+    if values && scan.any {
+        for (int k in 0..(ref graph.values).len()) {
+            int to = copy graph.values[k];
+            if to != from {
+                (borrow graph.edges[from]).push(copy to);
+                (borrow graph.whys[from]).push(new String("through a call of a function value"));
+            }
+        }
+    }
+}
+
+// Works out, once, what every function may run.
+private void build_tasks(borrow Borrows c, ref Module module, ref TypeInfo info) {
+    if c.tasks.built {
+        return;
+    }
+    mut TaskGraph graph = no_tasks();
+    graph.built = true;
+    ImplIndex index = impl_index(ref module);
+    mut List<ReachScan> scans = new List<ReachScan>();
+    mut List<String> interface_names = new List<String>();
+    mut List<String> method_names = new List<String>();
+    for (int i in 0..(ref module.items).len()) {
+        mut int count = 0;
+        switch by module.items[i].kind {
+            ItemKind::Fn decl => { count = 1; }
+            ItemKind::Extend block => { count = (ref block.methods).len(); }
+            ItemKind::Interface block => { count = (ref block.methods).len(); }
+            default => {}
+        }
+        for (int k in 0..count) {
+            mut ReachScan scan = no_scan();
+            switch by fn_at(ref module, copy i, copy k).body {
+                some body => { reach_scan_block(ref c, ref info, ref body, borrow scan); }
+                none => {}
+            }
+            mut String interface_name = new String("");
+            switch by module.items[i].kind {
+                ItemKind::Interface block => { interface_name = new String(ref block.name); }
+                ItemKind::Extend block => {
+                    (borrow graph.named).push(new String(ref block.methods[k].name));
+                    (borrow graph.named_nodes).push((ref graph.shown).len());
+                }
+                default => {}
+            }
+            (borrow graph.at).insert(fn_key(copy i, copy k), (ref graph.shown).len());
+            (borrow graph.shown).push(shown_fn(ref module, copy i, copy k));
+            (borrow graph.edges).push(new List<int>());
+            (borrow graph.whys).push(new List<String>());
+            (borrow graph.uses).push(new List<String>());
+            (borrow graph.use_types).push(new List<String>());
+            (borrow interface_names).push(move interface_name);
+            (borrow method_names).push(new String(ref fn_at(ref module, copy i, copy k).name));
+            for (int n in 0..(ref scan.parallels).len()) {
+                ref TaskBody part = ref scan.parallels[n];
+                (borrow graph.parallels).push(new TaskBody(copy part.span, deep part.calls, deep part.implicit, deep part.by_name, copy part.any));
+            }
+            (borrow scans).push(move scan);
+        }
+    }
+    // What module-level variables start with: closures written there may be called
+    // through a function value.
+    int init = (ref graph.shown).len();
+    (borrow graph.at).insert(new String("init"), copy init);
+    (borrow graph.shown).push(new String("what a module-level variable starts with"));
+    (borrow graph.edges).push(new List<int>());
+    (borrow graph.whys).push(new List<String>());
+    (borrow graph.uses).push(new List<String>());
+    (borrow graph.use_types).push(new List<String>());
+    mut ReachScan init_scan = no_scan();
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Global decl => {
+                switch by decl.init {
+                    some value => { reach_scan(ref c, ref info, ref value, borrow init_scan); }
+                    none => {}
+                }
+            }
+            default => {}
+        }
+    }
+    for (int i in 0..(ref c.task_uses.keys).len()) {
+        int at = table_index(ref graph.at, ref c.task_uses.keys[i]);
+        if at >= 0 {
+            (borrow graph.uses[at]).push(new String(ref c.task_uses.names[i]));
+            (borrow graph.use_types[at]).push(new String(ref c.task_uses.types[i]));
+        }
+    }
+    // A call of a function value may run a function whose name is used as a value,
+    // and a closure.
+    for (int i in 0..(ref c.task_uses.taken).len()) {
+        int at = table_index(ref graph.at, (ref c.task_uses.taken).key_at(copy i));
+        if at >= 0 {
+            (borrow graph.values).push(copy at);
+        }
+    }
+    for (int n in 0..(ref scans).len()) {
+        if scans[n].closure && !(ref graph.values).contains(ref n) {
+            (borrow graph.values).push(copy n);
+        }
+    }
+    (borrow graph.values).push(copy init);
+    mut List<String> drop_keys = new List<String>();
+    indexed_impl_keys(ref index, "Drop", "", borrow drop_keys);
+    for (int k in 0..(ref drop_keys).len()) {
+        int at = table_index(ref graph.at, ref drop_keys[k]);
+        if at >= 0 {
+            (borrow graph.drops).push(copy at);
+        }
+    }
+    scan_edges(borrow graph, copy init, ref init_scan, ref index, true);
+    for (int n in 0..(ref scans).len()) {
+        scan_edges(borrow graph, copy n, ref scans[n], ref index, true);
+        // A method of an interface stands for every implementation of it.
+        if (ref interface_names[n]).len() > 0 {
+            mut List<String> methods = new List<String>();
+            indexed_impl_keys(ref index, ref interface_names[n], ref method_names[n], borrow methods);
+            String why = format "through the interface `{interface_names[n]}`";
+            for (int k in 0..(ref methods).len()) {
+                task_edge(borrow graph, copy n, ref methods[k], ref why);
+            }
+        }
+    }
+    c.tasks = move graph;
+}
+
+// Checks, after the borrows, that no task gets to a module-level variable that cannot
+// be shared between tasks through what the type checker does not follow: every
+// routine, and the body of every `invoke for`.
+public List<Diag> check_tasks(ref Module module, ref TypeInfo info, ref List<BlockMode> block_modes, borrow TaskUses task_uses) {
+    mut Borrows c = start_borrows(ref module, ref info, ref block_modes, replace(borrow task_uses, no_task_uses()));
+    mut bool any_routine = false;
+    for (int i in 0..(ref module.items).len()) {
+        mut int count = 0;
+        switch by module.items[i].kind {
+            ItemKind::Fn decl => { count = 1; }
+            ItemKind::Extend block => { count = (ref block.methods).len(); }
+            default => {}
+        }
+        for (int k in 0..count) {
+            ref FnDecl decl = fn_at(ref module, copy i, copy k);
+            switch by decl.as_routine {
+                some spec => {
+                    build_tasks(borrow c, ref module, ref info);
+                    int node = table_index(ref c.tasks.at, ref fn_key(copy i, copy k));
+                    String who = format "the routine `{decl.name}`";
+                    task_reach(borrow c, copy node, ref who, copy decl.span);
+                    any_routine = true;
+                }
+                none => {}
+            }
+        }
+    }
+    build_tasks(borrow c, ref module, ref info);
+    ImplIndex index = impl_index(ref module);
+    List<TaskBody> parallels = replace(borrow c.tasks.parallels, new List<TaskBody>());
+    for (int i in 0..(ref parallels).len()) {
+        ref TaskBody part = ref parallels[i];
+        mut ReachScan scan = no_scan();
+        scan.calls = deep part.calls;
+        scan.implicit = deep part.implicit;
+        scan.by_name = deep part.by_name;
+        scan.any = copy part.any;
+        Span span = copy part.span;
+        // The body is a node of its own, the last one, for as long as it is looked at.
+        int node = (ref c.tasks.shown).len();
+        (borrow c.tasks.edges).push(new List<int>());
+        (borrow c.tasks.whys).push(new List<String>());
+        (borrow c.tasks.shown).push(new String(""));
+        (borrow c.tasks.uses).push(new List<String>());
+        (borrow c.tasks.use_types).push(new List<String>());
+        scan_edges(borrow c.tasks, copy node, ref scan, ref index, true);
+        task_reach(borrow c, copy node, "the body of this `invoke for`", copy span);
+        (borrow c.tasks.edges).remove(copy node);
+        (borrow c.tasks.whys).remove(copy node);
+        (borrow c.tasks.shown).remove(copy node);
+        (borrow c.tasks.uses).remove(copy node);
+        (borrow c.tasks.use_types).remove(copy node);
+    }
+    return replace(borrow c.diags, new List<Diag>());
+}
+
+// Follows what the task that starts at `start` may run, and every `drop`. `who` names
+// the task in the message. Its own uses were the type checker's to refuse.
+private void task_reach(borrow Borrows c, copy int start, ref str who, copy Span span) {
+    if start < 0 {
+        return;
+    }
+    int count = (ref c.tasks.shown).len();
+    mut List<bool> seen = new List<bool>();
+    for (int i in 0..count) {
+        (borrow seen).push(false);
+    }
+    mut List<String> said = new List<String>();
+    mut List<String> messages = new List<String>();
+    mut List<int> open = new List<int>();
+    mut List<String> open_why = new List<String>();
+    for (int k in 0..(ref c.tasks.drops).len()) {
+        (borrow open).push(copy c.tasks.drops[k]);
+        (borrow open_why).push(new String("when it releases a value"));
+    }
+    (borrow open).push(copy start);
+    (borrow open_why).push(new String(""));
+    while (ref open).len() > 0 {
+        int last = (ref open).len() - 1;
+        int node = copy open[last];
+        String why = new String(ref open_why[last]);
+        (borrow open).remove(copy last);
+        (borrow open_why).remove(copy last);
+        if seen[node] {
+            continue;
+        }
+        seen[node] = true;
+        if node != start {
+            for (int i in 0..(ref c.tasks.uses[node]).len()) {
+                if see_name(borrow said, ref c.tasks.uses[node][i]) {
+                    ref String variable = ref c.tasks.uses[node][i];
+                    ref String ty = ref c.tasks.use_types[node][i];
+                    ref String shown = ref c.tasks.shown[node];
+                    String how = if (ref why).len() > 0 { new String(ref why); } else { new String("through its calls"); };
+                    (borrow messages).push(format "{who} may run {shown} {how}, which gets to the module-level variable `{variable}`: that is a `{ty}`, which cannot be shared between tasks");
+                }
+            }
+        }
+        mut int k = (ref c.tasks.edges[node]).len();
+        while k > 0 {
+            k -= 1;
+            (borrow open).push(copy c.tasks.edges[node][k]);
+            if (ref why).len() > 0 {
+                (borrow open_why).push(new String(ref why));
+            } else {
+                (borrow open_why).push(new String(ref c.tasks.whys[node][k]));
+            }
+        }
+    }
+    for (int i in 0..(ref messages).len()) {
+        fail(borrow c, ref messages[i], copy span);
+    }
 }
 
 // What the methods of the operators may change, or with `drops`, every `drop`.

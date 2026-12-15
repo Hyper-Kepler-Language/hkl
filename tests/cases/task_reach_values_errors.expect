@@ -1,0 +1,28 @@
+check: 1
+--- messages
+tests/cases/task_reach_values_errors.hkl:18:1: error: the routine `by_value` may run `bump` through a call of a function value, which gets to the module-level variable `counter`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 18 | routine void by_value() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/task_reach_values_errors.hkl:23:1: error: the routine `by_field` may run `bump` through a call of a function value, which gets to the module-level variable `counter`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 23 | routine void by_field() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/task_reach_values_errors.hkl:28:1: error: the routine `from_start` may run `bump` through a call of a function value, which gets to the module-level variable `counter`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 28 | routine void from_start() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/task_reach_values_errors.hkl:29:5: warning: `started` is a `mut` module-level variable, and every task has its own: what this routine does to it is not seen by other tasks
+    |
+ 29 |     started();
+    |     ^^^^^^^
+
+tests/cases/task_reach_values_errors.hkl:34:32: error: the body of this `invoke for` may run `bump` through a call of a function value, which gets to the module-level variable `counter`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 34 |     invoke for (int i in 0..4) {
+    |                                ^
+
+4 errors

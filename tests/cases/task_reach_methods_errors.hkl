@@ -1,0 +1,95 @@
+// A task may run every implementation of a method of an interface it calls through a
+// value or a bound, and the methods that operators, `deep`, `for`, indexing and `?`
+// call without naming them.
+import std::container;
+import std::sync;
+
+Cell<int> counter = new Cell<int>(0);
+
+void bump() {
+    (ref counter).set((ref counter).get() + 1);
+}
+
+interface Poke {
+    void poke(ref self);
+}
+
+type Poker { int n; }
+extend Poker with Poke {
+    void poke(ref self) { bump(); }
+}
+extend Poker with Deepcopy {
+    Poker deepcopy(ref self) { bump(); return new Poker(1); }
+}
+extend Poker with Add {
+    Poker add(ref self, ref Poker other) { bump(); return new Poker(1); }
+}
+
+type Row { int n; }
+extend Row {
+    ref int at(ref self, copy int i) { bump(); return self.n; }
+}
+
+type Steps { int left; }
+extend Steps with Iterator<int> {
+    int? next(borrow self) {
+        bump();
+        if self.left == 0 { return none; }
+        self.left -= 1;
+        return copy self.left;
+    }
+}
+
+enum Oops { Bad, Error Wrapped }
+extend Oops with From<Error> {
+    Oops from(move Error e) { bump(); return Oops::Bad; }
+}
+
+int! fails() { return Error::NotFound; }
+
+int!Oops converting() {
+    int n = fails()?;
+    return n;
+}
+
+void poke_it<T: Poke>(ref T thing) {
+    (ref thing).poke();
+}
+
+routine void through_value() {
+    heap<Poke> p = heap new Poker(1);
+    (ref p).poke();
+}
+
+routine void through_bound() {
+    Poker p = new Poker(1);
+    poke_it(ref p);
+}
+
+routine void copying() {
+    Poker p = new Poker(1);
+    Poker q = deep p;
+}
+
+routine void adding() {
+    Poker p = new Poker(1);
+    Poker q = p + p;
+}
+
+routine void indexing() {
+    Row row = new Row(1);
+    int x = (ref row)[3];
+}
+
+routine void iterating() {
+    mut Steps steps = new Steps(3);
+    for (int i in borrow steps) { }
+}
+
+routine void questioning() {
+    int!Oops got = converting();
+}
+
+int main() {
+    return 0;
+}

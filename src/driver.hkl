@@ -216,6 +216,8 @@ private Checked? check_program(borrow Loaded loaded) {
         // Borrows are only checked once every type is right.
         if only_warnings(ref result.diags) {
             add_diags(borrow diags, check_borrows(ref loaded.module, borrow result.info, ref names.block_modes));
+            // What tasks get to through function values, interfaces and `drop`.
+            add_diags(borrow diags, check_tasks(ref loaded.module, ref result.info, ref names.block_modes, borrow result.tasks));
             // A library is called by C through its exports, and has no `main`.
             if (ref loaded.library).len() > 0 && only_warnings(ref diags) {
                 add_diags(borrow diags, library_problems(ref loaded.module, ref loaded.package_name));

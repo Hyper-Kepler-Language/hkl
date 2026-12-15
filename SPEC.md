@@ -3360,8 +3360,16 @@ int! main() {
   change is not seen by the other tasks.
 - A routine is checked together with every function it calls: none of them may use
   a module-level variable that cannot be shared, and for each `mut` one that they use
-  there is a warning at the routine that names the call it goes through. Calls
-  through function values and through values of an interface are not followed. The
+  there is a warning at the routine that names the call it goes through. What the
+  routine may run without naming it counts too, for the variables that cannot be
+  shared: a call of a function value may run any function whose name is used as a
+  value and any closure of the program; a method of an interface, called through a
+  value of the interface or a generic parameter, may run each implementation of it;
+  operators, `deep`, `for`, indexing, `?` and texts with values run the methods of
+  their interfaces, or every `at` and `len`; and a task may run every `drop`: "the
+  routine `work` may run `bump` through a call of a function value, which gets to the
+  module-level variable `counter`: that is a `Cell<int>`, which cannot be shared
+  between tasks". The warnings for `mut` ones follow calls by name only. The
   module-level variables of the built-in file are left out of both.
 - A module-level variable without `mut` exists once and is read by all tasks. If its
   type cannot be shared, a routine cannot use it, nor can the body of an
@@ -3483,11 +3491,12 @@ several tasks run at once:
 - A task started in the body goes into a group from around the loop:
   `invoke work(i) in tasks`. An `invoke` without a group would belong to the
   function, from several tasks at once. `wait invoke ...` is fine.
-- What the body calls is checked as for a routine: no function it calls, also
-  further down, may get to a module-level variable that cannot be shared between
-  tasks: "the body of this `invoke for` calls `bump_total`, which gets to the
-  module-level variable `total`: that is a `Cell<int>`, which cannot be shared
-  between tasks". A `mut` one gets the warning a routine gets.
+- What the body calls, and what it may run without naming it, is checked as for a
+  routine: no function it calls, also further down, may get to a module-level
+  variable that cannot be shared between tasks: "the body of this `invoke for`
+  calls `bump_total`, which gets to the module-level variable `total`: that is a
+  `Cell<int>`, which cannot be shared between tasks". A `mut` one gets the warning a
+  routine gets.
 
 ## Unsafe and C interop
 

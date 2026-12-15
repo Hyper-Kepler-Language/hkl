@@ -1,0 +1,58 @@
+// Tasks that call function values, values of interfaces and operators, where what may
+// run gets only to what can be shared: an `Atomic`, and a `Cell` that only code no
+// task can run uses.
+import std::io;
+import std::string;
+import std::sync;
+
+Atomic total = new Atomic(0);
+Cell<int> main_only = new Cell<int>(0);
+
+// Called by name, never as a value: no task gets here.
+void count_in_main() {
+    (ref main_only).set((ref main_only).get() + 1);
+}
+
+void add_one() {
+    (ref total).add(1);
+}
+
+interface Step {
+    void step(ref self);
+}
+
+type Adder { int amount; }
+extend Adder with Step {
+    void step(ref self) { (ref total).add(copy self.amount); }
+}
+
+type Amount { int n; }
+extend Amount with Add {
+    Amount add(ref self, ref Amount other) { return new Amount(self.n + other.n); }
+}
+
+routine void work() {
+    function<void()> f = add_one;
+    for (int i in 0..1000) {
+        f();
+    }
+    heap<Step> s = heap new Adder(2);
+    (ref s).step();
+    Amount a = new Amount(1);
+    Amount b = a + a;
+    (ref total).add(copy b.n);
+}
+
+int main() {
+    count_in_main();
+    group tasks;
+    invoke work() in tasks;
+    invoke work() in tasks;
+    wait tasks;
+    invoke for (int i in 0..100) {
+        function<void()> f = add_one;
+        f();
+    }
+    println(ref format "{(ref total).get()} {(ref main_only).get()}");
+    return 0;
+}

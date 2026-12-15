@@ -1,0 +1,38 @@
+check: 1
+--- messages
+tests/cases/task_reach_methods_errors.hkl:59:1: error: the routine `through_value` may run `bump` through the interface `Poke`, which gets to the module-level variable `counter`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 59 | routine void through_value() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/task_reach_methods_errors.hkl:64:1: error: the routine `through_bound` may run `bump` through the interface `Poke`, which gets to the module-level variable `counter`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 64 | routine void through_bound() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/task_reach_methods_errors.hkl:69:1: error: the routine `copying` may run `bump` through `deep`, which gets to the module-level variable `counter`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 69 | routine void copying() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/task_reach_methods_errors.hkl:74:1: error: the routine `adding` may run `bump` through an operator, which gets to the module-level variable `counter`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 74 | routine void adding() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/task_reach_methods_errors.hkl:79:1: error: the routine `indexing` may run `bump` through indexing, which gets to the module-level variable `counter`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 79 | routine void indexing() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/task_reach_methods_errors.hkl:84:1: error: the routine `iterating` may run `bump` through a `for` loop, which gets to the module-level variable `counter`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 84 | routine void iterating() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/task_reach_methods_errors.hkl:89:1: error: the routine `questioning` may run `bump` through `?`, which gets to the module-level variable `counter`: that is a `Cell<int>`, which cannot be shared between tasks
+    |
+ 89 | routine void questioning() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+7 errors
