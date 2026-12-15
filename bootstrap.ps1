@@ -47,8 +47,14 @@ $version = Join-Path $root 'bootstrap\VERSION'
 # A bootstrap\ that is checked out at another release is moved to this one, if it can.
 if ((Test-Path (Join-Path $root 'bootstrap\.git')) -and (Test-Path $version) -and ((Get-Content $version -Raw).Trim() -ne $tag)) {
     $bootstrapDir = Join-Path $root 'bootstrap'
-    git -C $bootstrapDir fetch -q origin "refs/tags/${tag}:refs/tags/$tag" 2>$null
-    if ($LASTEXITCODE -eq 0) { git -C $bootstrapDir checkout -q $tag 2>$null }
+    # A tag that hkl-llvm-bootstrap does not have yet is no failure: the release is
+    # downloaded instead. What git says about it on its error output must not stop
+    # the script.
+    $stopping = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    git -C $bootstrapDir fetch -q origin "refs/tags/${tag}:refs/tags/$tag" 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { git -C $bootstrapDir checkout -q $tag 2>&1 | Out-Null }
+    $ErrorActionPreference = $stopping
     $global:LASTEXITCODE = 0
 }
 if (Test-Path $stage0) {
