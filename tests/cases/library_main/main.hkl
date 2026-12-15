@@ -1,0 +1,9 @@
+// A library has no `main`: C calls its exports.
+
+public extern "C" int32 triple(copy int32 value) {
+    return value * 3;
+}
+
+int main() {
+    return 0;
+}

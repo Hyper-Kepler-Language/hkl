@@ -1,0 +1,7 @@
+[package]
+name = "linker"
+
+# The libraries that the test scripts build into build/libraries.
+[link]
+libraries = ["first", "mathlib"]
+search = ["../../../build/libraries"]

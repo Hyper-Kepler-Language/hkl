@@ -1,0 +1,517 @@
+// Libraries that C calls. A package with `library = "static"` or `"dynamic"` under
+// `[package]` in its `hkl.toml` is built as one. Its exports are the `public`
+// functions of its main package that are declared `extern "C"` with a body; C calls
+// each by its name, or by the name that `as "name"` gives it. This file finds them,
+// says what is wrong with a package that is built as a library, and writes the C
+// header that declares the exports.
+
+import std::list;
+import std::map;
+import std::string;
+import ast;
+import token;
+import types;
+
+// One export of a library.
+public type Export {
+    // The declaration among the items of the module.
+    public int item;
+    // The function's name inside the compiler.
+    public String name;
+    // The name C calls it by.
+    public String c_name;
+    public Span span;
+}
+
+// The file a position of the program is in.
+private int file_at(ref Module module, copy int position) {
+    mut int found = 0;
+    for (int i in 0..(ref module.file_starts).len()) {
+        if module.file_starts[i] <= position {
+            found = copy i;
+        }
+    }
+    return found;
+}
+
+// Whether a declaration is in the main file's package.
+private bool in_main_package(ref Module module, copy int position) {
+    int file = file_at(ref module, copy position);
+    return file < (ref module.file_packages).len() && module.file_packages[file] == 0;
+}
+
+// The exports of a library, in the order they are declared.
+public List<Export> library_exports(ref Module module) {
+    mut List<Export> out = new List<Export>();
+    for (int i in 0..(ref module.items).len()) {
+        ref Item item = ref module.items[i];
+        switch by item.kind {
+            ItemKind::Fn decl => {
+                bool has_body = switch by decl.body {
+                    some body => true,
+                    none => false,
+                };
+                if !decl.c_callable || !has_body || item.visibility != Visibility::Public || !in_main_package(ref module, copy item.span.start) {
+                    continue;
+                }
+                String c_name = switch by decl.c_name {
+                    some written => new String(ref written),
+                    none => shown_name(ref decl.name),
+                };
+                (borrow out).push(new Export(copy i, new String(ref decl.name), move c_name, copy decl.span));
+            }
+            default => {}
+        }
+    }
+    return out;
+}
+
+// The exports by the names of their functions inside the compiler: what code
+// generation is told.
+public Map<String, String> export_names(ref List<Export> exports) {
+    mut Map<String, String> out = new Map<String, String>();
+    for (int i in 0..(ref exports).len()) {
+        (borrow out).insert(new String(ref exports[i].name), new String(ref exports[i].c_name));
+    }
+    return out;
+}
+
+// What is wrong with a program that is built as the library `name`: it has a `main`,
+// it exports nothing, or the name of an export is taken.
+public List<Diag> library_problems(ref Module module, ref str name) {
+    mut List<Diag> out = new List<Diag>();
+    // The names that C functions of the program have, and those that functions of
+    // the program have for C code of their own.
+    mut List<String> taken = new List<String>();
+    for (int i in 0..(ref module.items).len()) {
+        ref Item item = ref module.items[i];
+        switch by item.kind {
+            ItemKind::Fn decl => {
+                if (ref decl.name).equals("main") && in_main_package(ref module, copy item.span.start) {
+                    (borrow out).push(problem("a library has no `main`: C calls its exports instead. Take out `main`, or `library` in `hkl.toml` to build a program", copy decl.span));
+                }
+            }
+            ItemKind::Extern block => {
+                for (int k in 0..(ref block.fns).len()) {
+                    ref FnDecl f = ref block.fns[k];
+                    String c_name = switch by f.c_name {
+                        some written => new String(ref written),
+                        none => new String(ref f.name),
+                    };
+                    (borrow taken).push(move c_name);
+                }
+            }
+            default => {}
+        }
+    }
+    List<Export> exports = library_exports(ref module);
+    if (ref exports).len() == 0 {
+        (borrow out).push(problem(ref format "the library `{name}` exports nothing: its exports are the `public extern \"C\"` functions with a body of its main package", new Span(0, 0)));
+    }
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Fn decl => {
+                if !decl.c_callable {
+                    continue;
+                }
+                switch by decl.c_name {
+                    some written => {
+                        mut bool own = false;
+                        for (int k in 0..(ref exports).len()) {
+                            if exports[k].item == i {
+                                own = true;
+                            }
+                        }
+                        if !own {
+                            (borrow taken).push(new String(ref written));
+                        }
+                    }
+                    none => {}
+                }
+            }
+            default => {}
+        }
+    }
+    for (int i in 0..(ref exports).len()) {
+        ref Export one = ref exports[i];
+        ref String c_name = ref one.c_name;
+        str text = (ref c_name).as_str();
+        bool runtime = (ref text).len() >= 4 && text[0..4] == "hkl_";
+        mut bool twice = false;
+        for (int k in 0..i) {
+            if (ref exports[k].c_name).equals(ref c_name) {
+                twice = true;
+            }
+        }
+        if runtime {
+            (borrow out).push(problem(ref format "the export `{c_name}` has a name that starts with `hkl_`, as the names of the runtime do: give it another with `as \"name\"`", copy one.span));
+        } else if twice {
+            (borrow out).push(problem(ref format "two exports are named `{c_name}` in C: give one of them another name with `as \"name\"`", copy one.span));
+        } else if (ref taken).contains(ref c_name) || (ref c_name).equals("main") {
+            (borrow out).push(problem(ref format "the export `{c_name}` has the name of a function of C that the program uses: give it another with `as \"name\"`", copy one.span));
+        }
+    }
+    return out;
+}
+
+// ----- the header -----
+
+// What the header needs to know about the types of the program.
+private type HeaderTypes {
+    // Every `type` and `enum` of the program by its name inside the compiler.
+    Map<String, int> declared;
+    // The types the header defines, in an order where each comes after those it
+    // holds: the item of each.
+    List<int> order;
+    // Whether `bool` is used, which needs `stdbool.h`.
+    bool uses_bool;
+}
+
+// The declaration a path names, if it is a `type` or an enum of the program's own
+// packages without generic parameters; -1 otherwise.
+private int own_declaration(ref Module module, ref HeaderTypes types, ref Type ty) {
+    switch by ty.kind {
+        TypeKind::Path path => {
+            if (ref path.segments).len() != 1 || (ref path.generics).len() != 0 {
+                return -1;
+            }
+            if !(ref types.declared).contains(ref path.segments[0]) {
+                return -1;
+            }
+            int item = copy (ref types.declared).at(ref path.segments[0]);
+            if !own_package(ref module, copy item) {
+                return -1;
+            }
+            // An enum is a type of C only if its variants are numbers.
+            bool is_enum = switch by module.items[item].kind {
+                ItemKind::Enum decl => true,
+                default => false,
+            };
+            if is_enum && !numbered_item(ref module, copy item) {
+                return -1;
+            }
+            return item;
+        }
+        default => {}
+    }
+    return -1;
+}
+
+// Whether a declaration is in a package of the program, not in the standard library.
+private bool own_package(ref Module module, copy int item) {
+    int file = file_at(ref module, copy module.items[item].span.start);
+    return file < (ref module.file_packages).len() && module.file_packages[file] >= 0;
+}
+
+// Whether a declaration is an enum whose variants are numbers.
+private bool numbered_item(ref Module module, copy int item) {
+    switch by module.items[item].kind {
+        ItemKind::Enum decl => { return is_numbered(ref decl) && (ref decl.generics).len() == 0; }
+        default => {}
+    }
+    return false;
+}
+
+// Whether C can see a `type` as it is: all its fields are `public`, and each is a
+// value that C has. Otherwise C only gets a pointer to it, of a type it cannot look
+// into.
+private bool open_struct(ref Module module, ref HeaderTypes types, copy int item) {
+    switch by module.items[item].kind {
+        ItemKind::Type decl => {
+            if (ref decl.generics).len() > 0 || (ref decl.fields).len() == 0 {
+                return false;
+            }
+            for (int i in 0..(ref decl.fields).len()) {
+                if decl.fields[i].visibility != Visibility::Public || !c_value(ref module, ref types, ref decl.fields[i].ty) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        default => {}
+    }
+    return false;
+}
+
+// Whether C has a value of this type, so that it can be a field of a struct C sees.
+private bool c_value(ref Module module, ref HeaderTypes types, ref Type ty) {
+    switch by ty.kind {
+        TypeKind::Primitive prim => {
+            return int_bits(copy prim) > 0 || prim == Prim::Int || prim == Prim::Float || prim == Prim::Float16 || prim == Prim::Float32 || prim == Prim::Float64 || prim == Prim::Bool;
+        }
+        TypeKind::Ptr inner => { return true; }
+        TypeKind::Array (inner, length) => { return c_value(ref module, ref types, ref inner); }
+        TypeKind::Path path => {
+            if is_extern_path(ref ty) {
+                return true;
+            }
+            int item = own_declaration(ref module, ref types, ref ty);
+            if item < 0 {
+                return false;
+            }
+            return numbered_item(ref module, copy item) || open_struct(ref module, ref types, copy item);
+        }
+        default => {}
+    }
+    return false;
+}
+
+// Whether a type is `extern function<...>`.
+private bool is_extern_path(ref Type ty) {
+    switch by ty.kind {
+        TypeKind::Path path => {
+            return (ref path.segments).len() == 1 && (ref path.segments[0]).equals("ExternFunction") && (ref path.generics).len() == 1;
+        }
+        default => {}
+    }
+    return false;
+}
+
+// Notes the types a type uses, each after those it holds.
+private void note_type(ref Module module, borrow HeaderTypes types, ref Type ty) {
+    switch by ty.kind {
+        TypeKind::Primitive prim => {
+            if prim == Prim::Bool {
+                types.uses_bool = true;
+            }
+        }
+        TypeKind::Ptr inner => { note_type(ref module, borrow types, ref inner); }
+        TypeKind::Array (inner, length) => { note_type(ref module, borrow types, ref inner); }
+        TypeKind::Function function_type => {
+            for (int i in 0..(ref function_type.params).len()) {
+                note_type(ref module, borrow types, ref function_type.params[i].ty);
+            }
+            note_type(ref module, borrow types, ref function_type.ret);
+        }
+        TypeKind::Path path => {
+            if is_extern_path(ref ty) {
+                note_type(ref module, borrow types, ref path.generics[0]);
+                return;
+            }
+            int item = own_declaration(ref module, ref types, ref ty);
+            if item < 0 || (ref types.order).contains(ref item) {
+                return;
+            }
+            if open_struct(ref module, ref types, copy item) {
+                switch by module.items[item].kind {
+                    ItemKind::Type decl => {
+                        for (int i in 0..(ref decl.fields).len()) {
+                            note_type(ref module, borrow types, ref decl.fields[i].ty);
+                        }
+                    }
+                    default => {}
+                }
+            }
+            (borrow types.order).push(copy item);
+        }
+        default => {}
+    }
+}
+
+// The name of a declaration in C: as the program writes it.
+private String c_type_name(ref Module module, copy int item) {
+    switch by module.items[item].kind {
+        ItemKind::Type decl => { return shown_name(ref decl.name); }
+        ItemKind::Enum decl => { return shown_name(ref decl.name); }
+        default => {}
+    }
+    return new String("void");
+}
+
+// The C type of a number.
+private str c_number(copy Prim prim) {
+    return switch by prim {
+        Prim::Int => "int64_t",
+        Prim::Int8 => "int8_t",
+        Prim::Int16 => "int16_t",
+        Prim::Int32 => "int32_t",
+        Prim::Int64 => "int64_t",
+        Prim::Uint8 => "uint8_t",
+        Prim::Uint16 => "uint16_t",
+        Prim::Uint32 => "uint32_t",
+        Prim::Uint64 => "uint64_t",
+        Prim::Float => "double",
+        Prim::Float16 => "_Float16",
+        Prim::Float32 => "float",
+        Prim::Float64 => "double",
+        Prim::Bool => "bool",
+        Prim::Char => "uint32_t",
+        default => "void",
+    };
+}
+
+// A C declaration of `inner` (a name, or nothing) with the type `ty`, the way C
+// writes it around the name: `int32_t (*compare)(uint8_t*, uint8_t*)`.
+private String c_declaration(ref Module module, ref HeaderTypes types, ref Type ty, ref str inner) {
+    str space = if (ref inner).len() > 0 { " "; } else { ""; };
+    switch by ty.kind {
+        TypeKind::Primitive prim => {
+            str word = c_number(copy prim);
+            return format "{word}{space}{inner}";
+        }
+        TypeKind::Ptr pointed => {
+            return c_declaration(ref module, ref types, ref pointed, ref format "*{inner}");
+        }
+        TypeKind::Array (element, length) => {
+            return c_declaration(ref module, ref types, ref element, ref format "{inner}[{length}]");
+        }
+        TypeKind::Path path => {
+            if is_extern_path(ref ty) {
+                switch by path.generics[0].kind {
+                    TypeKind::Function function_type => {
+                        mut String params = new String("");
+                        for (int i in 0..(ref function_type.params).len()) {
+                            if i > 0 {
+                                (borrow params).push_str(", ");
+                            }
+                            (borrow params).push_str(ref c_declaration(ref module, ref types, ref function_type.params[i].ty, ""));
+                        }
+                        if (ref params).len() == 0 {
+                            (borrow params).push_str("void");
+                        }
+                        return c_declaration(ref module, ref types, ref function_type.ret, ref format "(*{inner})({params})");
+                    }
+                    default => {}
+                }
+            }
+            int item = own_declaration(ref module, ref types, ref ty);
+            if item >= 0 {
+                String name = c_type_name(ref module, copy item);
+                return format "{name}{space}{inner}";
+            }
+        }
+        default => {}
+    }
+    return format "void{space}{inner}";
+}
+
+// The header of a library: its exports as C declares them, with the types they use.
+public String library_header(ref Module module, ref str name) {
+    List<Export> exports = library_exports(ref module);
+    mut HeaderTypes types = new HeaderTypes(new Map<String, int>(), new List<int>(), false);
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Type decl => { (borrow types.declared).insert(new String(ref decl.name), copy i); }
+            ItemKind::Enum decl => { (borrow types.declared).insert(new String(ref decl.name), copy i); }
+            default => {}
+        }
+    }
+    for (int i in 0..(ref exports).len()) {
+        switch by module.items[exports[i].item].kind {
+            ItemKind::Fn decl => {
+                for (int k in 0..(ref decl.params).len()) {
+                    switch by decl.params[k].kind {
+                        ParamKind::Named (ty, param_name) => { note_type(ref module, borrow types, ref ty); }
+                        default => {}
+                    }
+                }
+                note_type(ref module, borrow types, ref decl.ret.ty);
+            }
+            default => {}
+        }
+    }
+    mut String guard = new String("");
+    str plain = copy name;
+    for (int i in 0..(ref plain).len()) {
+        uint8 b = (ref plain).byte(copy i);
+        bool letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9');
+        if b >= 'a' && b <= 'z' {
+            (borrow guard).push_byte(b - 32);
+        } else if letter {
+            (borrow guard).push_byte(copy b);
+        } else {
+            (borrow guard).push_byte('_');
+        }
+    }
+    (borrow guard).push_str("_H");
+    mut String out = format "/* The exports of the library `{name}`, written by hklc. */\n\n#ifndef {guard}\n#define {guard}\n\n";
+    if types.uses_bool {
+        (borrow out).push_str("#include <stdbool.h>\n");
+    }
+    (borrow out).push_str("#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
+    // Enums with numbers: their type of number, and a name for every number.
+    for (int i in 0..(ref types.order).len()) {
+        int item = copy types.order[i];
+        switch by module.items[item].kind {
+            ItemKind::Enum decl => {
+                if !numbered_item(ref module, copy item) {
+                    continue;
+                }
+                String type_name = shown_name(ref decl.name);
+                str number = c_number(enum_prim(ref decl));
+                (borrow out).push_str(ref format "typedef {number} {type_name};\n");
+                List<EnumNumber> numbers = enum_numbers(ref decl);
+                str unsigned = if int_signed(enum_prim(ref decl)) { ""; } else { "u"; };
+                for (int k in 0..(ref decl.variants).len()) {
+                    ref String variant = ref decl.variants[k].name;
+                    String number_text = enum_number_text(copy numbers[k]);
+                    String value = format "{number_text}{unsigned}";
+                    (borrow out).push_str(ref format "#define {type_name}_{variant} (({type_name}){value})\n");
+                }
+                (borrow out).push_str("\n");
+            }
+            default => {}
+        }
+    }
+    // Every `type`, first by name, then those C sees as they are.
+    mut bool any_struct = false;
+    for (int i in 0..(ref types.order).len()) {
+        int item = copy types.order[i];
+        switch by module.items[item].kind {
+            ItemKind::Type decl => {
+                String type_name = shown_name(ref decl.name);
+                (borrow out).push_str(ref format "typedef struct {type_name} {type_name};\n");
+                any_struct = true;
+            }
+            default => {}
+        }
+    }
+    if any_struct {
+        (borrow out).push_str("\n");
+    }
+    for (int i in 0..(ref types.order).len()) {
+        int item = copy types.order[i];
+        if !open_struct(ref module, ref types, copy item) {
+            continue;
+        }
+        switch by module.items[item].kind {
+            ItemKind::Type decl => {
+                String type_name = shown_name(ref decl.name);
+                (borrow out).push_str(ref format "struct {type_name} {{\n");
+                for (int k in 0..(ref decl.fields).len()) {
+                    String field = c_declaration(ref module, ref types, ref decl.fields[k].ty, ref decl.fields[k].name);
+                    (borrow out).push_str(ref format "    {field};\n");
+                }
+                (borrow out).push_str("};\n\n");
+            }
+            default => {}
+        }
+    }
+    for (int i in 0..(ref exports).len()) {
+        switch by module.items[exports[i].item].kind {
+            ItemKind::Fn decl => {
+                mut String params = new String("");
+                for (int k in 0..(ref decl.params).len()) {
+                    switch by decl.params[k].kind {
+                        ParamKind::Named (ty, param_name) => {
+                            if (ref params).len() > 0 {
+                                (borrow params).push_str(", ");
+                            }
+                            (borrow params).push_str(ref c_declaration(ref module, ref types, ref ty, ref param_name));
+                        }
+                        default => {}
+                    }
+                }
+                if (ref params).len() == 0 {
+                    (borrow params).push_str("void");
+                }
+                ref String c_name = ref exports[i].c_name;
+                String whole = c_declaration(ref module, ref types, ref decl.ret.ty, ref format "{c_name}({params})");
+                (borrow out).push_str(ref format "{whole};\n");
+            }
+            default => {}
+        }
+    }
+    (borrow out).push_str(ref format "\n#ifdef __cplusplus\n}}\n#endif\n\n#endif /* {guard} */\n");
+    return out;
+}

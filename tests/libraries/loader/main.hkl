@@ -1,0 +1,101 @@
+// Loads the library `mathlib` while it runs, with `std::library`, and calls it. The
+// first argument is the path of the library, the second that of `c_counter`, a
+// library written in C.
+
+import std::io;
+import std::library;
+import std::string;
+import std::text;
+
+type Point {
+    float64 x;
+    float64 y;
+}
+
+extern "C" int32 halve(copy int32 value) {
+    return value / 2;
+}
+
+int! main(copy str[] args) {
+    switch by Library::open("no_such_library") {
+        ok found => { println("a library that is not there was opened"); }
+        error why => {
+            // The words of the system differ from one to the next; they go to the error output.
+            eprintln(ref format "no_such_library: {why}");
+            println(ref format "no_such_library fails, and the message names it: {contains(ref why.message, "no_such_library")}");
+        }
+    }
+    String file_name = library_file_name("mathlib");
+    eprintln(ref format "the file of `mathlib` here: {file_name}");
+    println(ref format "the file of `mathlib` is named after it: {contains(ref file_name, "mathlib")}");
+    if (ref args).len() < 3 {
+        eprintln("usage: loader <path of mathlib> <path of c_counter>");
+        return 2;
+    }
+    // Opened, called and closed: the library is unloaded, and what its module-level
+    // variables hold is released then. It has started no thread yet.
+    {
+        Library first_time = Library::open(ref args[1])?;
+        extern function<int(copy int)>? add_base = unsafe { (ref first_time).find_function("mathlib_add_base"); };
+        switch by add_base {
+            some call => { println(ref format "before unloading: mathlib_add_base(1) = {unsafe { call(1); }}"); }
+            none => { println("no mathlib_add_base"); }
+        }
+    }
+    Library math = Library::open(ref args[1])?;
+    extern function<int32(copy int32)>? triple = unsafe { (ref math).find_function("triple"); };
+    switch by triple {
+        some call => { println(ref format "triple(14) = {unsafe { call(14); }}"); }
+        none => { println("no triple"); }
+    }
+    extern function<int(copy int)>? add_base = unsafe { (ref math).find_function("mathlib_add_base"); };
+    switch by add_base {
+        some call => { println(ref format "mathlib_add_base(5) = {unsafe { call(5); }}"); }
+        none => { println("no mathlib_add_base"); }
+    }
+    extern function<int32(copy extern function<int32(copy int32)>, copy int32)>? apply = unsafe { (ref math).find_function("apply"); };
+    switch by apply {
+        some call => { println(ref format "apply(halve, 84) = {unsafe { call(halve, 84); }}"); }
+        none => { println("no apply"); }
+    }
+    extern function<float64(copy ptr<Point>)>? length_squared = unsafe { (ref math).find_function("length_squared"); };
+    mut Point point = new Point(6.0, 8.0);
+    switch by length_squared {
+        some call => { println(ref format "length_squared = {unsafe { call((borrow point) as ptr<Point>); }}"); }
+        none => { println("no length_squared"); }
+    }
+    extern function<int(copy int)>? sum_of_squares = unsafe { (ref math).find_function("sum_of_squares"); };
+    switch by sum_of_squares {
+        some call => { println(ref format "sum_of_squares(10) = {unsafe { call(10); }}"); }
+        none => { println("no sum_of_squares"); }
+    }
+    extern function<void(copy int32)>? greet = unsafe { (ref math).find_function("greet"); };
+    switch by greet {
+        some call => {
+            // The library writes its own output, after what the program wrote so far.
+            flush();
+            unsafe { call(2); }
+        }
+        none => { println("no greet"); }
+    }
+    // Not exported.
+    extern function<int32(copy int32)>? hidden = unsafe { (ref math).find_function("hidden_helper"); };
+    println(ref format "hidden_helper is found: {(ref hidden).is_some()}");
+    ptr<uint8>? data = unsafe { (ref math).find_data("names"); };
+    println(ref format "names is found as data: {(ref data).is_some()}");
+    // A library of C, with a variable.
+    Library counter = Library::open(ref args[2])?;
+    switch by unsafe { (ref counter).find_data("c_counter"); } {
+        some place => {
+            ptr<int32> number = place as ptr<int32>;
+            println(ref format "c_counter = {unsafe { copy number[0]; }}");
+        }
+        none => { println("no c_counter"); }
+    }
+    extern function<int32()>? next = unsafe { (ref counter).find_function("c_next"); };
+    switch by next {
+        some call => { println(ref format "c_next() = {unsafe { call(); }}"); }
+        none => { println("no c_next"); }
+    }
+    return 0;
+}

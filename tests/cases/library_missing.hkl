@@ -1,0 +1,25 @@
+// `std::library` opens a library that is not there: the error says what the system
+// says, which names the file.
+
+import std::io;
+import std::library;
+import std::string;
+import std::text;
+
+int main() {
+    switch by Library::open("no_such_library_here") {
+        ok found => { println("opened"); }
+        error why => {
+            println(ref format "failed, naming the file: {contains(ref why.message, "no_such_library_here")}");
+            println(ref format "shown the same way: {contains(ref format "{why}", "no_such_library_here")}");
+        }
+    }
+    switch by Library::open("./missing/libnothing.so") {
+        ok found => { println("opened"); }
+        error why => { println(ref format "a path fails too: {contains(ref why.message, "nothing")}"); }
+    }
+    String file = library_file_name("sound");
+    bool fits = file == "sound.dll" || file == "libsound.so" || file == "libsound.dylib";
+    println(ref format "the file of a library is named the way the system does it: {fits}");
+    return 0;
+}

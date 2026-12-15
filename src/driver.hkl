@@ -15,6 +15,7 @@ import borrowck;
 import codegen;
 import digest;
 import expand;
+import library;
 import load;
 import resolve;
 import target;
@@ -211,6 +212,10 @@ private Checked? check_program(borrow Loaded loaded) {
         // Borrows are only checked once every type is right.
         if only_warnings(ref result.diags) {
             add_diags(borrow diags, check_borrows(ref loaded.module, borrow result.info, ref names.block_modes));
+            // A library is called by C through its exports, and has no `main`.
+            if (ref loaded.library).len() > 0 && only_warnings(ref diags) {
+                add_diags(borrow diags, library_problems(ref loaded.module, ref loaded.package_name));
+            }
         }
         add_diags(borrow diags, replace(borrow result.diags, new List<Diag>()));
         // A message about code that `extend ... auto;` wrote is shown at the `extend`.
@@ -808,6 +813,8 @@ public type BuildSetup {
     public bool no_cache;
     // Say of every unit whether it was compiled or came from the cache.
     public bool verbose;
+    // For a library: write the C header that declares its exports next to it.
+    public bool header;
 }
 
 // Loads and checks a program and generates its LLVM IR: the text of every unit with
@@ -824,7 +831,12 @@ private Generated? compile(borrow Loaded loaded, copy BuildKind kind, copy bool 
             for (int i in 0..(ref loaded.files).len()) {
                 (borrow places).push(place_file(ref loaded.files[i].name, ref loaded.files[0].name, copy loaded.files[i].start, ref loaded.files[i].text));
             }
-            GenOptions options = new GenOptions(copy opaque, kind == BuildKind::Release, move debug, false, replace(borrow loaded.units, no_units()), copy split, copy whole, move places);
+            int library_kind = if (ref loaded.library).equals("static") { 1; } else if (ref loaded.library).equals("dynamic") { 2; } else { 0; };
+            mut Map<String, String> exports = new Map<String, String>();
+            if library_kind > 0 {
+                exports = export_names(ref library_exports(ref loaded.module));
+            }
+            GenOptions options = new GenOptions(copy opaque, kind == BuildKind::Release, move debug, false, replace(borrow loaded.units, no_units()), copy split, copy whole, move places, copy library_kind, move exports);
             mut Checked found = move checked;
             TypeInfo info = replace(borrow found.info, new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""), new Map<Span, String>(), new Map<Span, String>(), new Map<Span, bool>(), new Map<Span, Callee>(), new Map<Span, bool>(), new Map<String, bool>()));
             mut Generated made = generate(ref loaded.module, move info, ref found.block_modes, move options);
@@ -1184,6 +1196,278 @@ private bool build_whole(ref Loaded loaded, ref str ir, ref str exe, ref BuildSe
     return false;
 }
 
+// ----- libraries -----
+
+// Where a library is built, in the directory `dir` (empty: the current one), named
+// the way the system names one: `name.dll` (with its import library `name.lib`) and
+// `name.lib` on Windows, `libname.so` and `libname.a` on Linux, `libname.dylib` and
+// `libname.a` on macOS.
+private String library_path(ref str dir, ref str name, ref str kind) {
+    bool is_dynamic = kind == "dynamic";
+    mut String file = new String("");
+    if target_windows() {
+        str ending = if is_dynamic { ".dll"; } else { ".lib"; };
+        file = format "{name}{ending}";
+    } else if !is_dynamic {
+        file = format "lib{name}.a";
+    } else if target_macos() {
+        file = format "lib{name}.dylib";
+    } else {
+        file = format "lib{name}.so";
+    }
+    if (ref dir).len() == 0 {
+        return file;
+    }
+    return format "{dir}/{file}";
+}
+
+// A program that comes with clang, from the directory clang is in, or an empty text.
+private String beside_clang(ref Clang clang, ref str tool) {
+    String program = find_program(ref clang.words[0]);
+    if (ref program).len() == 0 {
+        return new String("");
+    }
+    PathParts parts = path_parts(ref program);
+    ref String dir = ref parts.dir;
+    str between = path_separator();
+    return find_program(ref format "{dir}{between}{tool}");
+}
+
+// The command that puts object files into a static library, up to the objects: `zig
+// ar` when zig builds; on Windows `llvm-lib` from beside clang, which writes the
+// library the way Microsoft's tools do; else `llvm-ar` from beside clang, or the
+// system's `ar`.
+private List<String> archiver(ref Clang clang, ref str library) {
+    mut List<String> words = new List<String>();
+    for (int i in 0..(ref clang.words).len()) {
+        if names_zig(ref clang.words[i]) {
+            (borrow words).push(new String(ref clang.words[i]));
+            (borrow words).push(new String("ar"));
+            (borrow words).push(new String("rcs"));
+            (borrow words).push(new String(ref library));
+            return words;
+        }
+    }
+    if target_windows() {
+        String lib_tool = beside_clang(ref clang, "llvm-lib");
+        if (ref lib_tool).len() > 0 {
+            (borrow words).push(move lib_tool);
+            (borrow words).push(new String("/nologo"));
+            (borrow words).push(format "/out:{library}");
+            return words;
+        }
+    }
+    String ar_tool = beside_clang(ref clang, "llvm-ar");
+    if (ref ar_tool).len() > 0 {
+        (borrow words).push(move ar_tool);
+    } else if target_windows() {
+        (borrow words).push(new String("lib"));
+        (borrow words).push(new String("/nologo"));
+        (borrow words).push(format "/out:{library}");
+        return words;
+    } else {
+        (borrow words).push(new String("ar"));
+    }
+    (borrow words).push(new String("rcs"));
+    (borrow words).push(new String(ref library));
+    return words;
+}
+
+// A path that starts at the root: one that does, or one below the directory the
+// compiler was started in.
+private String full_path(ref str path) {
+    bool rooted = (ref path).len() > 0 && ((ref path).byte(0) == '/' || (ref path).byte(0) == '\\');
+    bool on_drive = (ref path).len() > 1 && (ref path).byte(1) == ':';
+    if rooted || on_drive {
+        return new String(ref path);
+    }
+    String here = current_dir();
+    str between = path_separator();
+    return format "{here}{between}{path}";
+}
+
+// A path with another ending: `build/math.dll` with ".lib" is `build/math.lib`.
+private String with_ending(ref str path, ref str ending) {
+    PathParts parts = path_parts(ref path);
+    ref String dir = ref parts.dir;
+    ref String stem = ref parts.stem;
+    return format "{dir}/{stem}{ending}";
+}
+
+// Builds a library from the LLVM IR of the whole program: a dynamic one is compiled
+// and linked by clang in one step, a static one is compiled into one object, with the
+// C files of `[link]` beside it, and put into an archive. With `--header`, the C
+// header of its exports is written next to it.
+private bool build_library(ref Loaded loaded, ref str ir, ref str output, ref BuildSetup setup, ref Clang clang) {
+    PathParts parts = path_parts(ref output);
+    ref String dir = ref parts.dir;
+    ref String stem = ref parts.stem;
+    str between = path_separator();
+    bool is_dynamic = (ref loaded.library).equals("dynamic");
+    // The files on the way are made in a directory of this build under names of
+    // their own: the IR, and the objects of a static library. So the library holds
+    // the same names, and is the same, however often it is built.
+    String place = temp_path(ref format "{stem}-library");
+    String place_native = native_path(ref place);
+    if on_windows() {
+        shell(ref format "mkdir \"{place_native}\" 2>NUL");
+    } else {
+        shell(ref format "mkdir -p \"{place_native}\" 2>/dev/null");
+    }
+    mut String ir_path = format "{place}{between}{stem}.ll";
+    if setup.keep {
+        ir_path = format "{dir}{between}{stem}.ll";
+    }
+    switch by write_file(ref ir_path, ref ir) {
+        ok => {}
+        error problem => {
+            eprintln(ref format "cannot write {ir_path}");
+            return false;
+        }
+    }
+    // Code that may be loaded anywhere in memory, as a library that is not part of
+    // the program itself is.
+    mut List<String> common = new List<String>();
+    (borrow common).push(new String("-w"));
+    push_target(borrow common);
+    push_optimising(borrow common, copy setup.kind);
+    if !target_windows() {
+        (borrow common).push(new String("-fPIC"));
+    }
+    mut int code = 0;
+    mut bool told = false;
+    // Files that are made only on the way, removed at the end.
+    mut List<String> passing = new List<String>();
+    if is_dynamic {
+
+        mut List<String> words = deep clang.words;
+        for (int i in 0..(ref common).len()) {
+            (borrow words).push(new String(ref common[i]));
+        }
+        (borrow words).push(new String(ref ir_path));
+        push_linking(borrow words, ref loaded, copy setup.shared_libc);
+        (borrow words).push(new String("-shared"));
+        String file_name = forward_path(ref output);
+        str whole = (ref file_name).as_str();
+        mut int slash = -1;
+        for (int i in 0..(ref whole).len()) {
+            if (ref whole).byte(copy i) == '/' {
+                slash = copy i;
+            }
+        }
+        str last = whole[(slash + 1)..(ref whole).len()];
+        if target_macos() {
+            // A program finds it on its own list of places to look.
+            (borrow words).push(format "-Wl,-install_name,@rpath/{last}");
+        } else if target_windows() {
+            if windows_gnu_linker() {
+                String import_library = with_ending(ref output, ".lib");
+                (borrow words).push(format "-Wl,--out-implib,{import_library}");
+            }
+        } else {
+            (borrow words).push(format "-Wl,-soname,{last}");
+        }
+        (borrow words).push(new String("-o"));
+        (borrow words).push(new String(ref output));
+        push_system_libraries(borrow words);
+        code = run_words(ref words, "");
+        // What Microsoft's linker leaves beside the import library.
+        if target_windows() {
+            remove_file(ref with_ending(ref output, ".exp"));
+        }
+    } else {
+        mut List<String> objects = new List<String>();
+        // Started in that directory, the IR and the object are named without a path,
+        // which the object keeps.
+        String go = if on_windows() { format "cd /d \"{place_native}\""; } else { format "cd \"{place_native}\""; };
+        str ending = object_ending();
+        String object_name = format "{stem}{ending}";
+        String object = format "{place}{between}{object_name}";
+        String ir_name = if setup.keep { full_path(ref ir_path); } else { format "{stem}.ll"; };
+        mut List<String> words = deep clang.words;
+        (borrow words).push(new String("-c"));
+        for (int i in 0..(ref common).len()) {
+            (borrow words).push(new String(ref common[i]));
+        }
+        (borrow words).push(new String("-ffunction-sections"));
+        (borrow words).push(new String("-fdata-sections"));
+        (borrow words).push(move ir_name);
+        (borrow words).push(new String("-o"));
+        (borrow words).push(new String(ref object_name));
+        String compiling = command_line(ref words, "");
+        code = shell(ref format "{go} && {compiling}");
+        (borrow passing).push(new String(ref object));
+        (borrow objects).push(move object_name);
+        // The C files of the packages go into the archive too.
+        for (int i in 0..(ref loaded.link.sources).len()) {
+            if code != 0 {
+                break;
+            }
+            String c_name = format "{stem}-c{i}{ending}";
+            String c_object = format "{place}{between}{c_name}";
+            mut List<String> c_words = deep clang.words;
+            (borrow c_words).push(new String("-c"));
+            for (int k in 0..(ref common).len()) {
+                (borrow c_words).push(new String(ref common[k]));
+            }
+            for (int k in 0..(ref loaded.link.include).len()) {
+                ref String where = ref loaded.link.include[k];
+                (borrow c_words).push(format "-I{where}");
+            }
+            (borrow c_words).push(new String(ref loaded.link.sources[i]));
+            (borrow c_words).push(new String("-o"));
+            (borrow c_words).push(new String(ref c_object));
+            code = run_words(ref c_words, "");
+            (borrow passing).push(move c_object);
+            (borrow objects).push(move c_name);
+        }
+        if code == 0 {
+            // An archive that is there already would keep what it has.
+            remove_file(ref output);
+            String target = full_path(ref output);
+            mut List<String> archiving = archiver(ref clang, ref target);
+            for (int i in 0..(ref objects).len()) {
+                (borrow archiving).push(new String(ref objects[i]));
+            }
+            // Started in the directory of the objects, which it names without a path.
+            String started = command_line(ref archiving, "");
+            code = shell(ref format "{go} && {started}");
+            if code != 0 {
+                String tool = command_line(ref archiving, "");
+                eprintln(ref format "`{tool}` could not make the library {output}");
+                told = true;
+            }
+        }
+    }
+    for (int i in 0..(ref passing).len()) {
+        remove_file(ref passing[i]);
+    }
+    if code != 0 {
+        // The IR is kept: it is what the message is about.
+        if !told {
+            eprintln(ref format "clang could not build the library from the generated code in {ir_path}");
+        }
+        return false;
+    }
+    if !setup.keep {
+        remove_file(ref ir_path);
+    }
+    str quiet = if on_windows() { "2>NUL"; } else { "2>/dev/null"; };
+    shell(ref format "rmdir \"{place_native}\" {quiet}");
+    if setup.header {
+        ref String name = ref loaded.package_name;
+        String header_path = format "{dir}/{name}.h";
+        switch by write_file(ref header_path, ref library_header(ref loaded.module, ref name)) {
+            ok => {}
+            error problem => {
+                eprintln(ref format "cannot write {header_path}");
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // One unit to compile: its name, its LLVM IR in a file, and the command that turns
 // it into an object file.
 private type Job {
@@ -1420,11 +1704,13 @@ private bool build_units(ref Loaded loaded, ref List<GenUnit> units, ref str exe
         code = link_directly(ref clang, ref extra, ref list_path, ref exe, ref dir);
     }
     if code != 0 {
+        // The objects before the libraries: a linker takes from a static library only
+        // what the objects before it ask for.
         mut List<String> words = deep clang.words;
+        (borrow words).push(format "@{list_path}");
         for (int i in 0..(ref extra).len()) {
             (borrow words).push(new String(ref extra[i]));
         }
-        (borrow words).push(format "@{list_path}");
         (borrow words).push(new String("-o"));
         (borrow words).push(new String(ref exe));
         code = run_words(ref words, "");
@@ -1512,7 +1798,8 @@ private int link_directly(ref Clang clang, ref List<String> extra, ref str list,
     }
     String asked = command_line(ref told, "");
     ref String version = ref clang.version;
-    String key = short_digest(ref format "{asked}\n{version}");
+    // The objects come first, before the libraries.
+    String key = short_digest(ref format "{asked}\n{version}\nobjects first");
     str between = path_separator();
     String remembered = format "{dir}{between}link-{key}.txt";
     mut List<String> words = new List<String>();
@@ -1541,10 +1828,10 @@ private int link_directly(ref Clang clang, ref List<String> extra, ref str list,
         }
         mut List<String> asking = deep clang.words;
         (borrow asking).push(new String("-###"));
+        (borrow asking).push(new String(ref input));
         for (int i in 0..(ref extra).len()) {
             (borrow asking).push(new String(ref extra[i]));
         }
-        (borrow asking).push(new String(ref input));
         (borrow asking).push(new String("-o"));
         (borrow asking).push(new String(ref output));
         String answer = temp_path("link.txt");
@@ -1654,16 +1941,39 @@ private bool cache_off(ref BuildSetup setup) {
 // linked. A debug build is compiled as one text, because its debug information
 // belongs to the whole program, and so is a release build, so that a call from one
 // file into another can be put in line: between units nothing can.
-private bool build(ref str file, ref str exe, ref BuildSetup given) {
-    return build_with(ref file, ref exe, ref given, "");
+//
+// What is built: a program, or a library if the package says so. `purpose` is 0 for
+// `build`, 1 for `run`, which builds only programs, and 2 for `hklc test`, which
+// builds the tests of a library as programs. An empty `exe` means: next to the main
+// file, named as programs or libraries are on the system.
+private bool build(ref str file, ref str exe, ref BuildSetup given, copy int purpose) {
+    return build_with(ref file, ref exe, ref given, "", copy purpose);
 }
 
 // The same with `added` behind the text of the main file.
-private bool build_with(ref str file, ref str exe, ref BuildSetup given, ref str added) {
-    mut BuildSetup setup = new BuildSetup(copy given.kind, copy given.shared_libc, copy given.keep, cache_off(ref given), copy given.verbose);
+private bool build_with(ref str file, ref str exe, ref BuildSetup given, ref str added, copy int purpose) {
+    mut BuildSetup setup = new BuildSetup(copy given.kind, copy given.shared_libc, copy given.keep, cache_off(ref given), copy given.verbose, copy given.header);
     int started = now_ms();
     mut Loaded loaded = load_with(ref file, ref added);
-    bool whole_only = setup.kind == BuildKind::Debug || setup.kind == BuildKind::Release;
+    if purpose == 2 {
+        loaded.library = new String("");
+    }
+    bool is_library = (ref loaded.library).len() > 0;
+    if is_library && purpose == 1 {
+        ref String kind = ref loaded.library;
+        eprintln(ref format "`{file}` is in a package that `hkl.toml` makes a {kind} library, which C calls and nothing runs: build it with `hklc build`");
+        return false;
+    }
+    mut String output = new String(ref exe);
+    if (ref output).len() == 0 {
+        if is_library {
+            output = library_path(ref dir_of(ref file), ref loaded.package_name, ref loaded.library);
+        } else {
+            output = program_path(ref file);
+        }
+    }
+    // A library is always one text: everything in it but its exports is its own.
+    bool whole_only = is_library || setup.kind == BuildKind::Debug || setup.kind == BuildKind::Release;
     Clang clang = ask_clang(!whole_only, !setup.no_cache);
     switch by compile(borrow loaded, copy setup.kind, copy clang.opaque, !whole_only, whole_only || setup.keep) {
         some made => {
@@ -1671,11 +1981,14 @@ private bool build_with(ref str file, ref str exe, ref BuildSetup given, ref str
                 int took = now_ms() - started;
                 eprintln(ref format "checked and generated in {took} ms");
             }
+            if is_library {
+                return build_library(ref loaded, ref made.text, ref output, ref setup, ref clang);
+            }
             if whole_only {
-                return build_whole(ref loaded, ref made.text, ref exe, ref setup, ref clang);
+                return build_whole(ref loaded, ref made.text, ref output, ref setup, ref clang);
             }
             if setup.keep {
-                PathParts parts = path_parts(ref exe);
+                PathParts parts = path_parts(ref output);
                 ref String dir = ref parts.dir;
                 ref String stem = ref parts.stem;
                 str between = path_separator();
@@ -1685,7 +1998,7 @@ private bool build_with(ref str file, ref str exe, ref BuildSetup given, ref str
                     error problem => { eprintln(ref format "cannot write {ir_path}"); }
                 }
             }
-            return build_units(ref loaded, ref made.units, ref exe, ref setup, ref clang);
+            return build_units(ref loaded, ref made.units, ref output, ref setup, ref clang);
         }
         none => {}
     }
@@ -1757,13 +2070,10 @@ public int units_command(ref str file, ref str dir, ref BuildSetup setup) {
     return 1;
 }
 
-// `build`: compiles to a program. An empty `exe` means: next to the source file.
+// `build`: compiles to a program, or to a library if the package is one. An empty
+// `exe` means: next to the source file.
 public int build_command(ref str file, ref str exe, ref BuildSetup setup) {
-    mut String target = new String(ref exe);
-    if (ref target).len() == 0 {
-        target = program_path(ref file);
-    }
-    if build(ref file, ref target, ref setup) {
+    if build(ref file, ref exe, ref setup, 0) {
         return 0;
     }
     return 1;
@@ -1777,7 +2087,7 @@ public int run_command(ref str file, ref BuildSetup setup) {
     }
     str ending = if on_windows() { "program.exe"; } else { "program"; };
     String exe = temp_path(ref ending);
-    if !build(ref file, ref exe, ref setup) {
+    if !build(ref file, ref exe, ref setup, 1) {
         return 1;
     }
     mut List<String> words = new List<String>();
@@ -1930,7 +2240,7 @@ public int test_command(ref str path, ref BuildSetup setup) {
         }
         bool counts_checks = (ref first.files).len() > 0 && text_has(ref first.files[0].text, "import std::test");
         String exe = temp_path(ref ending);
-        if !build_with(ref file, ref exe, ref setup, ref test_main(ref tests, copy counts_checks)) {
+        if !build_with(ref file, ref exe, ref setup, ref test_main(ref tests, copy counts_checks), 2) {
             println(ref format "FAILED  {file}: it does not build");
             failed += 1;
             continue;

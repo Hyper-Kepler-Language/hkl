@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/library_no_exports/main.hkl:1:1: error: the library `library_no_exports` exports nothing: its exports are the `public extern "C"` functions with a body of its main package
+   |
+ 1 | // A library that exports nothing: its `extern "C"` function is not `public`, and
+   | ^
+

@@ -1,0 +1,120 @@
+// A dynamic library that C and hkl programs call: numbers, an enum with numbers, a
+// struct that C sees, one that it does not, C functions as values, module-level
+// variables, output, and threads.
+
+import std::io;
+import std::list;
+import std::string;
+
+public enum Shape: int32 {
+    Circle = 1,
+    Square,
+    Triangle = 7,
+}
+
+public type Point {
+    public float64 x;
+    public float64 y;
+}
+
+// C only gets a pointer to it.
+public type Tally {
+    List<int> seen;
+}
+
+// Given its value when C first calls the library.
+List<String> names = starting_names();
+int base = 100 + (ref names).len();
+
+// Every thread that calls has its own.
+mut int calls = 0;
+
+private List<String> starting_names() {
+    mut List<String> out = new List<String>();
+    (borrow out).push(new String("one"));
+    (borrow out).push(new String("two"));
+    return out;
+}
+
+public extern "C" int32 triple(copy int32 value) {
+    return value * 3;
+}
+
+public extern "C" int add_base(copy int value) as "mathlib_add_base" {
+    return value + base;
+}
+
+public extern "C" int32 sides(copy Shape shape) {
+    return switch by shape {
+        Shape::Circle => 0,
+        Shape::Square => 4,
+        Shape::Triangle => 3,
+        default => -1,
+    };
+}
+
+public extern "C" Shape shape_with(copy int32 corners) {
+    if corners == 3 {
+        return Shape::Triangle;
+    }
+    if corners == 4 {
+        return Shape::Square;
+    }
+    return Shape::Circle;
+}
+
+public unsafe extern "C" float64 length_squared(copy ptr<Point> point) {
+    return point[0].x * point[0].x + point[0].y * point[0].y;
+}
+
+public unsafe extern "C" int32 apply(copy extern function<int32(copy int32)> work, copy int32 value) {
+    return work(copy value);
+}
+
+public extern "C" int count_calls() {
+    calls += 1;
+    return calls;
+}
+
+public extern "C" void greet(copy int32 times) {
+    for (int32 i in 0..times) {
+        String name = new String(ref names[i as int % (ref names).len()]);
+        println(ref format "hello {i} from hkl, {name}");
+    }
+}
+
+// Runs on the threads of `invoke for`: the library stays loaded from then on.
+public extern "C" int sum_of_squares(copy int count) {
+    mut int[1000] squares = [0; 1000];
+    int used = if count < 1000 { count; } else { 1000; };
+    invoke for (int i in 0..used) {
+        squares[i] = i * i;
+    }
+    mut int total = 0;
+    for (int i in 0..used) {
+        total += squares[i];
+    }
+    return total;
+}
+
+public unsafe extern "C" ptr<Tally> tally_new() {
+    ptr<Tally> place = hkl_mem_alloc(size_of::<Tally>()) as ptr<Tally>;
+    place[0] = new Tally(new List<int>());
+    return place;
+}
+
+public unsafe extern "C" int tally_add(copy ptr<Tally> tally, copy int value) {
+    mut ptr<Tally> at = copy tally;
+    (borrow at[0].seen).push(copy value);
+    return (ref at[0].seen).len();
+}
+
+public unsafe extern "C" void tally_free(copy ptr<Tally> tally) {
+    Tally gone = move tally[0];
+    hkl_mem_free(tally as ptr<uint8>);
+}
+
+// Not exported: no `public`.
+extern "C" int32 hidden_helper(copy int32 value) {
+    return value + 1;
+}

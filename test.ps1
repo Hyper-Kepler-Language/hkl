@@ -1,6 +1,6 @@
 # Runs the tests of the compiler.
 #
-#   .\test.ps1                 all cases in tests\cases and the examples
+#   .\test.ps1                 all cases in tests\cases, the examples and the libraries
 #   .\test.ps1 -Accept         write what the compiler does now to the .expect files
 #   .\test.ps1 -Only switch    only the cases whose name contains "switch"
 #
@@ -50,7 +50,11 @@ try {
     }
     Write-Host "$($examples.Count - $bad) of $($examples.Count) examples are accepted"
 
-    if ($failed -or $bad -gt 0) { exit 1 }
+    # Libraries built by the compiler, used from C and from hkl (tests\libraries.ps1).
+    & (Join-Path $root 'tests\libraries.ps1') -Hklc $hklc
+    $libraries = $LASTEXITCODE -ne 0
+
+    if ($failed -or $bad -gt 0 -or $libraries) { exit 1 }
 } finally {
     Pop-Location
 }

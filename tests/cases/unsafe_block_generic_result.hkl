@@ -1,0 +1,25 @@
+// A generic call as the value of an `unsafe` block takes what its arguments do not
+// decide from the type the value is stored into, as a call written alone does.
+
+import std::io;
+import std::string;
+
+type Holder<T> {
+    T value;
+}
+
+unsafe Holder<T>? nothing_yet<T>() {
+    return none;
+}
+
+unsafe Holder<T>? holding<T>(copy T value) {
+    return new Holder<T>(copy value);
+}
+
+int main() {
+    Holder<int>? empty = unsafe { nothing_yet(); };
+    Holder<float32>? deeper = unsafe { unsafe { nothing_yet(); }; };
+    Holder<int>? full = unsafe { holding(7); };
+    println(ref format "{(ref empty).is_none()} {(ref deeper).is_none()} {(ref full).is_some()}");
+    return 0;
+}

@@ -1,0 +1,7 @@
+[package]
+name = "second"
+library = "static"
+
+# C code that goes into the library with the hkl code.
+[link]
+sources = ["native/helper.c"]

@@ -1,0 +1,5 @@
+// `library` in `hkl.toml` is "static" or "dynamic".
+
+public extern "C" int32 triple(copy int32 value) {
+    return value * 3;
+}

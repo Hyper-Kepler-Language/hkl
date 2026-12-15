@@ -1,0 +1,9 @@
+check: 0
+tests/cases/library_missing.hkl: ok, 1 declarations
+--- messages
+--- run: 0
+failed, naming the file: true
+shown the same way: true
+a path fails too: true
+the file of a library is named the way the system does it: true
+--- messages

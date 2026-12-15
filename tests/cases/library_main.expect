@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/library_main/main.hkl:7:1: error: a library has no `main`: C calls its exports instead. Take out `main`, or `library` in `hkl.toml` to build a program
+   |
+ 7 | int main() {
+   | ^^^^^^^^^^^^
+

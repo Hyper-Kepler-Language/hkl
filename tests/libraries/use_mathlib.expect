@@ -1,0 +1,13 @@
+triple(14) = 42
+mathlib_add_base(5) = 107
+sides(Shape_Square) = 4, sides(Shape_Triangle) = 3, sides(9) = -1
+shape_with(3) = 7
+length_squared = 25.0
+apply(twice, 21) = 42
+count_calls() = 2
+sum_of_squares(100) = 328350
+tally_add = 3
+hello 0 from hkl, one
+hello 1 from hkl, two
+hello 2 from hkl, one
+done

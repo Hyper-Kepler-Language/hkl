@@ -1,0 +1,19 @@
+// What an export takes and gives: numbers, pointers, enums with numbers and C
+// functions as values. A text, a `bool` and a struct by value are not among them.
+
+public type Point {
+    public float64 x;
+    public float64 y;
+}
+
+public extern "C" int name_length(copy str name) {
+    return (ref name).len();
+}
+
+public extern "C" bool is_even(copy int value) {
+    return value % 2 == 0;
+}
+
+public extern "C" float64 length(copy Point point) {
+    return point.x + point.y;
+}

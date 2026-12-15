@@ -1,0 +1,3 @@
+[package]
+name = "library_no_exports"
+library = "static"

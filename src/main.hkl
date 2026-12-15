@@ -128,6 +128,7 @@ int! main(copy str[] args) {
     mut bool keep = false;
     mut bool no_cache = false;
     mut bool verbose = false;
+    mut bool header = false;
     // The text after `--target`, and whether one is still to come.
     mut bool wants_target = false;
     for (int i in 1..(ref args).len()) {
@@ -152,6 +153,8 @@ int! main(copy str[] args) {
             no_cache = true;
         } else if args[i] == "--verbose" {
             verbose = true;
+        } else if args[i] == "--header" {
+            header = true;
         } else if args[i] == "--no-info" {
             hide_infos();
         } else {
@@ -172,7 +175,7 @@ int! main(copy str[] args) {
         some named => { shared_libc = false; }
         none => {}
     }
-    BuildSetup setup = new BuildSetup(copy kind, copy shared_libc, copy keep, copy no_cache, copy verbose);
+    BuildSetup setup = new BuildSetup(copy kind, copy shared_libc, copy keep, copy no_cache, copy verbose, copy header);
     if (ref words).len() == 2 && (ref words[0]).equals("check") {
         return check_command(ref words[1]);
     }
@@ -221,6 +224,7 @@ int! main(copy str[] args) {
         eprintln("usage: hklc check <file.hkl>");
         eprintln("       hklc emit-llvm <file.hkl>");
         eprintln("       hklc build <file.hkl> [-o <exe>]   (also --release, --debug, --shared-libc, --keep-llvm, --no-cache, --verbose)");
+        eprintln("       hklc build <file.hkl> [-o <library>] [--header]   (a package with library = \"static\" or \"dynamic\" in hkl.toml)");
         eprintln("       hklc run <file.hkl>");
         eprintln("       hklc test [<file.hkl> or <directory>]   (the files whose names end in _test.hkl)");
         eprintln("       hklc doc <std, file.hkl or directory> [-o <directory>]   (the reference, from the comments)");

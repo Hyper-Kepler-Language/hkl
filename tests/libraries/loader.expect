@@ -1,0 +1,14 @@
+no_such_library fails, and the message names it: true
+the file of `mathlib` is named after it: true
+before unloading: mathlib_add_base(1) = 103
+triple(14) = 42
+mathlib_add_base(5) = 107
+apply(halve, 84) = 42
+length_squared = 100
+sum_of_squares(10) = 285
+hello 0 from hkl, one
+hello 1 from hkl, two
+hidden_helper is found: false
+names is found as data: false
+c_counter = 41
+c_next() = 42

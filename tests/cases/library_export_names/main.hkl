@@ -1,0 +1,29 @@
+// The names C calls the exports by: two exports with one name, one with a name of
+// the runtime, one with the name of a function of C that the program uses.
+
+import parts;
+
+public extern "C" int32 triple(copy int32 value) {
+    return value * 3;
+}
+
+public extern "C" int32 times_three(copy int32 value) as "triple" {
+    return value * 3;
+}
+
+public extern "C" int32 hkl_helper(copy int32 value) {
+    return value;
+}
+
+public extern "C" ptr<uint8> grab(copy uint64 size) as "malloc" {
+    return null<uint8>;
+}
+
+// Not an export: it is not `public`, but its name is taken all the same.
+extern "C" int32 inner(copy int32 value) as "shared_name" {
+    return value;
+}
+
+public extern "C" int32 outer(copy int32 value) as "shared_name" {
+    return value;
+}

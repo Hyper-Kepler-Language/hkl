@@ -1,0 +1,10 @@
+// A library that exports nothing: its `extern "C"` function is not `public`, and
+// the `public` one is not `extern "C"`.
+
+extern "C" int32 triple(copy int32 value) {
+    return value * 3;
+}
+
+public int32 twice(copy int32 value) {
+    return value * 2;
+}

@@ -1,0 +1,5 @@
+// A file of the same package: its exports are the library's too.
+
+public extern "C" int32 quadruple(copy int32 value) {
+    return value * 4;
+}

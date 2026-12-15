@@ -80,6 +80,12 @@ public type GenOptions {
     // The files of the program as `panic` and `assert` name them, and where their
     // lines start: the place of such a call is written into the program.
     public List<DebugFile> places;
+    // What is built: 0 a program, 1 a static library, 2 a dynamic one. A library is
+    // one text, and only its exports are seen from outside it.
+    public int library;
+    // The exports of a library: for each function by its name inside the compiler,
+    // the name C calls it by.
+    public Map<String, String> exports;
 }
 
 // The LLVM IR of one unit of the program.
@@ -4218,6 +4224,8 @@ private void glue_globals(borrow Gen g, ref Module module) {
     mut List<String> task_starts = new List<String>();
     mut List<String> ends = new List<String>();
     mut List<String> task_ends = new List<String>();
+    // The ones that exist once, not once for every task.
+    mut List<String> shared_ends = new List<String>();
     for (int i in 0..(ref module.items).len()) {
         int unit = copy g.item_units[i];
         switch by module.items[i].kind {
@@ -4256,6 +4264,8 @@ private void glue_globals(borrow Gen g, ref Module module) {
                     add_function(borrow g, ref name, copy unit, ref head, ref format "{head} {{\nentry:\n  call void @{f}({pt} {pointer})\n  ret void\n}}\n\n");
                     if v.mutable {
                         (borrow task_ends).insert(0, new String(ref name));
+                    } else {
+                        (borrow shared_ends).insert(0, new String(ref name));
                     }
                     (borrow ends).insert(0, move name);
                 }
@@ -4268,6 +4278,71 @@ private void glue_globals(borrow Gen g, ref Module module) {
     add_function(borrow g, "hkl_end", copy program, "define internal void @hkl_end()", ref calls_text("define internal void @hkl_end()", ref ends));
     add_function(borrow g, "hkl_task_start", copy program, "define internal void @hkl_task_start()", ref calls_text("define internal void @hkl_task_start()", ref task_starts));
     add_function(borrow g, "hkl_task_end", copy program, "define internal void @hkl_task_end()", ref calls_text("define internal void @hkl_task_end()", ref task_ends));
+    if g.options.library > 0 {
+        add_function(borrow g, "hkl_shared_end", copy program, "define internal void @hkl_shared_end()", ref calls_text("define internal void @hkl_shared_end()", ref shared_ends));
+        glue_library(borrow g);
+    }
+}
+
+// What C calls for an export of a library: a function with the export's name that
+// sets the library up for the thread that calls (`hkl_library_enter`), calls the
+// function of hkl, and sends out what it wrote to the output. Only it is seen from
+// outside the library: on Windows a dynamic library exports it.
+private String glue_export(ref Gen g, ref str name, ref str callee, ref str head_ret, ref str ret_ll, ref str params) {
+    str export_word = if g.options.library == 2 && target_windows() { "dllexport "; } else { ""; };
+    mut String out = format "define {export_word}{head_ret} @{name}({params}) {{\nentry:\n  call void @hkl_library_enter()\n";
+    if ret_ll == "void" {
+        (borrow out).push_str(ref format "  call void @{callee}({params})\n  call void @hkl_f_hkl_library_leave()\n  ret void\n}}\n\n");
+    } else {
+        (borrow out).push_str(ref format "  %result = call {ret_ll} @{callee}({params})\n  call void @hkl_f_hkl_library_leave()\n  ret {ret_ll} %result\n}}\n\n");
+    }
+    return out;
+}
+
+// How a library starts and ends. There is no `main`: the first call of an export
+// gives the module-level variables their values, once, whichever thread makes it;
+// another thread that calls at the same time waits for that (`hkl_library_claim`).
+// A thread that calls for the first time gets its own `mut` module-level variables,
+// as a task does. When the library is unloaded, or the program ends, what the
+// module-level variables hold is released: the `mut` ones of the thread that does
+// it, and the others.
+private void glue_library(borrow Gen g) {
+    int program = copy g.program_unit;
+    str pt = if g.options.opaque_pointers { "ptr"; } else { "i1*"; };
+    // Whether the thread has its `mut` module-level variables.
+    int flag = add_piece(borrow g, "hkl_library_thread", PieceKind::Global, copy program, "i1", "");
+    g.pieces[flag].tls = true;
+    // `atexit` as the built-in file declares it, so its call fits that declaration.
+    mut String exit_type = new String("ptr");
+    int declared = gen_index(ref g.piece_at, "atexit");
+    if declared >= 0 {
+        str text = (ref g.pieces[declared].text).as_str();
+        mut int open = -1;
+        mut int close = -1;
+        for (int i in 0..(ref text).len()) {
+            if (ref text).byte(copy i) == '(' && open < 0 {
+                open = copy i;
+            }
+            if (ref text).byte(copy i) == ')' {
+                close = copy i;
+            }
+        }
+        if open >= 0 && close > open {
+            exit_type = new String(ref text[(open + 1)..close]);
+        }
+    }
+    String end_ref = if g.options.opaque_pointers { new String("@hkl_library_end"); } else { format "bitcast (void ()* @hkl_library_end to {exit_type})"; };
+    str is_dynamic = if g.options.library == 2 { "true"; } else { "false"; };
+    str enter_head = "define internal void @hkl_library_enter()";
+    mut String enter = format "{enter_head} {{\nentry:\n  %ready = load i1, {pt} @hkl_library_thread\n  br i1 %ready, label %done, label %first\nfirst:\n";
+    (borrow enter).push_str(ref format "  store i1 true, {pt} @hkl_library_thread\n  %claimed = call i1 @hkl_f_hkl_library_claim()\n  br i1 %claimed, label %whole, label %thread\n");
+    (borrow enter).push_str(ref format "whole:\n  call void @hkl_start()\n  %registered = call i32 @atexit({exit_type} {end_ref})\n  call void @hkl_f_hkl_library_ready(i1 {is_dynamic})\n  br label %done\n");
+    (borrow enter).push_str("thread:\n  call void @hkl_task_start()\n  br label %done\ndone:\n  ret void\n}\n\n");
+    add_function(borrow g, "hkl_library_enter", copy program, ref enter_head, ref enter);
+    str end_head = "define internal void @hkl_library_end()";
+    mut String end = format "{end_head} {{\nentry:\n  %ready = load i1, {pt} @hkl_library_thread\n  br i1 %ready, label %own, label %shared\nown:\n  call void @hkl_task_end()\n  br label %shared\n";
+    (borrow end).push_str("shared:\n  call void @hkl_shared_end()\n  ret void\n}\n\n");
+    add_function(borrow g, "hkl_library_end", copy program, ref end_head, ref end);
 }
 
 // The unit a generated function belongs to: the unit of its declaration if it has no
@@ -4376,7 +4451,15 @@ private void glue_function(borrow Gen g, ref Module module, ref Instance instanc
             mut String text = leave_fn(borrow g, move saved, ref head, ref ret_ll);
             // `extern "C" int32 triple(...) as "triple" { ... }`: C code of the program
             // calls it by that name, which is another name for the function.
-            if f.c_callable {
+            // In a library, C calls an export through a function of its own that has the
+            // export's name and sets the library up first.
+            String export_key = new String(ref f.name);
+            bool exported = f.c_callable && g.options.library > 0 && (ref g.options.exports).contains(ref export_key);
+            if exported {
+                String export_name = new String((ref g.options.exports).at(ref export_key));
+                (borrow text).push_str(ref glue_export(ref g, ref export_name, ref c, ref head_ret, ref ret_ll, ref joined));
+            }
+            if f.c_callable && !exported {
                 switch by f.c_name {
                     some c_name => {
                         mut List<String> plain = new List<String>();
@@ -4385,7 +4468,10 @@ private void glue_function(borrow Gen g, ref Module module, ref Instance instanc
                         }
                         String type_text = fn_ll(ref ret_ll, ref plain);
                         String target = if g.options.opaque_pointers { new String("ptr"); } else { format "{type_text}*"; };
-                        (borrow text).push_str(ref format "@{c_name} = alias {type_text}, {target} @{c}\n\n");
+                        // Inside a library the name is for its own C code, not for
+                        // the programs that use the library.
+                        str linkage = if g.options.library > 0 { "hidden "; } else { ""; };
+                        (borrow text).push_str(ref format "@{c_name} = {linkage}alias {type_text}, {target} @{c}\n\n");
                     }
                     none => {}
                 }
@@ -7942,7 +8028,7 @@ private Val path_value(borrow Gen g, ref Module module, ref List<PathSegment> se
                         }
                         String passed_text = join_texts(ref passed, ", ");
                         mut String body = new String("");
-                        if (ref ret_ll).equals("void") {
+                        if ret_ll == "void" {
                             body = format "  call void @{c}({passed_text})\n  ret void\n";
                         } else {
                             body = format "  %r = call {ret_ll} @{c}({passed_text})\n  ret {ret_ll} %r\n";
@@ -8453,7 +8539,7 @@ private Val expr2_extern_call(borrow Gen g, ref Module module, ref str name, ref
         String declared_text = join_texts(ref declared, ", ");
         String args_list = args_text(ref args);
         String call_text = format "call {ret_ll} ({declared_text}) @{name}({args_list})";
-        if (ref ret_ll).equals("void") {
+        if ret_ll == "void" {
             ins(borrow g, ref call_text);
             result = new String("");
         } else {
@@ -9559,7 +9645,7 @@ private String place_text(ref Gen g, copy Span span) {
 
 // The options of a plain build: checks in, no debugger, only what `main` reaches.
 public GenOptions plain_options() {
-    return new GenOptions(true, false, new List<DebugFile>(), false, no_units(), false, true, new List<DebugFile>());
+    return new GenOptions(true, false, new List<DebugFile>(), false, no_units(), false, true, new List<DebugFile>(), 0, new Map<String, String>());
 }
 
 // Turns a checked module into LLVM IR: the whole program as one text, the text of
@@ -9666,7 +9752,9 @@ public Generated generate(ref Module module, move TypeInfo info, ref List<BlockM
         // for, every function of the program.
         mut List<int> roots = new List<int>();
         int main_piece = gen_index(ref g.piece_at, "main");
-        if main_piece >= 0 && !g.options.everything {
+        if g.options.library > 0 {
+            roots = library_roots(ref g, ref module);
+        } else if main_piece >= 0 && !g.options.everything {
             (borrow roots).push(copy main_piece);
         } else {
             for (int i in 0..(ref g.pieces).len()) {
@@ -9707,6 +9795,31 @@ public Generated generate(ref Module module, move TypeInfo info, ref List<BlockM
 }
 
 // ----- putting the output together -----
+
+// What a library is made of: its exports, and the functions that its C code calls by
+// a name of their own, with what they reach.
+private List<int> library_roots(ref Gen g, ref Module module) {
+    mut List<int> roots = new List<int>();
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Fn decl => {
+                String key = new String(ref decl.name);
+                bool named = switch by decl.c_name {
+                    some written => true,
+                    none => false,
+                };
+                if decl.c_callable && (named || (ref g.options.exports).contains(ref key)) {
+                    int found = gen_index(ref g.piece_at, ref fn_c(ref decl.name));
+                    if found >= 0 {
+                        (borrow roots).push(copy found);
+                    }
+                }
+            }
+            default => {}
+        }
+    }
+    return roots;
+}
 
 private bool is_ll_name_byte(copy uint8 b) {
     return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '$';

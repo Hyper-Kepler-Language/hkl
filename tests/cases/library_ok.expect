@@ -1,0 +1,3 @@
+check: 0
+tests/cases/library_ok/main.hkl: ok, 5 declarations
+--- messages

@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/library_export_types/main.hkl:9:35: error: `name_length` is called by C, so its parameters are numbers and pointers passed with `copy`, which C and hkl pass the same way: `name` is a `str`
+   |
+ 9 | public extern "C" int name_length(copy str name) {
+   |                                   ^^^^^^^^^^^^^
+
+tests/cases/library_export_types/main.hkl:13:19: error: `is_even` is called by C, so it gives a number, a pointer or nothing, which C and hkl pass the same way: its result is a `bool`
+    |
+ 13 | public extern "C" bool is_even(copy int value) {
+    |                   ^^^^
+
+tests/cases/library_export_types/main.hkl:17:34: error: `length` is called by C, so its parameters are numbers and pointers passed with `copy`, which C and hkl pass the same way: `point` is a `Point`
+    |
+ 17 | public extern "C" float64 length(copy Point point) {
+    |                                  ^^^^^^^^^^^^^^^^
+
+3 errors

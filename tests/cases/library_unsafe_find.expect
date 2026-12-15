@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/library_unsafe_find.hkl:7:54: error: `find_function` is declared `unsafe`: calling it needs an `unsafe` block
+   |
+ 7 |     extern function<float64(copy float64)>? cosine = (ref math).find_function("cos");
+   |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/library_unsafe_find.hkl:8:24: error: `find_data` is declared `unsafe`: calling it needs an `unsafe` block
+   |
+ 8 |     ptr<uint8>? data = (ref math).find_data("signgam");
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+2 errors

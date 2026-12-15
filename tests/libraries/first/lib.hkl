@@ -1,0 +1,26 @@
+// A static library. `second` has the same names inside it, and both carry the
+// runtime and the standard library: in one program they must not clash, with each
+// other or with the program's own runtime.
+
+import std::io;
+import std::list;
+import std::string;
+
+List<String> seen = new_seen();
+mut int calls = 0;
+
+private List<String> new_seen() {
+    mut List<String> out = new List<String>();
+    (borrow out).push(new String("first"));
+    return out;
+}
+
+private String describe(copy int value) {
+    return format "{seen[0]} got {value}, call {calls}";
+}
+
+public extern "C" int first_work(copy int value) {
+    calls += 1;
+    println(ref describe(copy value));
+    return value + 1000;
+}

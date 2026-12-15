@@ -13,7 +13,7 @@ import stdlib;
 import token;
 
 // The modules of the standard library: the name of each after `std::`.
-private const int std_count = 25;
+private const int std_count = 26;
 
 public str std_name(copy int index) {
     return switch by index {
@@ -42,6 +42,7 @@ public str std_name(copy int index) {
         22 => "queue",
         23 => "test",
         24 => "bits",
+        25 => "library",
         default => "",
     };
 }
@@ -84,6 +85,11 @@ public type Loaded {
     public String icon;
     // The units the program is compiled in: its files and its namespaces.
     public CodeUnits units;
+    // What `library = "..."` under `[package]` says for the main file's package:
+    // "static", "dynamic", or an empty text for a program.
+    public String library;
+    // The name of the main file's package, as the files of a library are named.
+    public String package_name;
 }
 
 // A package: a directory of modules, and the other packages it may import from.
@@ -97,6 +103,10 @@ private type Package {
     // What `icon = "..."` under `[package]` names, below the package's directory, or an
     // empty text.
     String icon;
+    // What `library = "..."` under `[package]` says, or an empty text.
+    String library;
+    // Whether `library` is written at all, also as `library = ""`.
+    bool has_library;
 }
 
 private type Dependency {
@@ -266,6 +276,8 @@ private Package open_package(move String root) {
     mut Link link = no_link();
     mut String package_name = new String("");
     mut String icon = new String("");
+    mut String library = new String("");
+    mut bool has_library = false;
     mut String text = new String("");
     if read_into(ref join_path(ref root, manifest), borrow text) {
         mut String section = new String("");
@@ -304,6 +316,18 @@ private Package open_package(move String root) {
                 }
                 continue;
             }
+            // `library = "static"` or `"dynamic"` under `[package]`: the package is
+            // built as a library that C calls.
+            if name == "library" && (ref section).equals("[package]") {
+                has_library = true;
+                List<str> quoted = split(ref value, '"');
+                if (ref quoted).len() >= 2 {
+                    library = new String(ref quoted[1]);
+                } else {
+                    library = new String(ref trim(ref value));
+                }
+                continue;
+            }
             if (ref section).equals("[link]") {
                 // `key = ["a", "b"]`: every text between quotes is one entry.
                 if name == "libraries" {
@@ -339,7 +363,7 @@ private Package open_package(move String root) {
             }
         }
     }
-    return new Package(move root, move package_name, move dependencies, move link, move icon);
+    return new Package(move root, move package_name, move dependencies, move link, move icon, move library, copy has_library);
 }
 
 // ----- units -----
@@ -597,7 +621,7 @@ public Loaded load_with(ref str main_file, ref str added) {
     if !file_exists(ref main_path) {
         mut List<Diag> unread = new List<Diag>();
         (borrow unread).push(problem(ref format "cannot read `{main_file}`", new Span(0, 0)));
-        return new Loaded(new List<SourceFile>(), module_of(new List<Item>()), move unread, no_link(), new String(""), no_units());
+        return new Loaded(new List<SourceFile>(), module_of(new List<Item>()), move unread, no_link(), new String(""), no_units(), new String(""), new String(""));
     }
     mut String dir = new String(".");
     if has_parent(ref main_path) && last_slash(ref main_path) >= 0 {
@@ -702,8 +726,14 @@ public Loaded load_with(ref str main_file, ref str added) {
     if (ref wrong_icon).len() > 0 {
         (borrow errors).push(problem(ref wrong_icon, new Span(0, 0)));
     }
+    // Only the main file's package says whether the program is a library.
+    String library = new String(ref packages[0].library);
+    if packages[0].has_library && !(ref library).equals("static") && !(ref library).equals("dynamic") {
+        String toml = join_path(ref packages[0].root, manifest);
+        (borrow errors).push(problem(ref format "`library` in `{toml}` is \"static\" or \"dynamic\", not \"{library}\"", new Span(0, 0)));
+    }
     if (ref errors).len() > 0 {
-        return new Loaded(move sources, module_of(new List<Item>()), move errors, no_link(), new String(""), no_units());
+        return new Loaded(move sources, module_of(new List<Item>()), move errors, no_link(), new String(""), no_units(), new String(""), new String(""));
     }
 
     // Everything the packages of the program want linked, the main package first.
@@ -742,7 +772,7 @@ public Loaded load_with(ref str main_file, ref str added) {
     }
     CodeUnits units = link_units(borrow files, copy builtin_file, ref names, ref file_units, ref file_spans, borrow errors);
     if (ref errors).len() > 0 {
-        return new Loaded(move sources, module_of(new List<Item>()), move errors, move asked_link, move icon, no_units());
+        return new Loaded(move sources, module_of(new List<Item>()), move errors, move asked_link, move icon, no_units(), new String(""), new String(""));
     }
 
     mut List<Item> items = new List<Item>();
@@ -760,7 +790,8 @@ public Loaded load_with(ref str main_file, ref str added) {
         move_all(borrow files[i].items, borrow items);
     }
     Module module = new Module(move items, move file_starts, move file_imports, move names, move file_packages, copy builtin_file, new List<Written>());
-    return new Loaded(move sources, move module, move errors, move asked_link, move icon, move units);
+    String package_name = new String(ref package_list[0]);
+    return new Loaded(move sources, move module, move errors, move asked_link, move icon, move units, move library, move package_name);
 }
 
 // What is wrong with the icon that a package's `hkl.toml` names, or an empty text:

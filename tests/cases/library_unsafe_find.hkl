@@ -1,0 +1,10 @@
+// Finding a function or data in a library is `unsafe`: nothing checks what it is.
+
+import std::library;
+
+int! main() {
+    Library math = Library::open("m")?;
+    extern function<float64(copy float64)>? cosine = (ref math).find_function("cos");
+    ptr<uint8>? data = (ref math).find_data("signgam");
+    return 0;
+}

@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/library_export_names/main.hkl:10:19: error: two exports are named `triple` in C: give one of them another name with `as "name"`
+    |
+ 10 | public extern "C" int32 times_three(copy int32 value) as "triple" {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/library_export_names/main.hkl:14:19: error: the export `hkl_helper` has a name that starts with `hkl_`, as the names of the runtime do: give it another with `as "name"`
+    |
+ 14 | public extern "C" int32 hkl_helper(copy int32 value) {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/library_export_names/main.hkl:18:19: error: the export `malloc` has the name of a function of C that the program uses: give it another with `as "name"`
+    |
+ 18 | public extern "C" ptr<uint8> grab(copy uint64 size) as "malloc" {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/library_export_names/main.hkl:27:19: error: the export `shared_name` has the name of a function of C that the program uses: give it another with `as "name"`
+    |
+ 27 | public extern "C" int32 outer(copy int32 value) as "shared_name" {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+4 errors

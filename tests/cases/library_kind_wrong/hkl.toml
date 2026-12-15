@@ -1,0 +1,3 @@
+[package]
+name = "library_kind_wrong"
+library = "shared"

@@ -1,0 +1,5 @@
+// The exports of a library may be in any file of its main package.
+
+public extern "C" int32 quadruple(copy int32 value) {
+    return value * 4;
+}

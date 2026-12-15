@@ -1,0 +1,29 @@
+// An hkl program linked with a static library (`first`) and a dynamic one
+// (`mathlib`), both built by hklc, and calling them through `extern "C"`. The
+// program has its own runtime beside the one inside `first`.
+
+import std::io;
+import std::list;
+import std::string;
+
+extern "C" {
+    int first_work(copy int value);
+    int32 triple(copy int32 value);
+    int mathlib_add_base(copy int value);
+    int sum_of_squares(copy int count);
+}
+
+mut List<String> seen = new List<String>();
+
+int main() {
+    (borrow seen).push(new String("the program"));
+    // What the program wrote goes out before the libraries write their own.
+    println(ref format "{seen[0]} starts");
+    flush();
+    int a = unsafe { first_work(5); };
+    int32 b = unsafe { triple(7); };
+    int c = unsafe { mathlib_add_base(1); };
+    int d = unsafe { sum_of_squares(4); };
+    println(ref format "results: {a} {b} {c} {d}");
+    return 0;
+}

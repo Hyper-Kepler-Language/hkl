@@ -1,0 +1,25 @@
+// A library with exports from two files, module-level variables and a module of the
+// standard library. `hklc check` accepts it; it has no `main`.
+
+import std::list;
+import more;
+
+List<int> seen = new List<int>();
+
+public enum Mode: uint8 {
+    Fast = 1,
+    Careful = 2,
+}
+
+public extern "C" int32 triple(copy int32 value) {
+    return value * 3;
+}
+
+public extern "C" int32 mode_number(copy Mode chosen) as "library_ok_mode" {
+    return chosen as int32;
+}
+
+public unsafe extern "C" int seen_count(copy ptr<int> out) {
+    out[0] = (ref seen).len();
+    return (ref seen).len();
+}

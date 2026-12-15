@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the tests of the compiler.
 #
-#   ./test.sh                  all cases in tests/cases and the examples
+#   ./test.sh                  all cases in tests/cases, the examples and the libraries
 #   ./test.sh --accept         write what the compiler does now to the .expect files
 #   ./test.sh switch           only the cases whose name contains "switch"
 #
@@ -38,4 +38,8 @@ for example in $(find examples -name "*.hkl" -not -path "*/build/*"); do
 done
 echo "$((count - bad)) of $count examples are accepted"
 
-[ $failed -eq 0 ] && [ $bad -eq 0 ]
+# Libraries built by the compiler, used from C and from hkl (tests/libraries.sh).
+libraries=0
+sh tests/libraries.sh "$hklc" || libraries=1
+
+[ $failed -eq 0 ] && [ $bad -eq 0 ] && [ $libraries -eq 0 ]

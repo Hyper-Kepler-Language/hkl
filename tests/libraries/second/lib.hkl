@@ -1,0 +1,34 @@
+// A static library with the same names inside it as `first`, and a file of C.
+
+import std::io;
+import std::list;
+import std::string;
+
+extern "C" {
+    int second_helper(copy int value);
+}
+
+List<String> seen = new_seen();
+mut int calls = 0;
+
+private List<String> new_seen() {
+    mut List<String> out = new List<String>();
+    (borrow out).push(new String("second"));
+    return out;
+}
+
+private String describe(copy int value) {
+    return format "{seen[0]} got {value}, call {calls}";
+}
+
+// The C file calls it by this name. It is not an export: it is not `public`.
+extern "C" int second_offset(copy int value) as "second_offset" {
+    return value * 10;
+}
+
+public extern "C" int second_work(copy int value) {
+    calls += 1;
+    calls += 1;
+    println(ref describe(copy value));
+    return unsafe { second_helper(copy value); } + 2000;
+}

@@ -1495,6 +1495,9 @@ tools = { path = "../tools" }
   is checked the same way and does nothing else.
 - Only the package of the main file gives the program its icon; the icon of a package
   it imports from is not used, and not checked.
+- `library = "static"` or `library = "dynamic"` under `[package]` makes the package a
+  library that C calls, built without a `main`; see "Libraries". As for the icon,
+  only the package of the main file says it.
 - A package only sees its own dependencies, not those of the packages it depends on.
 - Which package a file of the program belongs to follows how it is imported. The main
   file is in the main package. A module imported with a dependency's name in front is
@@ -1546,6 +1549,7 @@ The standard library:
 | `std::random` | `Random`: a generator with a seed; `pick`, `shuffle`, `system_seed`; see "Random numbers" |
 | `std::net` | `IpAddress` and `Address` (a machine, and a machine with a port), `lookup` (the addresses of a name); `Listener` and `Connection` (TCP); `Datagram` and `Packet` (UDP); `Waiter` and `Ready` (which of many sockets can go on); see "The network" |
 | `std::test` | `check`, `check_equal`, `check_differs`, `check_works`, `check_fails`, `check_some`, `check_none`, `fail`; see "Tests" |
+| `std::library` | `Library`, a dynamic library that is open, with `Library::open`, `find_function` and `find_data`; `LibraryError`; `library_file_name`; see "Libraries" |
 - `List<T>` has `push`, `pop`, `insert`, `remove`, `swap_remove`, `swap`, `truncate`,
   `append`, `retain`, `first`, `last`, `contains`, `index_of`, `clear`, `reserve`,
   `capacity`, `len`, `is_empty`, `list[i]`, `list[a..b]`, `as_slice`, `as_mut_slice`,
@@ -3402,7 +3406,8 @@ int32 nine = triple(3);                   // an ordinary call, without `unsafe`
 - `as "name"` gives it a name in C as well, for C code of the program
   (`[link] sources` in `hkl.toml`) that calls it by name:
   `extern int32_t hkl_triple(int32_t value);` in C. Without `as`, C reaches it only
-  through its address.
+  through its address, unless it is an export of a library, which C calls by its own
+  name (see "Libraries").
 - Only C: `extern "Rust" int32 f() { ... }` is an error. A function with a body
   cannot be inside an `extern "C" { }` block; that block only declares functions of C.
 
@@ -3468,6 +3473,232 @@ its address. That is what the runtime does with `pthread_create`.
 `extern function<...>` is the type to use for anything new: the function that C calls
 says so where it is declared, and the value can be kept, stored in a struct and
 called.
+
+## Libraries
+
+```
+# mathlib/hkl.toml
+[package]
+name = "mathlib"
+library = "dynamic"
+```
+
+```
+// mathlib/lib.hkl
+public enum Shape: int32 {
+    Circle = 1,
+    Square,
+    Triangle = 7,
+}
+
+public type Point {
+    public float64 x;
+    public float64 y;
+}
+
+List<String> names = starting_names();     // given its value before the first call
+
+public extern "C" int32 triple(copy int32 value) {
+    return value * 3;
+}
+
+public unsafe extern "C" float64 length_squared(copy ptr<Point> point) as "mathlib_length" {
+    return point[0].x * point[0].x + point[0].y * point[0].y;
+}
+```
+
+```
+hklc build mathlib/lib.hkl --header
+```
+
+- A package is a library when its `hkl.toml` says `library = "static"` or
+  `library = "dynamic"` under `[package]`. `hklc build` then makes the library, not
+  a program. It is said in the package and not on the command line: the package is
+  then always built the same way, and `check` checks it as a library. Another word
+  there is an error that names the file.
+- A library is made for C and for what can call C: C and C++ programs, Python, game
+  engines that load plugins, and hkl programs. hkl code is shared with hkl code as a
+  package (`[dependencies]`); there is no library of hkl for hkl.
+- The library is written next to the main file and named after the package, the way
+  the system names libraries:
+
+  | | Windows | Linux | macOS |
+  |---|---|---|---|
+  | `"dynamic"` | `mathlib.dll`, and `mathlib.lib` to link with it | `libmathlib.so` | `libmathlib.dylib` |
+  | `"static"` | `mathlib.lib` | `libmathlib.a` | `libmathlib.a` |
+
+  `-o` gives the path of the library; the import library and the header go beside
+  it. `--header` writes the header, `mathlib.h` (see below).
+- The exports of a library are the `public` functions of its main package, in any of
+  its files, that are declared `extern "C"` with a body. C calls each by its name, or
+  by the name `as "name"` gives it (`mathlib_length`). Only they are seen from
+  outside the library; on Windows a dynamic library exports them.
+- A library has no `main`: one is an error, "a library has no `main`: C calls its
+  exports instead". A library that exports nothing is an error, and so is an export
+  whose name in C is that of another export, starts with `hkl_` like the names of the
+  runtime, or is that of a function of C that the program declares.
+- An export takes and gives what any function that C calls does (see "Functions that
+  C calls"): whole numbers, `float16`, `float32` and `float64`, enums with numbers,
+  `ptr<T>` and `extern function<...>`. That is enough for an interface of C, but it
+  is written the way C writes one: a `bool` is a whole number, a text is a
+  `ptr<uint8>` with a length (or a zero at its end), a struct goes by `ptr<T>`, a
+  failure is a number that says which, a result that is more than a number is
+  written through a `ptr<T>` that the caller gives, and something the library keeps
+  for the caller is a `ptr<T>` to a type C does not look into, with an export that
+  makes it and one that frees it.
+- Everything else in the library is its own: the functions and module-level
+  variables of the program, the standard library and the runtime of
+  `std/builtin.hkl`. A library is compiled as one text, as `--release` builds are,
+  and all of that is `internal` in it. So two static libraries of hkl in one program,
+  or a static library of hkl in an hkl program, do not clash: each has its own
+  runtime, with its own allocations, output and threads.
+- A dynamic library is linked with what `[link]` in `hkl.toml` names. A static one
+  holds the code of the package and its C files (`[link] sources`); the program it
+  goes into is linked with the libraries `[link]` names, and with the C library. On
+  Linux and macOS that program is also linked with `-lm -pthread -ldl`, as hklc links
+  its own programs; on Windows a library that imports `std::net` needs `ws2_32`.
+- `--release` and `--debug` build a library as they build a program; `--shared-libc`
+  makes a dynamic library for Windows use the C library of the machine.
+- `hklc run` refuses a library, as there is nothing to run. `hklc test` builds the
+  tests of a library's package as programs.
+
+Starting and ending:
+
+- The first call of an export sets the library up: its module-level variables get
+  their values, in the order they are declared, once, whatever thread makes the
+  call. A call on another thread at the same time waits for that.
+- A `mut` module-level variable exists once for every thread, as for every task: a
+  thread of the program that calls an export for the first time gets its own, with
+  the declared values. A function of the library that C reaches only through its
+  address, and not by an export, gets no such start: it is called after an export.
+- After every call of an export, what it wrote to the output has gone out. The
+  output of a library and that of the program that calls it are kept apart until
+  then: an hkl program calls `flush()` (`std::io`) before it calls a library, where
+  the order of the lines matters.
+- When a dynamic library is unloaded, or the program ends, the values of the
+  module-level variables are released: those without `mut`, and the `mut` ones of the
+  thread that unloads it. Those of the other threads that called it are not.
+- A dynamic library that has started a thread, for a task or for `invoke for`, stays
+  loaded until the program ends: those threads wait for more work in its code.
+  Unloading it then only gives back the handle.
+- What stops a program stops the program that the library is part of: an index out
+  of range, a number that does not fit, a `panic` or an `assert` write their message
+  to the error output and end the whole program with exit code 101, not only the
+  call. An export checks what C gives it before it uses it.
+- A library does not check for leaks with `HKL_LEAK_CHECK`: the program may still
+  hold what the library handed out. `program_args()` and `args()` (`std::env`) are
+  empty in a library.
+
+### The header
+
+```
+/* The exports of the library `mathlib`, written by hklc. */
+
+#ifndef MATHLIB_H
+#define MATHLIB_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef int32_t Shape;
+#define Shape_Circle ((Shape)1)
+#define Shape_Square ((Shape)2)
+#define Shape_Triangle ((Shape)7)
+
+typedef struct Point Point;
+
+struct Point {
+    double x;
+    double y;
+};
+
+int32_t triple(int32_t value);
+double mathlib_length(Point *point);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* MATHLIB_H */
+```
+
+- `hklc build --header` writes the header of a library next to it, named after the
+  package. It declares every export by its name in C, with its parameters named as
+  in hkl, and the types they use. It has the usual guard against being read twice,
+  and `extern "C"` for C++.
+- `int` and `int64` are `int64_t`, the other whole numbers `int8_t` to `uint64_t`;
+  `float` and `float64` are `double`, `float32` is `float`, `float16` is `_Float16`.
+  `ptr<T>` is `T*`, and `ptr<T>` of a type C has no name for is `void*`. An
+  `extern function<int32(copy int32)>` is `int32_t (*)(int32_t)`.
+- An enum with numbers is its type of number, with a name for each variant:
+  `Shape_Triangle`.
+- A `type` of the program that an export uses is a `struct` of the same name. C sees
+  its fields when all of them are `public` and each is a number, a `bool`, a
+  pointer, an enum with numbers, an `extern function<...>`, an array of these or
+  another such `type`; hkl lays it out as C does. Any other is declared without its
+  fields, and C only holds a pointer to it.
+
+### Linking with a library
+
+```
+# hkl.toml of a program
+[link]
+libraries = ["mathlib", "first"]
+search = ["../libs"]
+```
+
+```
+extern "C" {
+    int32 triple(copy int32 value);
+    float64 mathlib_length(copy ptr<Point> point);
+}
+
+int32 nine = unsafe { triple(3); };
+```
+
+- An hkl program uses a library, of hkl or of C, by naming it under `[link]` and
+  declaring its functions in an `extern "C" { }` block. A static library becomes part
+  of the program; a dynamic one is looked for where the program runs: beside it on
+  Windows, on the paths of the system (`LD_LIBRARY_PATH`) elsewhere.
+- The compiled program comes before the libraries on the linker's command line, so a
+  static library gives it what it uses.
+
+### Loading a library while the program runs
+
+```
+import std::library;
+
+Library math = Library::open("mathlib")?;           // mathlib.dll, libmathlib.so, libmathlib.dylib
+extern function<int32(copy int32)>? triple = unsafe { (ref math).find_function("triple"); };
+switch by triple {
+    some call => { int32 nine = unsafe { call(3); }; }
+    none => { println("mathlib has no triple"); }
+}
+ptr<uint8>? counter = unsafe { (ref math).find_data("counter"); };
+```
+
+- `Library::open(path)` opens a dynamic library: the file at `path`, or, for a plain
+  name without a directory and without a dot, the file that
+  `library_file_name(name)` gives (`mathlib.dll`, `libmathlib.so`,
+  `libmathlib.dylib`), where the system looks for libraries. It fails with a
+  `LibraryError`, whose `message` is what the system says: what `dlerror` gives, or
+  on Windows the file and what `FormatMessage` says about `GetLastError`. `?` turns
+  it into `Error::NotFound` in a function that fails with the built-in `Error`.
+- The library is closed when the `Library` dies.
+- `find_function(name)` gives the function of the library with that name in C as an
+  `extern function<...>?`, `none` if there is none. The type it is stored into says
+  how it is called, and nothing checks that the library's function takes and gives
+  that, so finding it is `unsafe`, as calling it is.
+- `find_data(name)` gives where a variable of the library is, as a `ptr<uint8>?`;
+  `unsafe` too.
+- A function or a place found in a library belongs to it: it is not used after the
+  `Library` is gone. An `extern function<...>` is a plain address that can be copied
+  anywhere, so nothing can check this; it is part of what the `unsafe` around the
+  finding promises.
+- A `Library` can be sent to another task and shared between tasks.
 
 ## Provisional syntax chosen while writing the parser
 
@@ -3857,8 +4088,10 @@ How it works:
   a function declared `copy T name(...)`, copies instead; the function can then only
   be used with types that can be copied, which is checked where it is called.
 - Generic arguments follow from the arguments of a call, or from the type a value is stored
-  into (`Maybe<int> m = Maybe::Nothing;`). Where neither decides them, the compiler asks
-  for them to be written out, as in `name::<int>(...)`.
+  into (`Maybe<int> m = Maybe::Nothing;`), also when the call is the value of an
+  `unsafe` block: `extern function<int32()>? f = unsafe { (ref lib).find_function("f"); };`.
+  Where neither decides them, the compiler asks for them to be written out, as in
+  `name::<int>(...)`.
 - A `switch by` pattern never repeats generic arguments: `Maybe::Just value`, not
   `Maybe<int>::Just value`.
 - A function with `dynamic<...>` parameters is compiled once per combination of variants,
@@ -4062,6 +4295,14 @@ The compiler is written in hkl. Its source is the package in `src/`.
   made from the icon's bytes, so the remembered linker command changes exactly when
   the icon does.
   Nothing is ever removed from the cache by itself: `hklc cache clear` empties it.
+- **Libraries.** For a package that `hkl.toml` makes a library, `build [-o library]`
+  makes the library (see "Libraries"), and `--header` writes its C header beside it.
+  A library is compiled as one text, without the cache of units, as a `--release`
+  build is: the C compiler is started once for the library (and once for each C
+  file of a static one), and a static library is put together by `llvm-lib` (on
+  Windows) or `llvm-ar` from beside clang, by `zig ar` when zig builds, or by the
+  system's `ar`. When a program is linked, its objects come before the libraries
+  that `[link]` names.
 - **Commands.** `check`, `emit-llvm`, `build [-o exe]`, `run`, with `--release`,
   `--debug`, `--shared-libc`, `--keep-llvm` and `--target <system>`. `--no-cache` compiles every unit and
   leaves the cache alone, and so does the environment variable `HKL_NO_CACHE` set to

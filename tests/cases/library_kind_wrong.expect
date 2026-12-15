@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/library_kind_wrong/main.hkl:1:1: error: `library` in `tests/cases/library_kind_wrong/hkl.toml` is "static" or "dynamic", not "shared"
+   |
+ 1 | // `library` in `hkl.toml` is "static" or "dynamic".
+   | ^
+
