@@ -1,0 +1,18 @@
+// Any task may release a value and so run any `drop`.
+import std::sync;
+
+Cell<int> released = new Cell<int>(0);
+
+type Noisy { int n; }
+extend Noisy with Drop {
+    void drop(borrow self) { (ref released).set((ref released).get() + 1); }
+}
+
+routine int work(copy int n) {
+    return n * 2;
+}
+
+int main() {
+    Noisy n = new Noisy(1);
+    return 0;
+}

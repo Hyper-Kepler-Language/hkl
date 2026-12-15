@@ -168,6 +168,10 @@ public void borrowed(borrow Loaded loaded, borrow String out) {
     // Warnings do not stop the later stages; only errors are printed here.
     if !has_errors(ref diags) {
         diags = check_borrows(ref loaded.module, borrow result.info, ref names.block_modes);
+        mut List<Diag> tasks = check_tasks(ref loaded.module, ref result.info, ref names.block_modes, borrow result.tasks);
+        while (ref tasks).len() > 0 {
+            (borrow diags).push((borrow tasks).remove(0));
+        }
     }
     relocate(ref loaded.module, borrow diags);
     for (int i in 1..(ref diags).len()) {

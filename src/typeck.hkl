@@ -97,6 +97,25 @@ extend Callee with Deepcopy auto;
 public type Typed {
     public List<Diag> diags;
     public TypeInfo info;
+    public TaskUses tasks;
+}
+
+// What the borrow checker needs to follow what a task may get to through calls the
+// type checker does not follow: through a function value, a value of an interface, an
+// operator, `deep`, a `for` loop, a text with values or a `drop`.
+public type TaskUses {
+    // The module-level variables that cannot be shared between tasks, by the function
+    // that uses them ("item index", or "init" for what a module-level variable starts
+    // with), with their types as they are shown.
+    public List<String> keys;
+    public List<String> names;
+    public List<String> types;
+    // The functions whose name is used as a value, by "item index".
+    public Map<String, bool> taken;
+}
+
+public TaskUses no_task_uses() {
+    return new TaskUses(new List<String>(), new List<String>(), new List<String>(), new Map<String, bool>());
 }
 
 extend Span with Hash {
@@ -377,6 +396,8 @@ private type Checker {
     // Whether a type holds the handle of a task, by `ty_key` of the type: worked out
     // once for each type a function hands back.
     Map<String, bool> task_answers;
+    // The functions whose name is used as a value, by "item index".
+    Map<String, bool> taken_fns;
 }
 
 // Checks the types of a module. `block_modes` are the modes that `mode` blocks give
@@ -403,7 +424,7 @@ public Typed check_types(ref Module module, ref List<BlockMode> block_modes) {
         new List<ReachUse>(), new List<ReachCall>(), new List<RoutineAt>(), new List<String>(), new List<ReachUse>(),
         new List<ParLoop>(), 0, new Map<Span, bool>(), new Map<Span, bool>(), false,
         new List<int>(), new List<String>(), new List<int>(), new Map<Span, bool>(), new List<bool>(),
-        new Map<String, int>(), new Map<String, bool>());
+        new Map<String, int>(), new Map<String, bool>(), new Map<String, bool>());
     c.info.vector_name = simd_vector_name(ref module);
     collect(borrow c, ref module);
     for (int i in 0..(ref module.items).len()) {
@@ -421,7 +442,8 @@ public Typed check_types(ref Module module, ref List<BlockMode> block_modes) {
     }
     List<Diag> diags = replace(borrow c.diags, new List<Diag>());
     TypeInfo info = replace(borrow c.info, no_info());
-    return new Typed(move diags, move info);
+    TaskUses tasks = task_uses(borrow c);
+    return new Typed(move diags, move info, move tasks);
 }
 
 private void fail(borrow Checker c, ref str message, copy Span span) {
@@ -1314,6 +1336,9 @@ private void check_item(borrow Checker c, ref Module module, copy int index) {
             group_alone(borrow c, ref declared, true, copy decl.ty.span);
             switch by decl.init {
                 some init => {
+                    // What a module-level variable starts with belongs to no function.
+                    c.current_fn = 0;
+                    c.in_routine = false;
                     c.tparams = new List<String>();
                     c.has_self_ty = false;
                     c.self_ty = Ty::Unknown;
@@ -3827,6 +3852,8 @@ private Ty path_value(borrow Checker c, ref Module module, ref List<PathSegment>
         // An `extern "C"` function with a body is a C function as a value. One that
         // is declared `unsafe` is only that: it does not fit a plain `function<...>`.
         FnAt at = copy c.fn_ats[id - 1];
+        // A call of a function value may be a call of this one.
+        (borrow c.taken_fns).insert(format "{at.item} {at.index}", true);
         ref FnDecl named = fn_at(ref module, copy at.item, copy at.index);
         if named.c_callable {
             (borrow c.c_names).insert(copy span, !named.is_unsafe);
@@ -6732,6 +6759,25 @@ private bool reach_known(ref List<ReachUse> uses, copy int user, ref str name) {
         }
     }
     return false;
+}
+
+// For the borrow checker: the module-level variables that cannot be shared between
+// tasks, by the function that uses them, and the functions used as values.
+private TaskUses task_uses(borrow Checker c) {
+    mut TaskUses out = new TaskUses(new List<String>(), new List<String>(), new List<String>(), replace(borrow c.taken_fns, new Map<String, bool>()));
+    for (int i in 0..(ref c.reach_uses).len()) {
+        ref ReachUse used = ref c.reach_uses[i];
+        mut String key = new String("init");
+        if used.user > 0 && used.user <= (ref c.fn_ats).len() {
+            FnAt at = copy c.fn_ats[used.user - 1];
+            key = format "{at.item} {at.index}";
+        }
+        ref Ty ty = ref used.ty;
+        (borrow out.keys).push(move key);
+        (borrow out.names).push(new String(ref used.name));
+        (borrow out.types).push(format "{ty}");
+    }
+    return out;
 }
 
 // What a routine does, it does in a task, also in the functions it calls: none of

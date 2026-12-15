@@ -1,0 +1,39 @@
+// A task may run any function whose name is used as a value, and any closure, when it
+// calls a function value: one that gets to a module-level variable that cannot be
+// shared between tasks is refused, as a call by name is.
+import std::io;
+import std::sync;
+
+Cell<int> counter = new Cell<int>(0);
+
+void bump() {
+    (ref counter).set((ref counter).get() + 1);
+}
+
+type Holder { function<void()> act; }
+
+// A closure that a module-level variable starts with.
+mut function<void()> started = function void() { (ref counter).set(0); };
+
+routine void by_value() {
+    function<void()> f = bump;
+    f();
+}
+
+routine void by_field() {
+    Holder h = new Holder(bump);
+    (h.act)();
+}
+
+routine void from_start() {
+    started();
+}
+
+int main() {
+    // The parts of an `invoke for` are tasks too.
+    invoke for (int i in 0..4) {
+        function<void()> f = bump;
+        f();
+    }
+    return 0;
+}
