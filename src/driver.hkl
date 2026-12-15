@@ -99,6 +99,10 @@ private String render(ref Loaded loaded, ref Diag diag) {
     while line_end < size && (ref src).byte(copy line_end) != '\n' {
         line_end += 1;
     }
+    // The byte order mark of UTF-8 at the start of a file is not part of its first line.
+    if line_start == 0 && start >= 3 && (ref src).byte(0) == 0xEF && (ref src).byte(1) == 0xBB && (ref src).byte(2) == 0xBF {
+        line_start = 3;
+    }
     mut int text_end = copy line_end;
     while text_end > line_start && (ref src).byte(text_end - 1) == '\r' {
         text_end -= 1;

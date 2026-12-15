@@ -1,0 +1,8 @@
+check: 0
+tests/cases/ends_without_return.hkl: ok, 9 declarations
+--- messages
+--- run: 0
+5 3
+kept
+1 2 4
+--- messages

@@ -1,0 +1,8 @@
+﻿// A file may start with the byte order mark of UTF-8, which some editors (Windows
+// PowerShell among them) write: it is skipped.
+import std::io;
+
+int main() {
+    println("read");
+    return 0;
+}

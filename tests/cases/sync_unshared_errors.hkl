@@ -1,0 +1,18 @@
+// A type with an `Unshared` field cannot be shared between tasks.
+import std::sync;
+
+type Device { Unshared one_task; int handle; }
+
+routine int look(ref Device device) {
+    return device.handle;
+}
+
+Device shared_device = new Device(new Unshared(), 1);
+
+routine int reach() {
+    return shared_device.handle;
+}
+
+int main() {
+    return 0;
+}

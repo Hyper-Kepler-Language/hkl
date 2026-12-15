@@ -1,0 +1,61 @@
+// The value of an `if` or a `switch by` whose branches have different types goes
+// where a value of one type is wanted: a `return`, a variable declared with its
+// type, an assignment, an argument. Each branch is converted to that type, as
+// `return 7;` and `return Problem::Empty;` would be.
+import std::io;
+import std::string;
+
+enum Problem {
+    Empty,
+    Odd,
+}
+
+int!Problem parse(copy int code) {
+    return switch by code {
+        0 => 7,
+        1 => { 8; }
+        2 => if code > 5 { 1; } else { Problem::Odd; },
+        default => Problem::Empty,
+    };
+}
+
+int? pick(copy int code) {
+    int doubled = code * 2;
+    int? found = if code == 3 { doubled; } else { none; };
+    return found;
+}
+
+String! named(copy int code) {
+    mut String! out = new String("none yet");
+    out = switch by code {
+        0 => new String("zero"),
+        default => Error::NotFound,
+    };
+    return out;
+}
+
+void show(copy int!Problem value) {
+    switch by value {
+        ok n => { println(ref format "ok {n}"); }
+        error Problem::Empty => { println("empty"); }
+        error Problem::Odd => { println("odd"); }
+    }
+}
+
+int main() {
+    show(parse(0));
+    show(parse(1));
+    show(parse(2));
+    show(parse(9));
+    show(switch by 4 { 4 => 40, default => Problem::Odd, });
+    println(ref format "{pick(3)} {pick(4)}");
+    switch by named(0) {
+        ok text => { println(ref text); }
+        error why => { println("error"); }
+    }
+    switch by named(1) {
+        ok text => { println(ref text); }
+        error why => { println("error"); }
+    }
+    return 0;
+}

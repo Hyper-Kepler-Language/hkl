@@ -1,0 +1,8 @@
+// Generic arguments after `.name` make a method call: they need the arguments.
+type Room { int size; }
+
+int main() {
+    Room room = new Room(4);
+    int size = (ref room).size::<int>;
+    return 0;
+}

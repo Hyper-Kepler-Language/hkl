@@ -1,0 +1,46 @@
+// A `panic` does not come back, so it stands where a value is wanted: as a branch,
+// as the value of a variable, as a side of `+`, as the end of a closure. The program
+// stops at the first one that runs.
+import std::io;
+import std::string;
+
+int value_of_panic(copy int code) {
+    if code == 0 {
+        return 1;
+    }
+    int x = panic("as a value");
+    return x + 1;
+}
+
+int sum_with_panic(copy int code) {
+    if code == 0 {
+        return 1;
+    }
+    return 2 + panic("in a sum");
+}
+
+String text_or_stop(copy int code) {
+    String found = if code == 0 { new String("zero"); } else { panic("not zero"); };
+    return found;
+}
+
+int main() {
+    function<int(copy int)> chooser = function int(copy int n) {
+        if n > 0 {
+            return n;
+        }
+        panic("not positive");
+    };
+    function<int(copy int)> looper = function int(copy int n) {
+        mut int k = copy n;
+        while true {
+            k += 1;
+            if k > 10 {
+                return k;
+            }
+        }
+    };
+    println(ref format "{value_of_panic(0)} {sum_with_panic(0)} {text_or_stop(0)} {chooser(3)} {looper(4)}");
+    println(ref format "{sum_with_panic(1)}");
+    return 0;
+}

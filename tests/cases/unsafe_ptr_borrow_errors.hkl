@@ -1,0 +1,18 @@
+// Borrowing through a `ptr` needs `unsafe`, and a variable that is not a `ptr` still
+// needs `mut` to be borrowed for changing.
+import std::list;
+
+type Bag { List<int> items; }
+
+void outside(copy ptr<Bag> bag) {
+    (borrow bag[0].items).push(1);
+}
+
+unsafe void plain(move Bag bag, ref Bag seen) {
+    (borrow bag.items).push(1);
+    (borrow seen.items).push(1);
+}
+
+int main() {
+    return 0;
+}

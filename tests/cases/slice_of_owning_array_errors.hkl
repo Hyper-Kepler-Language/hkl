@@ -1,0 +1,28 @@
+// A slice of an array whose elements own something keeps the array borrowed, and
+// one made with `ref` only reads.
+import std::list;
+
+type Item { List<int> parts; }
+
+void take(move Item[2] items) {}
+
+void grow(borrow Item[] items) {
+    (borrow items[0].parts).push(4);
+}
+
+Item[] escape() {
+    Item[1] items = [new Item(new List<int>())];
+    Item[] seen = ref items;
+    return seen;
+}
+
+int main() {
+    mut Item[2] items = [new Item(new List<int>()), new Item(new List<int>())];
+    Item[] seen = ref items;
+    take(move items);
+    int n = (ref seen).len();
+    mut Item[2] others = [new Item(new List<int>()), new Item(new List<int>())];
+    mut Item[] reading = ref others;
+    grow(borrow reading);
+    return 0;
+}

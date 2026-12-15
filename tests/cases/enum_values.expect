@@ -8,15 +8,15 @@ tests/cases/enum_values.hkl: ok, 14 declarations
 18446744073709551615 -9223372036854775808 9223372036854775807 2 256
 -56 4294967292
 4 1 8 2 2
-true true Result::Timeout { } Kind::Plain { }
+true true Result::Timeout Kind::Plain
 success an error another
 2 true
--4 is Result::ErrorDeviceLost { }
-1 is Result::NotReady { }
-11 is Result::Latest { }
+-4 is Result::ErrorDeviceLost
+1 is Result::NotReady
+11 is Result::Latest
 3 is none of them
 4294967295 is none of them
 cube none none last none
-large none Result::ErrorOutOfHostMemory { } none
+large none Result::ErrorOutOfHostMemory none
 not ready yet
 --- messages

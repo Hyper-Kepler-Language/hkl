@@ -1052,6 +1052,16 @@ private Found lookup(borrow Resolver r, ref TypePath path, copy Span span) {
     return Found::Missing;
 }
 
+// Whether a type is a function type or a generic parameter alone: what an
+// `extern function<...>` holds.
+private bool function_or_param(ref Resolver r, ref Type ty) {
+    return switch by ty.kind {
+        TypeKind::Function function_type => true,
+        TypeKind::Path path => (ref path.segments).len() == 1 && (ref path.generics).len() == 0 && has_name(ref r.type_params, ref path.segments[0]),
+        default => false,
+    };
+}
+
 private void resolve_type(borrow Resolver r, ref Type ty) {
     switch by ty.kind {
         TypeKind::Primitive prim => {}
@@ -1063,6 +1073,11 @@ private void resolve_type(borrow Resolver r, ref Type ty) {
             if is_interface {
                 str name = (ref path.segments[0]).as_str();
                 fail(borrow r, ref format "`{name}` is an interface: a value of it is written `heap<{name}>`, `ref {name}` or `borrow {name}`; or use a generic parameter, like `<T: {name}>`", copy ty.span);
+            }
+            // `extern function<...>` holds a function type, or a generic parameter
+            // that stands for one.
+            if (ref path.segments).len() == 1 && (ref path.segments[0]).equals("ExternFunction") && (ref path.generics).len() == 1 && !function_or_param(ref r, ref path.generics[0]) {
+                fail(borrow r, "`extern function<...>` takes a function type, as in `extern function<int32(copy int32)>`, or a generic parameter that stands for one, as in `extern function<F>`", copy path.generics[0].span);
             }
         }
         TypeKind::Heap held => { resolve_pointee(borrow r, ref held); }
@@ -1468,12 +1483,15 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
             }
             resolve_args(borrow r, ref args, copy called);
         }
-        ExprKind::MethodCall (receiver, name, args) => {
+        ExprKind::MethodCall (receiver, name, method_generics, args) => {
             record(borrow r, ref receiver);
             if lacks_mode(ref r, ref receiver) {
                 fail(borrow r, "a variable must be passed with a mode: write `(ref x).method()` or `(borrow x).method()`", copy receiver.span);
             }
             resolve_expr(borrow r, ref receiver, false);
+            for (int i in 0..(ref method_generics).len()) {
+                resolve_type(borrow r, ref method_generics[i]);
+            }
             resolve_args(borrow r, ref args, -1);
         }
         ExprKind::Field (receiver, name) => { resolve_expr(borrow r, ref receiver, false); }

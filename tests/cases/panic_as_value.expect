@@ -1,0 +1,8 @@
+check: 0
+tests/cases/panic_as_value.hkl: ok, 4 declarations
+--- messages
+--- run: 101
+1 1 zero 3 11
+--- messages
+hkl: in a sum
+  at panic_as_value.hkl:19:16

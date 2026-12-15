@@ -1,0 +1,20 @@
+// As many generic arguments as a method or a function has generic parameters of its
+// own: too many or too few is an error, for a method as for a function.
+type Room { int size; }
+
+extend Room {
+    int bytes<T>(ref self) { return size_of::<T>() * self.size; }
+    int plain(ref self) { return self.size; }
+}
+
+int sized<T>() {
+    return size_of::<T>();
+}
+
+int main() {
+    Room room = new Room(4);
+    int a = (ref room).bytes::<int, int>();
+    int b = (ref room).plain::<int>();
+    int c = sized::<int, uint8>();
+    return 0;
+}

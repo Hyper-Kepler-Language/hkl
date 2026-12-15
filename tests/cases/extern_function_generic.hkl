@@ -1,0 +1,44 @@
+// `extern function<F>`, where the generic parameter `F` stands for the function type:
+// code that handles C functions as values of any type, as `find_function` does.
+import std::io;
+import std::string;
+
+enum Missing {
+    Gone,
+}
+
+unsafe extern function<F>!Missing needed<F>(copy ptr<uint8> address) {
+    if address == null<uint8> {
+        return Missing::Gone;
+    }
+    return address as extern function<F>;
+}
+
+bool loaded<F>(copy extern function<F> command) {
+    return unsafe { command as ptr<uint8>; } != null<uint8>;
+}
+
+type Table<F> {
+    extern function<F> entry;
+}
+
+extern "C" int32 twice(copy int32 x) {
+    return x * 2;
+}
+
+int main() {
+    ptr<uint8> address = unsafe { twice as ptr<uint8>; };
+    extern function<int32(copy int32)>!Missing found = unsafe { needed::<function<int32(copy int32)>>(copy address); };
+    switch by found {
+        ok call => {
+            int32 got = unsafe { call(21); };
+            println(ref format "{got} {loaded(copy call)}");
+        }
+        error why => { println("gone"); }
+    }
+    extern function<int32(copy int32)>!Missing none_there = unsafe { needed::<function<int32(copy int32)>>(null<uint8>); };
+    println(ref format "{(ref none_there).is_error()}");
+    Table<function<int32(copy int32)>> table = new Table<function<int32(copy int32)>>(twice);
+    println(ref format "{unsafe { (table.entry)(4); }} {loaded(copy table.entry)}");
+    return 0;
+}

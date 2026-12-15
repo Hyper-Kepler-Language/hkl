@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/life_ref_field_errors.hkl:19:16: error: this returns a reference to the place `self` points at, but the result of `child` may only refer to what is in that place: hand back a value read out of it, or give the result the lifetime of `self`, like `<a>` after `child`, and `ref<a>` on the result and on `self`
+    |
+ 19 |         return new Child(ref self.owner);
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_ref_field_errors.hkl:29:16: error: this returns a reference to the place `self` points at, but the result of `child` may only refer to what is in that place: hand back a value read out of it, or give the result the lifetime of `self`, like `<a>` after `child`, and `ref<a>` on the result and on `self`
+    |
+ 29 |         return new Child(ref self.owner);
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_ref_field_errors.hkl:39:12: error: this returns a reference to `owner`, which is gone when the function returns
+    |
+ 39 |     return new Child(ref view.owner);
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_ref_field_errors.hkl:48:10: error: `owner` cannot be moved: `seen` still refers to it
+    |
+ 48 |     take(move owner);
+    |          ^^^^^^^^^^
+
+4 errors

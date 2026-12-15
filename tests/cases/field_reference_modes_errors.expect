@@ -1,0 +1,43 @@
+check: 1
+--- messages
+tests/cases/field_reference_modes_errors.hkl:19:31: error: the field `count` is declared `ref`: it refers to the place it is given, so give it with `ref`, not `copy`
+    |
+ 19 |         return Made { count = copy other; };
+    |                               ^^^^^^^^^^
+
+tests/cases/field_reference_modes_errors.hkl:25:21: error: the field `count` is declared `ref`: it refers to the place it is given, so give it with `ref`, not `copy`
+    |
+ 25 |     return new Seen(copy count);
+    |                     ^^^^^^^^^^
+
+tests/cases/field_reference_modes_errors.hkl:30:23: error: the field `count` is declared `ref`: it refers to the place it is given, so give it with `ref`, not `copy`
+    |
+ 30 |     Seen a = new Seen(copy count);
+    |                       ^^^^^^^^^^
+
+tests/cases/field_reference_modes_errors.hkl:31:23: error: the field `count` is declared `ref`: it refers to the place it is given, so give it with `ref`, not `move`
+    |
+ 31 |     Seen b = new Seen(move count);
+    |                       ^^^^^^^^^^
+
+tests/cases/field_reference_modes_errors.hkl:33:23: error: the field `count` is declared `ref`: it refers to the place it is given, so give it with `ref`, not `deep`
+    |
+ 33 |     Seen c = new Seen(deep second);
+    |                       ^^^^^^^^^^^
+
+tests/cases/field_reference_modes_errors.hkl:34:29: error: the field `count` is declared `borrow`: it refers to the place it is given, so give it with `borrow`, not `copy`
+    |
+ 34 |     Changer d = new Changer(copy second);
+    |                             ^^^^^^^^^^^
+
+tests/cases/field_reference_modes_errors.hkl:35:29: error: the field `count` is declared `borrow`: it refers to the place it is given, so give it with `borrow`, not `move`
+    |
+ 35 |     Changer e = new Changer(move second);
+    |                             ^^^^^^^^^^^
+
+tests/cases/field_reference_modes_errors.hkl:38:27: error: the field `count` is declared `ref`: it refers to the place it is given, so give it with `ref`, not `copy`
+    |
+ 38 |         Seen f = new Seen(third);
+    |                           ^^^^^
+
+8 errors

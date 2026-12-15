@@ -114,7 +114,7 @@ public void walk_expr<V: ExprVisitor>(borrow V visitor, borrow Expr expr) {
             walk_expr(borrow visitor, borrow callee);
             walk_exprs(borrow visitor, borrow args);
         }
-        ExprKind::MethodCall (receiver, name, args) => {
+        ExprKind::MethodCall (receiver, name, method_generics, args) => {
             walk_expr(borrow visitor, borrow receiver);
             walk_exprs(borrow visitor, borrow args);
         }

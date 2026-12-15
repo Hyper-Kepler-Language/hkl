@@ -1,0 +1,13 @@
+// What a type built on `ptr<T>` holds counts for what it refers to: a channel carries
+// no `List<str>` and no `Shared<str>`, which are views through the `T` they hold.
+import std::list;
+import std::string;
+import std::sync;
+
+int main() {
+    Channel<List<str>> texts = new Channel<List<str>>(1);
+    Channel<Shared<str>> shared = new Channel<Shared<str>>(1);
+    Channel<List<String>> owned = new Channel<List<String>>(1);
+    Channel<ptr<uint8>> raw = new Channel<ptr<uint8>>(1);
+    return 0;
+}

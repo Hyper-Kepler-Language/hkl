@@ -322,7 +322,19 @@ public void show_type(ref Ty ty, borrow String out) {
             }
             if is_extern_function(ref ty) {
                 (borrow out).push_str("extern ");
-                show_type(ref args[0], borrow out);
+                // `extern function<F>`, where a generic parameter stands for the
+                // function type.
+                bool is_function_type = switch by args[0] {
+                    Ty::Function (params, ret) => true,
+                    default => false,
+                };
+                if is_function_type {
+                    show_type(ref args[0], borrow out);
+                } else {
+                    (borrow out).push_str("function<");
+                    show_type(ref args[0], borrow out);
+                    (borrow out).push_str(">");
+                }
                 return;
             }
             if (ref name).equals("Live") && (ref args).len() == 1 {

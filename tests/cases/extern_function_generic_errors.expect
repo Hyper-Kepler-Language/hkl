@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/extern_function_generic_errors.hkl:5:41: error: `extern function<...>` takes a function type, as in `extern function<int32(copy int32)>`, or a generic parameter that stands for one, as in `extern function<F>`
+   |
+ 5 | bool not_a_function(copy ExternFunction<int32> command) {
+   |                                         ^^^^^
+
+tests/cases/extern_function_generic_errors.hkl:9:44: error: `extern function<...>` takes a function type, as in `extern function<int32(copy int32)>`, or a generic parameter that stands for one, as in `extern function<F>`
+   |
+ 9 | bool through_an_alias(copy extern function<Callback> command) {
+   |                                            ^^^^^^^^
+
+2 errors

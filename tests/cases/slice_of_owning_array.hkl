@@ -1,0 +1,39 @@
+// `ref` or `borrow` of an array where a slice is wanted is a view of the array,
+// whatever its elements own: nothing is taken out of it.
+import std::io;
+import std::list;
+import std::string;
+
+type Item { List<int> parts; }
+type Holder { Item[] items; int[] numbers; }
+extend Holder with Zero { }
+
+int count(ref Holder holder) {
+    mut int total = 0;
+    for (ref Item item in ref holder.items) {
+        total += (ref item.parts).len();
+    }
+    return total;
+}
+
+void grow(borrow Item[] items) {
+    (borrow items[0].parts).push(4);
+}
+
+int main() {
+    int[2] numbers = [1, 2];
+    mut Item[2] items = [new Item(new List<int>()), new Item(new List<int>())];
+    (borrow items[1].parts).push(3);
+    mut Holder holder = new Holder();
+    holder.numbers = ref numbers;
+    holder.items = ref items;
+    println(ref format "{count(ref holder)} parts, {(ref holder.numbers).len()} numbers");
+    Holder made = new Holder(ref items, ref numbers);
+    println(ref format "{count(ref made)} parts");
+    Item[] seen = ref items;
+    println(ref format "{(ref seen).len()} items");
+    mut Item[] changing = borrow items;
+    grow(borrow changing);
+    println(ref format "{(ref items[0].parts).len()} in the first");
+    return 0;
+}

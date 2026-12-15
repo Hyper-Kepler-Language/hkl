@@ -1,0 +1,54 @@
+// A `Cell` holds only what refers to nothing. What is in it is changed through a
+// `ref`, where the borrow checker cannot follow it: a view kept there could outlive
+// what it views, through the variable, a `ref` to it, or another owner of the cell.
+import std::io;
+import std::list;
+import std::memory;
+import std::string;
+import std::sync;
+
+type Instance { Cell<str> label; }
+type Device { ref Instance instance; int handle; }
+type Surface { String name; }
+
+extend Device {
+    void join<b>(ref<b> self, ref<b> Surface surface) {
+        (ref self.instance.label).set((ref surface.name).as_str());
+    }
+}
+
+// A generic type passes the need on to where it is used with a real type.
+type Slot<T> { Cell<T> value; }
+
+extend<T> Slot<T> {
+    Slot<T> new(move T value) {
+        return Slot<T> { value = new Cell<T>(move value); };
+    }
+
+    void put(ref self, move T value) {
+        (ref self.value).set(move value);
+    }
+}
+
+int main() {
+    Instance instance = new Instance(new Cell<str>("none"));
+    Shared<Cell<str>> shared = new Shared<Cell<str>>(new Cell<str>("none"));
+    {
+        String text = new String("gone after the block");
+        Shared<Cell<str>> other = (ref shared).share();
+        (ref other).get().set((ref text).as_str());
+    }
+    Cell<List<str>> names = new Cell<List<str>>(new List<str>());
+    Cell<Shared<str>> owned_view = new Cell<Shared<str>>(new Shared<str>("text"));
+    Cell<function<int()>> action = new Cell<function<int()>>(function int() { return 1; });
+    Slot<str> slot = new Slot<str>("text");
+    Slot<String> fine = new Slot<String>(new String("an owned text"));
+    (ref fine).put(new String("another"));
+    // A `Checked` keeps its value in a `Cell`.
+    Checked<str> checked = new Checked<str>("text");
+    // A `Cell` of what refers to nothing is fine.
+    Cell<int> count = new Cell<int>(0);
+    Cell<String> name = new Cell<String>(new String("a name"));
+    (ref name).set(new String("another name"));
+    return 0;
+}

@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/method_generic_args_errors.hkl:16:13: error: `bytes` takes 1 generic argument, but 2 were given
+    |
+ 16 |     int a = (ref room).bytes::<int, int>();
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/method_generic_args_errors.hkl:17:13: error: `plain` takes 0 generic arguments, but 1 were given
+    |
+ 17 |     int b = (ref room).plain::<int>();
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/method_generic_args_errors.hkl:18:13: error: `sized` takes 1 generic argument, but 2 were given
+    |
+ 18 |     int c = sized::<int, uint8>();
+    |             ^^^^^^^^^^^^^^^^^^^^^
+
+3 errors

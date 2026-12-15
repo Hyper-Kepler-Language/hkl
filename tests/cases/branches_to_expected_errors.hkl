@@ -1,0 +1,39 @@
+// A branch that does not fit the type that is wanted is shown where it is; an `if`
+// without `else` gives no value.
+import std::io;
+
+enum Problem {
+    Empty,
+}
+
+enum Other {
+    Wrong,
+}
+
+int!Problem wrong_arm(copy int code) {
+    return switch by code {
+        0 => 7,
+        1 => Other::Wrong,
+        default => Problem::Empty,
+    };
+}
+
+int!Problem no_value(copy int code) {
+    return switch by code {
+        0 => 7,
+        default => { println("nothing"); }
+    };
+}
+
+int!Problem no_else(copy int code) {
+    return if code == 0 { 7; };
+}
+
+int? text_or_none(copy int code) {
+    int? found = if code == 3 { "three"; } else { none; };
+    return found;
+}
+
+int main() {
+    return 0;
+}

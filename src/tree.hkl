@@ -249,7 +249,12 @@ public DebugFile debug_file(ref str name, copy int start, ref str text) {
         }
     }
     mut List<int> line_starts = new List<int>();
-    (borrow line_starts).push(copy start);
+    // The byte order mark of UTF-8 at the start of a file is not part of its first line.
+    mut int first_line = copy start;
+    if (ref text).len() >= 3 && (ref text).byte(0) == 0xEF && (ref text).byte(1) == 0xBB && (ref text).byte(2) == 0xBF {
+        first_line = start + 3;
+    }
+    (borrow line_starts).push(copy first_line);
     for (int i in 0..(ref text).len()) {
         if (ref text).byte(copy i) == '\n' {
             (borrow line_starts).push(start + i + 1);
@@ -957,11 +962,12 @@ private void dump_expr(borrow String out, copy int depth, ref Expr expr, copy bo
             dump_expr(borrow out, copy inner, ref callee, false);
             dump_exprs(borrow out, copy inner, ref args);
         }
-        ExprKind::MethodCall (receiver, name, args) => {
+        ExprKind::MethodCall (receiver, name, method_generics, args) => {
             open(borrow out, copy depth, "methodcall ");
             put(borrow out, ref name);
             close(borrow out, copy span);
             dump_expr(borrow out, copy inner, ref receiver, false);
+            dump_types(borrow out, copy inner, ref method_generics);
             dump_exprs(borrow out, copy inner, ref args);
         }
         ExprKind::Field (receiver, name) => {

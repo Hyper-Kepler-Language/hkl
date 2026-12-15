@@ -1,0 +1,6 @@
+check: 0
+tests/cases/byte_order_mark.hkl: ok, 1 declarations
+--- messages
+--- run: 0
+read
+--- messages

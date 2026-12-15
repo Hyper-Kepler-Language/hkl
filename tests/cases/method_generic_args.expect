@@ -1,0 +1,6 @@
+check: 0
+tests/cases/method_generic_args.hkl: ok, 8 declarations
+--- messages
+--- run: 0
+32 4 2 5 6 8
+--- messages

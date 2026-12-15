@@ -1141,8 +1141,9 @@ private void expand_expr(borrow Expander x, borrow Expr expr) {
             expand_expr(borrow x, borrow callee);
             expand_exprs(borrow x, borrow args);
         }
-        ExprKind::MethodCall (receiver, name, args) => {
+        ExprKind::MethodCall (receiver, name, method_generics, args) => {
             expand_expr(borrow x, borrow receiver);
+            expand_types(borrow x, borrow method_generics);
             expand_exprs(borrow x, borrow args);
         }
         ExprKind::Cast (value, ty) => {
@@ -1303,11 +1304,11 @@ private ExprKind build_text(move List<FormatPart> given, copy Span span, ref str
         switch by (borrow parts).remove((ref parts).len() - 1) {
             FormatPart::Text text => {
                 (borrow args).push(new Expr(ExprKind::Str(move text), placed(copy span, 5)));
-                (borrow stmts).push(Stmt::Run(new Expr(ExprKind::MethodCall(heap borrowed_text(ref name, copy span), new String("push_str"), move args), placed(copy span, 6))));
+                (borrow stmts).push(Stmt::Run(new Expr(ExprKind::MethodCall(heap borrowed_text(ref name, copy span), new String("push_str"), new List<Type>(), move args), placed(copy span, 6))));
             }
             FormatPart::Value value => {
                 (borrow args).push(borrowed_text(ref name, copy span));
-                (borrow stmts).push(Stmt::Run(new Expr(ExprKind::MethodCall(heap shown_value(move value), new String("show"), move args), placed(copy span, 6))));
+                (borrow stmts).push(Stmt::Run(new Expr(ExprKind::MethodCall(heap shown_value(move value), new String("show"), new List<Type>(), move args), placed(copy span, 6))));
             }
             FormatPart::Formed (value, form) => {
                 // `{x:>8}` is `(ref x).show_as(borrow out, ref new Form(8, ' ', '>', ...))`.
@@ -1345,7 +1346,7 @@ private ExprKind build_text(move List<FormatPart> given, copy Span span, ref str
                 Expr made_form = new Expr(ExprKind::New(move form_type, move fields), new Span(copy colon, colon + 11));
                 (borrow args).push(borrowed_text(ref name, copy span));
                 (borrow args).push(new Expr(ExprKind::Passed(Mode::Ref, heap move made_form), new Span(copy colon, colon + 12)));
-                (borrow stmts).push(Stmt::Run(new Expr(ExprKind::MethodCall(heap shown_value(move value), new String(ref method), move args), placed(copy span, 6))));
+                (borrow stmts).push(Stmt::Run(new Expr(ExprKind::MethodCall(heap shown_value(move value), new String(ref method), new List<Type>(), move args), placed(copy span, 6))));
             }
         }
     }

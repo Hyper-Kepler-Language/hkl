@@ -1,0 +1,8 @@
+check: 0
+tests/cases/extern_function_generic.hkl: ok, 6 declarations
+--- messages
+--- run: 0
+42 true
+true
+8 true
+--- messages

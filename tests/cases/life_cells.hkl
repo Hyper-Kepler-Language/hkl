@@ -1,0 +1,44 @@
+// A `Cell` holds only what refers to nothing, so joined parameters do not keep each
+// other through one: an `Atomic` that the device and the surface reach through a
+// `ref` field changes nothing about the order they are released in.
+import std::io;
+import std::string;
+import std::sync;
+
+// An instance that counts in an `Atomic`, a `Cell<int>`, reached by the device and
+// the surface through a `ref` field.
+type Instance { Atomic count; }
+extend Instance with Drop {
+    void drop(borrow self) { println(ref format "instance goes after {(ref self.count).get()}"); }
+}
+
+type Device { ref Instance instance; int handle; }
+extend Device with Drop {
+    void drop(borrow self) { println("device goes"); }
+}
+
+type Surface { ref Instance instance; int handle; }
+extend Surface with Drop {
+    void drop(borrow self) { println("surface goes"); }
+}
+
+type Swapchain<a> { ref Device device; ref Surface surface; }
+extend<a> Swapchain<a> with Drop {
+    void drop(borrow self) { println("swapchain goes"); }
+}
+
+extend Device {
+    Swapchain<b> join<b>(ref<b> self, ref<b> Surface surface) {
+        (ref self.instance.count).add(1);
+        return new Swapchain(ref self, ref surface);
+    }
+}
+
+int main() {
+    Instance instance = new Instance(new Atomic(0));
+    Surface surface = new Surface(ref instance, 1);
+    Device device = new Device(ref instance, 2);
+    Swapchain swapchain = (ref device).join(ref surface);
+    println("joined");
+    return 0;
+}

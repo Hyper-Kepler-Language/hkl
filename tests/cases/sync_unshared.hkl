@@ -1,0 +1,23 @@
+// `Unshared` takes `Share` away and keeps `Send`: a device with one can go to another
+// task, with all it owns, and it has no size.
+import std::io;
+import std::list;
+import std::string;
+import std::sync;
+
+type Device { Unshared one_task; int handle; List<int> queue; }
+extend Device with Zero { }
+
+routine int handle_of(move Device device) {
+    return device.handle + (ref device.queue).len();
+}
+
+int main() {
+    mut Device device = new Device(new Unshared(), 7, new List<int>());
+    (borrow device.queue).push(1);
+    group tasks;
+    int got = wait invoke handle_of(move device) in tasks;
+    Device zero = new Device();
+    println(ref format "{got} {size_of::<Unshared>()} {size_of::<Device>() == size_of::<(int, List<int>)>()} {zero.handle}");
+    return 0;
+}

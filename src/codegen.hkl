@@ -4608,6 +4608,10 @@ private Ty stmt_concrete(ref Ty ty) {
 
 // The value itself: read from memory if that is where it is.
 private String operand(borrow Gen g, ref Module module, ref Val value, copy Span span) {
+    // What a `return` or a `panic` gives, in code that never runs.
+    if is_never(strip(ref value.ty)) && (ref value.op).len() == 0 {
+        return new String("zeroinitializer");
+    }
     if !value.mem {
         return new String(ref value.op);
     }
@@ -5561,6 +5565,10 @@ private Val routine_retyped(borrow Gen g, ref Module module, move Val value, ref
 // Turns `value` into a value of type `to` and returns it: follows or takes
 // references, wraps plain values into `T?` and `T!`, and widens numbers.
 private String coerce(borrow Gen g, ref Module module, move Val value, ref Ty to, copy Span span) {
+    // What a `return` or a `panic` gives, in code that never runs.
+    if is_never(strip(ref value.ty)) && (ref value.op).len() == 0 {
+        return new String("zeroinitializer");
+    }
     // A routine used as a plain function: the function inside it.
     if is_function(strip(ref to)) && is_routine_value(strip(ref value.ty)) {
         Val held = deref(borrow g, ref module, move value);
@@ -6001,13 +6009,27 @@ private Val expr1_expr_inner(borrow Gen g, ref Module module, ref Expr expr, cop
         }
         ExprKind::Call (callee, args) => {
             switch by callee.kind {
-                ExprKind::Path segments => { return call_path(borrow g, ref module, ref segments, ref args, ref expr, copy want); }
+                ExprKind::Path segments => {
+                    Val made = call_path(borrow g, ref module, ref segments, ref args, ref expr, copy want);
+                    // A `panic` does not come back.
+                    if is_never(ty_of(ref g, ref expr)) {
+                        ins(borrow g, "unreachable");
+                        g.terminated = true;
+                        return never();
+                    }
+                    return made;
+                }
                 default => {}
             }
             Val callee_val = gen_expr(borrow g, ref module, ref callee, true);
-            return call_value(borrow g, ref module, move callee_val, ref args, copy want, copy span);
+            // A field that holds a function is named where a call of it fails.
+            String called = switch by callee.kind {
+                ExprKind::Field (receiver, field_name) => new String(ref field_name),
+                default => new String(""),
+            };
+            return call_value(borrow g, ref module, move callee_val, ref args, copy want, copy span, ref called);
         }
-        ExprKind::MethodCall (recv, name, args) => {
+        ExprKind::MethodCall (recv, name, method_generics, args) => {
             return expr1_method_call(borrow g, ref module, ref recv, ref name, ref args, copy want, copy span);
         }
         ExprKind::Field (recv, name) => {
@@ -8141,8 +8163,9 @@ private List<String> gen_args(borrow Gen g, ref Module module, ref List<Expr> ar
     return ops;
 }
 
-// Calls a function value.
-private Val call_value(borrow Gen g, ref Module module, move Val callee, ref List<Expr> args, copy bool want, copy Span span) {
+// Calls a function value. `called` is the name of the variable or the field that
+// holds it, if it has one.
+private Val call_value(borrow Gen g, ref Module module, move Val callee, ref List<Expr> args, copy bool want, copy Span span, ref str called) {
     mut Val target = deref(borrow g, ref module, move callee);
     // A routine as a value: the function, and the size of the stack it asks for.
     // An `invoke` that names live values uses the code that takes them.
@@ -8167,7 +8190,7 @@ private Val call_value(borrow Gen g, ref Module module, move Val callee, ref Lis
         String code = operand(borrow g, ref module, ref code_part, copy span);
         List<Ty> c_params = expr2_fn_params(ref code_ty);
         List<String> c_ops = gen_args(borrow g, ref module, ref args, ref c_params);
-        return expr2_extern_value_call(borrow g, ref module, ref code, ref c_params, expr2_fn_ret(ref code_ty), move c_ops, copy want, copy span);
+        return expr2_extern_value_call(borrow g, ref module, ref code, ref c_params, expr2_fn_ret(ref code_ty), move c_ops, copy want, copy span, ref called);
     }
     // A closure made with `heap`: the function value is at the start of its allocation.
     Ty boxed_fn = expr2_boxed_fn(ref target.ty);
@@ -8462,12 +8485,15 @@ private String expr2_extern_cast(borrow Gen g, ref Module module, ref str op, re
 }
 
 // Calls a C function through its address, the way C calls it. A call of one that is
-// null stops the program.
-private Val expr2_extern_value_call(borrow Gen g, ref Module module, ref str code, ref List<Ty> params, move Ty ret, move List<String> ops, copy bool want, copy Span span) {
+// null stops the program, and says what was called: `called`, the name of the
+// variable or the field, if there is one.
+private Val expr2_extern_value_call(borrow Gen g, ref Module module, ref str code, ref List<Ty> params, move Ty ret, move List<String> ops, copy bool want, copy Span span, ref str called) {
     flush_consumes(borrow g);
     ExternTypes types = extern_types(borrow g, ref module, ref params, ref ret, copy span);
     String pointer = p(ref g);
-    String checked = call(borrow g, ref pointer, "@hkl_f_hkl_extern_code", ref one_arg(ref pointer, ref code));
+    String called_text = str_const(borrow g, ref called);
+    String called_at = temp(borrow g, ref module, ref called_text, str_ty(), copy span);
+    String checked = call(borrow g, ref pointer, "@hkl_f_hkl_extern_code", ref two_args(ref pointer, ref code, ref pointer, ref called_at));
     mut List<Arg> args = new List<Arg>();
     for (int i in 0..(ref params).len()) {
         if i >= (ref ops).len() || i >= (ref types.list).len() {
@@ -8574,7 +8600,7 @@ private Val call_path(borrow Gen g, ref Module module, ref List<PathSegment> seg
     if (ref segments).len() == 1 {
         // A variable that holds a function.
         switch by find_local(ref g, ref first) {
-            some local => { return call_value(borrow g, ref module, place(ref local.c, deep local.ty), ref args, copy want, copy span); }
+            some local => { return call_value(borrow g, ref module, place(ref local.c, deep local.ty), ref args, copy want, copy span, ref first); }
             none => {}
         }
         // A module-level variable that holds a function.
@@ -8585,7 +8611,7 @@ private Val call_path(borrow Gen g, ref Module module, ref List<PathSegment> seg
                 String ll_type = ll(borrow g, ref module, ref ty, copy span);
                 String global_symbol = sym(ref first);
             String at = global_pointer(ref g, ref format "hkl_g_{global_symbol}", ref ll_type);
-                return call_value(borrow g, ref module, place(ref at, move ty), ref args, copy want, copy span);
+                return call_value(borrow g, ref module, place(ref at, move ty), ref args, copy want, copy span, ref first);
             }
         }
         if !has_fn(ref g, ref first) {
@@ -9685,7 +9711,12 @@ public DebugFile place_file(ref str name, ref str main_name, copy int start, ref
         }
     }
     mut List<int> line_starts = new List<int>();
-    (borrow line_starts).push(copy start);
+    // The byte order mark of UTF-8 at the start of a file is not part of its first line.
+    mut int first_line = copy start;
+    if (ref text).len() >= 3 && (ref text).byte(0) == 0xEF && (ref text).byte(1) == 0xBB && (ref text).byte(2) == 0xBF {
+        first_line = start + 3;
+    }
+    (borrow line_starts).push(copy first_line);
     for (int i in 0..(ref text).len()) {
         if (ref text).byte(copy i) == '\n' {
             (borrow line_starts).push(start + i + 1);
@@ -10289,7 +10320,7 @@ private bool task_own_task_in(ref Expr expr) {
             return false;
         }
         ExprKind::Call (callee, args) => { return task_own_task_in(ref callee) || task_any_own(ref args); }
-        ExprKind::MethodCall (recv, name, args) => { return task_own_task_in(ref recv) || task_any_own(ref args); }
+        ExprKind::MethodCall (recv, name, method_generics, args) => { return task_own_task_in(ref recv) || task_any_own(ref args); }
         ExprKind::Field (recv, name) => { return task_own_task_in(ref recv); }
         ExprKind::TupleField (recv, index) => { return task_own_task_in(ref recv); }
         ExprKind::Try inner => { return task_own_task_in(ref inner); }

@@ -1,0 +1,15 @@
+// A C function as a value that is null, called through a field, stops the program
+// with the name of the field: in a table of functions of a library, which one was
+// not loaded.
+import std::io;
+
+type Commands {
+    extern function<int32(copy int32)> draw;
+}
+
+int main() {
+    Commands commands = new Commands();
+    println("before");
+    int32 drawn = unsafe { (commands.draw)(3); };
+    return 0;
+}

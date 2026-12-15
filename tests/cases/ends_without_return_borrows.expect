@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/ends_without_return_borrows.hkl:14:13: error: `text` was moved away and cannot be used any more
+    |
+ 14 |     return (ref text).len();
+    |             ^^^^^^^^
+
+tests/cases/ends_without_return_borrows.hkl:23:18: error: `text` may have been moved away before this point
+    |
+ 23 |             take(move text);
+    |                  ^^^^^^^^^
+
+tests/cases/ends_without_return_borrows.hkl:26:17: error: `text` may have been moved away before this point
+    |
+ 26 |         return (ref text).len();
+    |                 ^^^^^^^^
+
+3 errors

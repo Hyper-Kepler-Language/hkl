@@ -679,7 +679,9 @@ public enum ExprKind {
     // `Memory { data = data; size = size; }`: builds a value field by field.
     (Type, List<FieldInit>) Init,
     (heap<Expr>, List<Expr>) Call,
-    (heap<Expr>, String, List<Expr>) MethodCall,
+    // `(ref room).bytes::<int>()`: the receiver, the name, the generic arguments
+    // written after `::`, and the arguments.
+    (heap<Expr>, String, List<Type>, List<Expr>) MethodCall,
     (heap<Expr>, String) Field,
     (heap<Expr>, uint64) TupleField,
     (heap<Expr>, heap<Expr>) Index,

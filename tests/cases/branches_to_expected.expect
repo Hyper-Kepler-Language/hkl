@@ -1,0 +1,13 @@
+check: 0
+tests/cases/branches_to_expected.hkl: ok, 6 declarations
+--- messages
+--- run: 0
+ok 7
+ok 8
+odd
+empty
+ok 40
+6 none
+zero
+error
+--- messages

@@ -1329,8 +1329,9 @@ private void link_expr(borrow Linker l, borrow Expr expr) {
             link_expr(borrow l, borrow callee);
             link_exprs(borrow l, borrow args);
         }
-        ExprKind::MethodCall (receiver, name, args) => {
+        ExprKind::MethodCall (receiver, name, method_generics, args) => {
             link_expr(borrow l, borrow receiver);
+            link_types(borrow l, borrow method_generics);
             link_exprs(borrow l, borrow args);
         }
         ExprKind::Cast (value, ty) => {

@@ -27,6 +27,7 @@ import std::fs;
 import std::io;
 import std::list;
 import std::process;
+import std::random;
 import std::string;
 import std::sync;
 import std::text;
@@ -42,6 +43,18 @@ type Outcome {
     // With `--accept`: the expectation was written anew.
     bool accepted;
     String detail;
+}
+
+// What the names of the files of this run start with. Two runs at the same time,
+// also of other copies of the repository, must not write the same files: the
+// milliseconds and the number of the worker are not enough, so a run takes 64 bits
+// from the system.
+String run_tag() {
+    uint64 bits = switch by system_seed() {
+        ok found => found,
+        error problem => now_ms() as uint64,
+    };
+    return format "hkl-test-{bits}";
 }
 
 String temp_dir() {
@@ -118,7 +131,7 @@ String difference(ref str expected, ref str actual) {
 }
 
 // Does one case and says what became of it.
-Outcome do_case(ref str hklc, ref str name, copy bool accept, copy int worker) {
+Outcome do_case(ref str hklc, ref str name, copy bool accept, copy int worker, ref str tag) {
     mut String base = format "{cases_dir}/{name}";
     mut String main_file = format "{cases_dir}/{name}/main.hkl";
     if ends_with(ref name, ".hkl") {
@@ -133,9 +146,9 @@ Outcome do_case(ref str hklc, ref str name, copy bool accept, copy int worker) {
     String dir = temp_dir();
     str slash = if on_windows() { "\\"; } else { "/"; };
     int stamp = now_ms();
-    String out_file = format "{dir}{slash}hkl-test-{stamp}-{worker}.out";
-    String err_file = format "{dir}{slash}hkl-test-{stamp}-{worker}.err";
-    String exe_file = format "{dir}{slash}hkl-test-{stamp}-{worker}.exe";
+    String out_file = format "{dir}{slash}{tag}-{stamp}-{worker}.out";
+    String err_file = format "{dir}{slash}{tag}-{stamp}-{worker}.err";
+    String exe_file = format "{dir}{slash}{tag}-{stamp}-{worker}.exe";
 
     int checked = shell(ref format "\"{hklc}\" check \"{main_file}\" > \"{out_file}\" 2> \"{err_file}\"");
     String check_out = content(ref out_file);
@@ -185,10 +198,10 @@ Outcome do_case(ref str hklc, ref str name, copy bool accept, copy int worker) {
 }
 
 // Takes cases until there are no more.
-routine void work(move Receiver<String> names, move Sender<Outcome> done, ref str hklc, copy bool accept, copy int worker) {
+routine void work(move Receiver<String> names, move Sender<Outcome> done, ref str hklc, copy bool accept, copy int worker, ref str tag) {
     mut Receiver<String> mine = move names;
     for (String name in borrow mine) {
-        switch by (ref done).send(do_case(ref hklc, ref name, copy accept, copy worker)) {
+        switch by (ref done).send(do_case(ref hklc, ref name, copy accept, copy worker, ref tag)) {
             ok => {}
             error problem => { return; }
         }
@@ -196,11 +209,10 @@ routine void work(move Receiver<String> names, move Sender<Outcome> done, ref st
 }
 
 // The names of the cases: every `.hkl` file and every directory with a `main.hkl`.
-List<String> case_names(ref str filter) {
+List<String> case_names(ref str filter, ref str tag) {
     String dir = temp_dir();
     str slash = if on_windows() { "\\"; } else { "/"; };
-    int stamp = now_ms();
-    String listing = format "{dir}{slash}hkl-test-{stamp}-names.txt";
+    String listing = format "{dir}{slash}{tag}-names.txt";
     if on_windows() {
         shell(ref format "dir /b \"tests\\cases\" > \"{listing}\"");
     } else {
@@ -245,7 +257,8 @@ int main(copy str[] args) {
         return 2;
     }
 
-    List<String> names = case_names(ref filter);
+    String tag = run_tag();
+    List<String> names = case_names(ref filter, ref tag);
     int count = (ref names).len();
     if count == 0 {
         eprintln("no cases found: run this from the root of the repository");
@@ -263,7 +276,7 @@ int main(copy str[] args) {
         }
     }
     for (int i in 0..workers) {
-        invoke work((ref todo).receiver(), (ref finished).sender(), ref hklc, copy accept, copy i) in tasks;
+        invoke work((ref todo).receiver(), (ref finished).sender(), ref hklc, copy accept, copy i, ref tag) in tasks;
     }
 
     mut int failed = 0;

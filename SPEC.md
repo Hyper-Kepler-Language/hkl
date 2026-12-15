@@ -26,6 +26,8 @@ Guiding rules:
   unambiguous against `a < b > c`.
 - Statements end with `;`.
 - Comments: `// line` and `/* block */`.
+- A source file is UTF-8. A byte order mark at its start (which Windows PowerShell
+  writes) is skipped.
 - Paths use `::` (`Shape::Circle`, `std::io`).
 
 ## Primitive types
@@ -605,8 +607,9 @@ extend Picker {
   (`ref<a> str`), or as an argument of a type that declares one (`Holder<a>`), and
   only where a function is declared (see "Where a lifetime is written" below).
 - Parameters that name the same lifetime are joined: what one refers to may be stored
-  in the other, if that one is a `borrow`, or a `ref` to a type that holds a `Cell`
-  (`(ref cell).set(view)` keeps `view` in `cell`).
+  in the other, if that one is a `borrow`. Nothing is stored through a `ref`: a
+  `Cell`, which is changed through one, holds only what refers to nothing (see
+  "Values with several owners").
 - A generic parameter is a name too: `List<T>::push(borrow self, move T value)` keeps
   `value`, since both name `T`. In an interface, `self` names the parameters of the
   interface.
@@ -785,7 +788,15 @@ Holder held = new Holder(copy step, fresh());   // `fresh()` belongs to `held`
   in it captures, is gone when the function returns: nothing the caller lent may keep
   a reference to it.
 - A reference to an element of a slice, or to what a `ref` field points at, refers to
-  where the slice or the field points, not to the variable that holds it.
+  where the slice or the field points, not to the variable that holds it. That holds
+  for the `ref` field itself too: `ref self.owner` of a field `ref Owner owner` refers
+  to the owner, so a method of a view can hand it on in a result that names the
+  lifetime of what `self` refers to (`Child<a> child(ref self)` of a `View<a>`).
+- A `ref` or `borrow` field refers to the place it is given. In `new` and in a value
+  built field by field it is given with `ref` or `borrow`, or as a value made right
+  there; a value taken out of a place with `copy`, `move` or `deep` is no place: "the
+  field `owner` is declared `ref`: it refers to the place it is given, so give it with
+  `ref`, not `copy`".
 - A reference to a part of what a call gives refers to what the call refers to:
   `ref (ref table).get(ref key).name` and `ref (*box_of(ref holder)).name` keep
   `table` and `holder` from being changed while they are in use.
@@ -893,6 +904,9 @@ seen[0] = 10;                               // error: made with `ref`
 void double_all(borrow int[] items) { items[0] = items[0] * 2; }
 ```
 
+- `ref` or `borrow` of an array, or of a slice, where a slice is wanted
+  (`holder.items = ref items;`) is a view of it, whatever its elements own: nothing is
+  taken out of the reference.
 - What a slice views is changed through it (`items[0] = v`, `borrow items[0]`,
   `borrow items` handed to a call) only if the slice was made with `borrow`: from a
   `borrow` of an array or a list (`(borrow numbers)[0..2]`,
@@ -922,7 +936,10 @@ Limits:
   closure. A reference into it keeps `boxed` from being given a new value, moved or
   changed there while the reference is in use, and nothing is changed through it that
   could not be changed through `boxed.name`.
-- What is behind a `ptr<T>` is not tracked. `unsafe` code is responsible for it.
+- What is behind a `ptr<T>` is not tracked. `unsafe` code is responsible for it. It is
+  not the variable that holds the pointer: writing through the pointer (`bag[0] =
+  ...`) and borrowing what it leads to for changing (`(borrow bag[0].items).push(1)`)
+  need no `mut` on that variable, also when it is a `ref`.
 - Inside a generic function, a value of a generic parameter is taken to be a view: it
   may refer to what the arguments refer to. Where the function is used, the types are
   known.
@@ -1301,7 +1318,8 @@ extend Player with Weight auto;
   without an `auto` version means the interface cannot be implemented with `auto`.
 - `Show` from `std::string` has an `auto` version: `extend Player with Show auto;`
   makes `format "{player}"` give `Player { name: Ann hp: 10 }`, and an enum
-  `Shape::Circle { 0: 3 }`.
+  `Shape::Circle { 0: 3 }`. A type without fields and a variant that carries nothing
+  are their names alone: `Empty`, `Status::Ok`.
 
 ### A type made of parts
 
@@ -1909,6 +1927,15 @@ manager, their parent and the code of the game all hold, these types are for it.
 - A `Cell<T>` holds a value that can be copied, like a number: `get()` gives a copy
   and `set` puts a new value in, without any check, because nothing can refer into
   it. It is the type everything above is built on.
+- What a `Cell` holds refers to nothing: no reference, slice, `str`, function value
+  or value of an interface, and no type that holds one, also behind a `ptr` (a
+  `List<str>`, a `Shared<str>`). What is in a cell is changed through a `ref`, where
+  the borrow checker does not follow it, so a view put there could outlive what it
+  views, through another owner of the cell as well. `new Cell<str>(...)` is the error
+  "the constructor of `Cell` puts its `T` in a `Cell`, but a `str` refers to memory it
+  does not own: ...". Generic code that puts its `T` in a cell (`Checked<T>`, a type
+  of the program with a `Cell<T>` field) passes the rule on to its `T`, and it is
+  checked where the code is used with a real type, as the copy rule is.
 
 ## Arenas and pools
 
@@ -3419,7 +3446,10 @@ unsafe extend Counter with Share {
   that is an error ("a type can be `Share` only by what it is made of, or by a promise
   that the compiler cannot check: write `unsafe extend ... with Share { }`"), and
   `unsafe` goes in front of no other `extend` block. Only the package that declares
-  the type makes that promise (see "What tasks share").
+  the type makes that promise (see "What tasks share"). A type that may go to another
+  task but is used by one task at a time has a field of `std::sync::Unshared`, which
+  has no size and takes away `Share` and nothing else: `type Device { Unshared
+  one_task; ... }`.
 
 ### The pointer to nothing
 
@@ -3510,7 +3540,8 @@ ptr<uint8> address = unsafe { c_cos as ptr<uint8>; };
   function `extern "C"`.
 - A call through it needs `unsafe`: nothing is known about the code it leads to. It
   is made the way C calls. A call of one that is null stops the program, as an index
-  out of range does: "hkl: an `extern function` that is null was called". That costs
+  out of range does: "hkl: an `extern function` that is null was called: `draw`",
+  with the name of the variable or the field that was called, if it has one. That costs
   one compare next to a call into C, and a table of functions of a library is null
   until it is loaded, so calling one too early is a mistake worth a message rather
   than a jump to address zero. `--release` keeps the check.
@@ -3527,6 +3558,12 @@ ptr<uint8> address = unsafe { c_cos as ptr<uint8>; };
 - `extern function<...>` is the type `ExternFunction<F>` of the built-in file
   underneath, where `F` is the function type, but the compiler writes it in its
   messages the way a program does: `extern function<int32(int32)>`.
+- Generic code names it with a generic parameter for the function type:
+  `bool loaded<F>(copy extern function<F> command)`, `unsafe extern function<F>!E
+  needed<F>(...)`. Such a value is copied, compared, turned into a `ptr<uint8>` and
+  back, and stored like any other; it is called only where its function type is
+  known, since where `F` is a parameter what it takes is not. Between `<` and `>`
+  stands a function type or a generic parameter, nothing else.
 
 A parameter of a function of C declared with a plain `function<...>` type
 (`copy function<ptr<uint8>(copy ptr<uint8>)> start`) still takes a function of hkl
@@ -3770,7 +3807,11 @@ These were not discussed; they are the parser's current behaviour and open to ch
 - An arm body is a block, or an expression followed by `,`.
 - `a..b` is a range.
 - Explicit generic arguments on a lowercase function need `::<`: `max::<int>(a, b)`.
-  After an uppercase name, `<` opens them directly: `new List<int>()`.
+  A method takes them the same way, after its name: `(ref room).bytes::<int>()`.
+  They are as many as the function or method has generic parameters of its own (a
+  lifetime may be left out); a method is not given those of its type, which come
+  from the receiver. After an uppercase name, `<` opens them directly:
+  `new List<int>()`.
 - `if`, `while`, `for`, `switch`, `unsafe` and `{ }` need no `;` when used as a statement.
 - A generic extension declares its parameters after `extend`: `extend<T: Ordered> List<T> { ... }`.
 - An interface lists required interfaces after `:`: `interface Ordered: Equal { ... }`.
@@ -3811,7 +3852,16 @@ These were not discussed; they are the parser's current behaviour and open to ch
 ## Provisional rules chosen while writing the type checker
 
 - A function that returns a value must end with `return`. The value of the last statement
-  of a function body is not returned implicitly.
+  of a function body is not returned implicitly. It may instead end with something that
+  does not come back: a `while true` without a `break` of its own (a `break` inside a
+  loop in it belongs to that loop), or a call of `panic`. `true` must be written out:
+  a condition that only happens to hold does not count.
+- A call of the built-in `panic` does not come back, like a `return`: it fits where a
+  value of any type is wanted (`default => panic("no such device"),` as a branch whose
+  value is used, `int n = panic("...");`), and nothing after it is checked for moves,
+  since nothing after it runs. There is no type for this that a program can write; it
+  is what `return`, `break` and `continue` already are. A function of the program
+  that calls `panic` is not such a call: calling it counts as coming back.
 - A function returning `T!E` may `return` a `T` or an `E`: `return Error::NotFound;`.
 - A string literal is a `str`. It does not become a `String` by itself, because that would
   allocate invisibly: write `new String("text")`.
@@ -3847,6 +3897,12 @@ These were not discussed; they are the parser's current behaviour and open to ch
   `dynamic<...>` only the listed variants may and must appear; over other values (except
   `bool` with both cases) it needs `default`.
 - `if` and `switch by` branches may have different types when the value is not used.
+  Where the value goes somewhere with a type (a `return`, a variable declared with its
+  type, an assignment, an argument of a call), each branch is checked against that
+  type and converted to it, as a `return` of it would be: in a function that returns
+  `int!Problem`, `return switch by code { 0 => 7, default => Problem::Empty, };` is
+  `return 7;` or `return Problem::Empty;`. A branch that does not fit is shown where it
+  is. An `if` without `else` gives no value.
 - A `type` or `enum` may not contain itself except behind `heap<T>`, `ptr<T>` or a list.
 - `==` and `!=` work on any two values of the same type. Two `heap<T>` are equal when
   what they hold is.
@@ -4127,7 +4183,8 @@ change_all(borrow [move text]);           // fine
   value, and `move data[i]` takes the value out without marking anything. This is what
   `List` is built on.
 - `size_of::<T>()` gives the size of a `T` in bytes.
-- `panic("message")` stops the program with exit code 101. It writes the message and,
+- `panic("message")` stops the program with exit code 101, and so does not come back
+  (see "Provisional rules chosen while writing the type checker"). It writes the message and,
   on a second line, where the `panic` is written:
 
   ```

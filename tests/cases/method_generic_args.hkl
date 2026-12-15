@@ -1,0 +1,49 @@
+// A method is given its generic arguments after `::`, as a function is:
+// `(ref room).bytes::<int>()`. They may be given where nothing else says what they
+// are, and where they could be worked out.
+import std::io;
+import std::list;
+import std::string;
+
+type Room { int size; }
+
+extend Room {
+    int bytes<T>(ref self) { return size_of::<T>() * self.size; }
+    U pick<T, U>(ref self, copy T first, copy U second) { return second; }
+    void grow<T>(borrow self, ref List<T> more) { self.size += (ref more).len(); }
+}
+
+type Box<T> { T held; }
+
+extend<T> Box<T> {
+    int both<U>(ref self) { return size_of::<T>() + size_of::<U>(); }
+}
+
+interface Sized {
+    int measure<T>(ref self);
+}
+
+extend Room with Sized {
+    int measure<T>(ref self) { return size_of::<T>(); }
+}
+
+int through<S: Sized>(ref S value) {
+    return (ref value).measure::<int64>();
+}
+
+int main() {
+    mut Room room = new Room(4);
+    int n = (ref room).bytes::<int>();
+    int m = (ref room).bytes::<uint8>();
+    float picked = (ref room).pick::<int, float>(3, 2);
+    List<String> words = new List<String>();
+    (borrow room).grow::<String>(ref words);
+    mut List<int> numbers = new List<int>();
+    (borrow numbers).push(1);
+    (borrow room).grow::<int>(ref numbers);
+    Box<int32> box = new Box<int32>(1);
+    int k = (ref box).both::<uint16>();
+    int s = through(ref room);
+    println(ref format "{n} {m} {picked} {room.size} {k} {s}");
+    return 0;
+}

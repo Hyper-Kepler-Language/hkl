@@ -1,0 +1,10 @@
+check: 0
+tests/cases/life_cells.hkl: ok, 10 declarations
+--- messages
+--- run: 0
+joined
+swapchain goes
+device goes
+surface goes
+instance goes after 1
+--- messages
