@@ -3647,7 +3647,7 @@ hklc build mathlib/lib.hkl --header
   makes it and one that frees it.
 - Everything else in the library is its own: the functions and module-level
   variables of the program, the standard library and the runtime of
-  `std/builtin.hkl`. A library is compiled as one text, as `--release` builds are,
+  `std/builtin.hkl`. A library is compiled as one text, as `--debug` builds are,
   and all of that is `internal` in it. So two static libraries of hkl in one program,
   or a static library of hkl in an hkl program, do not clash: each has its own
   runtime, with its own allocations, output and threads.
@@ -4392,16 +4392,23 @@ The compiler is written in hkl. Its source is the package in `src/`.
   C functions keep their names. The start of the program (the C `main`, and what gives
   the module-level variables their values and releases them) is a unit of its own,
   `program`.
-- **What a unit holds.** Its own functions, methods (those of an `extend` block
-  belong to the unit of the block), closures and tasks, and its module-level variables,
-  each with a function that gives it its value. The types it uses, the texts written
-  in it, and the generic code, interface tables and functions that release, copy and
-  compare values that it uses are in it too: such shared code is in every unit that
-  uses it (`linkonce_odr`, with a comdat where the object files have them), and the
-  linker keeps one copy. What another unit declares is only declared. So the IR of a
-  unit depends on its own source and on the declarations it uses from others, and on
-  nothing else: changing the body of a function in one file changes no other unit,
-  unless that unit uses generic code of the file.
+- **What a unit holds.** Those of its own functions, methods (those of an `extend`
+  block belong to the unit of the block), closures and tasks that the program uses,
+  and its module-level variables, each with a function that gives it its value. A
+  function is used when `main` calls it, or something that `main` calls, a function
+  that gives a module-level variable its value, or the runtime; also when C calls it
+  by a name of its own (`as "name"`, the exports of a library); a function that
+  nothing uses is checked but not compiled, so a program that uses a few functions of
+  a large library is not given all of them. A constant is no variable: its value is
+  put in wherever it is used. The types it uses, the texts written in it, and the
+  generic code, interface tables and functions that release, copy and compare values
+  that it uses are in it too: such shared code is in every unit that uses it
+  (`linkonce_odr`, with a comdat where the object files have them), and the linker
+  keeps one copy. What another unit declares is only declared. So the IR of a unit
+  depends on its own source, on the declarations it uses from others, and on which of
+  its functions the program uses: changing the body of a function in one file changes
+  no other unit, unless that unit uses generic code of the file, or the change makes
+  the program use other functions of it.
 - **The cache.** The object file of a unit is kept in a cache under a key made from
   the unit's IR, the options that change what clang makes of it (`--release`, the
   target, the form of pointers, the command that starts clang) and what
@@ -4445,9 +4452,18 @@ The compiler is written in hkl. Its source is the package in `src/`.
   `hklc cache clear` empties it. A `--debug` build compiles the whole program as one
   text, as its debug information belongs to the whole program, and does not use the
   cache. A `--release`
-  build does the same, for speed: only within one text can a call from one file into
-  another be put in line, which a call between units never is. It takes longer to
-  build for that. Each stage
+  build is made of units, as a plain build is, and compiled with `-O2`; where the
+  linker can (lld, which comes with clang, `zig cc` except for macOS, and the linker
+  of macOS), the units are LLVM bitcode, which the linker optimises together with
+  ThinLTO, so that a call from one unit into another is put in line too, on every
+  processor; it keeps what it made in the cache (in `lto`), and a unit that did not
+  change is not optimised again. Without such a linker, each unit is optimised on its
+  own. A release build checks no overflow either way. `check` and `test` also ask
+  the code generator about every function of the package of the main file, and say
+  what it cannot compile yet: such a function is a mistake whether or not the
+  program at hand uses it, while a build only compiles what the program uses. The
+  functions of another package are asked about where that package is checked. Each
+  stage
   can also print its result in a fixed form: `tokens`, `tree`, `linked`, `resolved`,
   `expanded`, `typed`, `borrowed`, `ir`. `ir` prints the whole program as one text
   that clang can compile by itself, which is what `bootstrap/` holds for a release;

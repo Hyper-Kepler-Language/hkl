@@ -10,6 +10,7 @@
 #   C program: they do not clash.
 # - an hkl program that loads `mathlib` and a library written in C with `std::library`.
 # - an hkl program linked with `first` and `mathlib` through `[link]` in hkl.toml.
+# - `mathlib` and the two hkl programs again, built with `--release`.
 #
 # What each program prints is compared with the `.expect` file of the same name.
 # Everything is built into build/libraries.
@@ -112,6 +113,32 @@ if step "loader" "$hklc" build "$here/loader/main.hkl" -o "$out/loader$suffix"; 
 fi
 if step "linker" "$hklc" build "$here/linker/main.hkl" -o "$out/linker$suffix"; then
     check_output linker "linker, with [link]" "$out/linker$suffix"
+fi
+
+# The same with --release: the libraries, and the programs, whose units are compiled
+# on their own and optimised together when they are linked.
+release="$out/release"
+mkdir -p "$release/static"
+if [ $system = windows ]; then
+    release_dynamic="$release/mathlib.lib"
+else
+    release_dynamic="-L$release -lmathlib -Wl,-rpath,$root/$release"
+fi
+if step "mathlib, dynamic, --release" "$hklc" build "$here/mathlib/lib.hkl" --release -o "$release/$(dynamic_file mathlib)" --header &&
+    # shellcheck disable=SC2086
+    step "use_mathlib.c with the dynamic library built with --release" $cc -w "$here/use_mathlib.c" -I"$release" $release_dynamic -o "$release/use_mathlib$suffix"; then
+    check_output use_mathlib "use_mathlib.c with the dynamic library built with --release" "$release/use_mathlib$suffix"
+fi
+if step "mathlib, static, --release" "$hklc" build "$static/mathlib/lib.hkl" --release -o "$release/static/$(static_file mathlib)" --header &&
+    # shellcheck disable=SC2086
+    step "use_mathlib.c with the static library built with --release" $cc -w "$here/use_mathlib.c" -I"$release/static" "$release/static/$(static_file mathlib)" $system_libraries -o "$release/static/use_mathlib$suffix"; then
+    check_output use_mathlib "use_mathlib.c with the static library built with --release" "$release/static/use_mathlib$suffix"
+fi
+if step "loader, --release" "$hklc" build "$here/loader/main.hkl" --release -o "$out/loader-release$suffix"; then
+    check_output loader "loader, with std::library, built with --release" "$out/loader-release$suffix" "$out/$(dynamic_file mathlib)" "$out/$(dynamic_file c_counter)"
+fi
+if step "linker, --release" "$hklc" build "$here/linker/main.hkl" --release -o "$out/linker-release$suffix"; then
+    check_output linker "linker, with [link], built with --release" "$out/linker-release$suffix"
 fi
 
 [ $failed -eq 0 ]

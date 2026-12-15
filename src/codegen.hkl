@@ -68,8 +68,12 @@ public type GenOptions {
     // With files given, every statement carries the hkl line it comes from, so a
     // debugger shows and steps through the hkl source.
     public List<DebugFile> debug;
-    // Put every function of the program into the whole text. Otherwise only what
-    // `main` reaches is in it (or, without a `main`, everything).
+    // Generate every function of the program's own package (the package of its main
+    // file), not only what `main` reaches, so that what the code generator cannot
+    // compile is said wherever it is. When no code is asked for, only the messages,
+    // a function without generic parameters of another package or of the standard
+    // library is not generated at all: what is said of it is said where that package
+    // is checked itself.
     public bool everything;
     // The units the program is compiled in, and the names their declarations get.
     public CodeUnits units;
@@ -474,6 +478,29 @@ private type Gen {
     // The node of the line being generated, or an empty text.
     String dbg_loc;
     int dbg_line;
+
+    // Whether a value of a type has something to release, by `ty_key` of the type:
+    // worked out once for each type. A cell, so that what only reads the generator
+    // can remember an answer too.
+    Cell<Map<String, bool>> drop_answers;
+    // The layout of each `type` and `enum` instance, and how many words the largest
+    // variant of each enum instance carries, by `ty_key`.
+    Cell<Map<String, Layout>> layouts;
+    Cell<Map<String, int>> enum_word_answers;
+
+    // The functions and methods without generic parameters that are generated only
+    // once generated code names them, by that name; and how many pieces were looked
+    // through for such names so far.
+    Map<String, Instance> waiting;
+    int named_up_to;
+    // For every item of the module: whether it is of the program's own package. With
+    // `foreign_skipped`, the functions without generic parameters of the others are
+    // not generated (see `GenOptions.everything`).
+    List<bool> own_items;
+    bool foreign_skipped;
+    // The constants, by the name of the variable that each would have: none is made,
+    // since every use of a constant is its value.
+    Map<String, Span> constants;
 }
 
 // What kind of number a type is.
@@ -787,6 +814,31 @@ private Layout layout(ref Gen g, ref Module module, ref Ty ty) {
         Ty::Variant (name, variant) => { return layout(ref g, ref module, ref whole(ref ty)); }
         Ty::Dynamic options => { return layout(ref g, ref module, ref whole(ref ty)); }
         Ty::Named (name, args) => {
+            // A type of many fields or variants is laid out once, not each time.
+            String key = ty_key(ref ty);
+            mut Map<String, Layout> known = (ref g.layouts).swap(new Map<String, Layout>());
+            if (ref known).contains(ref key) {
+                ref Layout found = ref (ref known).at(ref key);
+                Layout answer = new Layout(copy found.size, copy found.align);
+                (ref g.layouts).set(move known);
+                return answer;
+            }
+            (ref g.layouts).set(move known);
+            Layout worked = named_layout(ref g, ref module, ref ty, ref name);
+            mut Map<String, Layout> more = (ref g.layouts).swap(new Map<String, Layout>());
+            (borrow more).insert(move key, new Layout(copy worked.size, copy worked.align));
+            (ref g.layouts).set(move more);
+            return worked;
+        }
+        default => {}
+    }
+    return new Layout(8, 8);
+}
+
+// The layout of a `type` or an `enum` instance.
+private Layout named_layout(ref Gen g, ref Module module, ref Ty ty, ref str name) {
+    switch by ty {
+        Ty::Named (written, args) => {
             if is_vector_ty(ref g, ref ty) {
                 return new Layout(lane_bytes(ref ty) * (lane_count(ref ty) as int), 1);
             }
@@ -840,6 +892,22 @@ private Layout struct_layout(ref Gen g, ref Module module, ref List<Ty> parts) {
 
 // How many 8-byte words the largest variant of an enum needs for what it carries.
 private int enum_words(ref Gen g, ref Module module, ref Ty ty) {
+    String key = ty_key(ref ty);
+    mut Map<String, int> known = (ref g.enum_word_answers).swap(new Map<String, int>());
+    if (ref known).contains(ref key) {
+        int answer = copy (ref known).at(ref key);
+        (ref g.enum_word_answers).set(move known);
+        return answer;
+    }
+    (ref g.enum_word_answers).set(move known);
+    int worked = count_enum_words(ref g, ref module, ref ty);
+    mut Map<String, int> more = (ref g.enum_word_answers).swap(new Map<String, int>());
+    (borrow more).insert(move key, copy worked);
+    (ref g.enum_word_answers).set(move more);
+    return worked;
+}
+
+private int count_enum_words(ref Gen g, ref Module module, ref Ty ty) {
     mut int most = 0;
     switch by variants_of(ref g, ref module, ref ty) {
         some variants => {
@@ -2193,8 +2261,40 @@ private TyMap call_map(ref Gen g, copy Span span) {
 private void request(borrow Gen g, move Instance instance) {
     if mark_emitted(borrow g, ref instance.c) {
         (borrow g.instances).insert(new String(ref instance.c), new FnRef(copy instance.item, copy instance.index, false));
+        bool plain = (ref instance.map.names).len() == 0 && (ref instance.narrow_params).len() == 0;
+        if g.foreign_skipped && plain && instance.item >= 0 && instance.item < (ref g.own_items).len() && !g.own_items[instance.item] {
+            return;
+        }
         (borrow g.pending).push(move instance);
     }
+}
+
+// Whether each item of the module is of the program's own package: of a file whose
+// package is that of the main file. A program read from one text is all its own.
+private List<bool> own_items(ref Module module) {
+    mut List<bool> out = new List<bool>();
+    int files = (ref module.file_starts).len();
+    bool single = (ref module.file_packages).len() == 0;
+    for (int i in 0..(ref module.items).len()) {
+        if single {
+            (borrow out).push(true);
+            continue;
+        }
+        // The last file that starts at or before the item.
+        int position = copy module.items[i].span.start;
+        mut int low = 0;
+        mut int high = files - 1;
+        while low < high {
+            int middle = (low + high + 1) / 2;
+            if module.file_starts[middle] <= position {
+                low = copy middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        (borrow out).push(low < (ref module.file_packages).len() && module.file_packages[low] == module.file_packages[0]);
+    }
+    return out;
 }
 
 // Makes sure the function `name` of the program is generated, if there is one
@@ -2718,9 +2818,23 @@ private bool needs_drop(ref Gen g, ref Module module, ref Ty ty, borrow List<Str
     return false;
 }
 
+// The answer depends on the type alone: on the declarations of the program, which
+// do not change while code is generated. An enum of C with hundreds of variants is
+// asked about again and again, and each time `needs_drop` would go through all of
+// them.
 private bool droppable(ref Gen g, ref Module module, ref Ty ty) {
-    mut List<String> seen = new List<String>();
-    return needs_drop(ref g, ref module, ref ty, borrow seen);
+    String key = ty_key(ref ty);
+    mut Map<String, bool> answers = (ref g.drop_answers).swap(new Map<String, bool>());
+    mut bool found = false;
+    if (ref answers).contains(ref key) {
+        found = copy (ref answers).at(ref key);
+    } else {
+        mut List<String> seen = new List<String>();
+        found = needs_drop(ref g, ref module, ref ty, borrow seen);
+        (borrow answers).insert(move key, copy found);
+    }
+    (ref g.drop_answers).set(move answers);
+    return found;
 }
 
 // Whether a function has a `dynamic` parameter. Such a function is compiled once per
@@ -3176,7 +3290,12 @@ private String tag_value(ref Gen g, ref Module module, ref Ty ty, copy int index
         return format "{index}";
     }
     ref EnumDecl decl = enum_at(ref module, copy item);
-    List<EnumNumber> numbers = enum_numbers(ref decl);
+    return numbered_tag(ref decl, ref enum_numbers(ref decl), copy index);
+}
+
+// The number of variant `index` of an enum whose variants are numbers, as LLVM IR
+// writes it; `numbers` are those of all its variants.
+private String numbered_tag(ref EnumDecl decl, ref List<EnumNumber> numbers, copy int index) {
     EnumNumber number = copy numbers[index];
     int bits = int_bits(enum_prim(ref decl));
     if number.negative || number.size == 0 {
@@ -3239,9 +3358,11 @@ private String variant_of_number(borrow Gen g, ref Module module, ref str op, re
     start(borrow g, ref checked);
     mut String cases = new String("");
     int item = numbered_item(ref g, ref module, ref kind);
-    int count = (ref enum_at(ref module, copy item).variants).len();
+    ref EnumDecl kind_decl = enum_at(ref module, copy item);
+    List<EnumNumber> kind_numbers = enum_numbers(ref kind_decl);
+    int count = (ref kind_decl.variants).len();
     for (int i in 0..count) {
-        String value = tag_value(ref g, ref module, ref kind, copy i);
+        String value = numbered_tag(ref kind_decl, ref kind_numbers, copy i);
         (borrow cases).push_str(ref format " {number_ll} {value}, label %{yes}");
     }
     ins(borrow g, ref format "switch {number_ll} {number}, label %{no} [{cases} ]");
@@ -4052,19 +4173,107 @@ private void glue_run_pending(borrow Gen g, ref Module module) {
     }
 }
 
+// Whether C calls a function by a name of its own: a function of the program that
+// says `as "name"`, or an export of a library.
+private bool called_from_c(ref Gen g, ref FnDecl decl) {
+    if !decl.c_callable {
+        return false;
+    }
+    bool named = switch by decl.c_name {
+        some written => true,
+        none => false,
+    };
+    String key = new String(ref decl.name);
+    return named || (ref g.options.exports).contains(ref key);
+}
+
+// A function or method without generic parameters: generated now, or once generated
+// code names it.
+private void request_or_wait(borrow Gen g, move Instance instance, copy bool now) {
+    if now {
+        request(borrow g, move instance);
+    } else {
+        String c = new String(ref instance.c);
+        (borrow g.waiting).insert(move c, move instance);
+    }
+}
+
+// Asks for the functions and methods that generated code names and that are not
+// generated yet; says whether there were any. A constant that is named as a variable
+// is a mistake of the compiler: the value should have been put in.
+private bool request_named(borrow Gen g) {
+    mut List<String> names = new List<String>();
+    for (int i in g.named_up_to..(ref g.pieces).len()) {
+        if g.pieces[i].kind == PieceKind::Type {
+            continue;
+        }
+        str text = (ref g.pieces[i].text).as_str();
+        int size = (ref text).len();
+        mut int at = 0;
+        while at < size {
+            if (ref text).byte(copy at) != '@' {
+                at += 1;
+                continue;
+            }
+            mut int end = at + 1;
+            while end < size && is_ll_name_byte((ref text).byte(copy end)) {
+                end += 1;
+            }
+            if end > at + 1 {
+                String name = new String(text[(at + 1)..end]);
+                if (ref g.waiting).contains(ref name) || (ref g.constants).contains(ref name) {
+                    (borrow names).push(move name);
+                }
+            }
+            at = copy end;
+        }
+    }
+    g.named_up_to = (ref g.pieces).len();
+    mut bool asked = false;
+    for (int i in 0..(ref names).len()) {
+        if (ref g.constants).contains(ref names[i]) {
+            Span span = copy (ref g.constants).at(ref names[i]);
+            unsupported(borrow g, "a constant used as a variable", copy span);
+            continue;
+        }
+        switch by (borrow g.waiting).remove(ref names[i]) {
+            some instance => {
+                request(borrow g, move instance);
+                asked = true;
+            }
+            none => {}
+        }
+    }
+    return asked;
+}
+
 private void gen_module(borrow Gen g, ref Module module) {
     TyMap nothing_bound = no_types();
     Ty no_self = Ty::Unknown;
-    // Everything without generic parameters is generated, in the unit that declares
-    // it, whether the program uses it or not: so what a unit has does not depend on
-    // what the other units use. Generic code follows from its uses.
+    // What is generated: `main`, what C calls by a name (in a library its exports),
+    // and the module-level variables, and from there whatever generated code names:
+    // a function or method without generic parameters goes into the unit that
+    // declares it, generic code into every unit that uses it. What nothing names is
+    // left out, so a program that uses a few functions of a large library is not
+    // given all of them. With `everything` (`check`, `test`), every function of the
+    // program's own package is generated too, so that what cannot be compiled is
+    // said wherever it is; when only the messages are wanted, the functions without
+    // generic parameters of the other packages are left out, as they are checked
+    // where their package is. Without that, when only the messages are wanted (the
+    // language server), and in a program without a `main` or exports, everything is
+    // generated.
+    bool messages_only = !g.options.whole && !g.options.split;
+    g.own_items = own_items(ref module);
+    g.foreign_skipped = messages_only && g.options.everything;
+    bool every = !g.options.everything && (messages_only || (!has_fn(ref g, "main") && g.options.library == 0));
     for (int i in 0..(ref module.items).len()) {
         int unit = copy g.item_units[i];
         switch by module.items[i].kind {
             ItemKind::Fn decl => {
                 if is_plain_fn(ref decl) {
                     String c = fn_c(ref decl.name);
-                    request(borrow g, instance_of(new FnRef(copy i, 0, false), ref c, Ty::Unknown, no_types()));
+                    bool now = every || (g.options.everything && g.own_items[i]) || called_from_c(ref g, ref decl);
+                    request_or_wait(borrow g, instance_of(new FnRef(copy i, 0, false), ref c, Ty::Unknown, no_types()), copy now);
                 }
             }
             ItemKind::Extern block => {
@@ -4091,11 +4300,18 @@ private void gen_module(borrow Gen g, ref Module module) {
                         String method_name = new String(ref f.name);
                         String of = interface_part(ref g, ref module, ref key_of(ref self_ty), ref method_name, copy i);
                         String c = format "hkl_m_{mangled}_{method_name}{of}";
-                        request(borrow g, instance_of(new FnRef(copy i, copy k, false), ref c, deep self_ty, no_types()));
+                        request_or_wait(borrow g, instance_of(new FnRef(copy i, copy k, false), ref c, deep self_ty, no_types()), every || (g.options.everything && g.own_items[i]));
                     }
                 }
             }
             ItemKind::Global v => {
+                // A constant is put in where it is used, as its value: it is no
+                // variable of the program, and has nothing to do when it starts.
+                if v.constant {
+                    String global_symbol = sym(ref v.name);
+                    (borrow g.constants).insert(format "hkl_g_{global_symbol}", copy v.span);
+                    continue;
+                }
                 Ty ty = lower(ref v.ty, ref no_self, ref nothing_bound);
                 String global_ll = ll(borrow g, ref module, ref ty, copy v.span);
                 String global_symbol = sym(ref v.name);
@@ -4207,8 +4423,13 @@ private void gen_module(borrow Gen g, ref Module module) {
         int program = copy g.program_unit;
         add_function(borrow g, "main", copy program, ref head, ref text);
     }
-    // What the start of the program calls.
+    // What the start of the program calls, and whatever generated code names: the
+    // functions of the runtime that it calls by their names, a method in the table of
+    // an interface, a function handed to C.
     glue_run_pending(borrow g, ref module);
+    while request_named(borrow g) {
+        glue_run_pending(borrow g, ref module);
+    }
 }
 
 // A function without parameters that calls the functions `names` in order.
@@ -4241,6 +4462,9 @@ private void glue_globals(borrow Gen g, ref Module module) {
         int unit = copy g.item_units[i];
         switch by module.items[i].kind {
             ItemKind::Global v => {
+                if v.constant {
+                    continue;
+                }
                 g.self_ty = Ty::Unknown;
                 g.subst = no_types();
                 Ty ty = lower(ref v.ty, ref no_self, ref nothing_bound);
@@ -9810,7 +10034,10 @@ public Generated generate(ref Module module, move TypeInfo info, ref List<BlockM
         new List<List<GenLocal>>(), new List<GenLoop>(), void_ty(), Ty::Unknown, no_types(),
         new Map<String, String>(), false, new List<String>(), new List<String>(),
         new Map<String, FnRef>(), false, new Span(0, 0), none, new String(""), new String(""), new Map<String, LivePublisher>(), new String(""), new String(""), new String(""),
-        new List<String>(), new Map<int, String>(), new Map<String, String>(), new String(""), new String(""), 0);
+        new List<String>(), new Map<int, String>(), new Map<String, String>(), new String(""), new String(""), 0,
+        new Cell<Map<String, bool>>(new Map<String, bool>()),
+        new Cell<Map<String, Layout>>(new Map<String, Layout>()), new Cell<Map<String, int>>(new Map<String, int>()),
+        new Map<String, Instance>(), 0, new List<bool>(), false, new Map<String, Span>());
     collect(borrow g, ref module);
     gen_module(borrow g, ref module);
     if (ref g.diags).len() > 0 {
@@ -9849,13 +10076,14 @@ public Generated generate(ref Module module, move TypeInfo info, ref List<BlockM
     for (int i in 0..(ref g.pieces).len()) {
         (borrow seen_by).push(-1);
     }
+    bool texts_wanted = g.options.whole || g.options.split;
     for (int i in 0..(ref g.pieces).len()) {
-        if g.pieces[i].kind == PieceKind::Text {
+        if g.pieces[i].kind == PieceKind::Text || !texts_wanted {
             (borrow refs).push(new List<int>());
         } else {
             (borrow refs).push(refs_in(ref g, ref g.pieces[i].text, copy i, i * 2, borrow seen_by));
         }
-        if g.pieces[i].kind == PieceKind::Function || g.pieces[i].kind == PieceKind::Global {
+        if texts_wanted && (g.pieces[i].kind == PieceKind::Function || g.pieces[i].kind == PieceKind::Global) {
             (borrow head_refs).push(refs_in(ref g, ref g.pieces[i].head, copy i, i * 2 + 1, borrow seen_by));
         } else {
             (borrow head_refs).push(new List<int>());

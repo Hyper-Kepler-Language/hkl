@@ -9,6 +9,7 @@
 #   C program: they do not clash.
 # - an hkl program that loads `mathlib` and a library written in C with `std::library`.
 # - an hkl program linked with `first` and `mathlib` through `[link]` in hkl.toml.
+# - `mathlib` and the two hkl programs again, built with `--release`.
 #
 # What each program prints is compared with the `.expect` file of the same name.
 # Everything is built into build\libraries.
@@ -100,6 +101,30 @@ try {
     $program = Join-Path $out 'linker.exe'
     if (Invoke-Step 'linker' { & $Hklc build tests\libraries\linker\main.hkl -o $program }) {
         Test-Output 'linker' 'linker, with [link]' $program @()
+    }
+
+    # The same with --release: the libraries, and the programs, whose units are
+    # compiled on their own and optimised together when they are linked.
+    $release = Join-Path $out 'release'
+    $release_static = Join-Path $release 'static'
+    New-Item -ItemType Directory -Force $release_static | Out-Null
+    $program = Join-Path $release 'use_mathlib.exe'
+    if ((Invoke-Step 'mathlib, dynamic, --release' { & $Hklc build tests\libraries\mathlib\lib.hkl --release -o (Join-Path $release 'mathlib.dll') --header }) -and
+        (Invoke-Step 'use_mathlib.c with the dynamic library built with --release' { Invoke-C @((Join-Path $here 'use_mathlib.c'), "-I$release", (Join-Path $release 'mathlib.lib'), '-o', $program) })) {
+        Test-Output 'use_mathlib' 'use_mathlib.c with the dynamic library built with --release' $program @()
+    }
+    $program = Join-Path $release_static 'use_mathlib.exe'
+    if ((Invoke-Step 'mathlib, static, --release' { & $Hklc build (Join-Path $static 'mathlib\lib.hkl') --release -o (Join-Path $release_static 'mathlib.lib') --header }) -and
+        (Invoke-Step 'use_mathlib.c with the static library built with --release' { Invoke-C @((Join-Path $here 'use_mathlib.c'), "-I$release_static", (Join-Path $release_static 'mathlib.lib'), '-o', $program) })) {
+        Test-Output 'use_mathlib' 'use_mathlib.c with the static library built with --release' $program @()
+    }
+    $program = Join-Path $out 'loader-release.exe'
+    if (Invoke-Step 'loader, --release' { & $Hklc build tests\libraries\loader\main.hkl --release -o $program }) {
+        Test-Output 'loader' 'loader, with std::library, built with --release' $program @((Join-Path $out 'mathlib.dll'), (Join-Path $out 'c_counter.dll'))
+    }
+    $program = Join-Path $out 'linker-release.exe'
+    if (Invoke-Step 'linker, --release' { & $Hklc build tests\libraries\linker\main.hkl --release -o $program }) {
+        Test-Output 'linker' 'linker, with [link], built with --release' $program @()
     }
 } finally {
     Pop-Location

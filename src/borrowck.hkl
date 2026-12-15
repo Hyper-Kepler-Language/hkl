@@ -201,6 +201,13 @@ private type Borrows {
     // The variables that a reference worked out earlier points into, and that is used
     // later: by a call, an operator or an index. None of them may be moved before.
     List<Loan> pinned;
+    // What every `drop`, and what every method of an operator's interface, may change:
+    // worked out with `reach_sets`, once.
+    List<String> drop_reach;
+    List<String> operator_reach;
+    // Whether a `type` or `enum` holds a reference, by its name: worked out once for
+    // each. A cell, so that what only reads the checker can remember an answer too.
+    Cell<Map<String, bool>> view_answers;
 }
 
 // What a function may do with the references it is given, as its declaration says.
@@ -274,7 +281,8 @@ public List<Diag> check_borrows(ref Module module, borrow TypeInfo info, ref Lis
         new Span(0, 0), false, new List<Loan>(), -1, new Map<String, bool>(), new Map<String, bool>(), -1,
         texts_by_span(ref info.zero_lets), texts_by_span(ref info.no_zero_lets), new Map<Span, bool>(),
         new Map<String, bool>(), new Map<String, int>(), new Map<String, int>(), new List<Flow>(), new Map<String, int>(),
-        no_flow(), new String(""), new List<String>(), new Span(0, 0), new List<Loan>(), false, new Map<String, int>(), new List<List<String>>(), new List<Loan>());
+        no_flow(), new String(""), new List<String>(), new Span(0, 0), new List<Loan>(), false, new Map<String, int>(), new List<List<String>>(), new List<Loan>(),
+        new List<String>(), new List<String>(), new Cell<Map<String, bool>>(new Map<String, bool>()));
     for (int i in 0..(ref module.items).len()) {
         switch by module.items[i].kind {
             ItemKind::Type decl => { (borrow c.structs).insert(new String(ref decl.name), copy i); }
@@ -557,9 +565,21 @@ private bool named_view(ref Borrows c, ref Module module, ref str name, borrow L
     return false;
 }
 
+// The answer depends on the declarations alone, which do not change while borrows are
+// checked.
 private bool named_is_view(ref Borrows c, ref Module module, ref str name) {
-    mut List<String> seen = new List<String>();
-    return named_view(ref c, ref module, ref name, borrow seen);
+    String key = new String(ref name);
+    mut Map<String, bool> answers = (ref c.view_answers).swap(new Map<String, bool>());
+    mut bool found = false;
+    if (ref answers).contains(ref key) {
+        found = copy (ref answers).at(ref key);
+    } else {
+        mut List<String> seen = new List<String>();
+        found = named_view(ref c, ref module, ref name, borrow seen);
+        (borrow answers).insert(move key, copy found);
+    }
+    (ref c.view_answers).set(move answers);
+    return found;
 }
 
 private bool types_name(ref List<Type> types, ref str param, copy bool through_ptr) {
@@ -1970,6 +1990,64 @@ private void add_operators(borrow List<String> out) {
     add_name(borrow out, "Ordered");
 }
 
+// The methods of the `extend ... with` blocks of each interface, in the order they
+// are written: their names, and their keys ("item index").
+private type ImplMethods {
+    List<String> names;
+    List<String> keys;
+}
+
+private type ImplIndex {
+    Map<String, int> at;
+    List<ImplMethods> lists;
+}
+
+private ImplIndex impl_index(ref Module module) {
+    mut ImplIndex index = new ImplIndex(new Map<String, int>(), new List<ImplMethods>());
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Extend block => {
+                switch by block.implements {
+                    some interface_type => {
+                        switch by interface_type.kind {
+                            TypeKind::Path path => {
+                                mut int at = table_index(ref index.at, ref path.segments[0]);
+                                if at < 0 {
+                                    at = (ref index.lists).len();
+                                    (borrow index.at).insert(new String(ref path.segments[0]), copy at);
+                                    (borrow index.lists).push(new ImplMethods(new List<String>(), new List<String>()));
+                                }
+                                for (int k in 0..(ref block.methods).len()) {
+                                    (borrow index.lists[at].names).push(new String(ref block.methods[k].name));
+                                    (borrow index.lists[at].keys).push(fn_key(copy i, copy k));
+                                }
+                            }
+                            default => {}
+                        }
+                    }
+                    none => {}
+                }
+            }
+            default => {}
+        }
+    }
+    return index;
+}
+
+// What `impl_keys` gives, from the index.
+private void indexed_impl_keys(ref ImplIndex index, ref str interface_name, ref str method, borrow List<String> out) {
+    int at = table_index(ref index.at, ref interface_name);
+    if at < 0 {
+        return;
+    }
+    ref ImplMethods found = ref index.lists[at];
+    for (int k in 0..(ref found.keys).len()) {
+        if (ref method).len() == 0 || (ref found.names[k]).equals(ref method) {
+            add_name(borrow out, ref found.keys[k]);
+        }
+    }
+}
+
 // The methods of the `extend ... with` blocks of an interface, all of them or those
 // with a name.
 private void impl_keys(ref Module module, ref str interface_name, ref str method, borrow List<String> out) {
@@ -2006,6 +2084,10 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
     c.reach_done = true;
     mut List<String> keys = new List<String>();
     mut List<ReachScan> scans = new List<ReachScan>();
+    // Every function may run every `drop`: those are found once, not for each one.
+    ImplIndex index = impl_index(ref module);
+    mut List<String> drop_keys = new List<String>();
+    indexed_impl_keys(ref index, "Drop", "", borrow drop_keys);
     for (int i in 0..(ref module.items).len()) {
         mut int count = 0;
         switch by module.items[i].kind {
@@ -2023,18 +2105,24 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
             // A method of an interface stands for every implementation of it.
             switch by module.items[i].kind {
                 ItemKind::Interface block => {
-                    impl_keys(ref module, ref block.name, ref block.methods[k].name, borrow scan.calls);
+                    indexed_impl_keys(ref index, ref block.name, ref block.methods[k].name, borrow scan.calls);
                 }
                 default => {}
             }
             for (int n in 0..(ref scan.implicit).len()) {
-                impl_keys(ref module, ref scan.implicit[n], "", borrow scan.calls);
+                indexed_impl_keys(ref index, ref scan.implicit[n], "", borrow scan.calls);
             }
             // Any function may release a value, and so run a `drop`.
-            impl_keys(ref module, "Drop", "", borrow scan.calls);
+            for (int n in 0..(ref drop_keys).len()) {
+                add_name(borrow scan.calls, ref drop_keys[n]);
+            }
             (borrow keys).push(fn_key(copy i, copy k));
             (borrow scans).push(move scan);
         }
+    }
+    mut Map<String, int> key_at = new Map<String, int>();
+    for (int k in 0..(ref keys).len()) {
+        (borrow key_at).insert(new String(ref keys[k]), copy k);
     }
     // The `mut` module-level variables each function names, as the type checker saw
     // them.
@@ -2047,12 +2135,7 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
             continue;
         }
         String key = new String(text[0..second_space]);
-        mut int at = -1;
-        for (int k in 0..(ref keys).len()) {
-            if (ref keys[k]).equals(ref key) {
-                at = copy k;
-            }
-        }
+        int at = table_index(ref key_at, ref key);
         // Only a variable it changes: reading it changes nothing.
         String global_name = new String(text[second_space + 1..(ref text).len()]);
         if at >= 0 && (ref scans[at].changed).contains(ref global_name) {
@@ -2069,29 +2152,49 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
     }
     // What the callees reach, until nothing changes.
     mut bool changed = true;
+    mut List<List<int>> callees = new List<List<int>>();
+    for (int i in 0..(ref keys).len()) {
+        mut List<int> found = new List<int>();
+        for (int k in 0..(ref scans[i].calls).len()) {
+            int callee = table_index(ref c.reach_keys, ref scans[i].calls[k]);
+            if callee >= 0 && callee != i {
+                (borrow found).push(copy callee);
+            }
+        }
+        (borrow callees).push(move found);
+    }
     while changed {
         changed = false;
         for (int i in 0..(ref keys).len()) {
-            for (int k in 0..(ref scans[i].calls).len()) {
-                int callee = table_index(ref c.reach_keys, ref scans[i].calls[k]);
-                if callee < 0 || callee == i {
-                    continue;
-                }
-                List<String> more = deep c.reach_sets[callee];
-                for (int n in 0..(ref more).len()) {
-                    if !(ref c.reach_sets[i]).contains(ref more[n]) {
-                        (borrow c.reach_sets[i]).push(new String(ref more[n]));
+            for (int k in 0..(ref callees[i]).len()) {
+                int callee = copy callees[i][k];
+                for (int n in 0..(ref c.reach_sets[callee]).len()) {
+                    if !(ref c.reach_sets[i]).contains(ref c.reach_sets[callee][n]) {
+                        String more = new String(ref c.reach_sets[callee][n]);
+                        (borrow c.reach_sets[i]).push(move more);
                         changed = true;
                     }
                 }
             }
         }
     }
+    List<String> drops = reach_of_impls(ref c, ref module, true);
+    c.drop_reach = move drops;
+    List<String> operators = reach_of_impls(ref c, ref module, false);
+    c.operator_reach = move operators;
 }
 
 // What the methods of the operators may change, or with `drops`, every `drop`.
 private List<String> implicit_reach(borrow Borrows c, ref Module module, ref TypeInfo info, copy bool drops) {
     build_reach(borrow c, ref module, ref info);
+    if drops {
+        return deep c.drop_reach;
+    }
+    return deep c.operator_reach;
+}
+
+// What the methods of every `drop`, or of the operators' interfaces, may change.
+private List<String> reach_of_impls(ref Borrows c, ref Module module, copy bool drops) {
     mut List<String> methods = new List<String>();
     if drops {
         impl_keys(ref module, "Drop", "", borrow methods);

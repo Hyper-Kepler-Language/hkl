@@ -372,6 +372,11 @@ private type Checker {
     // The loops around the point being checked, innermost last: whether a `break`
     // of that loop was seen.
     List<bool> loop_breaks;
+    // Where each module-level variable is in `globals`, by its name.
+    Map<String, int> global_at;
+    // Whether a type holds the handle of a task, by `ty_key` of the type: worked out
+    // once for each type a function hands back.
+    Map<String, bool> task_answers;
 }
 
 // Checks the types of a module. `block_modes` are the modes that `mode` blocks give
@@ -397,7 +402,8 @@ public Typed check_types(ref Module module, ref List<BlockMode> block_modes) {
         new Map<Span, char>(), move file_starts, 0, new List<bool>(),
         new List<ReachUse>(), new List<ReachCall>(), new List<RoutineAt>(), new List<String>(), new List<ReachUse>(),
         new List<ParLoop>(), 0, new Map<Span, bool>(), new Map<Span, bool>(), false,
-        new List<int>(), new List<String>(), new List<int>(), new Map<Span, bool>(), new List<bool>());
+        new List<int>(), new List<String>(), new List<int>(), new Map<Span, bool>(), new List<bool>(),
+        new Map<String, int>(), new Map<String, bool>());
     c.info.vector_name = simd_vector_name(ref module);
     collect(borrow c, ref module);
     for (int i in 0..(ref module.items).len()) {
@@ -873,16 +879,13 @@ private void collect(borrow Checker c, ref Module module) {
                 }
                 Ty ty = lower_plain(ref decl.ty);
                 // A later variable with the same name counts.
-                mut int old = -1;
-                for (int k in 0..(ref c.globals).len()) {
-                    if c.globals[k].name == decl.name {
-                        old = copy k;
-                    }
-                }
+                int old = index_of(ref c.global_at, ref decl.name);
                 if old >= 0 {
-                    (borrow c.globals).remove(copy old);
+                    c.globals[old] = new Local(new String(ref decl.name), move ty, copy decl.mutable);
+                } else {
+                    (borrow c.global_at).insert(new String(ref decl.name), (ref c.globals).len());
+                    (borrow c.globals).push(new Local(new String(ref decl.name), move ty, copy decl.mutable));
                 }
-                (borrow c.globals).push(new Local(new String(ref decl.name), move ty, copy decl.mutable));
             }
             default => {}
         }
@@ -956,20 +959,31 @@ private void collect(borrow Checker c, ref Module module) {
 private void same_implementations(borrow Checker c, ref Module module) {
     mut List<String> messages = new List<String>();
     mut List<Span> spans = new List<Span>();
+    // The records before the one looked at, by "type interface".
+    mut Map<String, int> group_at = new Map<String, int>();
+    mut List<List<int>> groups = new List<List<int>>();
     for (int j in 0..(ref c.impl_records).len()) {
         ref ImplRecord second = ref c.impl_records[j];
         ref String interface_name = ref second.interface_name;
+        String group_key = format "{second.key} {interface_name}";
+        mut int same = index_of(ref group_at, ref group_key);
+        if same < 0 {
+            same = (ref groups).len();
+            (borrow group_at).insert(move group_key, copy same);
+            (borrow groups).push(new List<int>());
+        }
         bool built_in = interface_name == "Drop" || interface_name == "Deepcopy" || interface_name == "Zero" || interface_name == "Send" || interface_name == "Share";
         if built_in && !for_every_argument(ref second.pattern) {
             ref String key = ref second.key;
             String every = for_all_text(ref c, ref module, ref key);
             (borrow messages).push(format "`{interface_name}` is implemented for every `{key}` or for none, not for some of its generic arguments: write the block for all of them, as `{every} with {interface_name}`");
             (borrow spans).push(copy module.items[second.item].span);
+            (borrow groups[same]).push(copy j);
             continue;
         }
         String second_args = implemented_text(ref extend_at(ref module, copy second.item));
-        for (int i in 0..j) {
-            ref ImplRecord first = ref c.impl_records[i];
+        for (int n in 0..(ref groups[same]).len()) {
+            ref ImplRecord first = ref c.impl_records[groups[same][n]];
             if first.key != second.key || first.interface_name != second.interface_name {
                 continue;
             }
@@ -986,6 +1000,7 @@ private void same_implementations(borrow Checker c, ref Module module) {
             (borrow spans).push(copy module.items[second.item].span);
             break;
         }
+        (borrow groups[same]).push(copy j);
     }
     for (int i in 0..(ref messages).len()) {
         fail(borrow c, ref messages[i], copy spans[i]);
@@ -1639,10 +1654,8 @@ private int local_scope(ref Checker c, ref str name) {
         }
         at -= 1;
     }
-    for (int i in 0..(ref c.globals).len()) {
-        if (ref c.globals[i].name).equals(ref name) {
-            return -1;
-        }
+    if index_of(ref c.global_at, ref name) >= 0 {
+        return -1;
     }
     return -2;
 }
@@ -1661,10 +1674,9 @@ private Ty local_type(ref Checker c, ref str name) {
             }
         }
     }
-    for (int i in 0..(ref c.globals).len()) {
-        if (ref c.globals[i].name).equals(ref name) {
-            return deep c.globals[i].ty;
-        }
+    int global = index_of(ref c.global_at, ref name);
+    if global >= 0 {
+        return deep c.globals[global].ty;
     }
     return Ty::Unknown;
 }
@@ -1678,10 +1690,9 @@ private bool local_mutable(ref Checker c, ref str name) {
             }
         }
     }
-    for (int i in 0..(ref c.globals).len()) {
-        if (ref c.globals[i].name).equals(ref name) {
-            return copy c.globals[i].mutable;
-        }
+    int global = index_of(ref c.global_at, ref name);
+    if global >= 0 {
+        return copy c.globals[global].mutable;
     }
     return false;
 }
@@ -2125,8 +2136,18 @@ private bool any_holds_task(ref Checker c, ref Module module, ref List<Ty> items
 // A handle cannot leave the function it was made in: no function, method or
 // closure hands one back. `what` says which of them it is.
 private void no_task_result(borrow Checker c, ref Module module, ref Ty ret, ref str what, copy Span span) {
-    mut List<String> seen = new List<String>();
-    if !holds_task(ref c, ref module, ref ret, borrow seen) {
+    // The answer depends on the type and the declarations alone; many functions hand
+    // back the same types, and each question goes through every type they hold.
+    String key = ty_key(ref ret);
+    mut bool holds = false;
+    if (ref c.task_answers).contains(ref key) {
+        holds = copy (ref c.task_answers).at(ref key);
+    } else {
+        mut List<String> seen = new List<String>();
+        holds = holds_task(ref c, ref module, ref ret, borrow seen);
+        (borrow c.task_answers).insert(move key, copy holds);
+    }
+    if !holds {
         return;
     }
     Ty shown = stripped(ref ret);
