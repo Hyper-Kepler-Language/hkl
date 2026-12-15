@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/ends_without_return_errors.hkl:19:1: error: `broken_out` must end with `return`: it has to hand back a `int`
+    |
+ 19 | }
+    | ^
+
+tests/cases/ends_without_return_errors.hkl:28:1: error: `broken_in_arm` must end with `return`: it has to hand back a `int`
+    |
+ 28 | }
+    | ^
+
+tests/cases/ends_without_return_errors.hkl:34:1: error: `not_endless` must end with `return`: it has to hand back a `int`
+    |
+ 34 | }
+    | ^
+
+tests/cases/ends_without_return_errors.hkl:38:1: error: `through_a_function` must end with `return`: it has to hand back a `int`
+    |
+ 38 | }
+    | ^
+
+4 errors

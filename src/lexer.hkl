@@ -725,6 +725,11 @@ public void!LexError lex_into(ref str src, copy int base, borrow List<Token> tok
 // reads the file with that name from there.
 public void!LexError lex_in(ref str src, copy int base, ref str dir, copy bool has_dir, borrow List<Token> tokens) {
     mut Cursor c = new Cursor(0, copy base, false, false, new String(ref dir), copy has_dir);
+    // The byte order mark of UTF-8 that some editors put at the start of a file
+    // (Windows PowerShell does) says nothing: it is skipped.
+    if (ref src).len() >= 3 && (ref src).byte(0) == 0xEF && (ref src).byte(1) == 0xBB && (ref src).byte(2) == 0xBF {
+        c.pos = 3;
+    }
     while true {
         Token token = next_token(ref src, borrow c)?;
         bool done = switch by token.tok {

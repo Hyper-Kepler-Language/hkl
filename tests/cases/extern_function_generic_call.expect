@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/extern_function_generic_call.hkl:5:21: error: an `extern function<F>` cannot be called where `F` is a generic parameter: what it takes and gives is not known here
+   |
+ 5 |     return unsafe { command(3); };
+   |                     ^^^^^^^^^^
+
+tests/cases/extern_function_generic_call.hkl:12:10: error: expected `extern function<int32(int32)>`, found `extern function<F>`
+    |
+ 12 |     take(copy command);
+    |          ^^^^^^^^^^^^
+
+2 errors

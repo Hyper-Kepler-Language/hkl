@@ -5,4 +5,4 @@ tests/cases/extern_function_null.hkl: ok, 2 declarations
 1
 before
 --- messages
-hkl: an `extern function` that is null was called
+hkl: an `extern function` that is null was called: `step`

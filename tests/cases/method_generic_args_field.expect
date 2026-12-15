@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/method_generic_args_field.hkl:6:38: error: expected `(` with the arguments of the method `size`, found `;`
+   |
+ 6 |     int size = (ref room).size::<int>;
+   |                                      ^
+

@@ -1,0 +1,59 @@
+// A `ref` field is a reference itself: `ref self.owner` points where the field
+// points, so a result that names the lifetime of what `self` refers to may hold it.
+import std::io;
+import std::string;
+
+type Owner { int n; }
+extend Owner with Drop {
+    void drop(borrow self) { println(ref format "owner {self.n} goes"); }
+}
+
+type View<a> { ref Owner owner; }
+type Child<a> { ref Owner owner; }
+
+extend<a> View<a> {
+    Child<a> child(ref self) {
+        return new Child(ref self.owner);
+    }
+}
+
+type Inner<a> { ref Owner owner; }
+type Outer<a> { Inner inner; int tag; }
+
+extend<a> Outer<a> {
+    Child<a> child(ref self) {
+        return new Child(ref self.inner.owner);
+    }
+}
+
+ref<a> Owner owner_of<a>(ref View<a> view) {
+    return view.owner;
+}
+
+// The child refers to the owner, not to `view`, which is gone when `make` returns.
+Child make(ref Owner owner) {
+    View view = new View(ref owner);
+    return (ref view).child();
+}
+
+Child make_outer(ref Owner owner) {
+    Outer outer = new Outer(new Inner(ref owner), 3);
+    return (ref outer).child();
+}
+
+int main() {
+    Owner owner = new Owner(1);
+    Child child = make(ref owner);
+    println(ref format "child of {child.owner.n}");
+    Child other = make_outer(ref owner);
+    println(ref format "other child of {other.owner.n}");
+    ref Owner kept = through(ref owner);
+    println(ref format "kept {kept.n}");
+    return 0;
+}
+
+// A reference read out of a `ref` field outlives the value that held the field.
+ref<a> Owner through<a>(ref<a> Owner owner) {
+    View view = new View(ref owner);
+    return owner_of(ref view);
+}

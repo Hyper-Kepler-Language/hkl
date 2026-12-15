@@ -1341,6 +1341,23 @@ private Type!Diag parse_base_type(borrow Parser p) {
         if !at_kw(ref p, Kw::Function) {
             return expected(ref p, "a function type after `extern`: `extern function<int32(copy ptr<uint8>)>`");
         }
+        // `extern function<F>`, where the generic parameter `F` stands for the
+        // function type: `bool loaded<F>(copy extern function<F> command)`. Name
+        // resolution checks that `F` is one.
+        if at_ahead(ref p, 1, Punct::Lt) && is_type_ident(ref p, 2) && at_ahead(ref p, 3, Punct::Gt) {
+            bump(borrow p);
+            bump(borrow p);
+            Span name_start = span(ref p);
+            mut List<String> param_segments = new List<String>();
+            (borrow param_segments).push(take_name(borrow p));
+            Type param = new Type(TypeKind::Path(new TypePath(move param_segments, new List<Type>())), since(ref p, copy name_start));
+            expect(borrow p, Punct::Gt)?;
+            mut List<String> segments = new List<String>();
+            (borrow segments).push(new String("ExternFunction"));
+            mut List<Type> generics = new List<Type>();
+            (borrow generics).push(move param);
+            return new Type(TypeKind::Path(new TypePath(move segments, move generics)), since(ref p, copy start));
+        }
         Type fn_type = parse_base_type(borrow p)?;
         bool is_function_type = switch by fn_type.kind {
             TypeKind::Function function_type => true,
@@ -2036,9 +2053,19 @@ private Expr!Diag parse_postfix(borrow Parser p) {
                 value = new Expr(ExprKind::TupleField(heap move value, copy index), since(ref p, copy start));
             } else {
                 String name = ident(borrow p, "a field or method name")?;
+                // `(ref room).bytes::<int>()`: the generic arguments of a method, as
+                // after the name of a function.
+                mut List<Type> generics = new List<Type>();
+                if at(ref p, Punct::ColonColon) && at_ahead(ref p, 1, Punct::Lt) {
+                    bump(borrow p);
+                    generics = parse_generic_args(borrow p)?;
+                    if !at(ref p, Punct::LParen) {
+                        return expected(ref p, ref format "`(` with the arguments of the method `{name}`");
+                    }
+                }
                 if at(ref p, Punct::LParen) {
                     List<Expr> args = parse_args(borrow p)?;
-                    value = new Expr(ExprKind::MethodCall(heap move value, move name, move args), since(ref p, copy start));
+                    value = new Expr(ExprKind::MethodCall(heap move value, move name, move generics, move args), since(ref p, copy start));
                 } else {
                     value = new Expr(ExprKind::Field(heap move value, move name), since(ref p, copy start));
                 }

@@ -26,6 +26,8 @@ Guiding rules:
   unambiguous against `a < b > c`.
 - Statements end with `;`.
 - Comments: `// line` and `/* block */`.
+- A source file is UTF-8. A byte order mark at its start (which Windows PowerShell
+  writes) is skipped.
 - Paths use `::` (`Shape::Circle`, `std::io`).
 
 ## Primitive types
@@ -605,8 +607,9 @@ extend Picker {
   (`ref<a> str`), or as an argument of a type that declares one (`Holder<a>`), and
   only where a function is declared (see "Where a lifetime is written" below).
 - Parameters that name the same lifetime are joined: what one refers to may be stored
-  in the other, if that one is a `borrow`, or a `ref` to a type that holds a `Cell`
-  (`(ref cell).set(view)` keeps `view` in `cell`).
+  in the other, if that one is a `borrow`. Nothing is stored through a `ref`: a
+  `Cell`, which is changed through one, holds only what refers to nothing (see
+  "Values with several owners").
 - A generic parameter is a name too: `List<T>::push(borrow self, move T value)` keeps
   `value`, since both name `T`. In an interface, `self` names the parameters of the
   interface.
@@ -785,7 +788,15 @@ Holder held = new Holder(copy step, fresh());   // `fresh()` belongs to `held`
   in it captures, is gone when the function returns: nothing the caller lent may keep
   a reference to it.
 - A reference to an element of a slice, or to what a `ref` field points at, refers to
-  where the slice or the field points, not to the variable that holds it.
+  where the slice or the field points, not to the variable that holds it. That holds
+  for the `ref` field itself too: `ref self.owner` of a field `ref Owner owner` refers
+  to the owner, so a method of a view can hand it on in a result that names the
+  lifetime of what `self` refers to (`Child<a> child(ref self)` of a `View<a>`).
+- A `ref` or `borrow` field refers to the place it is given. In `new` and in a value
+  built field by field it is given with `ref` or `borrow`, or as a value made right
+  there; a value taken out of a place with `copy`, `move` or `deep` is no place: "the
+  field `owner` is declared `ref`: it refers to the place it is given, so give it with
+  `ref`, not `copy`".
 - A reference to a part of what a call gives refers to what the call refers to:
   `ref (ref table).get(ref key).name` and `ref (*box_of(ref holder)).name` keep
   `table` and `holder` from being changed while they are in use.
@@ -893,6 +904,9 @@ seen[0] = 10;                               // error: made with `ref`
 void double_all(borrow int[] items) { items[0] = items[0] * 2; }
 ```
 
+- `ref` or `borrow` of an array, or of a slice, where a slice is wanted
+  (`holder.items = ref items;`) is a view of it, whatever its elements own: nothing is
+  taken out of the reference.
 - What a slice views is changed through it (`items[0] = v`, `borrow items[0]`,
   `borrow items` handed to a call) only if the slice was made with `borrow`: from a
   `borrow` of an array or a list (`(borrow numbers)[0..2]`,
@@ -922,7 +936,10 @@ Limits:
   closure. A reference into it keeps `boxed` from being given a new value, moved or
   changed there while the reference is in use, and nothing is changed through it that
   could not be changed through `boxed.name`.
-- What is behind a `ptr<T>` is not tracked. `unsafe` code is responsible for it.
+- What is behind a `ptr<T>` is not tracked. `unsafe` code is responsible for it. It is
+  not the variable that holds the pointer: writing through the pointer (`bag[0] =
+  ...`) and borrowing what it leads to for changing (`(borrow bag[0].items).push(1)`)
+  need no `mut` on that variable, also when it is a `ref`.
 - Inside a generic function, a value of a generic parameter is taken to be a view: it
   may refer to what the arguments refer to. Where the function is used, the types are
   known.
@@ -1301,7 +1318,8 @@ extend Player with Weight auto;
   without an `auto` version means the interface cannot be implemented with `auto`.
 - `Show` from `std::string` has an `auto` version: `extend Player with Show auto;`
   makes `format "{player}"` give `Player { name: Ann hp: 10 }`, and an enum
-  `Shape::Circle { 0: 3 }`.
+  `Shape::Circle { 0: 3 }`. A type without fields and a variant that carries nothing
+  are their names alone: `Empty`, `Status::Ok`.
 
 ### A type made of parts
 
@@ -1909,6 +1927,15 @@ manager, their parent and the code of the game all hold, these types are for it.
 - A `Cell<T>` holds a value that can be copied, like a number: `get()` gives a copy
   and `set` puts a new value in, without any check, because nothing can refer into
   it. It is the type everything above is built on.
+- What a `Cell` holds refers to nothing: no reference, slice, `str`, function value
+  or value of an interface, and no type that holds one, also behind a `ptr` (a
+  `List<str>`, a `Shared<str>`). What is in a cell is changed through a `ref`, where
+  the borrow checker does not follow it, so a view put there could outlive what it
+  views, through another owner of the cell as well. `new Cell<str>(...)` is the error
+  "the constructor of `Cell` puts its `T` in a `Cell`, but a `str` refers to memory it
+  does not own: ...". Generic code that puts its `T` in a cell (`Checked<T>`, a type
+  of the program with a `Cell<T>` field) passes the rule on to its `T`, and it is
+  checked where the code is used with a real type, as the copy rule is.
 
 ## Arenas and pools
 
@@ -3419,7 +3446,10 @@ unsafe extend Counter with Share {
   that is an error ("a type can be `Share` only by what it is made of, or by a promise
   that the compiler cannot check: write `unsafe extend ... with Share { }`"), and
   `unsafe` goes in front of no other `extend` block. Only the package that declares
-  the type makes that promise (see "What tasks share").
+  the type makes that promise (see "What tasks share"). A type that may go to another
+  task but is used by one task at a time has a field of `std::sync::Unshared`, which
+  has no size and takes away `Share` and nothing else: `type Device { Unshared
+  one_task; ... }`.
 
 ### The pointer to nothing
 
@@ -3510,7 +3540,8 @@ ptr<uint8> address = unsafe { c_cos as ptr<uint8>; };
   function `extern "C"`.
 - A call through it needs `unsafe`: nothing is known about the code it leads to. It
   is made the way C calls. A call of one that is null stops the program, as an index
-  out of range does: "hkl: an `extern function` that is null was called". That costs
+  out of range does: "hkl: an `extern function` that is null was called: `draw`",
+  with the name of the variable or the field that was called, if it has one. That costs
   one compare next to a call into C, and a table of functions of a library is null
   until it is loaded, so calling one too early is a mistake worth a message rather
   than a jump to address zero. `--release` keeps the check.
@@ -3527,6 +3558,12 @@ ptr<uint8> address = unsafe { c_cos as ptr<uint8>; };
 - `extern function<...>` is the type `ExternFunction<F>` of the built-in file
   underneath, where `F` is the function type, but the compiler writes it in its
   messages the way a program does: `extern function<int32(int32)>`.
+- Generic code names it with a generic parameter for the function type:
+  `bool loaded<F>(copy extern function<F> command)`, `unsafe extern function<F>!E
+  needed<F>(...)`. Such a value is copied, compared, turned into a `ptr<uint8>` and
+  back, and stored like any other; it is called only where its function type is
+  known, since where `F` is a parameter what it takes is not. Between `<` and `>`
+  stands a function type or a generic parameter, nothing else.
 
 A parameter of a function of C declared with a plain `function<...>` type
 (`copy function<ptr<uint8>(copy ptr<uint8>)> start`) still takes a function of hkl
@@ -3610,7 +3647,7 @@ hklc build mathlib/lib.hkl --header
   makes it and one that frees it.
 - Everything else in the library is its own: the functions and module-level
   variables of the program, the standard library and the runtime of
-  `std/builtin.hkl`. A library is compiled as one text, as `--release` builds are,
+  `std/builtin.hkl`. A library is compiled as one text, as `--debug` builds are,
   and all of that is `internal` in it. So two static libraries of hkl in one program,
   or a static library of hkl in an hkl program, do not clash: each has its own
   runtime, with its own allocations, output and threads.
@@ -3770,7 +3807,11 @@ These were not discussed; they are the parser's current behaviour and open to ch
 - An arm body is a block, or an expression followed by `,`.
 - `a..b` is a range.
 - Explicit generic arguments on a lowercase function need `::<`: `max::<int>(a, b)`.
-  After an uppercase name, `<` opens them directly: `new List<int>()`.
+  A method takes them the same way, after its name: `(ref room).bytes::<int>()`.
+  They are as many as the function or method has generic parameters of its own (a
+  lifetime may be left out); a method is not given those of its type, which come
+  from the receiver. After an uppercase name, `<` opens them directly:
+  `new List<int>()`.
 - `if`, `while`, `for`, `switch`, `unsafe` and `{ }` need no `;` when used as a statement.
 - A generic extension declares its parameters after `extend`: `extend<T: Ordered> List<T> { ... }`.
 - An interface lists required interfaces after `:`: `interface Ordered: Equal { ... }`.
@@ -3811,7 +3852,16 @@ These were not discussed; they are the parser's current behaviour and open to ch
 ## Provisional rules chosen while writing the type checker
 
 - A function that returns a value must end with `return`. The value of the last statement
-  of a function body is not returned implicitly.
+  of a function body is not returned implicitly. It may instead end with something that
+  does not come back: a `while true` without a `break` of its own (a `break` inside a
+  loop in it belongs to that loop), or a call of `panic`. `true` must be written out:
+  a condition that only happens to hold does not count.
+- A call of the built-in `panic` does not come back, like a `return`: it fits where a
+  value of any type is wanted (`default => panic("no such device"),` as a branch whose
+  value is used, `int n = panic("...");`), and nothing after it is checked for moves,
+  since nothing after it runs. There is no type for this that a program can write; it
+  is what `return`, `break` and `continue` already are. A function of the program
+  that calls `panic` is not such a call: calling it counts as coming back.
 - A function returning `T!E` may `return` a `T` or an `E`: `return Error::NotFound;`.
 - A string literal is a `str`. It does not become a `String` by itself, because that would
   allocate invisibly: write `new String("text")`.
@@ -3847,6 +3897,12 @@ These were not discussed; they are the parser's current behaviour and open to ch
   `dynamic<...>` only the listed variants may and must appear; over other values (except
   `bool` with both cases) it needs `default`.
 - `if` and `switch by` branches may have different types when the value is not used.
+  Where the value goes somewhere with a type (a `return`, a variable declared with its
+  type, an assignment, an argument of a call), each branch is checked against that
+  type and converted to it, as a `return` of it would be: in a function that returns
+  `int!Problem`, `return switch by code { 0 => 7, default => Problem::Empty, };` is
+  `return 7;` or `return Problem::Empty;`. A branch that does not fit is shown where it
+  is. An `if` without `else` gives no value.
 - A `type` or `enum` may not contain itself except behind `heap<T>`, `ptr<T>` or a list.
 - `==` and `!=` work on any two values of the same type. Two `heap<T>` are equal when
   what they hold is.
@@ -4127,7 +4183,8 @@ change_all(borrow [move text]);           // fine
   value, and `move data[i]` takes the value out without marking anything. This is what
   `List` is built on.
 - `size_of::<T>()` gives the size of a `T` in bytes.
-- `panic("message")` stops the program with exit code 101. It writes the message and,
+- `panic("message")` stops the program with exit code 101, and so does not come back
+  (see "Provisional rules chosen while writing the type checker"). It writes the message and,
   on a second line, where the `panic` is written:
 
   ```
@@ -4335,16 +4392,23 @@ The compiler is written in hkl. Its source is the package in `src/`.
   C functions keep their names. The start of the program (the C `main`, and what gives
   the module-level variables their values and releases them) is a unit of its own,
   `program`.
-- **What a unit holds.** Its own functions, methods (those of an `extend` block
-  belong to the unit of the block), closures and tasks, and its module-level variables,
-  each with a function that gives it its value. The types it uses, the texts written
-  in it, and the generic code, interface tables and functions that release, copy and
-  compare values that it uses are in it too: such shared code is in every unit that
-  uses it (`linkonce_odr`, with a comdat where the object files have them), and the
-  linker keeps one copy. What another unit declares is only declared. So the IR of a
-  unit depends on its own source and on the declarations it uses from others, and on
-  nothing else: changing the body of a function in one file changes no other unit,
-  unless that unit uses generic code of the file.
+- **What a unit holds.** Those of its own functions, methods (those of an `extend`
+  block belong to the unit of the block), closures and tasks that the program uses,
+  and its module-level variables, each with a function that gives it its value. A
+  function is used when `main` calls it, or something that `main` calls, a function
+  that gives a module-level variable its value, or the runtime; also when C calls it
+  by a name of its own (`as "name"`, the exports of a library); a function that
+  nothing uses is checked but not compiled, so a program that uses a few functions of
+  a large library is not given all of them. A constant is no variable: its value is
+  put in wherever it is used. The types it uses, the texts written in it, and the
+  generic code, interface tables and functions that release, copy and compare values
+  that it uses are in it too: such shared code is in every unit that uses it
+  (`linkonce_odr`, with a comdat where the object files have them), and the linker
+  keeps one copy. What another unit declares is only declared. So the IR of a unit
+  depends on its own source, on the declarations it uses from others, and on which of
+  its functions the program uses: changing the body of a function in one file changes
+  no other unit, unless that unit uses generic code of the file, or the change makes
+  the program use other functions of it.
 - **The cache.** The object file of a unit is kept in a cache under a key made from
   the unit's IR, the options that change what clang makes of it (`--release`, the
   target, the form of pointers, the command that starts clang) and what
@@ -4388,9 +4452,18 @@ The compiler is written in hkl. Its source is the package in `src/`.
   `hklc cache clear` empties it. A `--debug` build compiles the whole program as one
   text, as its debug information belongs to the whole program, and does not use the
   cache. A `--release`
-  build does the same, for speed: only within one text can a call from one file into
-  another be put in line, which a call between units never is. It takes longer to
-  build for that. Each stage
+  build is made of units, as a plain build is, and compiled with `-O2`; where the
+  linker can (lld, which comes with clang, `zig cc` except for macOS, and the linker
+  of macOS), the units are LLVM bitcode, which the linker optimises together with
+  ThinLTO, so that a call from one unit into another is put in line too, on every
+  processor; it keeps what it made in the cache (in `lto`), and a unit that did not
+  change is not optimised again. Without such a linker, each unit is optimised on its
+  own. A release build checks no overflow either way. `check` and `test` also ask
+  the code generator about every function of the package of the main file, and say
+  what it cannot compile yet: such a function is a mistake whether or not the
+  program at hand uses it, while a build only compiles what the program uses. The
+  functions of another package are asked about where that package is checked. Each
+  stage
   can also print its result in a fixed form: `tokens`, `tree`, `linked`, `resolved`,
   `expanded`, `typed`, `borrowed`, `ir`. `ir` prints the whole program as one text
   that clang can compile by itself, which is what `bootstrap/` holds for a release;

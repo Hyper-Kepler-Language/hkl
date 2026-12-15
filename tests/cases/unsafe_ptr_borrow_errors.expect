@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/unsafe_ptr_borrow_errors.hkl:8:13: error: indexing a `ptr` needs an `unsafe` block
+   |
+ 8 |     (borrow bag[0].items).push(1);
+   |             ^^^^^^
+
+tests/cases/unsafe_ptr_borrow_errors.hkl:12:6: error: cannot borrow `bag`: it is not declared `mut`
+    |
+ 12 |     (borrow bag.items).push(1);
+    |      ^^^^^^^^^^^^^^^^
+
+tests/cases/unsafe_ptr_borrow_errors.hkl:13:6: error: `seen` is a `ref`, so it cannot be borrowed for changing
+    |
+ 13 |     (borrow seen.items).push(1);
+    |      ^^^^^^^^^^^^^^^^^
+
+3 errors

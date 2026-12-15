@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/refers_to_nothing_ptr_errors.hkl:8:32: error: the constructor of `Channel` keeps its `T` after the call, but a `List<str>` refers to memory it does not own, which may be gone by then
+   |
+ 8 |     Channel<List<str>> texts = new Channel<List<str>>(1);
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/refers_to_nothing_ptr_errors.hkl:9:35: error: the constructor of `Channel` keeps its `T` after the call, but a `Shared<str>` refers to memory it does not own, which may be gone by then
+   |
+ 9 |     Channel<Shared<str>> shared = new Channel<Shared<str>>(1);
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+2 errors

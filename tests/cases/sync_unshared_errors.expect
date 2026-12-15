@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/sync_unshared_errors.hkl:6:18: error: a routine cannot take a `Device` by `ref`: it cannot be shared between tasks
+   |
+ 6 | routine int look(ref Device device) {
+   |                  ^^^^^^^^^^^^^^^^^
+
+tests/cases/sync_unshared_errors.hkl:13:12: error: the module-level variable `shared_device` is a `Device`, which cannot be shared between tasks, so a routine cannot use it
+    |
+ 13 |     return shared_device.handle;
+    |            ^^^^^^^^^^^^^
+
+2 errors

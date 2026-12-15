@@ -1,0 +1,42 @@
+// What may still come back needs a `return` after it: a `while true` that has a
+// `break` of its own, even inside a `switch by`; a `while` whose condition is not
+// `true` written out; a function that calls `panic` but is not `panic` itself.
+import std::string;
+
+void take(move String text) {
+}
+
+void stop() {
+    panic("stopped");
+}
+
+int broken_out(copy int code) {
+    while true {
+        if code > 3 {
+            break;
+        }
+    }
+}
+
+int broken_in_arm(copy int code) {
+    while true {
+        switch by code {
+            0 => { break; }
+            default => {}
+        }
+    }
+}
+
+int not_endless(copy bool going) {
+    while going {
+        return 1;
+    }
+}
+
+int through_a_function() {
+    stop();
+}
+
+int main() {
+    return 0;
+}

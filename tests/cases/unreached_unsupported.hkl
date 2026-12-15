@@ -1,0 +1,13 @@
+// What the code generator cannot compile is a mistake of the program also where the
+// program does not use it: `check` says so for every function, though `main` never
+// calls `label_of_new_guard` and a build leaves that function out.
+import std::string;
+
+type Guard { String label; }
+extend Guard with Drop { void drop(borrow self) { } }
+
+Guard guard() { return new Guard(new String("g")); }
+
+String label_of_new_guard() { return guard().label; }
+
+int main() { return 0; }

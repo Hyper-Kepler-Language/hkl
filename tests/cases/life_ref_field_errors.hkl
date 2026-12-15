@@ -1,0 +1,51 @@
+// What a `ref` field points at is where the field points; what is not a `ref` field
+// is still a part of the value that holds it.
+import std::io;
+import std::string;
+
+type Owner { int n; }
+extend Owner with Drop {
+    void drop(borrow self) { println(ref format "owner {self.n} goes"); }
+}
+
+type Child<a> { ref Owner owner; }
+
+// `owner` is a part of the box, not a reference: a child of it refers to the place
+// `self` points at.
+type Box<a> { Owner owner; ref Owner other; }
+
+extend<a> Box<a> {
+    Child<a> child(ref self) {
+        return new Child(ref self.owner);
+    }
+}
+
+// A `borrow` field is not taken for a `ref` one: what it points at may be changed
+// through it.
+type Writer<a> { borrow Owner owner; }
+
+extend<a> Writer<a> {
+    Child<a> child(ref self) {
+        return new Child(ref self.owner);
+    }
+}
+
+type View<a> { ref Owner owner; }
+
+// The owner belongs to `make`: the child of its view cannot be handed back.
+Child make() {
+    Owner owner = new Owner(1);
+    View view = new View(ref owner);
+    return new Child(ref view.owner);
+}
+
+void take(move Owner owner) {}
+
+int main() {
+    Owner owner = new Owner(2);
+    View view = new View(ref owner);
+    ref Owner seen = ref view.owner;
+    take(move owner);
+    println(ref format "{seen.n}");
+    return 0;
+}

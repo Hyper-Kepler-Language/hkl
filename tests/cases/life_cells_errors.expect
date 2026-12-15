@@ -1,0 +1,48 @@
+check: 1
+--- messages
+tests/cases/life_cells_errors.hkl:16:9: error: `set` puts its `T` in a `Cell`, but a `str` refers to memory it does not own: what is in a `Cell` is changed through a `ref`, where the checker cannot follow it, so a `Cell` holds only what refers to nothing. Keep a value that owns its data, like a `String`
+    |
+ 16 |         (ref self.instance.label).set((ref surface.name).as_str());
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_cells_errors.hkl:34:38: error: the constructor of `Cell` puts its `T` in a `Cell`, but a `str` refers to memory it does not own: what is in a `Cell` is changed through a `ref`, where the checker cannot follow it, so a `Cell` holds only what refers to nothing. Keep a value that owns its data, like a `String`
+    |
+ 34 |     Instance instance = new Instance(new Cell<str>("none"));
+    |                                      ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_cells_errors.hkl:35:54: error: the constructor of `Cell` puts its `T` in a `Cell`, but a `str` refers to memory it does not own: what is in a `Cell` is changed through a `ref`, where the checker cannot follow it, so a `Cell` holds only what refers to nothing. Keep a value that owns its data, like a `String`
+    |
+ 35 |     Shared<Cell<str>> shared = new Shared<Cell<str>>(new Cell<str>("none"));
+    |                                                      ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_cells_errors.hkl:39:9: error: `set` puts its `T` in a `Cell`, but a `str` refers to memory it does not own: what is in a `Cell` is changed through a `ref`, where the checker cannot follow it, so a `Cell` holds only what refers to nothing. Keep a value that owns its data, like a `String`
+    |
+ 39 |         (ref other).get().set((ref text).as_str());
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_cells_errors.hkl:41:29: error: the constructor of `Cell` puts its `T` in a `Cell`, but a `List<str>` refers to memory it does not own: what is in a `Cell` is changed through a `ref`, where the checker cannot follow it, so a `Cell` holds only what refers to nothing. Keep a value that owns its data, like a `String`
+    |
+ 41 |     Cell<List<str>> names = new Cell<List<str>>(new List<str>());
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_cells_errors.hkl:42:36: error: the constructor of `Cell` puts its `T` in a `Cell`, but a `Shared<str>` refers to memory it does not own: what is in a `Cell` is changed through a `ref`, where the checker cannot follow it, so a `Cell` holds only what refers to nothing. Keep a value that owns its data, like a `String`
+    |
+ 42 |     Cell<Shared<str>> owned_view = new Cell<Shared<str>>(new Shared<str>("text"));
+    |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_cells_errors.hkl:43:36: error: the constructor of `Cell` puts its `T` in a `Cell`, but a `function<int()>` refers to memory it does not own: what is in a `Cell` is changed through a `ref`, where the checker cannot follow it, so a `Cell` holds only what refers to nothing. Keep a value that owns its data, like a `String`
+    |
+ 43 |     Cell<function<int()>> action = new Cell<function<int()>>(function int() { return 1; });
+    |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_cells_errors.hkl:44:22: error: the constructor of `Slot` puts its `T` in a `Cell`, but a `str` refers to memory it does not own: what is in a `Cell` is changed through a `ref`, where the checker cannot follow it, so a `Cell` holds only what refers to nothing. Keep a value that owns its data, like a `String`
+    |
+ 44 |     Slot<str> slot = new Slot<str>("text");
+    |                      ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/life_cells_errors.hkl:48:28: error: the constructor of `Checked` puts its `T` in a `Cell`, but a `str` refers to memory it does not own: what is in a `Cell` is changed through a `ref`, where the checker cannot follow it, so a `Cell` holds only what refers to nothing. Keep a value that owns its data, like a `String`
+    |
+ 48 |     Checked<str> checked = new Checked<str>("text");
+    |                            ^^^^^^^^^^^^^^^^^^^^^^^^
+
+9 errors

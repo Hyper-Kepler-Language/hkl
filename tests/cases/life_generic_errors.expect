@@ -10,14 +10,9 @@ tests/cases/life_generic_errors.hkl:32:6: error: `out` would keep a reference to
  32 |     (borrow out).push(change(copy value));
     |      ^^^^^^^^^^
 
-tests/cases/life_generic_errors.hkl:40:10: error: `kept` would keep a reference to `short`, but `short` does not live as long
+tests/cases/life_generic_errors.hkl:39:14: error: `names` would keep a reference to `text`, but `text` does not live as long
     |
- 40 |         (ref kept).set((ref short).as_str());
-    |          ^^^^^^^^
-
-tests/cases/life_generic_errors.hkl:50:14: error: `names` would keep a reference to `text`, but `text` does not live as long
-    |
- 50 |         keep(borrow names, (ref text).as_str());
+ 39 |         keep(borrow names, (ref text).as_str());
     |              ^^^^^^^^^^^^
 
-4 errors
+3 errors

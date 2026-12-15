@@ -1,0 +1,6 @@
+check: 0
+tests/cases/unsafe_ptr_borrow.hkl: ok, 6 declarations
+--- messages
+--- run: 0
+4 5 7 9
+--- messages

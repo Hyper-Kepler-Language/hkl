@@ -1,0 +1,38 @@
+// `Show auto` writes what has no fields, and a variant that carries nothing, as its
+// name alone; what has fields, with them between braces.
+import std::io;
+import std::string;
+
+enum Status {
+    Ok = 0,
+    Failed,
+}
+
+enum Shape {
+    float Circle,
+    (int, int) Rect,
+    Empty,
+}
+
+type Nothing {}
+
+type Point { int x; int y; }
+
+extend Status with Show auto;
+extend Shape with Show auto;
+extend Nothing with Show auto;
+extend Point with Show auto;
+
+int main() {
+    Status ok = Status::Ok;
+    Status failed = Status::Failed;
+    Shape circle = Shape::Circle(1.5);
+    Shape rect = Shape::Rect(2, 3);
+    Shape empty = Shape::Empty;
+    Nothing nothing = new Nothing();
+    Point point = new Point(1, 2);
+    println(ref format "{ok} {failed}");
+    println(ref format "{circle} {rect} {empty}");
+    println(ref format "{nothing} {point}");
+    return 0;
+}

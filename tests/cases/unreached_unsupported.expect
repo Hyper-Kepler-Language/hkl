@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/unreached_unsupported.hkl:11:38: error: not supported by the code generator yet: taking a part out of a `Guard` that is not stored in a variable: `Guard` has its own `drop`, which needs the whole value
+    |
+ 11 | String label_of_new_guard() { return guard().label; }
+    |                                      ^^^^^^^^^^^^^
+

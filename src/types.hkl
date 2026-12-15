@@ -322,7 +322,19 @@ public void show_type(ref Ty ty, borrow String out) {
             }
             if is_extern_function(ref ty) {
                 (borrow out).push_str("extern ");
-                show_type(ref args[0], borrow out);
+                // `extern function<F>`, where a generic parameter stands for the
+                // function type.
+                bool is_function_type = switch by args[0] {
+                    Ty::Function (params, ret) => true,
+                    default => false,
+                };
+                if is_function_type {
+                    show_type(ref args[0], borrow out);
+                } else {
+                    (borrow out).push_str("function<");
+                    show_type(ref args[0], borrow out);
+                    (borrow out).push_str(">");
+                }
                 return;
             }
             if (ref name).equals("Live") && (ref args).len() == 1 {
@@ -430,6 +442,123 @@ public String type_text(ref Ty ty) {
     mut String out = new String("");
     show_type(ref ty, borrow out);
     return out;
+}
+
+// A text that stands for one type and no other: two types give the same text exactly
+// when they are the same. It is the key under which a checker or the code generator
+// remembers what it found out about a type. Unlike the text a message shows, it
+// tells every kind of type apart (a generic parameter `T` from a type named `T`),
+// and each name is written with its length in front, so that no name can run into
+// what follows it.
+public String ty_key(ref Ty ty) {
+    mut String out = new String("");
+    push_ty_key(ref ty, borrow out);
+    return out;
+}
+
+private void push_key_name(ref str name, borrow String out) {
+    (borrow out).push_int((ref name).len());
+    (borrow out).push_str(":");
+    (borrow out).push_str(ref name);
+}
+
+private void push_key_list(ref List<Ty> items, borrow String out) {
+    (borrow out).push_int((ref items).len());
+    (borrow out).push_str("(");
+    for (int i in 0..(ref items).len()) {
+        push_ty_key(ref items[i], borrow out);
+    }
+    (borrow out).push_str(")");
+}
+
+private void push_ty_key(ref Ty ty, borrow String out) {
+    switch by ty {
+        Ty::Primitive prim => {
+            (borrow out).push_str("p");
+            push_key_name(prim_word(copy prim), borrow out);
+        }
+        Ty::Named (name, args) => {
+            (borrow out).push_str("n");
+            push_key_name(ref name, borrow out);
+            push_key_list(ref args, borrow out);
+        }
+        Ty::Variant (name, variant) => {
+            (borrow out).push_str("v");
+            push_key_name(ref name, borrow out);
+            push_key_name(ref variant, borrow out);
+        }
+        Ty::Param name => {
+            (borrow out).push_str("t");
+            push_key_name(ref name, borrow out);
+        }
+        Ty::Failable inner => {
+            (borrow out).push_str("?");
+            push_ty_key(ref inner, borrow out);
+        }
+        Ty::Errorable (value, wrong) => {
+            (borrow out).push_str("!");
+            push_ty_key(ref value, borrow out);
+            push_ty_key(ref wrong, borrow out);
+        }
+        Ty::Heap inner => {
+            (borrow out).push_str("h");
+            push_ty_key(ref inner, borrow out);
+        }
+        Ty::Ptr inner => {
+            (borrow out).push_str("*");
+            push_ty_key(ref inner, borrow out);
+        }
+        Ty::Dynamic options => {
+            (borrow out).push_str("d");
+            push_key_list(ref options, borrow out);
+        }
+        Ty::Tuple items => {
+            (borrow out).push_str("u");
+            push_key_list(ref items, borrow out);
+        }
+        Ty::Array (inner, length) => {
+            (borrow out).push_str("a");
+            (borrow out).push_uint(copy length);
+            (borrow out).push_str(":");
+            push_ty_key(ref inner, borrow out);
+        }
+        Ty::ArrayOf (inner, length) => {
+            (borrow out).push_str("A");
+            push_key_name(ref length, borrow out);
+            push_ty_key(ref inner, borrow out);
+        }
+        Ty::Slice inner => {
+            (borrow out).push_str("s");
+            push_ty_key(ref inner, borrow out);
+        }
+        Ty::Ref inner => {
+            (borrow out).push_str("r");
+            push_ty_key(ref inner, borrow out);
+        }
+        Ty::Borrow inner => {
+            (borrow out).push_str("b");
+            push_ty_key(ref inner, borrow out);
+        }
+        Ty::Range inner => {
+            (borrow out).push_str("g");
+            push_ty_key(ref inner, borrow out);
+        }
+        Ty::Function (params, ret) => {
+            (borrow out).push_str("f");
+            push_key_list(ref params, borrow out);
+            push_ty_key(ref ret, borrow out);
+        }
+        Ty::IntLit => { (borrow out).push_str("I"); }
+        Ty::FloatLit => { (borrow out).push_str("F"); }
+        Ty::NoneLit => { (borrow out).push_str("0"); }
+        Ty::Never => { (borrow out).push_str("x"); }
+        Ty::Number number => {
+            (borrow out).push_str("#");
+            (borrow out).push_uint(copy number);
+            (borrow out).push_str(";");
+        }
+        Ty::Unknown => { (borrow out).push_str("_"); }
+    }
 }
 
 // ----- what kind of type it is -----

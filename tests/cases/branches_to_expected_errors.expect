@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/branches_to_expected_errors.hkl:16:14: error: expected `int!Problem`, found `Other`
+    |
+ 16 |         1 => Other::Wrong,
+    |              ^^^^^^^^^^^^
+
+tests/cases/branches_to_expected_errors.hkl:24:22: error: expected `int!Problem`, found `void`
+    |
+ 24 |         default => { println("nothing"); }
+    |                      ^^^^^^^^^^^^^^^^^^
+
+tests/cases/branches_to_expected_errors.hkl:29:12: error: an `if` without `else` gives no value: add an `else` that gives a `int!Problem`
+    |
+ 29 |     return if code == 0 { 7; };
+    |            ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/branches_to_expected_errors.hkl:33:33: error: expected `int?`, found `str`
+    |
+ 33 |     int? found = if code == 3 { "three"; } else { none; };
+    |                                 ^^^^^^^
+
+4 errors

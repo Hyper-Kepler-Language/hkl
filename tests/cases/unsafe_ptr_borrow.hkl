@@ -1,0 +1,36 @@
+// What a `ptr` leads to is not the variable that holds the pointer: in `unsafe` it is
+// borrowed for changing as it is written to, whether the variable is `mut` or not.
+import std::io;
+import std::list;
+import std::string;
+
+type Bag { List<int> items; }
+type Holder { ptr<Bag> bag; }
+
+unsafe void put(copy ptr<Bag> bag, copy int value) {
+    bag[0] = new Bag(new List<int>());
+    (borrow bag[0].items).push(copy value);
+    bag[0].items[0] += 1;
+}
+
+unsafe void put_through(ref Holder holder, copy int value) {
+    (borrow holder.bag[0].items).push(copy value);
+}
+
+unsafe void put_behind(ref ptr<Bag> bag, copy int value) {
+    (borrow bag[0].items).push(copy value);
+}
+
+int main() {
+    mut Bag bag = new Bag(new List<int>());
+    ptr<Bag> at = unsafe { (borrow bag) as ptr<Bag>; };
+    unsafe {
+        put(copy at, 3);
+        Holder holder = new Holder(copy at);
+        put_through(ref holder, 5);
+        put_behind(ref at, 7);
+        (borrow at[0].items).push(9);
+    }
+    println(ref format "{bag.items[0]} {bag.items[1]} {bag.items[2]} {bag.items[3]}");
+    return 0;
+}

@@ -32,17 +32,6 @@ void keep_other<T, U>(borrow List<U> out, copy T value, copy function<U(copy T)>
     (borrow out).push(change(copy value));
 }
 
-// A `Cell` is changed through a `ref`: it keeps what it is given.
-void stored() {
-    Cell<str> kept = new Cell<str>("long lived");
-    {
-        String short = new String("freed at the end of this block");
-        (ref kept).set((ref short).as_str());
-    }
-    str now = (ref kept).get();
-    println(ref now);
-}
-
 int main() {
     mut List<str> names = new List<str>();
     {

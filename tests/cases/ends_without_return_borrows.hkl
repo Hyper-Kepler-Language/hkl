@@ -1,0 +1,32 @@
+// A `while true` is left only through its `break`s: what is moved before one is
+// gone after the loop, and what is moved before a `continue` is gone in the next round.
+import std::string;
+
+void take(move String text) {
+}
+
+int moved_then_left(copy int code) {
+    String text = new String("text");
+    while true {
+        take(move text);
+        break;
+    }
+    return (ref text).len();
+}
+
+int moved_before_continue(copy int code) {
+    String text = new String("text");
+    mut int n = 0;
+    while true {
+        n += 1;
+        if n == 1 {
+            take(move text);
+            continue;
+        }
+        return (ref text).len();
+    }
+}
+
+int main() {
+    return 0;
+}

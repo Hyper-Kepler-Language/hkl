@@ -1,0 +1,86 @@
+// A function that hands back a value ends with a `return`, or with something that
+// does not come back: a `while true` without a `break` of its own, or a `panic`.
+// A `panic` stands where a value is wanted too. What is moved before a `panic` is not
+// looked at after it, since nothing after it runs.
+import std::io;
+import std::list;
+import std::string;
+
+type Device { int id; }
+
+int forever() {
+    mut int n = 0;
+    while true {
+        n += 1;
+        if n == 5 {
+            return n;
+        }
+    }
+}
+
+// A `break` of an inner loop does not end the outer one.
+int inner_break() {
+    mut int n = 0;
+    while true {
+        while true {
+            break;
+        }
+        for (int i in 0..3) {
+            if i == 1 {
+                break;
+            }
+        }
+        n += 1;
+        if n > 2 {
+            return n;
+        }
+    }
+}
+
+String owned_in_loop() {
+    String kept = new String("kept");
+    mut int rounds = 0;
+    while true {
+        rounds += 1;
+        if rounds == 3 {
+            return move kept;
+        }
+    }
+}
+
+Device no_device() {
+    panic("no device");
+}
+
+Device pick(copy int code) {
+    if code == 1 {
+        return new Device(1);
+    }
+    panic("no such device");
+}
+
+Device chosen(copy int code) {
+    Device found = switch by code {
+        1 => new Device(1),
+        2 => new Device(2),
+        default => panic("no such device"),
+    };
+    return found;
+}
+
+int after_panic_moved(copy int code) {
+    String text = new String("text");
+    if code == 0 {
+        String gone = move text;
+        panic("stop");
+    }
+    return (ref text).len();
+}
+
+int main() {
+    println(ref format "{forever()} {inner_break()}");
+    String s = owned_in_loop();
+    println(ref s);
+    println(ref format "{pick(1).id} {chosen(2).id} {after_panic_moved(1)}");
+    return 0;
+}

@@ -201,6 +201,13 @@ private type Borrows {
     // The variables that a reference worked out earlier points into, and that is used
     // later: by a call, an operator or an index. None of them may be moved before.
     List<Loan> pinned;
+    // What every `drop`, and what every method of an operator's interface, may change:
+    // worked out with `reach_sets`, once.
+    List<String> drop_reach;
+    List<String> operator_reach;
+    // Whether a `type` or `enum` holds a reference, by its name: worked out once for
+    // each. A cell, so that what only reads the checker can remember an answer too.
+    Cell<Map<String, bool>> view_answers;
 }
 
 // What a function may do with the references it is given, as its declaration says.
@@ -274,7 +281,8 @@ public List<Diag> check_borrows(ref Module module, borrow TypeInfo info, ref Lis
         new Span(0, 0), false, new List<Loan>(), -1, new Map<String, bool>(), new Map<String, bool>(), -1,
         texts_by_span(ref info.zero_lets), texts_by_span(ref info.no_zero_lets), new Map<Span, bool>(),
         new Map<String, bool>(), new Map<String, int>(), new Map<String, int>(), new List<Flow>(), new Map<String, int>(),
-        no_flow(), new String(""), new List<String>(), new Span(0, 0), new List<Loan>(), false, new Map<String, int>(), new List<List<String>>(), new List<Loan>());
+        no_flow(), new String(""), new List<String>(), new Span(0, 0), new List<Loan>(), false, new Map<String, int>(), new List<List<String>>(), new List<Loan>(),
+        new List<String>(), new List<String>(), new Cell<Map<String, bool>>(new Map<String, bool>()));
     for (int i in 0..(ref module.items).len()) {
         switch by module.items[i].kind {
             ItemKind::Type decl => { (borrow c.structs).insert(new String(ref decl.name), copy i); }
@@ -557,9 +565,21 @@ private bool named_view(ref Borrows c, ref Module module, ref str name, borrow L
     return false;
 }
 
+// The answer depends on the declarations alone, which do not change while borrows are
+// checked.
 private bool named_is_view(ref Borrows c, ref Module module, ref str name) {
-    mut List<String> seen = new List<String>();
-    return named_view(ref c, ref module, ref name, borrow seen);
+    String key = new String(ref name);
+    mut Map<String, bool> answers = (ref c.view_answers).swap(new Map<String, bool>());
+    mut bool found = false;
+    if (ref answers).contains(ref key) {
+        found = copy (ref answers).at(ref key);
+    } else {
+        mut List<String> seen = new List<String>();
+        found = named_view(ref c, ref module, ref name, borrow seen);
+        (borrow answers).insert(move key, copy found);
+    }
+    (ref c.view_answers).set(move answers);
+    return found;
 }
 
 private bool types_name(ref List<Type> types, ref str param, copy bool through_ptr) {
@@ -1032,12 +1052,12 @@ private bool copies_at(ref TypeInfo info, copy Span span) {
 // ----- what a function keeps -----
 //
 // A function keeps nothing that it is given unless its declaration says so. Lifetimes
-// and generic parameters are names that join parameters: a `borrow` parameter (or a
-// `ref` to a type with a `Cell`) may keep what another parameter that shares a name
-// with it refers to, and the result refers to the parameters that share a name with
-// it. A result that is a view and names nothing refers to `self`, or, in a function
-// without one, to every parameter that refers to anything. A call is checked against
-// the declaration, and the declaration against the body.
+// and generic parameters are names that join parameters: a `borrow` parameter may
+// keep what another parameter that shares a name with it refers to, and the result
+// refers to the parameters that share a name with it. A result that is a view and
+// names nothing refers to `self`, or, in a function without one, to every parameter
+// that refers to anything. A call is checked against the declaration, and the
+// declaration against the body.
 
 // The generic parameters a declaration sees: those of the block it is in, and its own.
 private type Generics {
@@ -1257,77 +1277,6 @@ private bool unnamed_view(ref Borrows c, ref Module module, ref Generics generic
     return false;
 }
 
-// Whether a value of a written type holds a `Cell`, the one thing that is changed
-// through a `ref`. A generic parameter does not count: what is done to it is done by
-// the methods of its interfaces, and those say what they keep.
-private bool holds_cell(ref Borrows c, ref Module module, ref Type ty, borrow List<String> seen) {
-    switch by ty.kind {
-        TypeKind::Path path => {
-            ref String name = ref path.segments[0];
-            if (ref name).equals("Cell") {
-                return true;
-            }
-            int count = (ref path.generics).len();
-            for (int i in 0..count) {
-                if holds_cell(ref c, ref module, ref path.generics[i], borrow seen) && holds_param(ref c, ref module, ref name, ref param_at(ref c, ref module, ref name, copy i, copy count, true), false) {
-                    return true;
-                }
-            }
-            if !see_name(borrow seen, ref name) {
-                return false;
-            }
-            int struct_item = table_index(ref c.structs, ref name);
-            if struct_item >= 0 {
-                ref TypeDecl decl = struct_at(ref module, copy struct_item);
-                for (int i in 0..(ref decl.fields).len()) {
-                    if holds_cell(ref c, ref module, ref decl.fields[i].ty, borrow seen) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-            int enum_item = table_index(ref c.enums, ref name);
-            if enum_item >= 0 {
-                ref EnumDecl decl = enum_at(ref module, copy enum_item);
-                for (int i in 0..(ref decl.variants).len()) {
-                    for (int k in 0..(ref decl.variants[i].payload).len()) {
-                        if holds_cell(ref c, ref module, ref decl.variants[i].payload[k], borrow seen) {
-                            return true;
-                        }
-                    }
-                }
-            }
-            return false;
-        }
-        TypeKind::Ref (lifetime, inner) => { return holds_cell(ref c, ref module, ref inner, borrow seen); }
-        TypeKind::Borrow (lifetime, inner) => { return holds_cell(ref c, ref module, ref inner, borrow seen); }
-        TypeKind::Failable inner => { return holds_cell(ref c, ref module, ref inner, borrow seen); }
-        TypeKind::Heap inner => { return holds_cell(ref c, ref module, ref inner, borrow seen); }
-        TypeKind::Array (inner, length) => { return holds_cell(ref c, ref module, ref inner, borrow seen); }
-        TypeKind::ArrayNamed (inner, length) => { return holds_cell(ref c, ref module, ref inner, borrow seen); }
-        TypeKind::Errorable (value, wrong) => {
-            if holds_cell(ref c, ref module, ref value, borrow seen) {
-                return true;
-            }
-            switch by wrong {
-                some error_type => { return holds_cell(ref c, ref module, ref error_type, borrow seen); }
-                none => {}
-            }
-            return false;
-        }
-        TypeKind::Tuple items => {
-            for (int i in 0..(ref items).len()) {
-                if holds_cell(ref c, ref module, ref items[i], borrow seen) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        default => {}
-    }
-    return false;
-}
-
 // What the function declared at `item`, `index` may keep and hand back.
 private Flow flow_of(borrow Borrows c, ref Module module, ref TypeInfo info, copy int item, copy int index) {
     String key = format "{item} {index}";
@@ -1407,7 +1356,6 @@ private Flow make_flow(ref Borrows c, ref Module module, copy int item, ref FnDe
             none => {}
         }
         mut bool unnamed = false;
-        mut bool cell = false;
         switch by decl.params[i].kind {
             ParamKind::SelfParam => {
                 (borrow flow.shown).push(new String("self"));
@@ -1419,8 +1367,6 @@ private Flow make_flow(ref Borrows c, ref Module module, copy int item, ref FnDe
                 switch by module.items[item].kind {
                     ItemKind::Extend block => {
                         unnamed = unnamed_view(ref c, ref module, ref generics, ref block.target);
-                        mut List<String> seen = new List<String>();
-                        cell = holds_cell(ref c, ref module, ref block.target, borrow seen);
                         view_itself = is_plain_view(ref block.target);
                     }
                     default => {}
@@ -1442,16 +1388,15 @@ private Flow make_flow(ref Borrows c, ref Module module, copy int item, ref FnDe
                 (borrow flow.bare).push(move bare);
                 type_names_into(ref generics, ref ty, borrow names);
                 unnamed = unnamed_view(ref c, ref module, ref generics, ref ty);
-                mut List<String> seen = new List<String>();
-                cell = holds_cell(ref c, ref module, ref ty, borrow seen);
                 (borrow points_at_view).push(is_plain_view(ref ty));
             }
         }
         (borrow flow.refers).push(reference || unnamed || (ref names).len() > 0);
         (borrow generic).push(names_generic(ref generics, ref names));
-        // What can be stored in what the parameter refers to: through a `borrow`, or
-        // through a `ref` to a `Cell`.
-        if passing == Mode::Borrow || (passing == Mode::Ref && cell) {
+        // What can be stored in what the parameter refers to: only through a `borrow`.
+        // A `Cell` is changed through a `ref`, but holds only values that refer to
+        // nothing (the type checker sees to that), so it keeps no reference.
+        if passing == Mode::Borrow {
             (borrow rooms).push(deep names);
         } else {
             (borrow rooms).push(new List<String>());
@@ -1549,7 +1494,7 @@ private void boxed_params(ref TypeInfo info, ref Expr expr, borrow List<String> 
             boxed_params(ref info, ref callee, borrow out);
             boxed_params_each(ref info, ref args, borrow out);
         }
-        ExprKind::MethodCall (receiver, name, args) => {
+        ExprKind::MethodCall (receiver, name, method_generics, args) => {
             boxed_params(ref info, ref receiver, borrow out);
             boxed_params_each(ref info, ref args, borrow out);
         }
@@ -1915,7 +1860,7 @@ private void reach_scan(ref Borrows c, ref TypeInfo info, ref Expr expr, borrow 
             reach_scan(ref c, ref info, ref callee, borrow scan);
             reach_scan_each(ref c, ref info, ref args, borrow scan);
         }
-        ExprKind::MethodCall (receiver, name, args) => {
+        ExprKind::MethodCall (receiver, name, method_generics, args) => {
             reach_scan(ref c, ref info, ref receiver, borrow scan);
             reach_scan_each(ref c, ref info, ref args, borrow scan);
         }
@@ -2045,6 +1990,64 @@ private void add_operators(borrow List<String> out) {
     add_name(borrow out, "Ordered");
 }
 
+// The methods of the `extend ... with` blocks of each interface, in the order they
+// are written: their names, and their keys ("item index").
+private type ImplMethods {
+    List<String> names;
+    List<String> keys;
+}
+
+private type ImplIndex {
+    Map<String, int> at;
+    List<ImplMethods> lists;
+}
+
+private ImplIndex impl_index(ref Module module) {
+    mut ImplIndex index = new ImplIndex(new Map<String, int>(), new List<ImplMethods>());
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Extend block => {
+                switch by block.implements {
+                    some interface_type => {
+                        switch by interface_type.kind {
+                            TypeKind::Path path => {
+                                mut int at = table_index(ref index.at, ref path.segments[0]);
+                                if at < 0 {
+                                    at = (ref index.lists).len();
+                                    (borrow index.at).insert(new String(ref path.segments[0]), copy at);
+                                    (borrow index.lists).push(new ImplMethods(new List<String>(), new List<String>()));
+                                }
+                                for (int k in 0..(ref block.methods).len()) {
+                                    (borrow index.lists[at].names).push(new String(ref block.methods[k].name));
+                                    (borrow index.lists[at].keys).push(fn_key(copy i, copy k));
+                                }
+                            }
+                            default => {}
+                        }
+                    }
+                    none => {}
+                }
+            }
+            default => {}
+        }
+    }
+    return index;
+}
+
+// What `impl_keys` gives, from the index.
+private void indexed_impl_keys(ref ImplIndex index, ref str interface_name, ref str method, borrow List<String> out) {
+    int at = table_index(ref index.at, ref interface_name);
+    if at < 0 {
+        return;
+    }
+    ref ImplMethods found = ref index.lists[at];
+    for (int k in 0..(ref found.keys).len()) {
+        if (ref method).len() == 0 || (ref found.names[k]).equals(ref method) {
+            add_name(borrow out, ref found.keys[k]);
+        }
+    }
+}
+
 // The methods of the `extend ... with` blocks of an interface, all of them or those
 // with a name.
 private void impl_keys(ref Module module, ref str interface_name, ref str method, borrow List<String> out) {
@@ -2081,6 +2084,10 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
     c.reach_done = true;
     mut List<String> keys = new List<String>();
     mut List<ReachScan> scans = new List<ReachScan>();
+    // Every function may run every `drop`: those are found once, not for each one.
+    ImplIndex index = impl_index(ref module);
+    mut List<String> drop_keys = new List<String>();
+    indexed_impl_keys(ref index, "Drop", "", borrow drop_keys);
     for (int i in 0..(ref module.items).len()) {
         mut int count = 0;
         switch by module.items[i].kind {
@@ -2098,18 +2105,24 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
             // A method of an interface stands for every implementation of it.
             switch by module.items[i].kind {
                 ItemKind::Interface block => {
-                    impl_keys(ref module, ref block.name, ref block.methods[k].name, borrow scan.calls);
+                    indexed_impl_keys(ref index, ref block.name, ref block.methods[k].name, borrow scan.calls);
                 }
                 default => {}
             }
             for (int n in 0..(ref scan.implicit).len()) {
-                impl_keys(ref module, ref scan.implicit[n], "", borrow scan.calls);
+                indexed_impl_keys(ref index, ref scan.implicit[n], "", borrow scan.calls);
             }
             // Any function may release a value, and so run a `drop`.
-            impl_keys(ref module, "Drop", "", borrow scan.calls);
+            for (int n in 0..(ref drop_keys).len()) {
+                add_name(borrow scan.calls, ref drop_keys[n]);
+            }
             (borrow keys).push(fn_key(copy i, copy k));
             (borrow scans).push(move scan);
         }
+    }
+    mut Map<String, int> key_at = new Map<String, int>();
+    for (int k in 0..(ref keys).len()) {
+        (borrow key_at).insert(new String(ref keys[k]), copy k);
     }
     // The `mut` module-level variables each function names, as the type checker saw
     // them.
@@ -2122,12 +2135,7 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
             continue;
         }
         String key = new String(text[0..second_space]);
-        mut int at = -1;
-        for (int k in 0..(ref keys).len()) {
-            if (ref keys[k]).equals(ref key) {
-                at = copy k;
-            }
-        }
+        int at = table_index(ref key_at, ref key);
         // Only a variable it changes: reading it changes nothing.
         String global_name = new String(text[second_space + 1..(ref text).len()]);
         if at >= 0 && (ref scans[at].changed).contains(ref global_name) {
@@ -2144,29 +2152,49 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
     }
     // What the callees reach, until nothing changes.
     mut bool changed = true;
+    mut List<List<int>> callees = new List<List<int>>();
+    for (int i in 0..(ref keys).len()) {
+        mut List<int> found = new List<int>();
+        for (int k in 0..(ref scans[i].calls).len()) {
+            int callee = table_index(ref c.reach_keys, ref scans[i].calls[k]);
+            if callee >= 0 && callee != i {
+                (borrow found).push(copy callee);
+            }
+        }
+        (borrow callees).push(move found);
+    }
     while changed {
         changed = false;
         for (int i in 0..(ref keys).len()) {
-            for (int k in 0..(ref scans[i].calls).len()) {
-                int callee = table_index(ref c.reach_keys, ref scans[i].calls[k]);
-                if callee < 0 || callee == i {
-                    continue;
-                }
-                List<String> more = deep c.reach_sets[callee];
-                for (int n in 0..(ref more).len()) {
-                    if !(ref c.reach_sets[i]).contains(ref more[n]) {
-                        (borrow c.reach_sets[i]).push(new String(ref more[n]));
+            for (int k in 0..(ref callees[i]).len()) {
+                int callee = copy callees[i][k];
+                for (int n in 0..(ref c.reach_sets[callee]).len()) {
+                    if !(ref c.reach_sets[i]).contains(ref c.reach_sets[callee][n]) {
+                        String more = new String(ref c.reach_sets[callee][n]);
+                        (borrow c.reach_sets[i]).push(move more);
                         changed = true;
                     }
                 }
             }
         }
     }
+    List<String> drops = reach_of_impls(ref c, ref module, true);
+    c.drop_reach = move drops;
+    List<String> operators = reach_of_impls(ref c, ref module, false);
+    c.operator_reach = move operators;
 }
 
 // What the methods of the operators may change, or with `drops`, every `drop`.
 private List<String> implicit_reach(borrow Borrows c, ref Module module, ref TypeInfo info, copy bool drops) {
     build_reach(borrow c, ref module, ref info);
+    if drops {
+        return deep c.drop_reach;
+    }
+    return deep c.operator_reach;
+}
+
+// What the methods of every `drop`, or of the operators' interfaces, may change.
+private List<String> reach_of_impls(ref Borrows c, ref Module module, copy bool drops) {
     mut List<String> methods = new List<String>();
     if drops {
         impl_keys(ref module, "Drop", "", borrow methods);
@@ -2982,7 +3010,7 @@ private void mentions(borrow Borrows c, ref Expr expr, copy int loop_end) {
             mentions(borrow c, ref callee, copy loop_end);
             mentions_each(borrow c, ref args, copy loop_end);
         }
-        ExprKind::MethodCall (receiver, name, args) => {
+        ExprKind::MethodCall (receiver, name, method_generics, args) => {
             mentions(borrow c, ref receiver, copy loop_end);
             mentions_each(borrow c, ref args, copy loop_end);
         }
@@ -3164,7 +3192,7 @@ private bool starts_from_call(ref Expr place) {
         ExprKind::TupleField (receiver, index) => starts_from_call(ref receiver),
         ExprKind::Index (receiver, index) => starts_from_call(ref receiver),
         ExprKind::Unary (op, inner) => op == UnOp::Deref && starts_from_call(ref inner),
-        ExprKind::MethodCall (receiver, name, args) => true,
+        ExprKind::MethodCall (receiver, name, method_generics, args) => true,
         ExprKind::Call (callee, args) => true,
         default => false,
     };
@@ -3177,7 +3205,7 @@ private List<Loan> place_loans(borrow Borrows c, ref Module module, ref TypeInfo
         ExprKind::Field (receiver, name) => { return place_loans(borrow c, ref module, ref info, ref receiver); }
         ExprKind::TupleField (receiver, index) => { return place_loans(borrow c, ref module, ref info, ref receiver); }
         ExprKind::Index (receiver, index) => { return indexed(borrow c, ref module, ref info, ref receiver, ref index); }
-        ExprKind::MethodCall (receiver, name, args) => { return check_expr(borrow c, ref module, ref info, ref place, false); }
+        ExprKind::MethodCall (receiver, name, method_generics, args) => { return check_expr(borrow c, ref module, ref info, ref place, false); }
         ExprKind::Call (callee, args) => { return check_expr(borrow c, ref module, ref info, ref place, false); }
         ExprKind::Unary (op, inner) => {
             if derefs_heap(ref info, ref place) {
@@ -3441,6 +3469,13 @@ private List<Loan> origin(borrow Borrows c, ref Module module, ref TypeInfo info
         }
     }
     place_parts(borrow c, ref module, ref info, ref place);
+    // A `ref` field is a reference itself: it points where the field points.
+    if reference_field(ref c, ref module, ref info, ref place, false) && root(ref c, ref info, ref place) >= 0 {
+        List<Loan> seen = view_loans(borrow c, ref info, ref place);
+        if !any_mutable(ref seen) {
+            return seen;
+        }
+    }
     int id = root(ref c, ref info, ref place);
     if id < 0 {
         String global = root_name(ref place);
@@ -3496,6 +3531,13 @@ private bool view_place(ref Borrows c, ref Module module, ref TypeInfo info, ref
     if is_reference((ref info.types).at(ref place.span)) {
         return true;
     }
+    return reference_field(ref c, ref module, ref info, ref place, true);
+}
+
+// Whether a place is a field declared `ref`, or with `with_borrow` also `borrow`:
+// `self.device` of a `type Buffer { ref Device device; }`. The field holds where it
+// points, and the place is what it points at.
+private bool reference_field(ref Borrows c, ref Module module, ref TypeInfo info, ref Expr place, copy bool with_borrow) {
     switch by place.kind {
         ExprKind::Field (receiver, name) => {
             if !(ref info.types).contains(ref receiver.span) {
@@ -3512,7 +3554,7 @@ private bool view_place(ref Borrows c, ref Module module, ref TypeInfo info, ref
                         if (ref decl.fields[i].name).equals(ref name) {
                             return switch by decl.fields[i].ty.kind {
                                 TypeKind::Ref (lifetime, inner) => true,
-                                TypeKind::Borrow (lifetime, inner) => true,
+                                TypeKind::Borrow (lifetime, inner) => with_borrow,
                                 default => false,
                             };
                         }
@@ -3682,7 +3724,7 @@ private List<Loan> moded(borrow Borrows c, ref Module module, ref TypeInfo info,
         // is not changed through: what it views is only read.
         bool made_by_call = switch by place.kind {
             ExprKind::Call (callee, args) => true,
-            ExprKind::MethodCall (receiver, name, args) => true,
+            ExprKind::MethodCall (receiver, name, method_generics, args) => true,
             default => false,
         };
         if passing == Mode::Borrow && made_by_call && (ref info.types).contains(ref place.span) {
@@ -3711,6 +3753,14 @@ private List<Loan> moded(borrow Borrows c, ref Module module, ref TypeInfo info,
         Span view_at = view_on_the_way(ref c, ref module, ref info, ref place);
         if view_at != place.span {
             List<Loan> seen = view_loans(borrow c, ref info, part_at(ref place, copy view_at));
+            if !any_mutable(ref seen) {
+                return seen;
+            }
+        }
+        // A `ref` field is a reference itself: `ref self.device` points where the
+        // field points, not at the value that holds the field.
+        if reference_field(ref c, ref module, ref info, ref place, false) {
+            List<Loan> seen = view_loans(borrow c, ref info, ref place);
             if !any_mutable(ref seen) {
                 return seen;
             }
@@ -4330,6 +4380,11 @@ private List<Loan> check_expr_inner(borrow Borrows c, ref Module module, ref Typ
             if is_view(ref c, ref module, ref info, ref expr) {
                 add_loans(borrow loans, ref held);
             }
+            // A `panic` stops the program: nothing after it runs, and nothing is
+            // released.
+            if (ref info.types).contains(ref expr.span) && is_never((ref info.types).at(ref expr.span)) {
+                c.diverged = true;
+            }
             return loans;
         }
         ExprKind::Repeat (value, count) => { return call_one(borrow c, ref module, ref info, ref value, ref expr, false); }
@@ -4343,7 +4398,7 @@ private List<Loan> check_expr_inner(borrow Borrows c, ref Module module, ref Typ
             closure_body(borrow c, ref module, ref info, ref closure, copy under_heap);
             return loans;
         }
-        ExprKind::MethodCall (receiver, name, args) => {
+        ExprKind::MethodCall (receiver, name, method_generics, args) => {
             mut CallArgs call = start_call(borrow c, copy span);
             bool result_is_view = is_view(ref c, ref module, ref info, ref expr);
             add_arg(borrow c, ref module, ref info, borrow call, ref receiver, copy result_is_view, false);
@@ -4616,10 +4671,21 @@ private void check_return(borrow Borrows c, ref Module module, ref TypeInfo info
 // The body is checked twice, the second time with what the first run left behind, so
 // that a value moved in one round is missed in the next.
 private void repeat(borrow Borrows c, ref Module module, ref TypeInfo info, ref Expr loop_expr, ref List<Loan> loans) {
+    // `while true` is left only through a `break`: not before its first round, not
+    // at the end of a round.
+    bool endless = switch by loop_expr.kind {
+        ExprKind::While (cond, body) => switch by cond.kind {
+            ExprKind::Bool value => value,
+            default => false,
+        },
+        default => false,
+    };
     List<Snap> before = snapshot(ref c);
     mut List<List<Snap>> exits = new List<List<Snap>>();
     mut List<List<Snap>> entries = new List<List<Snap>>();
-    (borrow exits).push(deep before);
+    if !endless {
+        (borrow exits).push(deep before);
+    }
     (borrow entries).push(move before);
     (borrow c.loop_depths).push((ref c.scopes).len());
     for (int round in 0..2) {
@@ -4670,21 +4736,27 @@ private void repeat(borrow Borrows c, ref Module module, ref TypeInfo info, ref 
         mut LoopCtx ctx = (borrow c.loops).remove((ref c.loops).len() - 1);
         if !c.diverged {
             List<Snap> end = snapshot(ref c);
-            (borrow entries).push(deep end);
-            (borrow exits).push(move end);
+            if !endless {
+                (borrow exits).push(deep end);
+            }
+            (borrow entries).push(move end);
         }
         for (int i in 0..(ref ctx.continues).len()) {
             (borrow entries).push(deep ctx.continues[i]);
         }
         while (ref ctx.continues).len() > 0 {
-            (borrow exits).push((borrow ctx.continues).remove(0));
+            List<Snap> again = (borrow ctx.continues).remove(0);
+            if !endless {
+                (borrow exits).push(move again);
+            }
         }
         while (ref ctx.breaks).len() > 0 {
             (borrow exits).push((borrow ctx.breaks).remove(0));
         }
     }
     (borrow c.loop_depths).remove((ref c.loop_depths).len() - 1);
-    c.diverged = false;
+    // A `while true` without a `break` never ends: nothing after it runs.
+    c.diverged = (ref exits).len() == 0;
     join(borrow c, ref exits);
 }
 

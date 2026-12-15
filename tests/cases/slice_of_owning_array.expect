@@ -1,0 +1,9 @@
+check: 0
+tests/cases/slice_of_owning_array.hkl: ok, 6 declarations
+--- messages
+--- run: 0
+1 parts, 2 numbers
+1 parts
+2 items
+1 in the first
+--- messages

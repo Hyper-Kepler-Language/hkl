@@ -1,0 +1,45 @@
+// A `ref` or `borrow` field refers to the place it is given: a value given with
+// `copy`, `move` or `deep` is no place, and the field would point at a place that
+// nothing keeps, or at one that is gone.
+import std::io;
+import std::string;
+
+type Count { int n; }
+extend Count with Deepcopy {
+    Count deepcopy(ref self) { return new Count(copy self.n); }
+}
+
+type Seen { ref Count count; }
+type Changer { borrow Count count; }
+
+type Made { ref Count count; }
+extend Made {
+    Made new(ref Count count) {
+        Count other = new Count(copy count.n);
+        return Made { count = copy other; };
+    }
+}
+
+Seen dangling() {
+    Count count = new Count(41);
+    return new Seen(copy count);
+}
+
+int main() {
+    mut Count count = new Count(1);
+    Seen a = new Seen(copy count);
+    Seen b = new Seen(move count);
+    mut Count second = new Count(2);
+    Seen c = new Seen(deep second);
+    Changer d = new Changer(copy second);
+    Changer e = new Changer(move second);
+    mut Count third = new Count(3);
+    mode copy (third) {
+        Seen f = new Seen(third);
+    }
+    // These are fine: the place itself, and a value made right there.
+    Seen g = new Seen(ref third);
+    Seen h = new Seen(new Count(4));
+    Changer i = new Changer(borrow third);
+    return 0;
+}

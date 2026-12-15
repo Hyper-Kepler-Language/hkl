@@ -1,0 +1,12 @@
+check: 0
+tests/cases/extern_function_null_field.hkl: ok, 2 declarations
+--- messages
+tests/cases/extern_function_null_field.hkl:11:25: info: `draw` is not given: it is zero (an `extern function` that is null)
+    |
+ 11 |     Commands commands = new Commands();
+    |                         ^^^^^^^^^^^^^^
+
+--- run: 101
+before
+--- messages
+hkl: an `extern function` that is null was called: `draw`

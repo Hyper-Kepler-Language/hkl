@@ -1,0 +1,17 @@
+// Where `F` is a generic parameter, what an `extern function<F>` takes and gives is
+// not known: it cannot be called there, nor passed where a C function of one type
+// is wanted.
+int32 call_it<F>(copy extern function<F> command) {
+    return unsafe { command(3); };
+}
+
+void take(copy extern function<int32(copy int32)> command) {
+}
+
+void pass_on<F>(copy extern function<F> command) {
+    take(copy command);
+}
+
+int main() {
+    return 0;
+}
