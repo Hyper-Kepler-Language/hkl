@@ -2908,10 +2908,21 @@ private String written_variant(ref Gen g, ref Module module, ref List<PathSegmen
 }
 
 // Whether a place is reached through a raw pointer. The compiler does not track what
-// is behind one: nothing is released when it is overwritten or moved out.
+// is behind one: nothing is released when it is overwritten or moved out. What is
+// behind `heap` is tracked, as a field is.
 private bool gen_through_ptr(ref Gen g, ref Expr expr) {
     switch by expr.kind {
-        ExprKind::Unary (op, inner) => { return op == UnOp::Deref; }
+        ExprKind::Unary (op, inner) => {
+            if op != UnOp::Deref {
+                return false;
+            }
+            Ty inner_ty = ty_of(ref g, ref inner);
+            bool boxed = switch by strip(ref inner_ty) {
+                Ty::Heap held => true,
+                default => false,
+            };
+            return !boxed || gen_through_ptr(ref g, ref inner);
+        }
         ExprKind::Index (receiver, index) => {
             Ty receiver_ty = ty_of(ref g, ref receiver);
             bool is_ptr = switch by strip(ref receiver_ty) {
@@ -8963,7 +8974,7 @@ private String expr2_side(borrow Gen g, ref Module module, move Val value, ref T
 private Val binary(borrow Gen g, ref Module module, copy BinOp op, ref Expr lhs, ref Expr rhs, ref Expr expr) {
     Span span = copy expr.span;
     Ty ty = ty_of(ref g, ref expr);
-    Val left = value_of(borrow g, ref module, ref lhs);
+    Val left = read_now(borrow g, ref module, value_of(borrow g, ref module, ref lhs), copy span);
 
     if op == BinOp::And || op == BinOp::Or {
         // The right side must only run when the left side does not decide the result.
@@ -9171,32 +9182,37 @@ private void assign(borrow Gen g, ref Module module, ref BinOp? op, ref Expr tar
         }
         default => {}
     }
-    Val target_val = value_of(borrow g, ref module, ref target);
     // `total = invoke work();`: the task writes `total` when it is done.
     bool no_op = switch by op {
         some found => false,
         none => true,
     };
     if no_op && task_kind(ref g, copy value.span) == InvokeKind::Place {
-        release_for_task(borrow g, ref module, ref target, ref target_val, copy span);
-        task_invoke(borrow g, ref module, ref value, true, ref target_val.op, ref target_val.ty, false);
+        Val task_target = value_of(borrow g, ref module, ref target);
+        release_for_task(borrow g, ref module, ref target, ref task_target, copy span);
+        task_invoke(borrow g, ref module, ref value, true, ref task_target.op, ref task_target.ty, false);
         return;
     }
-    String ll_type = ll(borrow g, ref module, ref target_val.ty, copy span);
+    // The value is worked out first, then the place, and then the value is stored, as
+    // the borrow checker assumes: working out the place (`xs[0]` gives where element 0
+    // is now) cannot be undone by the value (`grow(borrow xs)` moves the elements).
     switch by op {
         some found => {
+            // A number is read right away. A value of a type of its own is read by
+            // the operator where it is, which stays borrowed until then.
+            Val right_now = read_now(borrow g, ref module, value_of(borrow g, ref module, ref value), copy span);
+            Val target_val = value_of(borrow g, ref module, ref target);
             if !is_num(ref target_val.ty) && !is_vector_ty(ref g, ref target_val.ty) {
                 // `a += b` on a type of its own: `a = a + b`, through the type's method.
-                Val right_val = value_of(borrow g, ref module, ref value);
-                Val result = expr2_operator(borrow g, ref module, copy found, deep target_val, move right_val, copy span);
+                Val result = expr2_operator(borrow g, ref module, copy found, deep target_val, move right_now, copy span);
                 String new_value = coerce(borrow g, ref module, move result, ref target_val.ty, copy span);
                 expr2_replace(borrow g, ref module, ref target, ref target_val, ref new_value, copy span);
                 publish(borrow g, ref module, ref target_val.op, copy span);
                 return;
             }
-            Val right_val = value_of(borrow g, ref module, ref value);
-            String right_op = operand(borrow g, ref module, ref right_val, copy span);
-            String right = convert(borrow g, ref right_op, ref right_val.ty, ref target_val.ty);
+            String ll_type = ll(borrow g, ref module, ref target_val.ty, copy span);
+            String right_op = operand(borrow g, ref module, ref right_now, copy span);
+            String right = convert(borrow g, ref right_op, ref right_now.ty, ref target_val.ty);
             String left = load(borrow g, ref ll_type, ref target_val.op);
             String result = arithmetic(borrow g, ref module, copy found, ref target_val.ty, ref left, ref right, copy span);
             store(borrow g, ref ll_type, ref result, ref target_val.op);
@@ -9206,10 +9222,78 @@ private void assign(borrow Gen g, ref Module module, ref BinOp? op, ref Expr tar
         none => {}
     }
 
+    Ty place_ty = assigned_ty(ref g, ref target);
     Val value_val = gen_expr(borrow g, ref module, ref value, true);
-    String new_value = coerce(borrow g, ref module, move value_val, ref target_val.ty, copy value.span);
-    expr2_replace(borrow g, ref module, ref target, ref target_val, ref new_value, copy span);
+    String new_value = coerce(borrow g, ref module, move value_val, ref place_ty, copy value.span);
+    // A value that owns something stays a temporary until it is stored: should
+    // working out the place leave early (`xs[at()?] = make();`), it is released.
+    mut String held_at = new String("");
+    if droppable(ref g, ref module, ref place_ty) {
+        held_at = temp(borrow g, ref module, ref new_value, ref place_ty, copy value.span);
+        own(borrow g, ref module, ref held_at, ref place_ty);
+    }
+    Val target_val = value_of(borrow g, ref module, ref target);
+    if target_val.ty != place_ty {
+        Ty shown = deep target_val.ty;
+        unsupported(borrow g, ref format "assigning to a place of the type `{shown}`, which is not the type the checker gave it", copy target.span);
+    }
+    mut String stored = move new_value;
+    if (ref held_at).len() > 0 {
+        String ll_type = ll(borrow g, ref module, ref place_ty, copy span);
+        stored = load(borrow g, ref ll_type, ref held_at);
+        String alive = owned_flag(ref g, ref held_at);
+        store(borrow g, "i1", "false", ref alive);
+    }
+    expr2_replace(borrow g, ref module, ref target, ref target_val, ref stored, copy span);
     publish(borrow g, ref module, ref target_val.op, copy span);
+}
+
+// An operand that is worked out before the others: a number, a character or a `str`
+// is read right away, since working out the others may change where it is. Anything
+// else stays where it is, and the borrow checker keeps it there until it is used.
+private Val read_now(borrow Gen g, ref Module module, move Val value, copy Span span) {
+    if !value.mem {
+        return value;
+    }
+    bool at_once = switch by value.ty {
+        Ty::Primitive primitive => true,
+        default => is_vector_ty(ref g, ref value.ty),
+    };
+    if !at_once {
+        return value;
+    }
+    String loaded = operand(borrow g, ref module, ref value, copy span);
+    return val(ref loaded, deep value.ty, false, false);
+}
+
+// The type of the place an assignment stores into, before the place is worked out:
+// the type the checker gave it, with references followed as `value_of` follows them.
+private Ty assigned_ty(ref Gen g, ref Expr target) {
+    mut Ty ty = ty_of(ref g, ref target);
+    mut bool following = true;
+    while following {
+        following = false;
+        mut Ty inner_ty = Ty::Unknown;
+        switch by ty {
+            Ty::Ref inner => {
+                inner_ty = same(ref inner);
+                following = true;
+            }
+            Ty::Borrow inner => {
+                inner_ty = same(ref inner);
+                following = true;
+            }
+            default => {}
+        }
+        if following {
+            if is_interface(ref g, ref inner_ty) {
+                following = false;
+            } else {
+                ty = move inner_ty;
+            }
+        }
+    }
+    return ty;
 }
 
 // Puts a new value into a place. The old value is released first.

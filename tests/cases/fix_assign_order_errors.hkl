@@ -1,0 +1,146 @@
+// What is worked out first and used later must stay as it is until then. The value
+// of an assignment is worked out before the place; operands are worked out from left
+// to right, and a place one hands over by reference is found when it is worked out.
+// So what comes later cannot change what an earlier part refers to, nor move it, nor
+// change what holds an element of a container that an earlier part points at.
+
+import std::io;
+import std::list;
+import std::map;
+import std::string;
+
+type Bag { List<int> items; }
+
+extend Bag with Add {
+    Bag add(ref self, ref Bag other) {
+        mut List<int> items = new List<int>();
+        for (int item in ref self.items) {
+            (borrow items).push(copy item);
+        }
+        for (int item in ref other.items) {
+            (borrow items).push(copy item);
+        }
+        return new Bag(move items);
+    }
+}
+
+Bag more_bags(borrow List<Bag> bags) {
+    (borrow bags).clear();
+    return new Bag(new List<int>());
+}
+
+borrow Bag last_bag(borrow List<Bag> bags) {
+    (borrow bags).push(new Bag(new List<int>()));
+    return bags[(ref bags).len() - 1];
+}
+
+int grow(borrow List<int> xs) {
+    (borrow xs).clear();
+    return 7;
+}
+
+int grow_lists(borrow List<List<int>> lists) {
+    (borrow lists).clear();
+    return 0;
+}
+
+int emptied(borrow List<String> texts) {
+    (borrow texts).clear();
+    return 0;
+}
+
+void put(borrow List<int> into, copy int value) {
+    (borrow into).push(copy value);
+}
+
+int look(ref int value, copy int other) {
+    return value + other;
+}
+
+int total(ref int[] numbers, copy int extra) {
+    return numbers[0] + extra;
+}
+
+int show_then(ref String text, copy int extra) {
+    return (ref text).len() + extra;
+}
+
+int consume(move String text) {
+    return (ref text).len();
+}
+
+mut List<List<int>> lists_everywhere = new List<List<int>>();
+
+int grow_everywhere() {
+    (borrow lists_everywhere).clear();
+    return 1;
+}
+
+// The place is found after the value: what the value refers to cannot be changed.
+void values(borrow List<Bag> bags, borrow List<String> texts) {
+    // `+=` on a type of its own reads the value where it is, when the operator runs.
+    last_bag(borrow bags) += bags[0];
+    // A view that the value is.
+    mut List<str> views = new List<str>();
+    (borrow views).push("x");
+    views[emptied(borrow texts)] = (ref texts[0]).as_str();
+}
+
+// Operands from left to right.
+void operands(borrow List<int> xs, borrow List<List<int>> lists, borrow List<String> texts, borrow List<Bag> bags) {
+    (borrow lists[0]).push(grow_lists(borrow lists));
+    put(borrow lists[0], grow_lists(borrow lists));
+    int seen = look(ref xs[0], grow(borrow xs));
+    int inner = copy lists[0][grow_lists(borrow lists)];
+    bool same = texts[0] == (ref texts[emptied(borrow texts)]).as_str();
+    int sum = total((ref xs).as_slice(), grow(borrow xs));
+    Bag both = bags[0] + more_bags(borrow bags);
+    (borrow lists_everywhere[0]).push(grow_everywhere());
+}
+
+int drop_closures(borrow List<heap<function<int(copy int)>>> closures) {
+    (borrow closures).clear();
+    return 1;
+}
+
+int new_closure(borrow heap<function<int(copy int)>> closure) {
+    closure = heap function int(copy int x) { return x; };
+    return 1;
+}
+
+// What is called is worked out before its arguments: a closure in a `heap` value
+// stays until the call.
+void callees(borrow List<heap<function<int(copy int)>>> closures, borrow heap<function<int(copy int)>> closure) {
+    int a = (*closures[0])(drop_closures(borrow closures));
+    int b = closure(new_closure(borrow closure));
+}
+
+type Named { String name; }
+
+int new_box(borrow heap<Named> boxed) {
+    boxed = heap new Named(new String("new"));
+    return 1;
+}
+
+// A place behind `heap` is gone when the `heap` value is changed.
+void heap_places(borrow heap<Named> boxed) {
+    int a = show_then(ref boxed.name, new_box(borrow boxed));
+    int b = show_then(ref (*boxed).name, new_box(borrow boxed));
+}
+
+// Nothing that an earlier operand hands over by reference is moved by a later one.
+void moves() {
+    String name = new String("name");
+    int n = show_then(ref name, consume(move name));
+    mut List<String> words = new List<String>();
+    (borrow words).push(new String("w"));
+    (borrow words)[consume_words(move words)] = new String("v");
+}
+
+int consume_words(move List<String> words) {
+    return 0;
+}
+
+int main() {
+    return 0;
+}

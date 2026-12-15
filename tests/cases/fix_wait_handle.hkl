@@ -1,0 +1,64 @@
+// `wait` uses up the handle of a task. It can be written where the result is used,
+// with any mode in front, for a handle in a variable, the variable of a loop over
+// `drain()`, and an element taken with `pop`.
+
+import std::io;
+import std::list;
+import std::string;
+import std::text;
+
+routine String greet(copy int n) {
+    return format "hello from task {n}";
+}
+
+routine int twice(copy int n) {
+    return n * 2;
+}
+
+void show(ref String text) {
+    println(ref text);
+}
+
+String take(move String text) {
+    return text;
+}
+
+int main() {
+    group tasks;
+
+    // A handle in a variable.
+    Task<String> one = invoke greet(1) in tasks;
+    println(ref wait one);
+    Task<String> two = invoke greet(2) in tasks;
+    show(wait two);
+    Task<int> three = invoke twice(3) in tasks;
+    println(ref format "{wait three}");
+
+    // The variable of a loop over `drain()`.
+    mut List<Task<String>> pending = new List<Task<String>>();
+    for (int i in 0..3) {
+        (borrow pending).push(invoke greet(copy i) in tasks);
+    }
+    for (Task<String> next in (borrow pending).drain()) {
+        println(ref wait next);
+    }
+    mut List<Task<int>> numbers = new List<Task<int>>();
+    for (int i in 0..3) {
+        (borrow numbers).push(invoke twice(copy i) in tasks);
+    }
+    for (Task<int> next in (borrow numbers).drain()) {
+        println(ref format "twice: {wait next}");
+    }
+
+    // An element taken with `pop`.
+    (borrow numbers).push(invoke twice(10) in tasks);
+    switch by (borrow numbers).pop() {
+        some last => { println(ref format "popped: {wait last}"); }
+        none => {}
+    }
+
+    // Any value that is made where it is passed by `ref`, not only a `wait`.
+    String text = new String("moved once");
+    println(ref take(move text));
+    return 0;
+}

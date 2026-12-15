@@ -1,0 +1,38 @@
+check: 1
+--- messages
+tests/cases/fix_assign_through_borrow_result_errors.hkl:19:5: error: this cannot be assigned to: what `seen` gives is a `ref`, so nothing can be changed through it
+    |
+ 19 |     (ref counter).seen() = 3;
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_through_borrow_result_errors.hkl:20:5: error: this cannot be assigned to: what `seen` gives is a `ref`, so nothing can be changed through it
+    |
+ 20 |     (ref counter).seen() += 1;
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_through_borrow_result_errors.hkl:21:5: error: this cannot be assigned to: what this gives is a `ref`, so nothing can be changed through it
+    |
+ 21 |     first([1, 2, 3]) = 4;
+    |     ^^^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_through_borrow_result_errors.hkl:22:5: error: this cannot be assigned to: what `at` gives is a `ref`, so nothing can be changed through it
+    |
+ 22 |     (ref counts).at(ref new String("a")) += 1;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_through_borrow_result_errors.hkl:26:5: error: this cannot be assigned to
+    |
+ 26 |     (ref counter).value() = 3;
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_through_borrow_result_errors.hkl:27:5: error: this cannot be assigned to
+    |
+ 27 |     (ref counter).value() += 1;
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_through_borrow_result_errors.hkl:28:5: error: this cannot be assigned to
+    |
+ 28 |     made() = 2;
+    |     ^^^^^^
+
+7 errors

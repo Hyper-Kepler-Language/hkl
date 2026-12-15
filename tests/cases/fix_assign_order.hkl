@@ -1,0 +1,194 @@
+// An assignment works out its value first, then the place, and then stores the value:
+// a value that changes the container it is stored into is stored where the element is
+// after the change. `+=` and the like do the same, and then read the place, combine
+// and store. Operands are worked out from left to right, and a number is read as
+// soon as it is worked out.
+
+import std::io;
+import std::list;
+import std::map;
+import std::string;
+
+// Makes `xs` grow until its elements have moved, and gives 7.
+int grow(borrow List<int> xs) {
+    for (int i in 0..100) {
+        (borrow xs).push(copy i);
+    }
+    return 7;
+}
+
+// Adds many keys to `counts`, so that its entries move, and gives 5.
+int fill(borrow Map<int, int> counts) {
+    for (int i in 0..100) {
+        (borrow counts).insert(i + 10, copy i);
+    }
+    return 5;
+}
+
+type Counter { int count; String label; }
+
+extend Counter {
+    borrow int slot(borrow self) { return self.count; }
+}
+
+int reset(borrow Counter counter) {
+    counter.count = 100;
+    counter.label = new String("reset");
+    return 2;
+}
+
+borrow int first(borrow int[3] numbers) { return numbers[0]; }
+
+int bump(borrow int[3] numbers) {
+    numbers[0] = 10;
+    numbers[1] = 20;
+    return 3;
+}
+
+// Says when it is made and when it is released.
+type Noisy { String name; }
+
+extend Noisy with Drop {
+    void drop(borrow self) { println(ref format "release {self.name}"); }
+}
+
+Noisy noisy(ref str name) {
+    println(ref format "make {name}");
+    return new Noisy(new String(ref name));
+}
+
+// Makes the list of noisy values grow, so that its elements move.
+Noisy crowd(borrow List<Noisy> all) {
+    for (int i in 0..20) {
+        (borrow all).push(new Noisy(format "extra {i}"));
+    }
+    return noisy("new");
+}
+
+// A sum of numbers that owns its memory.
+type Bag { List<int> items; }
+
+extend Bag with Add {
+    Bag add(ref self, ref Bag other) {
+        mut List<int> items = new List<int>();
+        for (int item in ref self.items) {
+            (borrow items).push(copy item);
+        }
+        for (int item in ref other.items) {
+            (borrow items).push(copy item);
+        }
+        return new Bag(move items);
+    }
+}
+
+Bag bag(copy int a, copy int b) {
+    mut List<int> items = new List<int>();
+    (borrow items).push(copy a);
+    (borrow items).push(copy b);
+    return new Bag(move items);
+}
+
+Bag more_bags(borrow List<Bag> bags) {
+    for (int i in 0..20) {
+        (borrow bags).push(bag(0, 0));
+    }
+    return bag(8, 9);
+}
+
+String shown(ref Bag b) {
+    mut String out = new String("");
+    for (int item in ref b.items) {
+        out = format "{out}{item} ";
+    }
+    return out;
+}
+
+int swap_box(borrow heap<int> boxed) {
+    boxed = heap 40;
+    return 2;
+}
+
+int main() {
+    // A list: the value grows the list it is stored into.
+    mut List<int> xs = new List<int>();
+    (borrow xs).push(1);
+    (borrow xs).push(2);
+    xs[0] = grow(borrow xs);
+    println(ref format "list: {xs[0]} {xs[1]} {(ref xs).len()}");
+    xs[1] += grow(borrow xs);
+    println(ref format "list +=: {xs[1]} {(ref xs).len()}");
+    xs[0] = xs[1] + 1;
+    println(ref format "list from itself: {xs[0]}");
+    xs[2] -= xs[1];
+    println(ref format "list -= itself: {xs[2]}");
+
+    // Operands: a number is read before what comes after it is worked out.
+    xs[0] = 1;
+    int sum = xs[0] + grow(borrow xs);
+    bool same = xs[0] == grow(borrow xs);
+    println(ref format "operands: {sum} {same}");
+    // A variable handed over by reference stays where it is, so what comes after it
+    // may change it.
+    (borrow xs).push(grow(borrow xs));
+    (borrow xs).push((ref xs).len());
+    println(ref format "receiver: {(ref xs).len()} {xs[(ref xs).len() - 1]}");
+
+    // A map: the value adds keys, and the entries move.
+    mut Map<int, int> counts = new Map<int, int>();
+    (borrow counts).insert(1, 1);
+    counts[1] = fill(borrow counts);
+    println(ref format "map: {counts[1]} {(ref counts).len()}");
+    counts[1] *= fill(borrow counts);
+    println(ref format "map *=: {counts[1]}");
+    (borrow counts).get_or_insert(2, 0) += fill(borrow counts);
+    (borrow counts).get_or_insert(3, 1) = fill(borrow counts);
+    (borrow counts).get_or_insert(3, 0) += copy counts[2];
+    println(ref format "map through a call: {counts[2]} {counts[3]}");
+
+    // An array, and a place that a call gives into it.
+    mut int[3] numbers = [1, 2, 3];
+    numbers[2] = bump(borrow numbers);
+    println(ref format "array: {numbers[0]} {numbers[1]} {numbers[2]}");
+    first(borrow numbers) += copy numbers[2];
+    first(borrow numbers) = bump(borrow numbers) + numbers[1];
+    println(ref format "array through a call: {numbers[0]}");
+
+    // Fields, and a field that a call gives.
+    mut Counter counter = new Counter(1, new String("start"));
+    counter.count = reset(borrow counter);
+    println(ref format "field: {counter.count} {counter.label}");
+    (borrow counter).slot() += reset(borrow counter);
+    println(ref format "field through a call: {counter.count}");
+    counter.label = format "{counter.label} again";
+    println(ref format "field from itself: {counter.label}");
+
+    // A tuple part and what is behind `heap`.
+    mut (int, String) pair = (1, new String("one"));
+    pair.0 = (ref pair.1).len() + 10;
+    println(ref format "tuple: {pair.0}");
+    mut heap<int> boxed = heap 5;
+    *boxed = swap_box(borrow boxed);
+    println(ref format "heap: {*boxed}");
+    *boxed += swap_box(borrow boxed);
+    println(ref format "heap +=: {*boxed}");
+
+    // Values with `drop`: the new value is made first, then the old one is released,
+    // then the new one is stored.
+    mut Noisy single = noisy("old");
+    single = noisy("young");
+    mut List<Noisy> all = new List<Noisy>();
+    (borrow all).push(noisy("first"));
+    all[0] = crowd(borrow all);
+    println(ref format "drop: {single.name} {all[0].name} {(ref all).len()}");
+
+    // `+=` on a type of its own: the operator reads both sides where they are.
+    mut List<Bag> bags = new List<Bag>();
+    (borrow bags).push(bag(1, 2));
+    (borrow bags).push(bag(3, 4));
+    bags[0] += bags[1];
+    bags[1] += more_bags(borrow bags);
+    String shown_first = shown(ref bags[0]);
+    String shown_second = shown(ref bags[1]);
+    println(ref format "own +=: {shown_first}| {shown_second}| {(ref bags).len()}");
+    return 0;
+}

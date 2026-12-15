@@ -1,0 +1,12 @@
+check: 0
+tests/cases/fix_assign_through_borrow_result.hkl: ok, 5 declarations
+--- messages
+--- run: 0
+the: 3
+cat: 20
+and: 2
+dog: 1
+bird: 1
+14 second
+9 2 3
+--- messages

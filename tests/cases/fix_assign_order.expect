@@ -1,0 +1,52 @@
+check: 0
+tests/cases/fix_assign_order.hkl: ok, 18 declarations
+--- messages
+--- run: 0
+list: 7 2 102
+list +=: 9 202
+list from itself: 10
+list -= itself: -9
+operands: 8 false
+receiver: 504 503
+map: 5 101
+map *=: 25
+map through a call: 5 10
+array: 10 20 3
+array through a call: 23
+field: 2 reset
+field through a call: 102
+field from itself: reset again
+tuple: 13
+heap: 2
+heap +=: 42
+make old
+make young
+release old
+make first
+make new
+release first
+drop: young new 21
+own +=: 1 2 3 4 | 3 4 8 9 | 22
+release extra 19
+release extra 18
+release extra 17
+release extra 16
+release extra 15
+release extra 14
+release extra 13
+release extra 12
+release extra 11
+release extra 10
+release extra 9
+release extra 8
+release extra 7
+release extra 6
+release extra 5
+release extra 4
+release extra 3
+release extra 2
+release extra 1
+release extra 0
+release new
+release young
+--- messages

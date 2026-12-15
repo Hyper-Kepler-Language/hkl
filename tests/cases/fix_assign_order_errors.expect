@@ -1,0 +1,83 @@
+check: 1
+--- messages
+tests/cases/fix_assign_order_errors.hkl:82:14: error: `bags` cannot be borrowed for changing: the value this statement assigns still refers to it
+    |
+ 82 |     last_bag(borrow bags) += bags[0];
+    |              ^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:86:19: error: `texts` cannot be borrowed for changing: the value this statement assigns still refers to it
+    |
+ 86 |     views[emptied(borrow texts)] = (ref texts[0]).as_str();
+    |                   ^^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:91:39: error: `lists` cannot be borrowed for changing: what is worked out before this still refers to it
+    |
+ 91 |     (borrow lists[0]).push(grow_lists(borrow lists));
+    |                                       ^^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:92:37: error: `lists` cannot be borrowed for changing: what is worked out before this still refers to it
+    |
+ 92 |     put(borrow lists[0], grow_lists(borrow lists));
+    |                                     ^^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:93:37: error: `xs` cannot be borrowed for changing: what is worked out before this still refers to it
+    |
+ 93 |     int seen = look(ref xs[0], grow(borrow xs));
+    |                                     ^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:94:42: error: `lists` cannot be borrowed for changing: what is worked out before this still refers to it
+    |
+ 94 |     int inner = copy lists[0][grow_lists(borrow lists)];
+    |                                          ^^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:95:48: error: `texts` cannot be borrowed for changing: what is worked out before this still refers to it
+    |
+ 95 |     bool same = texts[0] == (ref texts[emptied(borrow texts)]).as_str();
+    |                                                ^^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:96:47: error: `xs` cannot be borrowed for changing: what is worked out before this still refers to it
+    |
+ 96 |     int sum = total((ref xs).as_slice(), grow(borrow xs));
+    |                                               ^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:97:36: error: `bags` cannot be borrowed for changing: what is worked out before this still refers to it
+    |
+ 97 |     Bag both = bags[0] + more_bags(borrow bags);
+    |                                    ^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:98:39: error: `grow_everywhere` may change the module-level variable `lists_everywhere`, but what is worked out before this still refers into it
+    |
+ 98 |     (borrow lists_everywhere[0]).push(grow_everywhere());
+    |                                       ^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:114:42: error: `closures` cannot be borrowed for changing: what is worked out before this still refers to it
+     |
+ 114 |     int a = (*closures[0])(drop_closures(borrow closures));
+     |                                          ^^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:115:33: error: `closure` cannot be borrowed for changing: what is worked out before this still refers to it
+     |
+ 115 |     int b = closure(new_closure(borrow closure));
+     |                                 ^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:127:47: error: `boxed` cannot be borrowed for changing: what is worked out before this still refers to it
+     |
+ 127 |     int a = show_then(ref boxed.name, new_box(borrow boxed));
+     |                                               ^^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:128:50: error: `boxed` cannot be borrowed for changing: what is worked out before this still refers to it
+     |
+ 128 |     int b = show_then(ref (*boxed).name, new_box(borrow boxed));
+     |                                                  ^^^^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:134:41: error: `name` cannot be moved: a reference to it is worked out before this and used after it
+     |
+ 134 |     int n = show_then(ref name, consume(move name));
+     |                                         ^^^^^^^^^
+
+tests/cases/fix_assign_order_errors.hkl:137:34: error: `words` cannot be moved: a reference to it is worked out before this and used after it
+     |
+ 137 |     (borrow words)[consume_words(move words)] = new String("v");
+     |                                  ^^^^^^^^^^
+
+16 errors

@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/fix_wait_handle_errors.hkl:20:35: error: `next` was moved away and cannot be used any more
+    |
+ 20 |         println(ref format "{wait next}");
+    |                                   ^^^^
+
+tests/cases/fix_wait_handle_errors.hkl:28:22: error: `one` was moved away and cannot be used any more
+    |
+ 28 |     int again = wait one;
+    |                      ^^^
+
+tests/cases/fix_wait_handle_errors.hkl:31:13: error: `text` was moved away and cannot be used any more
+    |
+ 31 |     println(ref text);
+    |             ^^^^^^^^
+
+3 errors

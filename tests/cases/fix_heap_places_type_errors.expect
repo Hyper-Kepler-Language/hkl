@@ -1,0 +1,133 @@
+check: 1
+--- messages
+tests/cases/fix_heap_places_type_errors.hkl:28:34: error: `self` is a `ref`, so nothing can be changed through it: it would have to be a `borrow`
+    |
+ 28 |     void rename_held(ref self) { (*self.boxed).name = new String("x"); }
+    |                                  ^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:29:37: error: a `Person` cannot be taken out of what a `heap` value holds, because it owns a resource: use `deep` or `ref`, or move the `heap` value itself
+    |
+ 29 |     Person taken(ref self) { return *self.boxed; }
+    |                                     ^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:30:43: error: `self` is a `ref`, so it cannot be borrowed for changing
+    |
+ 30 |     borrow Person lent(ref self) { return *self.boxed; }
+    |                                           ^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:38:5: error: `boxed` is a `ref`, so nothing can be changed through it: it would have to be a `borrow`
+    |
+ 38 |     (*boxed).name = new String("x");
+    |     ^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:39:5: error: `boxed` is a `ref`, so nothing can be changed through it: it would have to be a `borrow`
+    |
+ 39 |     *boxed = person("y");
+    |     ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:40:12: error: `boxed` is a `ref`, so it cannot be borrowed for changing
+    |
+ 40 |     rename(borrow *boxed);
+    |            ^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:41:6: error: `shape` is a `ref`, so it cannot be borrowed for changing
+    |
+ 41 |     (*shape).grow();
+    |      ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:49:5: error: cannot change `boxed`: it is not declared `mut`
+    |
+ 49 |     (*boxed).name = new String("second");
+    |     ^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:50:5: error: cannot change `boxed`: it is not declared `mut`
+    |
+ 50 |     *boxed = person("third");
+    |     ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:51:12: error: cannot borrow `boxed`: it is not declared `mut`
+    |
+ 51 |     rename(borrow *boxed);
+    |            ^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:52:6: error: cannot borrow `boxed`: it is not declared `mut`
+    |
+ 52 |     (borrow (*boxed).marks).push(1);
+    |      ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:53:6: error: cannot borrow `shape`: it is not declared `mut`
+    |
+ 53 |     (*shape).grow();
+    |      ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:54:30: error: cannot borrow `boxed`: it is not declared `mut`
+    |
+ 54 |     borrow Person changing = *boxed;
+    |                              ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:57:66: error: `boxed` is a `ref`, so nothing can be changed through it: it would have to be a `borrow`
+    |
+ 57 |     function<void()> change = function void() with (ref boxed) { (*boxed).name = new String("x"); };
+    |                                                                  ^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:60:22: error: a `Person` cannot be taken out of what a `heap` value holds, because it owns a resource: use `deep` or `ref`, or move the `heap` value itself
+    |
+ 60 |     Person copy_of = *boxed;
+    |                      ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:61:10: error: a `Person` cannot be taken out of what a `heap` value holds, because it owns a resource: use `deep` or `ref`, or move the `heap` value itself
+    |
+ 61 |     keep(*boxed);
+    |          ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:62:22: error: a `Person` cannot be taken out of what a `heap` value holds, because it owns a resource: use `deep` or `ref`, or move the `heap` value itself
+    |
+ 62 |     Person[1] all = [*boxed];
+    |                      ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:63:27: error: a `Person` cannot be taken out of what a `heap` value holds, because it owns a resource: use `deep` or `ref`, or move the `heap` value itself
+    |
+ 63 |     (Person, int) pair = (*boxed, 1);
+    |                           ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:64:36: error: a `Person` cannot be taken out of what a `heap` value holds, because it owns a resource: use `deep` or `ref`, or move the `heap` value itself
+    |
+ 64 |     Holder other = new Holder(heap *boxed);
+    |                                    ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:65:20: error: a `Person` cannot be taken out of what a `heap` value holds, because it owns a resource: use `deep` or `ref`, or move the `heap` value itself
+    |
+ 65 |     Person into = (*boxed).into();
+    |                    ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:67:13: error: a `Person` cannot be taken out of what a `heap` value holds, because it owns a resource: use `deep` or `ref`, or move the `heap` value itself
+    |
+ 67 |     later = *boxed;
+    |             ^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:68:19: error: a `String` cannot be taken out of what a `heap` value holds, because it owns a resource: use `deep` or `ref`, or move the `heap` value itself
+    |
+ 68 |     String name = (*boxed).name;
+    |                   ^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:71:22: error: the collection of a `for` loop needs a mode, like `for (T x in ref xs)`
+    |
+ 71 |     for (int mark in (*boxed).marks) {
+    |                      ^^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:79:9: error: the parts of an `invoke for` run at the same time, so `(*shared).name` cannot be changed in it: only an element at `[i]` can
+    |
+ 79 |         (*shared).name = new String("part");
+    |         ^^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:80:9: error: the parts of an `invoke for` run at the same time, so `(*shared).marks` cannot be changed in it: only an element at `[i]` can
+    |
+ 80 |         (*shared).marks.push(copy i);
+    |         ^^^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_type_errors.hkl:81:9: error: the parts of an `invoke for` run at the same time, so `*count` cannot be changed in it: only an element at `[i]` can
+    |
+ 81 |         *count += 1;
+    |         ^^^^^^
+
+26 errors

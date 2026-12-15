@@ -499,7 +499,8 @@ c += a;
   `Self name(ref self, ref Self other)`. Unary `-` calls `Neg.negate(ref self)`.
 - Both sides have the same type and the result has it too. Both sides are read, not
   taken: `a + b` leaves `a` and `b` as they were.
-- `a += b` is `a = a + b`; the old value of `a` is released.
+- `a += b` is `a = a + b`, with `b` worked out before `a` is found; the old value of `a`
+  is released.
 - The numbers implement these interfaces, so generic code can ask for them:
   `T sum<T: Add>(ref T a, ref T b) { return a + b; }` works for `int` and for `Vec2`.
 - `==` and `<` have their own interfaces, `Equal` and `Ordered`, described further down.
@@ -690,9 +691,9 @@ Values:
   handed on: it is moved, unless its value can simply be copied. After
   `Res picked = if flag { a; } else { b; };` neither `a` nor `b` may be used. This only
   applies where the value is used; a statement like `if flag { a; }` takes nothing.
-- Only a whole variable can be moved. A part of one (`move p.first`), a loop variable and
-  a name in a `switch by` arm that is a view cannot, unless the value can be copied. Use
-  `deep`, `ref`, `replace`, or switch over `move` of the value.
+- Only a whole variable can be moved. A part of one (`move p.first`, `move *boxed`), a
+  loop variable and a name in a `switch by` arm that is a view cannot, unless the value
+  can be copied. Use `deep`, `ref`, `replace`, or switch over `move` of the value.
 
 Borrows:
 
@@ -729,6 +730,19 @@ take(move device);      // error: `device` cannot be moved: `buffer` still refer
   declared later is released first, so declare `device` before `buffers`".
 - Inside one call, the borrows of all arguments start together, after the arguments have
   been computed. `(borrow xs).push((ref xs).len())` is fine; `both(borrow a, ref a)` is not.
+- What an operand has worked out stays as it is until it is used (see "The order
+  things are worked out in"). An argument may not move a variable that an argument
+  before it hands over by reference (`show(ref name, take(move name))`), nor change
+  what an argument before it refers to (`total((ref xs).as_slice(), grow(borrow
+  xs))`). A place that lies in something that moves when it is changed (an element
+  of a container, what is behind `heap`, what a call gives) keeps that from being
+  changed as well: `(borrow lists[0]).push(grow(borrow lists))` is an error,
+  `(borrow list).push(grow(borrow list))` is not. The same holds for the left side of
+  an operator of a type of its own while the right side is worked out, for what is
+  indexed while the index is, for a closure that a `heap` value holds while the
+  arguments of its call are, and for the value of an assignment while the place is:
+  `views[clear(borrow texts)] = (ref texts[0]).as_str()` is an error,
+  `xs[0] = grow(borrow xs)` is not.
 - A `for` loop keeps its collection borrowed for the whole loop, and the names in a
   `switch by` arm keep the value being switched over borrowed while they are in use.
 - Views count as references: a `str`, a slice, and any type with a reference field. The
@@ -772,6 +786,9 @@ Holder held = new Holder(copy step, fresh());   // `fresh()` belongs to `held`
   a reference to it.
 - A reference to an element of a slice, or to what a `ref` field points at, refers to
   where the slice or the field points, not to the variable that holds it.
+- A reference to a part of what a call gives refers to what the call refers to:
+  `ref (ref table).get(ref key).name` and `ref (*box_of(ref holder)).name` keep
+  `table` and `holder` from being changed while they are in use.
 - `deep` copies what a value owns, not what it refers to: `deep` of a `List<str>`
   refers to the same texts.
 
@@ -788,14 +805,20 @@ borrow String text_of(ref self) { return self.text; }   // error: `self` is a `r
 - A reference cannot be pointed somewhere else. Assigning to a `borrow` variable, or
   to a `borrow` field, writes through it.
 - Nothing is changed through a `ref`, wherever it is in a place: a `ref` variable, a
-  `ref` field, what a call gives by `ref`, or `(ref x)`. This holds for assigning,
+  `ref` field, what a call gives by `ref`, or `(ref x)`, also behind `*` of a `heap`
+  value (`(*boxed).name` of a `ref heap<T> boxed`). This holds for assigning,
   for `+=` and the like, for `borrow` of the place, for a receiver or an argument
   that is taken by `borrow`, and for a `borrow` result or variable made from the
   place.
-- A place may start from what a call gives by `borrow`. A part of what a call gives
-  by value is no place: assigning to it is an error, since the value is gone at the
-  end of the statement. A slice that a call gives (`as_mut_slice()[0] = 1`) is a
-  view, and its elements are places.
+- A place may start from what a call gives by `borrow`, or be all of it:
+  `(borrow counts).get_or_insert(copy word, 0) += 1;`. The call is made after the
+  value is worked out, so the value may use and change what the call points into:
+  `... += fill(borrow counts)` is fine. What is stored there is kept by what the
+  call points into. The result of an `invoke` does not go there: it is written when
+  the task is done, and that place may be gone by then.
+- A part of what a call gives by value is no place: assigning to it is an error,
+  since the value is gone at the end of the statement. A slice that a call gives
+  (`as_mut_slice()[0] = 1`) is a view, and its elements are places.
 - A function declared `ref T f(...)` cannot return a temporary: `return new Res(1);`.
 - Nothing may refer to a temporary after its statement. Storing a view of one in
   something that lives on (`(borrow names).push((ref text()).as_str())`), assigning it to
@@ -892,6 +915,13 @@ Limits:
   and so can two fields of `self`. Borrowing a field is in the way of borrowing,
   changing or moving the whole value, and the other way round. The elements of an
   array or a list are not told apart: `xs[0]` and `xs[1]` count as all of `xs`.
+- What a `heap` value holds is followed like a field of the place that holds the
+  value: `*boxed` is the part `boxed` is, and `(*boxed).name` the part `boxed.name` is,
+  also when the `heap` value is in a field (`(*holder.boxed).name`), in a container
+  (`(*boxes[0]).name`), behind a `ref` or `borrow` variable, or of an interface or a
+  closure. A reference into it keeps `boxed` from being given a new value, moved or
+  changed there while the reference is in use, and nothing is changed through it that
+  could not be changed through `boxed.name`.
 - What is behind a `ptr<T>` is not tracked. `unsafe` code is responsible for it.
 - Inside a generic function, a value of a generic parameter is taken to be a view: it
   may refer to what the arguments refer to. Where the function is used, the types are
@@ -948,6 +978,32 @@ for (String word in (borrow words).drain()) { (borrow kept).push(move word); }
 - The variable is never written `move`, `copy` or `deep`: to take the values out of a
   collection, loop over `(borrow values).drain()`.
 - Control flow: `if`, `else`, `while`, `for`, `break`, `continue`, all usable as expressions.
+
+### The order things are worked out in
+
+```
+xs[0] = grow(borrow xs);            // `grow` first, then `xs[0]`: the value goes where element 0 is now
+xs[0] += grow(borrow xs);           // the same; then `xs[0]` is read, added to and written
+int n = xs[0] + grow(borrow xs);    // `xs[0]` is read before `grow` runs
+```
+
+- Operands are worked out from left to right: the receiver of a method and then its
+  arguments, what is called and then its arguments, the parts of `new`, of an array
+  and of a tuple, the two sides of an operator, the parts of a text with values, what
+  is indexed and then the index.
+- A number, a character or a `str` is read as soon as it is worked out. A place that
+  an operand hands on by reference (a `ref` or `borrow` argument or receiver, the left
+  side of an operator of a type of its own, what is indexed) is found when it is
+  worked out, and used later, by the call, the operator or the index.
+- `place = value` works out the value first, then the place, and then stores the
+  value. If the place holds a value that has something to release, that old value is
+  released after both are worked out, right before the new one is stored; nothing
+  reads it in between.
+- `place += value` and the other `op=` work out the value first, then the place; then
+  the place is read, combined with the value, and written. On a type of its own this
+  is `place = place + value` with the place found once: the method gets both by `ref`.
+- The borrow checker checks in this order: what is worked out first stays as it is
+  until it is used (see "Borrow checking").
 
 ## dynamic
 
@@ -1704,9 +1760,9 @@ Maps, more:
   any type: the value stays in the map.
 - `get_or_insert(key, value)` gives a `borrow` of the value under `key`, and stores
   `value` there first if the key is new. It looks the key up once:
-  `borrow int count = (borrow counts).get_or_insert(copy word, 0); count += 1;`.
+  `(borrow counts).get_or_insert(copy word, 0) += 1;`.
 - `map[key] = value`, `map[key] += 1` and `map[key].field = x` change the value of a
-  key that is there, where it is.
+  key that is there, where it is. The value is worked out before the key is looked up.
 - A key is looked up as the type the map has: a `Map<String, V>` is asked with a
   `String`. A map whose keys are texts that outlive it can be a `Map<str, V>`.
 
@@ -2950,9 +3006,10 @@ int now = wait invoke checksum("abc");    // start one task and wait for it righ
   no two tasks write the same element.
 - Where the number of tasks is not known beforehand, the `invoke` gives a handle, a
   `Task<T>`, that can be stored, in a list for example; `wait` on the handle gives the
-  result: `Task<int> t = invoke work() in tasks;` and `int n = wait t;`. A handle
-  cannot leave the function it was made in: no function, method or closure hands
-  one back.
+  result: `Task<int> t = invoke work() in tasks;` and `int n = wait t;`. `wait` uses
+  the handle up, wherever it is written: `println(ref wait next);` in a loop over
+  `(borrow handles).drain()` waits for each handle once. A handle cannot leave the
+  function it was made in: no function, method or closure hands one back.
 - What is passed with `ref` or `borrow` stays borrowed until the wait. So
   `invoke add(borrow total)` twice is an error, and a variable that only lives for one
   round of a loop cannot be passed by reference.
@@ -3015,8 +3072,11 @@ wait tasks;
   has the starting value.
 - Naming one is not required. In an `invoke` without it, and in an ordinary call, what
   the routine assigns is dropped.
-- A `live<T>` is read like a `T`. Every read gives a copy of the value as it is at
-  that moment. It can be passed by `ref` to other routines, which can read it too.
+- A `live<T>` is read like a `T`: in comparisons and arithmetic, by `copy`, in
+  `format "{level}"`, and by `ref` where a `T` is taken. Every read gives a copy of
+  the value as it is at that moment. Passed by `ref` where a `live<T>` is taken
+  (`routine int watch(ref live<int> level)`), it is the live value itself, and the
+  routine can read it too.
 - It is the latest value, not a list of all of them: a reader that looks rarely misses
   what was written in between. A channel is for values that must all arrive.
 - A live value is assigned as a whole: `status = new Status(10, 200, 1.5);`, not
@@ -3227,6 +3287,8 @@ several tasks run at once:
   is the loop variable of this `invoke for` itself.
 - A place whose elements are changed is used in the loop only like that, at `[i]`:
   reading it as a whole could see what another part is changing.
+- What a `heap` value holds is the place that holds the value: `(*boxed).name` is
+  `boxed.name`, and `(*boxed)[i] = value` changes the element of this part.
 - Nothing else from around the loop is changed or moved in it: "the parts of an
   `invoke for` run at the same time, so `total` cannot be changed in it: only an
   element at `[i]` can". Changing covers assigning, `borrow` (also a method that
@@ -3716,7 +3778,7 @@ These were not discussed; they are the parser's current behaviour and open to ch
 - All keywords are reserved, so `new`, `type`, `heap`, `stack`, `by`, `with`, `auto`, `in`,
   `public`, `private`, `null` and the mode words cannot be used as names. Construction is always `new T(...)`.
 - Operators: `+ - * / %`, `== != < > <= >=`, `&& || !`, `& | ^ ~ << >>`, `as`,
-  `= += -= *= /= %=`, unary `*` to read through a `ptr<T>`.
+  `= += -= *= /= %=`, unary `*` to reach what a `ptr<T>` or a `heap<T>` points at.
 - Strings use `"..."` with `\n \t \r \0 \\ \" \' \xNN \u{...}` and cannot span lines.
   Characters use `'x'`.
 
@@ -3985,6 +4047,13 @@ Rules that came with these:
   it when it dies. Its fields and methods are used like those of `T`, `*boxed` reads or
   writes the value, and a reference to it can be used as a reference to `T`. This is how
   a `type` or `enum` contains itself.
+- `*boxed` is a place, a part of the variable that holds `boxed`, as a field is (see
+  "Borrow checking"). `*boxed = value` releases the value that was there. Changing it
+  needs `boxed` to be `mut` or a `borrow`. Given without a mode where a call takes `ref`
+  or `borrow` (`(*shape).grow()`, `look(*boxed)`), it is handed over as if the mode were
+  written. Read without a mode, it is a copy: a value that owns a resource cannot be
+  taken out (`Person p = *boxed;`, `keep(*boxed)`, `[*boxed]` are errors; use `deep`,
+  `ref`, or move `boxed` itself), and a `for` loop over it needs a mode.
 - `==` and `!=`: a type that implements the built-in interface `Equal`
   (`bool equal(ref self, ref Self other)`) decides for itself. Every other `type`, `enum`,
   tuple, array, `T?` and `T!` is compared part by part. `String` and `List` implement
@@ -4001,7 +4070,8 @@ Rules that came with these:
 Rules that came with collections:
 
 - `value[i]` on a `type` calls its `at` method, which must return a reference:
-  `ref T at(ref self, copy int index)`. It is used for reading and for `value[i] = x`.
+  `ref T at(ref self, copy int index)`. It is used for reading and for `value[i] = x`;
+  there `x` is worked out first, and `at` is called after it, so `x` may change `value`.
   An `at` that gives a value is refused where `value[i]` or a `for` loop uses it.
 - Through a generic `C`, `c[i] = x` and `(borrow c[i])` need a `C` whose elements can
   be changed in their places: one bound by `Contiguous` or `Associative`. A
@@ -4104,7 +4174,8 @@ How it works:
 - Destructors: a variable whose type implements `Drop`, or contains such a type, is
   released at the end of its scope, and before `return`, `break`, `continue` and `?`.
   `move x` and `return x` hand the value on instead. A by-value parameter is released by
-  the function that received it. Assigning to a variable releases its old value first.
+  the function that received it. Assigning to a variable releases its old value once the
+  new one is worked out, right before it is stored.
 - A call result that nobody takes is released right away.
 - An element taken by value out of an array that is a temporary, as in
   `String first = make()[0];`, is moved out: the other elements are released right

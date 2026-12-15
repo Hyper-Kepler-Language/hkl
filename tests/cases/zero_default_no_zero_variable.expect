@@ -10,10 +10,10 @@ tests/cases/zero_default_no_zero_variable.hkl:31:12: error: `value` is used here
  31 |     return value;
     |            ^^^^^
 
-tests/cases/zero_default_no_zero_variable.hkl:36:15: error: `h` is used here, but it may not have a value yet: `heap<int>` always points at a value, so it has no zero
+tests/cases/zero_default_no_zero_variable.hkl:36:10: error: `h` is used here, but it may not have a value yet: `heap<int>` always points at a value, so it has no zero
     |
  36 |     look(ref *h);
-    |               ^
+    |          ^^^^^^
 
 tests/cases/zero_default_no_zero_variable.hkl:38:15: error: `c` is used here, but it may not have a value yet: `Color` has no variant that is numbered 0, so it has no zero
     |

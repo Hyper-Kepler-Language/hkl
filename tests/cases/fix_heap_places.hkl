@@ -1,0 +1,144 @@
+// What a `heap` value holds is a part of the place that holds the value, as a field
+// is. It can be read, and changed when nothing refers into it; a reference into it
+// lasts until its last use. `*boxed = value` releases what was there before.
+
+import std::io;
+import std::list;
+import std::string;
+
+type Person { String name; List<int> marks; }
+type Holder { heap<Person> boxed; }
+
+interface Shape { int area(ref self); void grow(borrow self); }
+type Square { int side; }
+extend Square with Shape {
+    int area(ref self) { return self.side * self.side; }
+    void grow(borrow self) { self.side += 1; }
+}
+type Circle { int radius; String label; }
+extend Circle with Shape {
+    int area(ref self) { return 3 * self.radius * self.radius; }
+    void grow(borrow self) {
+        self.radius += 1;
+        (borrow self.label).push_str("+");
+    }
+}
+
+Person person(ref str name) {
+    mut List<int> marks = new List<int>();
+    (borrow marks).push(1);
+    return new Person(new String(ref name), move marks);
+}
+
+extend Person with Deepcopy auto;
+
+extend Holder {
+    ref String name_of(ref self) { return (*self.boxed).name; }
+    void rename(borrow self, ref str name) { (*self.boxed).name = new String(ref name); }
+}
+
+void renew(borrow heap<Person> boxed, ref str name) { *boxed = person(ref name); }
+int marks_of(ref heap<Person> boxed) { return (ref (*boxed).marks).len(); }
+ref String name_in(ref Person who) { return who.name; }
+
+mut heap<Person> kept = heap person("kept");
+
+int main() {
+    mut heap<Person> boxed = heap person("first");
+
+    // Read through `*`.
+    println(ref (*boxed).name);
+    int length = (ref (*boxed).name).len();
+    int mark = copy (*boxed).marks[0];
+    println(ref format "read: {length} {mark} {marks_of(ref boxed)}");
+
+    // Changed through `*` when nothing refers into it; the old value is released.
+    (*boxed).name = new String("second");
+    (borrow (*boxed).name).push_str("!");
+    (borrow (*boxed).marks).push(2);
+    *boxed = person("third");
+    (*boxed).name.push_str("?");
+    renew(borrow boxed, "fourth");
+    println(ref format "changed: {(*boxed).name} {(ref (*boxed).marks).len()}");
+
+    // A reference into one field while another is changed, and until its last use.
+    ref String name = ref (*boxed).name;
+    (borrow (*boxed).marks).push(3);
+    println(ref name);
+    boxed = heap person("fifth");
+    ref String picked = name_in(*boxed);
+    println(ref picked);
+    *boxed = person("sixth");
+
+    // Copies.
+    Person copied = deep *boxed;
+    mut heap<int> count = heap 1;
+    *count += 1;
+    int read = copy *count;
+    *count = *count + read;
+    println(ref format "copies: {copied.name} {read} {*count}");
+
+    // `switch by` and `for` through `*`.
+    Person? some_one = person("maybe");
+    mut heap<Person?> maybe = heap move some_one;
+    switch by ref *maybe {
+        some who => { println(ref who.name); }
+        none => {}
+    }
+    maybe = heap none;
+    mut int total = 0;
+    for (int each in ref (*boxed).marks) {
+        total += each;
+    }
+    (borrow (*boxed).marks).push(4);
+    println(ref format "loop: {total}");
+
+    // A `heap` value in a field, in a list, and in a `heap` value.
+    mut Holder holder = new Holder(heap person("held"));
+    println(ref (ref holder).name_of());
+    (borrow holder).rename("renamed");
+    *holder.boxed = person("replaced");
+    println(ref (*holder.boxed).name);
+    mut List<heap<Person>> people = new List<heap<Person>>();
+    (borrow people).push(heap person("listed"));
+    (*people[0]).name = new String("relisted");
+    *people[0] = person("listed again");
+    println(ref (*people[0]).name);
+    mut heap<heap<Person>> twice = heap heap person("inner");
+    (**twice).name = new String("inner changed");
+    **twice = person("inner replaced");
+    println(ref (**twice).name);
+
+    // A temporary `heap` value lasts as long as the variable that refers into it.
+    ref String temporary = ref (*(heap person("temporary"))).name;
+    println(ref temporary);
+
+    // A module-level `heap` value.
+    ref String global = ref (*kept).name;
+    println(ref global);
+    *kept = person("kept again");
+    println(ref (*kept).name);
+
+    // `heap` values of an interface.
+    mut heap<Shape> shape = heap new Square(2);
+    (*shape).grow();
+    (borrow *shape).grow();
+    println(ref format "shape: {(*shape).area()} {(ref *shape).area()}");
+    shape = heap new Circle(1, new String("circle"));
+    (*shape).grow();
+    println(ref format "shape: {(*shape).area()}");
+
+    // The parts of an `invoke for` each change their own elements.
+    mut heap<int[4]> squares = heap [0, 0, 0, 0];
+    invoke for (int i in 0..4) {
+        (*squares)[i] = i * i;
+    }
+    println(ref format "parts: {(*squares)[3]}");
+
+    // `heap` closures.
+    heap<function<int(copy int)>> add = heap function int(copy int x) { return x + 1; };
+    String suffix = new String("abc");
+    heap<function<int(copy int)>> measure = heap function int(copy int x) with (move suffix) { return x + (ref suffix).len(); };
+    println(ref format "closures: {(*add)(1)} {add(2)} {(*measure)(10)}");
+    return 0;
+}

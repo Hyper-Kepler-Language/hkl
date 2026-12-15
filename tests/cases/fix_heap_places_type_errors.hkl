@@ -1,0 +1,84 @@
+// What a `heap` value holds is changed through the place that holds the value, as a
+// field is: that place must be `mut`, and nothing is changed through a `ref`. A value
+// that owns a resource cannot be taken out of it without a mode, nor walked by a
+// `for` loop without one: the `heap` value still owns it.
+
+import std::io;
+import std::list;
+import std::string;
+
+type Person { String name; List<int> marks; }
+type Holder { heap<Person> boxed; }
+
+interface Shape { int area(ref self); void grow(borrow self); }
+type Square { int side; }
+extend Square with Shape {
+    int area(ref self) { return self.side * self.side; }
+    void grow(borrow self) { self.side += 1; }
+}
+
+Person person(ref str name) {
+    return new Person(new String(ref name), new List<int>());
+}
+
+void rename(borrow Person who) { who.name = new String("renamed"); }
+void keep(move Person who) {}
+
+extend Holder {
+    void rename_held(ref self) { (*self.boxed).name = new String("x"); }
+    Person taken(ref self) { return *self.boxed; }
+    borrow Person lent(ref self) { return *self.boxed; }
+}
+
+extend Person {
+    Person into(move self) { return self; }
+}
+
+void through_ref(ref heap<Person> boxed, ref heap<Shape> shape) {
+    (*boxed).name = new String("x");
+    *boxed = person("y");
+    rename(borrow *boxed);
+    (*shape).grow();
+}
+
+int main() {
+    heap<Person> boxed = heap person("first");
+    heap<Shape> shape = heap new Square(2);
+
+    // Not `mut`.
+    (*boxed).name = new String("second");
+    *boxed = person("third");
+    rename(borrow *boxed);
+    (borrow (*boxed).marks).push(1);
+    (*shape).grow();
+    borrow Person changing = *boxed;
+
+    // Changed by a closure that captured it by `ref`.
+    function<void()> change = function void() with (ref boxed) { (*boxed).name = new String("x"); };
+
+    // Taken out without a mode.
+    Person copy_of = *boxed;
+    keep(*boxed);
+    Person[1] all = [*boxed];
+    (Person, int) pair = (*boxed, 1);
+    Holder other = new Holder(heap *boxed);
+    Person into = (*boxed).into();
+    mut Person later = person("later");
+    later = *boxed;
+    String name = (*boxed).name;
+
+    // Walked by `for` without a mode.
+    for (int mark in (*boxed).marks) {
+        println(ref format "{mark}");
+    }
+
+    // Changed by the parts of an `invoke for`, which run at the same time.
+    mut heap<Person> shared = heap person("shared");
+    mut heap<int> count = heap 0;
+    invoke for (int i in 0..4) {
+        (*shared).name = new String("part");
+        (*shared).marks.push(copy i);
+        *count += 1;
+    }
+    return 0;
+}

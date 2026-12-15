@@ -1,0 +1,53 @@
+// What a call gives by `borrow` is a place: it can be assigned to, and changed with
+// `+=` and the like, right where the call is written.
+
+import std::io;
+import std::list;
+import std::map;
+import std::string;
+import std::text;
+
+type Counter { int count; String label; }
+
+extend Counter {
+    borrow int slot(borrow self) { return self.count; }
+    borrow String name(borrow self) { return self.label; }
+    borrow Counter itself(borrow self) { return self; }
+}
+
+borrow int first(borrow int[3] numbers) { return numbers[0]; }
+
+int main() {
+    // Counting words in a map, without a variable for each count.
+    mut Map<String, int> counts = new Map<String, int>();
+    List<String> words = split_words("the cat and the dog and the bird");
+    for (String word in ref words) {
+        (borrow counts).get_or_insert(deep word, 0) += 1;
+    }
+    (borrow counts).get_or_insert(new String("cat"), 0) = 10;
+    (borrow counts).get_or_insert(new String("cat"), 0) *= 2;
+    for (Entry<String, int> entry in ref counts) {
+        println(ref format "{entry.key}: {entry.value}");
+    }
+
+    // A method of a type of the program, and a free function.
+    mut Counter counter = new Counter(1, new String("first"));
+    (borrow counter).slot() += 4;
+    (borrow counter).slot() -= 1;
+    (borrow counter).name() = new String("second");
+    (borrow counter).itself().count += 10;
+    println(ref format "{counter.count} {counter.label}");
+    mut int[3] numbers = [1, 2, 3];
+    first(borrow numbers) = 7;
+    first(borrow numbers) += 2;
+    println(ref format "{numbers[0]} {numbers[1]} {numbers[2]}");
+    return 0;
+}
+
+List<String> split_words(ref str text) {
+    mut List<String> out = new List<String>();
+    for (str part in ref split(ref text, ' ')) {
+        (borrow out).push(new String(ref part));
+    }
+    return out;
+}

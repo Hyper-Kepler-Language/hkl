@@ -1,0 +1,16 @@
+check: 0
+tests/cases/fix_wait_handle.hkl: ok, 5 declarations
+--- messages
+--- run: 0
+hello from task 1
+hello from task 2
+6
+hello from task 0
+hello from task 1
+hello from task 2
+twice: 0
+twice: 2
+twice: 4
+popped: 20
+moved once
+--- messages

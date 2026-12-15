@@ -1,0 +1,33 @@
+// A handle is waited for once: after `wait`, also one inside `ref` or `format`, it
+// is gone.
+
+import std::io;
+import std::list;
+import std::string;
+import std::text;
+
+routine int twice(copy int n) {
+    return n * 2;
+}
+
+String take(move String text) {
+    return text;
+}
+
+void twice_in_a_loop(borrow List<Task<int>> handles) {
+    for (Task<int> next in (borrow handles).drain()) {
+        println(ref format "{wait next}");
+        println(ref format "{wait next}");
+    }
+}
+
+int main() {
+    group tasks;
+    Task<int> one = invoke twice(1) in tasks;
+    println(ref format "{wait one}");
+    int again = wait one;
+    String text = new String("x");
+    println(ref take(move text));
+    println(ref text);
+    return 0;
+}

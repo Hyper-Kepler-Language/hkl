@@ -1,0 +1,28 @@
+check: 1
+--- messages
+tests/cases/fix_assign_through_borrow_result_kept_errors.hkl:31:13: error: `words` cannot be borrowed for changing: the value this statement assigns still refers to it
+    |
+ 31 |     emptied(borrow words, borrow counter) = (ref words[0]).as_str();
+    |             ^^^^^^^^^^^^
+
+tests/cases/fix_assign_through_borrow_result_kept_errors.hkl:40:9: error: `names` would keep a reference to `local`, but `local` does not live as long
+    |
+ 40 |         (borrow names).get_or_insert(1, "") = (ref local).as_str();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_through_borrow_result_kept_errors.hkl:41:9: error: `counter` would keep a reference to `local`, but `local` does not live as long
+    |
+ 41 |         (borrow counter).label() = (ref local).as_str();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_through_borrow_result_kept_errors.hkl:42:9: error: `counter` would keep a reference to `local`, but `local` does not live as long
+    |
+ 42 |         (borrow counter).itself().name = (ref local).as_str();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_assign_through_borrow_result_kept_errors.hkl:51:5: error: the result of a task goes to a variable or a part of one, not into what a call gives: it is written when the task is done, and by then that place may be gone
+    |
+ 51 |     (borrow results).get_or_insert(1, 0) = invoke work() in tasks;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+5 errors

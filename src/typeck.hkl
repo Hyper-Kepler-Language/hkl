@@ -69,7 +69,9 @@ public type TypeInfo {
     public Map<Span, String> no_zero_lets;
     // The values made right there, with no mode written, that a call takes by `ref` or
     // `borrow`: what the call gives back may refer to them. A value it takes by `copy`
-    // or `move` belongs to the callee, or to what the call makes.
+    // or `move` belongs to the callee, or to what the call makes. True where it is
+    // taken by `borrow`. A place reached through `*` of a `heap` value is handed over
+    // here too, as with the mode written: `(*boxed).grow()`.
     public Map<Span, bool> by_reference;
     // For every call of a declared function, by where the call is written: where the
     // function is declared. The borrow checker reads from its declaration what the
@@ -195,8 +197,9 @@ private type ParLoop {
     int scope;
     String counter;
     // The places whose elements the parts change: a variable and the fields after it,
-    // as in `self.items`.
+    // as in `self.items`. And each as it is written, as in `(*boxed).items`.
     List<String> changed;
+    List<String> changed_shown;
     // The places that are used as a whole, and where.
     List<String> used;
     List<Span> used_at;
@@ -206,8 +209,10 @@ private type ParLoop {
 private type ParPlace {
     // The variable, or an empty text if the place does not start from one.
     String root;
-    // The variable and the fields after it, up to the first index.
+    // The variable and the fields after it, up to the first index. What a `heap`
+    // value holds is the place that holds the value. And the same as it is written.
     String text;
+    String shown;
     // Whether there is an index after the variable, and whether that is the loop
     // variable of the `invoke for`.
     bool indexed;
@@ -360,6 +365,10 @@ private type Checker {
     List<int> need_fns;
     List<String> need_params;
     List<int> need_kinds;
+    // The places reached through `*` of a `heap` value, by where they are written:
+    // `*boxed`, `(*boxed).name`. Such a place is a part of the value that holds the
+    // `heap` value, as a field is, and what owns a resource cannot be taken out of it.
+    Map<Span, bool> heap_places;
 }
 
 // Checks the types of a module. `block_modes` are the modes that `mode` blocks give
@@ -385,7 +394,7 @@ public Typed check_types(ref Module module, ref List<BlockMode> block_modes) {
         new Map<Span, char>(), move file_starts, 0, new List<bool>(),
         new List<ReachUse>(), new List<ReachCall>(), new List<RoutineAt>(), new List<String>(), new List<ReachUse>(),
         new List<ParLoop>(), 0, new Map<Span, bool>(), new Map<Span, bool>(), false,
-        new List<int>(), new List<String>(), new List<int>());
+        new List<int>(), new List<String>(), new List<int>(), new Map<Span, bool>());
     c.info.vector_name = simd_vector_name(ref module);
     collect(borrow c, ref module);
     for (int i in 0..(ref module.items).len()) {
@@ -1708,7 +1717,7 @@ private Ty check_block(borrow Checker c, ref Module module, ref Block block) {
                         coerce(borrow c, ref module, ref declared, ref actual, copy init.span);
                         // A `borrow` variable given a place without a mode lends it
                         // for changing.
-                        if is_borrow(ref declared) && !is_passed(ref init) && place_shaped(ref init) {
+                        if is_borrow(ref declared) && !is_passed(ref init) && (place_shaped(ref init) || heap_place(ref c, ref init)) {
                             check_borrowable(borrow c, ref module, ref init, copy init.span);
                         }
                         mutable = copy decl.mutable;
@@ -2301,7 +2310,7 @@ private void coerce(borrow Checker c, ref Module module, ref Ty expected, ref Ty
     settle_call(borrow c, ref module, ref expected, copy span);
     // A value where a reference is wanted: `look(make())` for `look(ref T value)`.
     if is_reference(ref expected) && !is_reference(ref actual) {
-        (borrow c.info.by_reference).insert(copy span, true);
+        (borrow c.info.by_reference).insert(copy span, is_borrow(ref expected));
     }
     // A routine fits a plain function of the same parameters and result.
     bool wants_function = switch by strip(ref expected) {
@@ -2462,6 +2471,12 @@ private String root_local(ref Checker c, ref Expr expr) {
         ExprKind::TupleField (receiver, index) => { return root_local(ref c, ref receiver); }
         ExprKind::Index (receiver, index) => { return root_local(ref c, ref receiver); }
         ExprKind::Passed (passing, inner) => { return root_local(ref c, ref inner); }
+        // What a `heap` value holds belongs to the place that holds the value.
+        ExprKind::Unary (op, inner) => {
+            if derefs_heap(ref c, ref expr) {
+                return root_local(ref c, ref inner);
+            }
+        }
         default => {}
     }
     return new String("");
@@ -2523,7 +2538,7 @@ private bool can_copy(ref Checker c, ref Module module, ref Ty ty) {
 // asks here. `hint` says what to do instead. False if it cannot be taken.
 private bool take_out(borrow Checker c, ref Module module, ref Ty ty, ref str hint, copy Span span) {
     if !is_reference(ref ty) {
-        return true;
+        return taken_from_heap(borrow c, ref module, ref ty, copy span);
     }
     Ty value = stripped(ref ty);
     if can_copy(ref c, ref module, ref value) {
@@ -2531,6 +2546,23 @@ private bool take_out(borrow Checker c, ref Module module, ref Ty ty, ref str hi
         return true;
     }
     fail(borrow c, ref format "a `{value}` cannot be taken out of a reference, because it owns a resource{hint}", copy span);
+    return false;
+}
+
+// A value is taken from the place at `span`. A place reached through `*` of a `heap`
+// value is a part of the value that holds the `heap` value: what owns a resource
+// cannot be taken out of it, or two owners would release it. False if it cannot be
+// taken.
+private bool taken_from_heap(borrow Checker c, ref Module module, ref Ty ty, copy Span span) {
+    if !(ref c.heap_places).contains(ref span) {
+        return true;
+    }
+    Ty value = stripped(ref ty);
+    if can_copy(ref c, ref module, ref value) {
+        needs_copy(borrow c, ref module, ref value);
+        return true;
+    }
+    fail(borrow c, ref format "a `{value}` cannot be taken out of what a `heap` value holds, because it owns a resource: use `deep` or `ref`, or move the `heap` value itself", copy span);
     return false;
 }
 
@@ -2645,6 +2677,8 @@ private Ty part_type(borrow Checker c, ref Module module, ref Expr expr, copy bo
     if is_reference(ref ty) {
         // What a reference points at is copied out, as for any value that is stored.
         take_out(borrow c, ref module, ref ty, ": use `deep`, or pass the reference on", copy expr.span);
+    } else if !is_passed(ref expr) && !taken_from_heap(borrow c, ref module, ref value, copy expr.span) {
+        // Nothing more to say.
     } else if !is_passed(ref expr) && (ref root_local(ref c, ref expr)).len() > 0 && !can_copy(ref c, ref module, ref value) {
         // A variable that owns something is moved into the array or the tuple, and
         // that is written out.
@@ -2659,12 +2693,15 @@ private Ty infer(borrow Checker c, ref Module module, ref Expr expr) {
     // Inside an `invoke for`: a place is looked at as a whole, not part by part.
     int par_access = copy c.par_access;
     c.par_access = 0;
-    bool par_watch = (ref c.pars).len() > 0 && par_place_shaped(ref expr) && !(ref c.par_quiet).contains(ref expr.span);
+    bool par_watch = (ref c.pars).len() > 0 && par_place_shaped(ref c, ref expr) && !(ref c.par_quiet).contains(ref expr.span);
     if par_watch {
         par_quiet_chain(borrow c, ref expr);
     }
     mut Ty ty = infer_inner(borrow c, ref module, ref expr);
     note_type(borrow c, copy expr.span, deep ty);
+    if heap_place(ref c, ref expr) {
+        (borrow c.heap_places).insert(copy expr.span, true);
+    }
     // Remember which variables and parts of them can simply be copied. Used as the
     // value of a block or a `return`, such a one stays; any other is moved.
     bool is_place = switch by expr.kind {
@@ -2673,6 +2710,7 @@ private Ty infer(borrow Checker c, ref Module module, ref Expr expr) {
         ExprKind::Field (receiver, name) => true,
         ExprKind::TupleField (receiver, index) => true,
         ExprKind::Index (receiver, index) => true,
+        ExprKind::Unary (op, inner) => derefs_heap(ref c, ref expr),
         default => false,
     };
     // A `live<T>` is read like a `T`: what is used is a copy of its value.
@@ -2724,6 +2762,29 @@ private Ty live_shown(ref Ty ty) {
         default => {}
     }
     return Ty::Unknown;
+}
+
+// `ref level`, of a `live<T> level`, is the `live<T>` itself. Where a `T` is wanted
+// instead (`reading`), it is a reference to a copy of the value as it is now, the
+// way a `live<T>` is read anywhere else. Gives the type of `expr`.
+private Ty read_live(borrow Checker c, ref Expr expr, move Ty given, copy bool reading) {
+    Ty held = live_shown(stripped(ref given));
+    if !reading || is_unknown(ref held) || !is_ref(ref given) {
+        return given;
+    }
+    switch by expr.kind {
+        ExprKind::Passed (passing, inner) => {
+            if passing == Mode::Ref && place_shaped(ref inner) {
+                (borrow c.info.live_reads).insert(copy inner.span, true);
+                note_copy(borrow c, copy inner.span);
+                Ty read = Ty::Ref(heap move held);
+                note_type(borrow c, copy expr.span, deep read);
+                return read;
+            }
+        }
+        default => {}
+    }
+    return given;
 }
 
 private void infer_each(borrow Checker c, ref Module module, ref List<Expr> exprs) {
@@ -2812,6 +2873,9 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
             // `x?` takes the value out of `x`, unless it can simply be copied, and
             // hands the error on. Neither can be taken out of a reference.
             take_out(borrow c, ref module, ref inner_ty, ": `?` takes the value or the error out of it; use `switch by` to look inside", copy span);
+            if !is_passed(ref inner) {
+                taken_from_heap(borrow c, ref module, ref inner_ty, copy inner.span);
+            }
             if plainly_copyable(ref c, ref module, strip(ref inner_ty)) {
                 note_copy(borrow c, copy span);
             }
@@ -2975,6 +3039,8 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
                 };
                 if is_reference(ref element) && !kept_reference {
                     take_out(borrow c, ref module, ref element, ": use `deep`, or pass the reference on", copy value.span);
+                } else if !is_passed(ref value) && !taken_from_heap(borrow c, ref module, ref held, copy value.span) {
+                    // Nothing more to say.
                 } else if !is_passed(ref value) && (ref root_local(ref c, ref value)).len() > 0 {
                     fail(borrow c, ref format "a `{held}` owns a resource, so putting it here moves it: write `move` in front of it, or `deep` for a copy", copy value.span);
                 }
@@ -3043,7 +3109,7 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
             // A `borrow` result written without a mode lends the place for changing.
             switch by value {
                 some found => {
-                    if is_borrow(ref wanted) && !is_passed(ref found) && place_shaped(ref found) {
+                    if is_borrow(ref wanted) && !is_passed(ref found) && (place_shaped(ref found) || heap_place(ref c, ref found)) {
                         check_borrowable(borrow c, ref module, ref found, copy found.span);
                     }
                 }
@@ -3121,6 +3187,10 @@ private Ty? entries_element(borrow Checker c, ref Module module, ref Ty ty, copy
 private Ty for_loop(borrow Checker c, ref Module module, ref ForLoop loop) {
     Ty declared = lower_here(ref c, ref loop.ty);
     Ty iter_ty = infer(borrow c, ref module, ref loop.iter);
+    // What a `heap` value holds is a part of a variable, as a field is.
+    if (ref c.heap_places).contains(ref loop.iter.span) {
+        fail(borrow c, "the collection of a `for` loop needs a mode, like `for (T x in ref xs)`", copy loop.iter.span);
+    }
     mut Ty element = Ty::Unknown;
     mut bool looped = false;
     mut bool asked = false;
@@ -3212,7 +3282,7 @@ private Ty for_loop(borrow Checker c, ref Module module, ref ForLoop loop) {
     declare(borrow c, ref loop.name, move declared, copy loop.mutable);
     if loop.parallel {
         int scope = (ref c.scopes).len() - 1;
-        (borrow c.pars).push(new ParLoop(copy scope, new String(ref loop.name), new List<String>(), new List<String>(), new List<Span>()));
+        (borrow c.pars).push(new ParLoop(copy scope, new String(ref loop.name), new List<String>(), new List<String>(), new List<String>(), new List<Span>()));
     }
     int calls_before = (ref c.reach_calls).len();
     check_block(borrow c, ref module, ref loop.body);
@@ -3309,15 +3379,17 @@ private String fixed_elements(ref Checker c, ref Ty ty) {
 // array, a slice or a list from around the loop. A place whose elements are changed
 // is not used in the loop in any other way.
 
-// Whether an expression has the shape of a place: a variable, `self`, or a field or
-// an element of a place.
-private bool par_place_shaped(ref Expr expr) {
+// Whether an expression has the shape of a place: a variable, `self`, a field or an
+// element of a place, or what a `heap` value holds. Its type is not known yet:
+// `par_place` leaves out what is behind a `ptr`.
+private bool par_place_shaped(ref Checker c, ref Expr expr) {
     return switch by expr.kind {
         ExprKind::Path segments => (ref segments).len() == 1,
         ExprKind::SelfValue => true,
         ExprKind::Field (receiver, name) => true,
         ExprKind::TupleField (receiver, index) => true,
         ExprKind::Index (receiver, index) => true,
+        ExprKind::Unary (op, inner) => op == UnOp::Deref,
         default => false,
     };
 }
@@ -3337,12 +3409,18 @@ private void par_quiet_chain(borrow Checker c, ref Expr expr) {
             (borrow c.par_quiet).insert(copy receiver.span, true);
             par_quiet_chain(borrow c, ref receiver);
         }
+        ExprKind::Unary (op, inner) => {
+            if op == UnOp::Deref {
+                (borrow c.par_quiet).insert(copy inner.span, true);
+                par_quiet_chain(borrow c, ref inner);
+            }
+        }
         default => {}
     }
 }
 
 private ParPlace par_no_place() {
-    return new ParPlace(new String(""), new String(""), false, false, new Span(0, 0));
+    return new ParPlace(new String(""), new String(""), new String(""), false, false, new Span(0, 0));
 }
 
 // The place an expression is, as the `invoke for` `par` sees it.
@@ -3359,6 +3437,9 @@ private ParPlace par_place(ref Checker c, ref Expr expr, ref ParLoop par) {
             if !inner.indexed {
                 (borrow inner.text).push_str(".");
                 (borrow inner.text).push_str(ref name);
+                par_shown_part(ref c, ref receiver, borrow inner.shown);
+                (borrow inner.shown).push_str(".");
+                (borrow inner.shown).push_str(ref name);
             }
             return inner;
         }
@@ -3366,6 +3447,8 @@ private ParPlace par_place(ref Checker c, ref Expr expr, ref ParLoop par) {
             mut ParPlace inner = par_place(ref c, ref receiver, ref par);
             if !inner.indexed {
                 (borrow inner.text).push_str(ref format ".{index}");
+                par_shown_part(ref c, ref receiver, borrow inner.shown);
+                (borrow inner.shown).push_str(ref format ".{index}");
             }
             return inner;
         }
@@ -3375,19 +3458,39 @@ private ParPlace par_place(ref Checker c, ref Expr expr, ref ParLoop par) {
                 inner.indexed = true;
                 inner.element = par_is_counter(ref c, ref index, ref par);
                 inner.index_at = copy expr.span;
+                par_shown_part(ref c, ref receiver, borrow inner.shown);
             }
             return inner;
+        }
+        // What a `heap` value holds is the place that holds the value.
+        ExprKind::Unary (op, inner) => {
+            if derefs_heap(ref c, ref expr) {
+                mut ParPlace found = par_place(ref c, ref inner, ref par);
+                if !found.indexed {
+                    String behind = new String(ref found.shown);
+                    found.shown = format "*{behind}";
+                }
+                return found;
+            }
         }
         default => {}
     }
     return par_no_place();
 }
 
+// A place written with `*` in front is put in parentheses before a part of it.
+private void par_shown_part(ref Checker c, ref Expr receiver, borrow String shown) {
+    if derefs_heap(ref c, ref receiver) {
+        String written = new String(ref shown);
+        shown = format "({written})";
+    }
+}
+
 // A variable, if it is from around the `invoke for` `par`.
 private ParPlace par_root(ref Checker c, ref str name, ref ParLoop par) {
     int scope = local_scope(ref c, ref name);
     if scope >= 0 && scope < par.scope {
-        return new ParPlace(new String(ref name), new String(ref name), false, false, new Span(0, 0));
+        return new ParPlace(new String(ref name), new String(ref name), new String(ref name), false, false, new Span(0, 0));
     }
     return par_no_place();
 }
@@ -3406,15 +3509,19 @@ private bool par_is_counter(ref Checker c, ref Expr index, ref ParLoop par) {
 // Checks one use of a place inside the `invoke for` loops around it. `ty` is the type
 // of the place, `access` how it is used (see `par_access`).
 private void par_use(borrow Checker c, ref Module module, ref Expr expr, ref Ty ty, copy int access) {
+    if par_ptr_read(borrow c, ref module, ref expr) {
+        return;
+    }
     for (int k in 0..(ref c.pars).len()) {
         ParPlace place = par_place(ref c, ref expr, ref c.pars[k]);
         if (ref place.root).len() == 0 {
             continue;
         }
         String text = new String(ref place.text);
+        String shown = new String(ref place.shown);
         String counter = new String(ref c.pars[k].counter);
         if access == 3 {
-            fail(borrow c, ref format "the parts of an `invoke for` run at the same time, so `{text}` cannot be moved in it", copy expr.span);
+            fail(borrow c, ref format "the parts of an `invoke for` run at the same time, so `{shown}` cannot be moved in it", copy expr.span);
             continue;
         }
         if place.element {
@@ -3422,25 +3529,50 @@ private void par_use(borrow Checker c, ref Module module, ref Expr expr, ref Ty 
             Ty element = par_type_at(ref c, copy place.index_at);
             mut List<String> seen = new List<String>();
             if !fits_task(ref c, ref module, ref element, false, borrow seen) {
-                fail(borrow c, ref format "the parts of an `invoke for` run in tasks of their own, and each takes its elements of `{text}`, but a `{element}` cannot be sent to another task", copy expr.span);
+                fail(borrow c, ref format "the parts of an `invoke for` run in tasks of their own, and each takes its elements of `{shown}`, but a `{element}` cannot be sent to another task", copy expr.span);
             } else if access != 0 && !has_text(ref c.pars[k].changed, ref text) {
                 (borrow c.pars[k].changed).push(new String(ref text));
+                (borrow c.pars[k].changed_shown).push(new String(ref shown));
             }
             continue;
         }
         if access != 0 {
-            fail(borrow c, ref format "the parts of an `invoke for` run at the same time, so `{text}` cannot be changed in it: only an element at `[{counter}]` can", copy expr.span);
+            fail(borrow c, ref format "the parts of an `invoke for` run at the same time, so `{shown}` cannot be changed in it: only an element at `[{counter}]` can", copy expr.span);
             continue;
         }
         Ty shared = stripped(ref ty);
         mut List<String> seen = new List<String>();
         if !fits_task(ref c, ref module, ref shared, true, borrow seen) {
-            fail(borrow c, ref format "the parts of an `invoke for` run at the same time and share `{text}`, but a `{shared}` cannot be shared between tasks", copy expr.span);
+            fail(borrow c, ref format "the parts of an `invoke for` run at the same time and share `{shown}`, but a `{shared}` cannot be shared between tasks", copy expr.span);
             continue;
         }
         (borrow c.pars[k].used).push(move text);
         (borrow c.pars[k].used_at).push(copy expr.span);
     }
+}
+
+// What is behind a `ptr` is not followed: a place reached through `*` of one uses
+// only the pointer, which is read. True if `expr` is such a place.
+private bool par_ptr_read(borrow Checker c, ref Module module, ref Expr expr) {
+    switch by expr.kind {
+        ExprKind::Field (receiver, name) => { return par_ptr_read(borrow c, ref module, ref receiver); }
+        ExprKind::TupleField (receiver, index) => { return par_ptr_read(borrow c, ref module, ref receiver); }
+        ExprKind::Index (receiver, index) => { return par_ptr_read(borrow c, ref module, ref receiver); }
+        ExprKind::Unary (op, inner) => {
+            if derefs_heap(ref c, ref expr) {
+                return par_ptr_read(borrow c, ref module, ref inner);
+            }
+            if op == UnOp::Deref {
+                if par_place_shaped(ref c, ref inner) {
+                    Ty pointer = seen_type(ref c, ref inner);
+                    par_use(borrow c, ref module, ref inner, ref pointer, 0);
+                }
+                return true;
+            }
+        }
+        default => {}
+    }
+    return false;
 }
 
 // The type the expression at `span` was found to have, without a mode.
@@ -3469,7 +3601,8 @@ private void par_finish(borrow Checker c, ref ParLoop done) {
             ref String changed = ref done.changed[k];
             if par_within(ref used, ref changed) || par_within(ref changed, ref used) {
                 ref String counter = ref done.counter;
-                fail(borrow c, ref format "the parts of an `invoke for` change elements of `{changed}`, so in the loop it is used only as `{changed}[{counter}]`", copy done.used_at[i]);
+                ref String shown = ref done.changed_shown[k];
+                fail(borrow c, ref format "the parts of an `invoke for` change elements of `{shown}`, so in the loop it is used only as `{shown}[{counter}]`", copy done.used_at[i]);
                 break;
             }
         }
@@ -3896,7 +4029,9 @@ private Ty call(borrow Checker c, ref Module module, ref Sig sig, move TyMap giv
         fail(borrow c, ref format "{what} takes {wanted} argument{plural}, but {count} were given", copy span);
     }
     for (int i in 0..count) {
-        Ty actual = infer(borrow c, ref module, ref args[i]);
+        // `ref level` where the function does not take a `live<T>` reads the value.
+        bool takes_live = i < wanted && !is_unknown(ref live_shown(stripped(ref sig.params[i])));
+        Ty actual = read_live(borrow c, ref args[i], infer(borrow c, ref module, ref args[i]), !takes_live);
         // What a C function takes after its declared parameters: numbers and pointers.
         if sig.variadic && i >= wanted {
             ref Ty value = strip(ref actual);
@@ -3917,6 +4052,8 @@ private Ty call(borrow Checker c, ref Module module, ref Sig sig, move TyMap giv
             // A part of what a call gives, without a mode, where the function takes
             // `borrow`. (A variable always has a mode.)
             if is_borrow(ref expected) && !is_passed(ref args[i]) && place_shaped(ref args[i]) && (ref root_local(ref c, ref args[i])).len() == 0 {
+                check_borrowable(borrow c, ref module, ref args[i], copy args[i].span);
+            } else if is_borrow(ref expected) && !is_passed(ref args[i]) && heap_place(ref c, ref args[i]) {
                 check_borrowable(borrow c, ref module, ref args[i], copy args[i].span);
             }
         }
@@ -4803,10 +4940,52 @@ private Ty? iterated(borrow Checker c, ref Module module, ref Ty ty, copy Span s
     return none;
 }
 
+// Whether an expression is `*` of a `heap` value, also through a `ref` or `borrow`.
+// What the value holds is a part of the place that holds it, as a field is.
+private bool derefs_heap(ref Checker c, ref Expr expr) {
+    switch by expr.kind {
+        ExprKind::Unary (op, inner) => {
+            if op == UnOp::Deref && (ref c.info.types).contains(ref inner.span) {
+                return switch by strip((ref c.info.types).at(ref inner.span)) {
+                    Ty::Heap held => true,
+                    default => false,
+                };
+            }
+        }
+        default => {}
+    }
+    return false;
+}
+
+// Whether a place is reached through `*` of a `heap` value: `*boxed`, `(*boxed).name`,
+// `(*boxed)[0]`.
+private bool heap_place(ref Checker c, ref Expr expr) {
+    switch by expr.kind {
+        ExprKind::Unary (op, inner) => { return derefs_heap(ref c, ref expr); }
+        ExprKind::Field (receiver, name) => { return heap_place(ref c, ref receiver); }
+        ExprKind::TupleField (receiver, index) => { return heap_place(ref c, ref receiver); }
+        ExprKind::Index (receiver, index) => {
+            bool range = switch by index.kind {
+                ExprKind::Range (lo, hi) => true,
+                default => false,
+            };
+            return !range && heap_place(ref c, ref receiver);
+        }
+        default => {}
+    }
+    return false;
+}
+
 // Whether a place is reached through a raw pointer, which the compiler does not track.
+// What is behind `heap` is followed like a field.
 private bool through_ptr(ref Checker c, ref Expr expr) {
     switch by expr.kind {
-        ExprKind::Unary (op, inner) => { return op == UnOp::Deref; }
+        ExprKind::Unary (op, inner) => {
+            if derefs_heap(ref c, ref expr) {
+                return through_ptr(ref c, ref inner);
+            }
+            return op == UnOp::Deref;
+        }
         ExprKind::Index (receiver, index) => {
             if (ref c.info.types).contains(ref receiver.span) {
                 bool is_ptr = switch by strip((ref c.info.types).at(ref receiver.span)) {
@@ -5739,6 +5918,10 @@ private String unchangeable_part(ref Checker c, ref Module module, ref Expr plac
         ExprKind::Path segments => { return new String(""); }
         ExprKind::SelfValue => { return new String(""); }
         ExprKind::Unary (op, inner) => {
+            // What a `heap` value holds is changed through the place that holds it.
+            if derefs_heap(ref c, ref place) {
+                return unchangeable_part(ref c, ref module, ref inner, copy assigning);
+            }
             if op == UnOp::Deref {
                 return new String("");
             }
@@ -5847,9 +6030,12 @@ private void check_assignable(borrow Checker c, ref Module module, ref Expr targ
     // 0: checked elsewhere, 1: a place, 2: nothing that can be assigned to.
     mut int kind = 2;
     switch by target.kind {
-        // Writing through a pointer, or to an explicit `borrow` or copy, is checked elsewhere.
+        // Writing through a pointer, or to an explicit `borrow` or copy, is checked
+        // elsewhere. What a `heap` value holds is a place, as a field is.
         ExprKind::Unary (op, inner) => {
-            if op == UnOp::Deref {
+            if derefs_heap(ref c, ref target) {
+                kind = 1;
+            } else if op == UnOp::Deref {
                 kind = 0;
             }
         }
@@ -5866,6 +6052,21 @@ private void check_assignable(borrow Checker c, ref Module module, ref Expr targ
         ExprKind::Field (receiver, name) => { kind = 1; }
         ExprKind::TupleField (receiver, index) => { kind = 1; }
         ExprKind::Index (receiver, index) => { kind = 1; }
+        // `(borrow counts).get_or_insert(key, 0) += 1;`: what a call gives by
+        // `borrow` is a place, and assigning to it writes through it. What it gives
+        // by `ref` is one too, which `unchangeable_part` refuses with its reason.
+        ExprKind::MethodCall (receiver, name, args) => {
+            Ty given = seen_type(ref c, ref target);
+            if is_borrow(ref given) || is_ref(ref given) {
+                kind = 1;
+            }
+        }
+        ExprKind::Call (callee, args) => {
+            Ty given = seen_type(ref c, ref target);
+            if is_borrow(ref given) || is_ref(ref given) {
+                kind = 1;
+            }
+        }
         default => {}
     }
     if kind == 2 {
@@ -7554,7 +7755,9 @@ private Method find_method(borrow Checker c, ref Module module, ref Ty given, re
 }
 
 private Ty method_call(borrow Checker c, ref Module module, ref Expr receiver, ref str name, ref List<Expr> args, copy Span span) {
-    Ty receiver_ty = infer(borrow c, ref module, ref receiver);
+    // A method that `Live` does not have is one of the value a `live<T>` holds, like
+    // `show` in `format "{level}"`, which calls `(ref level).show(borrow out)`.
+    Ty receiver_ty = read_live(borrow c, ref receiver, infer(borrow c, ref module, ref receiver), method_named(ref c, ref module, "Live", ref name) == 0);
     switch by find_method(borrow c, ref module, ref receiver_ty, ref name, copy span) {
         Method::Found (sig, map) => {
             // How the receiver is written, if it has a mode in front.
@@ -7581,10 +7784,14 @@ private Ty method_call(borrow Checker c, ref Module module, ref Expr receiver, r
             // `(ref one).get().numbers.push(5)`. (A variable always has a mode.)
             if sig.has_self && sig.self_mode == Mode::Borrow && !is_passed(ref receiver) && place_shaped(ref receiver) && (ref root_local(ref c, ref receiver)).len() == 0 {
                 check_borrowable(borrow c, ref module, ref receiver, copy receiver.span);
+            } else if sig.has_self && sig.self_mode == Mode::Borrow && !is_passed(ref receiver) && heap_place(ref c, ref receiver) {
+                // `(*boxed).grow()`: what a `heap` value holds is borrowed as a part of
+                // the place that holds it.
+                check_borrowable(borrow c, ref module, ref receiver, copy receiver.span);
             }
             // A receiver without a mode is passed the way the method takes it.
             if sig.has_self && (sig.self_mode == Mode::Ref || sig.self_mode == Mode::Borrow) && !is_reference(ref receiver_ty) {
-                (borrow c.info.by_reference).insert(copy receiver.span, true);
+                (borrow c.info.by_reference).insert(copy receiver.span, sig.self_mode == Mode::Borrow);
             }
             if (ref c.pars).len() > 0 && sig.has_self && !is_passed(ref receiver) {
                 if sig.self_mode == Mode::Borrow {

@@ -1,0 +1,183 @@
+// What a `heap` value holds is a part of the place that holds the value, as a field
+// is: `*boxed` is the part `boxed` is, and `(*boxed).name` the part `boxed.name` is.
+// A reference into it keeps that place from being changed, moved or borrowed for
+// changing while the reference is in use, however the place is written: behind a
+// field, in a list, through a `ref` variable, a `switch by`, a `for` loop, a call, a
+// closure, a value that keeps a reference, a `heap` value of an interface or a
+// `heap` closure.
+
+import std::io;
+import std::list;
+import std::string;
+
+type Person { String name; List<int> marks; }
+type Holder { heap<Person> boxed; }
+type Keeper { ref heap<Person> boxed; }
+type Note { str text; }
+
+interface Shape { int area(ref self); void grow(borrow self); }
+type Square { int side; }
+extend Square with Shape {
+    int area(ref self) { return self.side * self.side; }
+    void grow(borrow self) { self.side += 1; }
+}
+
+Person person(ref str name) {
+    mut List<int> marks = new List<int>();
+    (borrow marks).push(1);
+    return new Person(new String(ref name), move marks);
+}
+
+void drop_box(move heap<Person> boxed) {}
+int renew(borrow heap<Person> boxed) {
+    *boxed = person("renewed");
+    return 1;
+}
+void show_then(ref String text, copy int extra) { println(ref text); }
+ref String name_of(ref Person who) { return who.name; }
+int swap_call(borrow heap<function<int(copy int)>> f) {
+    f = heap function int(copy int x) { return x; };
+    return 1;
+}
+
+extend Person with Deepcopy auto;
+
+ref heap<Person> held_box(ref Holder holder) { return holder.boxed; }
+
+ref String gone() {
+    heap<Person> boxed = heap person("gone");
+    return (*boxed).name;
+}
+
+int main() {
+    mut heap<Person> boxed = heap person("first");
+
+    // `boxed` given a new value while a reference into what it held is in use.
+    ref String name = ref (*boxed).name;
+    boxed = heap person("second");
+    println(ref name);
+
+    // `*boxed` changed as a whole.
+    ref Person whole = ref *boxed;
+    *boxed = person("third");
+    println(ref whole.name);
+
+    // A field of it changed.
+    ref String again = ref (*boxed).name;
+    (*boxed).name = new String("fourth");
+    println(ref again);
+
+    // A view of a field, then the field borrowed for changing.
+    str seen = (ref (*boxed).name).as_str();
+    (borrow (*boxed).name).push_str("!");
+    println(ref seen);
+
+    // A view made by a method called without a mode, then `boxed` given a value.
+    str shown = (*boxed).name.as_str();
+    boxed = heap person("fifth");
+    println(ref shown);
+
+    // The `heap` value moved away.
+    ref String moved = ref (*boxed).name;
+    drop_box(move boxed);
+    println(ref moved);
+    boxed = heap person("sixth");
+
+    // An element of a list behind `heap`, then the list changed.
+    mut heap<List<String>> texts = heap new List<String>();
+    (borrow *texts).push(new String("a"));
+    ref String first = ref (*texts)[0];
+    (borrow *texts).clear();
+    println(ref first);
+
+    // A `heap` value in a field.
+    mut Holder holder = new Holder(heap person("held"));
+    ref String inner = ref (*holder.boxed).name;
+    holder.boxed = heap person("other");
+    println(ref inner);
+
+    // A `heap` value in a list.
+    mut List<heap<Person>> people = new List<heap<Person>>();
+    (borrow people).push(heap person("listed"));
+    ref String listed = ref (*people[0]).name;
+    (borrow people).clear();
+    println(ref listed);
+
+    // `switch by ref *boxed`, and the value replaced inside an arm.
+    Person? some_one = person("maybe");
+    mut heap<Person?> maybe = heap move some_one;
+    switch by ref *maybe {
+        some who => {
+            maybe = heap none;
+            println(ref who.name);
+        }
+        none => {}
+    }
+
+    // A `for` loop over what `boxed` holds, which the loop changes.
+    for (int mark in ref (*boxed).marks) {
+        (borrow (*boxed).marks).push(copy mark);
+    }
+
+    // `deep` and `copy` of what is borrowed for changing.
+    borrow String changing = borrow (*boxed).name;
+    Person copied = deep *boxed;
+    (borrow changing).push_str("?");
+    mut heap<int> count = heap 1;
+    borrow int counting = borrow *count;
+    int read = copy *count;
+    counting += 1;
+
+    // A part of it moved out.
+    Person out = move *boxed;
+
+    // Handed to a call before an argument that replaces it.
+    show_then(ref (*boxed).name, renew(borrow boxed));
+
+    // A reference a call hands back, with the place given without a mode.
+    ref String picked = name_of(*boxed);
+    boxed = heap person("seventh");
+    println(ref picked);
+
+    // A reference made without a mode.
+    ref Person plain = *boxed;
+    boxed = heap person("seventh again");
+    println(ref plain.name);
+
+    // A place inside what a call gives.
+    mut Holder lent = new Holder(heap person("lent"));
+    ref String through_call = ref (*held_box(ref lent)).name;
+    lent.boxed = heap person("lent again");
+    println(ref through_call);
+
+    // A value that keeps a reference to the `heap` value.
+    Keeper keeper = new Keeper(ref boxed);
+    boxed = heap person("eighth");
+    println(ref (*keeper.boxed).name);
+
+    // A closure that captured a reference into it.
+    ref String captured = ref (*boxed).name;
+    function<int()> size = function int() with (ref captured) { return (ref captured).len(); };
+    boxed = heap person("ninth");
+    println(ref format "{size()}");
+
+    // A view kept in what `boxed` holds that does not live as long.
+    mut heap<Note> note = heap new Note("x");
+    {
+        String short = new String("short");
+        (*note).text = (ref short).as_str();
+    }
+    println(ref (*note).text);
+
+    // A `heap` value of an interface.
+    mut heap<Shape> shape = heap new Square(2);
+    ref Shape looked = ref *shape;
+    (borrow *shape).grow();
+    shape = heap new Square(3);
+    println(ref format "{(ref looked).area()}");
+
+    // A `heap` closure replaced while its call works out its arguments.
+    mut heap<function<int(copy int)>> step = heap function int(copy int x) { return x + 1; };
+    int stepped = (*step)(swap_call(borrow step));
+    return 0;
+}

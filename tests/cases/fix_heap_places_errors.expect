@@ -1,0 +1,128 @@
+check: 1
+--- messages
+tests/cases/fix_heap_places_errors.hkl:49:12: error: this returns a reference to `boxed`, which is gone when the function returns
+    |
+ 49 |     return (*boxed).name;
+    |            ^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:57:5: error: `boxed` cannot be changed here: `name` still refers to it
+    |
+ 57 |     boxed = heap person("second");
+    |     ^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:62:5: error: `boxed` cannot be changed here: `whole` still refers to it
+    |
+ 62 |     *boxed = person("third");
+    |     ^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:67:5: error: `boxed` cannot be changed here: `again` still refers to it
+    |
+ 67 |     (*boxed).name = new String("fourth");
+    |     ^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:72:6: error: `boxed` cannot be borrowed for changing: `seen` still refers to it
+    |
+ 72 |     (borrow (*boxed).name).push_str("!");
+    |      ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:77:5: error: `boxed` cannot be changed here: `shown` still refers to it
+    |
+ 77 |     boxed = heap person("fifth");
+    |     ^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:82:14: error: `boxed` cannot be moved: `moved` still refers to it
+    |
+ 82 |     drop_box(move boxed);
+    |              ^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:90:6: error: `texts` cannot be borrowed for changing: `first` still refers to it
+    |
+ 90 |     (borrow *texts).clear();
+    |      ^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:96:5: error: `holder` cannot be changed here: `inner` still refers to it
+    |
+ 96 |     holder.boxed = heap person("other");
+    |     ^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:103:6: error: `people` cannot be borrowed for changing: `listed` still refers to it
+     |
+ 103 |     (borrow people).clear();
+     |      ^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:111:13: error: `maybe` cannot be changed here: `who` still refers to it
+     |
+ 111 |             maybe = heap none;
+     |             ^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:119:10: error: `boxed` cannot be borrowed for changing: `mark` still refers to it
+     |
+ 119 |         (borrow (*boxed).marks).push(copy mark);
+     |          ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:124:21: error: `boxed` cannot be used here: `changing` has borrowed it for changing and is still in use
+     |
+ 124 |     Person copied = deep *boxed;
+     |                     ^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:128:16: error: `count` cannot be used here: `counting` has borrowed it for changing and is still in use
+     |
+ 128 |     int read = copy *count;
+     |                ^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:132:18: error: only a whole variable can be moved, not a part of `boxed`: use `deep`, `ref`, or move `boxed` itself
+     |
+ 132 |     Person out = move *boxed;
+     |                  ^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:135:40: error: `boxed` cannot be borrowed for changing: what is worked out before this still refers to it
+     |
+ 135 |     show_then(ref (*boxed).name, renew(borrow boxed));
+     |                                        ^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:139:5: error: `boxed` cannot be changed here: `picked` still refers to it
+     |
+ 139 |     boxed = heap person("seventh");
+     |     ^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:144:5: error: `boxed` cannot be changed here: `plain` still refers to it
+     |
+ 144 |     boxed = heap person("seventh again");
+     |     ^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:150:5: error: `lent` cannot be changed here: `through_call` still refers to it
+     |
+ 150 |     lent.boxed = heap person("lent again");
+     |     ^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:155:5: error: `boxed` cannot be changed here: `keeper` still refers to it
+     |
+ 155 |     boxed = heap person("eighth");
+     |     ^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:161:5: error: `boxed` cannot be changed here: `size` still refers to it
+     |
+ 161 |     boxed = heap person("ninth");
+     |     ^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:168:9: error: `note` would keep a reference to `short`, but `short` does not live as long
+     |
+ 168 |         (*note).text = (ref short).as_str();
+     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:175:6: error: `shape` cannot be borrowed for changing: `looked` still refers to it
+     |
+ 175 |     (borrow *shape).grow();
+     |      ^^^^^^^^^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:176:5: error: `shape` cannot be changed here: `looked` still refers to it
+     |
+ 176 |     shape = heap new Square(3);
+     |     ^^^^^
+
+tests/cases/fix_heap_places_errors.hkl:181:37: error: `step` cannot be borrowed for changing: what is worked out before this still refers to it
+     |
+ 181 |     int stepped = (*step)(swap_call(borrow step));
+     |                                     ^^^^^^^^^^^
+
+25 errors

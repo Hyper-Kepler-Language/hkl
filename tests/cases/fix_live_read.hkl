@@ -1,0 +1,49 @@
+// A `live<T>` is read like a `T` everywhere: in `format`, in comparisons and
+// arithmetic, and passed by `copy` or by `ref` where a `T` is taken. Passed by `ref`
+// where a `live<T>` is taken, it is the live value itself.
+
+import std::io;
+import std::string;
+import std::text;
+
+type Status {
+    int done;
+    int total;
+}
+
+routine<int level = 0, Status status = new Status(0, 4), float progress = 0.0> void climb() {
+    for (int i in 0..3) {
+        level = i + 1;
+    }
+    status = new Status(4, 4);
+    progress = 1.0;
+}
+
+int doubled(copy int n) { return n * 2; }
+int seen(ref int n) { return n + 0; }
+T same<T>(ref T value) { return copy value; }
+
+routine int read_live(ref live<int> slot) {
+    return slot + 100;
+}
+
+int main() {
+    group tasks;
+    live<int> level;
+    live<Status> status;
+    live<float> progress;
+    invoke<level, status, progress> climb() in tasks;
+    wait tasks;
+
+    println(ref format "{level}");
+    println(ref format "[{level:>4}] {progress:.2}");
+    println(ref format "{level + 1} {status.done} of {status.total}");
+    if level == 3 && level > 2 && progress >= 1.0 {
+        println("compared");
+    }
+    int sum = level * 10 + 1;
+    int copied = copy level;
+    println(ref format "{sum} {copied} {doubled(copy level)} {seen(ref level)} {same(ref level)}");
+    println(ref format "{wait invoke read_live(ref level)}");
+    return 0;
+}

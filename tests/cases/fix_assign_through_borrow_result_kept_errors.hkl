@@ -1,0 +1,57 @@
+// A place that starts from what a call gives by `borrow` is found after the value is
+// worked out: the call cannot change what the value refers to. What is stored there
+// is kept there, and the result of a task does not go there.
+
+import std::io;
+import std::list;
+import std::map;
+import std::string;
+
+type Counter { int count; str name; }
+
+extend Counter {
+    borrow int slot(borrow self) { return self.count; }
+    borrow str label(borrow self) { return self.name; }
+    borrow Counter itself(borrow self) { return self; }
+}
+
+// Empties the list it is given before it hands out the counter's name.
+borrow str emptied(borrow List<String> words, borrow Counter counter) {
+    (borrow words).clear();
+    return counter.name;
+}
+
+routine int work() { return 5; }
+
+// The call that finds the place would change what the value refers to.
+void changed_meanwhile() {
+    mut List<String> words = new List<String>();
+    (borrow words).push(new String("w"));
+    mut Counter counter = new Counter(1, "x");
+    emptied(borrow words, borrow counter) = (ref words[0]).as_str();
+    println(ref counter.name);
+}
+
+void kept_too_long() {
+    mut Map<int, str> names = new Map<int, str>();
+    mut Counter counter = new Counter(1, "x");
+    {
+        String local = new String("short");
+        (borrow names).get_or_insert(1, "") = (ref local).as_str();
+        (borrow counter).label() = (ref local).as_str();
+        (borrow counter).itself().name = (ref local).as_str();
+    }
+    println(ref names[1]);
+    println(ref counter.name);
+}
+
+void task_result() {
+    group tasks;
+    mut Map<int, int> results = new Map<int, int>();
+    (borrow results).get_or_insert(1, 0) = invoke work() in tasks;
+    wait tasks;
+}
+
+int main() {
+    return 0;
+}

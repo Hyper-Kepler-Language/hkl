@@ -1,0 +1,33 @@
+// Only what a call gives by `borrow` can be assigned to. What it gives by `ref` cannot
+// be changed through, and what it gives by value is gone at the end of the statement.
+
+import std::io;
+import std::map;
+import std::string;
+
+type Counter { int count; }
+
+extend Counter {
+    ref int seen(ref self) { return self.count; }
+    int value(ref self) { return copy self.count; }
+}
+
+ref int first(ref int[3] numbers) { return numbers[0]; }
+int made() { return 1; }
+
+void through_ref(borrow Counter counter, ref Map<String, int> counts) {
+    (ref counter).seen() = 3;
+    (ref counter).seen() += 1;
+    first([1, 2, 3]) = 4;
+    (ref counts).at(ref new String("a")) += 1;
+}
+
+void by_value(borrow Counter counter) {
+    (ref counter).value() = 3;
+    (ref counter).value() += 1;
+    made() = 2;
+}
+
+int main() {
+    return 0;
+}
