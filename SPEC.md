@@ -1,9 +1,9 @@
-# hkl language specification (draft 0)
+# The hkl language specification
 
-Status: the compiler is written in hkl (`src/`) and compiles itself. `bootstrap.ps1`
-builds it with the compiler of the release named in `stage0`; `build\hklc run
-examples/hello.hkl` then compiles a program to LLVM IR, builds it with clang and runs
-it. See "The compiler" near the end.
+This is the definition of hkl: the language, its standard library, and the compiler
+`hklc`, which turns a program into LLVM IR and has clang build it. Each release of hkl
+comes with the specification of its language. `hklc run hello.hkl` builds a program
+and runs it; "The compiler" has all the commands.
 
 ## Purpose
 
@@ -24,11 +24,19 @@ Guiding rules:
 - Type names start with an uppercase letter; values, functions and modules start lowercase.
   Built-in types (`int`, `float32`, `failable`, ...) are keywords. This keeps `Foo<Bar> x`
   unambiguous against `a < b > c`.
-- Statements end with `;`.
+- Statements end with `;`. `if`, `while`, `for`, `switch`, `unsafe` and `{ }` need no
+  `;` when used as a statement.
 - Comments: `// line` and `/* block */`.
 - A source file is UTF-8. A byte order mark at its start (which Windows PowerShell
   writes) is skipped.
 - Paths use `::` (`Shape::Circle`, `std::io`).
+- All keywords are reserved, so `new`, `type`, `heap`, `stack`, `by`, `with`, `auto`, `in`,
+  `public`, `private`, `null` and the mode words cannot be used as names. Construction is always `new T(...)`.
+- Operators: `+ - * / %`, `== != < > <= >=`, `&& || !`, `& | ^ ~ << >>`, `as`,
+  `= += -= *= /= %=`, unary `*` to reach what a `ptr<T>` or a `heap<T>` points at.
+- Strings use `"..."` with `\n \t \r \0 \\ \" \' \xNN \u{...}` and cannot span lines.
+  Characters use `'x'`.
+- `a..b` is a range.
 
 ## Primitive types
 
@@ -36,7 +44,7 @@ Guiding rules:
 |---|---|---|
 | Signed integers | `int8`, `int16`, `int32`, `int64` | `int` means `int64` |
 | Unsigned integers | `uint8`, `uint16`, `uint32`, `uint64` | |
-| Floats | `float16`, `float32`, `float64` | `float` means `float64` on all platforms; `float128` and `float256` are reserved for later |
+| Floats | `float16`, `float32`, `float64` | `float` means `float64` on all platforms; `float128` and `float256` are reserved names, and a program that uses them is rejected |
 | Other | `bool`, `char` (Unicode scalar), `void` | |
 
 - No implicit narrowing conversions; use `as`.
@@ -66,7 +74,20 @@ int widened = copy small;   // fine: a number on its own is widened
   reference, a slice, a `heap` or a `ptr`, the types have to be the same: the value is
   used where it is and nothing converts it. A number or `none` written out still takes
   the type it is wanted as.
-- Numeric literals adapt to the type they are used with.
+- Implicit conversions: a `T` becomes a `T?` or `T!`, and a number widens to a larger type
+  of the same kind (`int32` to `int64`). Everything else needs `as`.
+- Widening keeps the kind: signed to larger signed, unsigned to larger unsigned, float to
+  larger float. `uint8` to `int` needs `as`.
+- Numeric literals adapt to the type they are used with: a whole-number literal fits
+  any integer or float type; a decimal literal fits any float type.
+- `as` converts between numbers, a `char` to a whole number, a `uint8` or a
+  character written out to a `char`, a whole number to `char?` (`none` for a number
+  that is no character), `bool` to a whole number, between pointers and whole
+  numbers, a variant of an enum with numbers to a whole number, a whole number to
+  `Kind?` of such an enum (`none` when no variant has the number), and between an
+  `extern function<...>` and a `ptr<...>`. A generic parameter is neither side of
+  `as`: what it does depends on the type. For numbers the bound `Number` has
+  `from_int`, `from_float` and `to_float`.
 - Integer overflow traps in debug builds.
 
 - A character written out, like `'a'`, can stand where a whole number is wanted; it is
@@ -177,6 +198,10 @@ extern "C" {
 ## Variables and mutability
 
 - Immutable by default; `mut` opts in.
+- Only a `mut` variable can be assigned to or passed with `borrow`. A variable declared
+  without a value (`int x;`) may be assigned later without `mut`.
+- A name may not be declared twice in the same block; an inner block may reuse it.
+- Module-level variables: `int limit = 10;`, `mut int counter = 0;`.
 - `new T(args)` calls the constructor. It has nothing to do with allocation.
   `new T()` with no values makes every field of a type with the automatic constructor
   zero (see "Zero").
@@ -434,12 +459,15 @@ String shown = pad_left(ref int_to_text_base(255, 2), 12, '0');
 A `str` is a view of text and a `String` owns it. Both are bytes that are written as
 UTF-8, and every position and length counts bytes.
 
+- A string literal is a `str`. It does not become a `String` by itself, because that would
+  allocate invisibly: write `new String("text")`.
+
 - A `String` is indexed like a `str`: `name[i]` is one byte, `name[a..b]` a `str` that
   views a part. The view keeps the `String` borrowed: it cannot be changed while the
   view is in use. This works for every type that has a `str as_str(ref self)` and no
   `at` of its own.
 - `==` and `!=` compare a `String` with a `str`, in either order, as the text it
-  holds. Two `String`s are compared as before.
+  holds. Two `String`s compare the texts they hold.
 - `insert(at, text)` puts text in at a byte, `remove(from, to)` takes the bytes of a
   range out, `truncate(length)` keeps the start, and `pop()` takes the last character
   off as a `char?`. `String::with_capacity(bytes)` and `reserve(more)` make room
@@ -506,6 +534,8 @@ c += a;
 - The numbers implement these interfaces, so generic code can ask for them:
   `T sum<T: Add>(ref T a, ref T b) { return a + b; }` works for `int` and for `Vec2`.
 - `==` and `<` have their own interfaces, `Equal` and `Ordered`, described further down.
+- `==` and `!=` work on any two values of the same type. Two `heap<T>` are equal when
+  what they hold is.
 
 ## Allocation
 
@@ -517,7 +547,8 @@ The compiler never chooses the heap silently.
 | `stack` | Guaranteed stack; compile error if impossible |
 | `heap` | Guaranteed heap; the value is an owning `heap<T>` |
 
-A recursive type without `heap` is a compile error that says to add it.
+A recursive type without `heap` is a compile error that says to add it: a `type` or
+`enum` may not contain itself except behind `heap<T>`, `ptr<T>` or a list.
 
 ## Passing modes
 
@@ -548,6 +579,22 @@ scale(ref a, 2.0);
 (borrow buf).fill();
 consume(move buf);
 ```
+
+- A mode is required on every variable or part of one that is handed to a call: `take(ref a)`,
+  `take(ref c.n)`, `take(copy items[0])`, `Shape::Circle(move r)`, `(ref v).len()`.
+  Reading a field or an element (`c.n`, `items[i]`) is not a call and needs none.
+- Storing a variable needs a mode as well: `Memory b = move a;`, `b = copy a;`,
+  `Memory { size = copy size; }`. Arithmetic such as `c += a` or `a + 1` only reads and needs none.
+- `return a;` needs no mode. The function signature says how the result is handed back:
+  `ref float32 f(...)`, `copy int get(ref self)`. Without a mode the result is moved out.
+- A parameter accepts only its own mode, except that a `move` parameter also accepts
+  `copy` and `deep`, which hand over a copy and keep the caller's value.
+- A number written out and passed by `ref` (`ref 0.25`) is put in a temporary of the
+  type that the parameter refers to: a `float32` for `ref float32`, and for `ref T`
+  where `T` is a `float32`.
+- Nothing can be changed through a `ref`; a method with `borrow self` needs a `borrow` receiver.
+- `copy` is rejected for a type that implements `Drop` or contains `String`, `List`, `Error`,
+  a `heap<T>` or a `borrow`. `deep` needs `Deepcopy`.
 
 ## Mode blocks
 
@@ -671,6 +718,8 @@ ref<a> str kept = ref text;                // error: no lifetime in the type of 
   or of a closure it is an error, since it would say nothing: "a lifetime is written
   only where a function is declared, not in the type of a variable: leave `a` out, the
   checker follows what it refers to".
+- A lifetime argument may be left out: `Parser` for `type Parser<a>`. Outside the
+  declaration of a function it is always left out.
 
 ## Borrow checking
 
@@ -723,7 +772,7 @@ take(move device);      // error: `device` cannot be moved: `buffer` still refer
   implements `Drop` and holds a reference, and for every value that holds one of them:
   a field, an element of a list or an array, a `T?`, a `heap` closure that took one
   over with `move`. A `List<str>` frees its memory but never reads the texts, so its
-  borrows end at its last use as before.
+  borrows end at its last use, like those of any other value.
 - A value that is moved away, or handed back, is not released where it was: its
   references go with it.
 - Variables are released in the reverse order of their declarations, at the end of
@@ -958,10 +1007,33 @@ float32 area(ref Shape s) {
 ```
 
 - Return type first, then name.
+- A function that returns a value must end with `return`. The value of the last statement
+  of a function body is not returned implicitly. It may instead end with something that
+  does not come back: a `while true` without a `break` of its own (a `break` inside a
+  loop in it belongs to that loop), or a call of `panic`. `true` must be written out:
+  a condition that only happens to hold does not count.
+- A call of the built-in `panic` does not come back, like a `return`: it fits where a
+  value of any type is wanted (`default => panic("no such device"),` as a branch whose
+  value is used, `int n = panic("...");`), and nothing after it is checked for moves,
+  since nothing after it runs. There is no type for this that a program can write; it
+  is what `return`, `break` and `continue` already are. A function of the program
+  that calls `panic` is not such a call: calling it counts as coming back.
 - Blocks are expressions; the value of a block is the value of its last statement.
 - `switch by` must be exhaustive. An arm `Variant name => ...` binds the payload;
   `Variant (a, b) => ...` binds several values; `Variant => ...` binds nothing.
-  `default => ...` is the catch-all arm.
+  `default => ...` is the catch-all arm. An arm body is a block, or an expression
+  followed by `,`. Literals (`1`, `"x"`, `true`) are patterns too, and so are constants.
+- `switch by` over an enum must name every variant or have `default`; over an enum with
+  numbers it needs `default`, since the number may be none of the variants; over a
+  `dynamic<...>` only the listed variants may and must appear; over other values (except
+  `bool` with both cases) it needs `default`.
+- `if` and `switch by` branches may have different types when the value is not used.
+  Where the value goes somewhere with a type (a `return`, a variable declared with its
+  type, an assignment, an argument of a call), each branch is checked against that
+  type and converted to it, as a `return` of it would be: in a function that returns
+  `int!Problem`, `return switch by code { 0 => 7, default => Problem::Empty, };` is
+  `return 7;` or `return Problem::Empty;`. A branch that does not fit is shown where it
+  is. An `if` without `else` gives no value.
 ```
 for (String name in ref names) { println(ref name); }             // a view of each
 for (ref Person who in ref people) { show(ref who); }             // a `ref` of each
@@ -1136,6 +1208,8 @@ function<int(copy int)> square = function int(copy int x) { return x * x; };
 
 - There is no null: a value that may be missing is a `T?`. Only a raw `ptr<T>` can
   point at nothing, `null<T>` (see "Unsafe and C interop").
+- `none` is the empty value of a `T?`.
+- A function returning `T!E` may `return` a `T` or an `E`: `return Error::NotFound;`.
 - `Error` is a built-in enum: `OutOfMemory`, `NotFound`, `PermissionDenied`,
   `InvalidArgument`, `Io`, `Cancelled`, `Closed`, `AlreadyExists`, `TimedOut`,
   `ConnectionRefused`, `ConnectionLost`, `AddressInUse`, `InvalidData`, `Unsupported`.
@@ -1237,6 +1311,11 @@ extend Vec2 {
 ```
 
 - Generics are monomorphised and bounded by interfaces: `T max<T: Ordered>(copy T a, copy T b)`.
+  The rules for both are collected in "Interfaces and generics in detail".
+- A generic extension declares its parameters after `extend`: `extend<T: Ordered> List<T> { ... }`.
+- An interface lists required interfaces after `:`: `interface Ordered: Equal { ... }`.
+- An `extend ... with I` block must contain exactly the methods of `I`; methods with a
+  body in the interface are optional.
 - Built-in interfaces: `Drop` (destructor), `Deepcopy` (enables `deep`), `From<E>` (error
   conversion), and `Zero` (every field zero is a value of the type; see "Zero").
 - `extend Player with Deepcopy auto;` asks the compiler to generate the implementation.
@@ -1465,6 +1544,114 @@ boxed(new Talker((ref text).as_str()));         // error: `T` refers to `text`
   parameter is compiled once per type and calls directly; a value of an interface is
   compiled once and looks the method up in a table that travels with the value.
 
+## Interfaces and generics in detail
+
+- Explicit generic arguments on a lowercase function need `::<`: `max::<int>(a, b)`.
+  A method takes them the same way, after its name: `(ref room).bytes::<int>()`.
+  They are as many as the function or method has generic parameters of its own (a
+  lifetime may be left out); a method is not given those of its type, which come
+  from the receiver. After an uppercase name, `<` opens them directly:
+  `new List<int>()`.
+- A call of a generic function checks its bounds: `max(true, false)` is rejected when `bool`
+  does not implement `Ordered`. A generic caller must declare the bound itself (`<U: Ordered>`).
+- A generic type checks its bounds wherever it is named: `Sorted<bool>` for `type Sorted<T: Ordered>`.
+- Built-in types get an interface the same way as others: `extend int with Ordered { ... }`.
+- A bound is satisfied by an interface that requires it: `U: Ordered` is enough where
+  `Equal` is wanted, if `interface Ordered: Equal`.
+- `extend T with I` must also implement every interface `I` requires.
+- A method in `extend T with I` repeats the interface's signature: `self` mode,
+  parameter modes and types, result mode and type. `Self` and `T` are interchangeable.
+  It has one freedom: where the interface declares `borrow self`, the method may take
+  `ref self`. Whoever may change a value may also read it, so the method fits every
+  use of the interface.
+- The built-in interfaces have fixed signatures: `void drop(borrow self)`,
+  `T deepcopy(ref self)`, `T from(move E)`.
+- Copying a generic value (`copy value`, or a `copy T` parameter) is allowed inside the
+  function and checked at every call: the type the function is used with must be copyable.
+  The requirement passes through generic callers.
+- A `copy` parameter of a type that owns a resource is an error at the declaration; a
+  `deep` parameter needs `Deepcopy`, for a generic `T` as the bound `T: Deepcopy`.
+- An interface can have generic parameters: `interface Seq<T> { ref T at(ref self, copy int index); }`.
+  A type implements it for some arguments, `extend<T> List<T> with Seq<T>` or
+  `extend Bag with Seq<int>`, and an interface can require one with arguments,
+  `interface Contiguous<T>: Seq<T>`, which the implementing type then implements as
+  well. As a bound it is written with its arguments: `<T, C: Seq<T>>`.
+- A method with a body in a generic interface works for every type that implements
+  the interface: in the body, the interface's parameters are the arguments with which
+  the type implements it. For a `List<int>` and `extend<T> List<T> with Seq<T>`, the
+  `T` of a method of `Seq` is `int`. The same holds for the methods of an interface
+  that the bound of a generic parameter requires.
+- A generic argument that only a bound names follows from the others: with
+  `int count<T, C: Seq<T>>(ref C c)`, `count(ref list)` for a `List<int>` makes `C` a
+  `List<int>` and, through how a `List<int>` implements `Seq`, `T` an `int`. It also
+  follows through a generic parameter of the caller, from the caller's own bounds.
+- A type can implement one generic interface for several arguments. Then a call
+  whose argument follows from a bound cannot tell which is meant: "`count` cannot
+  tell which `Seq` of `Twice` is meant, as it implements `Seq<int>` and `Seq<bool>`:
+  write the generic arguments out, as in `name::<...>(...)`". Written out, as
+  `count::<int, Twice>(ref twice)`, it is fine.
+
+```
+type Box<K> { int value; }
+extend Box<Apple> with Named { str name(ref self) { return "apple"; } }
+extend Box<Pear> with Named { str name(ref self) { return "pear"; } }
+extend Box<Apple> { int weight(ref self) { return 1; } }
+extend Box<Pear> { int weight(ref self) { return 2; } }
+extend<K> Box<K> { int doubled(ref self) { return self.value * 2; } }
+```
+
+- An `extend` block can be written for some generic arguments of a type:
+  `extend Box<Apple>`. Its functions are those of a `Box<Apple>` only. A `Box<Pear>`
+  has the functions of its own block, also through a generic bound and through a
+  `heap<Named>`; a `Box<Plum>` has neither: "`Box<Plum>` has no method named `name`",
+  and it does not fit `T: Named`.
+- Two blocks may each have a function of one name when no type is named by both:
+  `Box<Apple>` and `Box<Pear>` do not meet, `Box<K>` and `Box<int>` do. Where they
+  meet it is an error: "`Box<K>` already has a function named `weight`", and for an
+  interface "`Box<int>` already implements `Named`".
+- `Drop`, `Deepcopy`, `Zero`, `Send` and `Share` are implemented for every argument
+  of a type or for none: `extend Box<Pear> with Drop` is an error that says to write
+  `extend<K> Box<K> with Drop`. The compiler acts on these by the type's name.
+- A function of a type's own and a function of an interface with one name is an
+  error: "`Lone` already has a function named `name`". Two functions of one name
+  in one block, or in two blocks of the type's own, are errors too.
+- Two interfaces may each have a function of one name, and a type may implement
+  both (`interface Ranked { bool less(...); }` next to `Ordered` for an `int`). A
+  generic bound says which is meant: with `T: Ranked` it is the `less` of `Ranked`,
+  and a `heap<Ranked>` calls that one too. Called on the type itself it is not clear
+  which is meant, and that is an error: "`Twice` has a function `name` of `Named`
+  and one of `Titled`, so it is not clear which is meant: call it in a generic
+  function whose parameter has one of these interfaces as its bound".
+- A `for` loop walks a generic parameter by position when an interface of its bounds
+  has `int len(ref self)` and `ref T at(ref self, copy int index)`
+  (`for (T x in ref c)`), and takes values out of it when one has
+  `T? next(borrow self)` (`for (T x in borrow it)`).
+- A generic interface is not the type of a value: no value fits a `heap<Seq<int>>`.
+  A generic parameter with the bound takes its place.
+- Whether a value of a generic type is copied with its parameter follows from its
+  fields. A `Handle<T>` of two numbers can be copied whatever `T` is, so a function
+  that takes a `copy Handle<T>` works for a `T` that cannot be copied. A `Pair<T>` of
+  two `T` is copied only where `T` can be.
+- A generic argument that only a literal decides follows the type the result of the
+  call is wanted as: `Box<float32> b = wrap(0.5);` makes the `T` of `wrap` a
+  `float32`, and so does a result that is returned, assigned or passed on as one.
+  Where nothing decides it, a decimal literal is a `float` and a whole one an `int`.
+- A generic argument that nothing in the call decides follows the type the result is
+  wanted as in the same way: `PriorityQueue<int, Natural<int>> q = smallest_first();`.
+- A bound is checked also for a generic argument that only the result decides:
+  `bool flag = number_at(ref bytes, 0);` is an error, since `number_at` needs a
+  `Number` and a `bool` is not one.
+- A method called on a number that is written out and has no type yet, as in
+  `{255:x}`, takes it as an `int`, and a decimal one as a `float`.
+- A function of an interface that takes no `self` belongs to the type, not to a
+  value: `interface Number { Self zero(); }`. It is called with the type in front,
+  `Money::zero()`, also on a built-in type, `int8::largest()`, `float32::epsilon()`,
+  and on a generic parameter whose bound has it: with `<T: Number>`, `T::zero()` is the
+  zero of whatever `T` stands for.
+- `auto` is accepted for: `Deepcopy`, when every field or payload can be deep-copied;
+  `Drop`; `From<E>`, on an enum with exactly one variant that carries just an `E`, which
+  then wraps the error; and a user interface whose methods all have bodies.
+
 ## Modules and packages
 
 One file is one module.
@@ -1578,7 +1765,7 @@ tools = { path = "../tools" }
   in that dependency's package. Any other module is in the package of the file that
   imports it. The files of the standard library, `std/builtin.hkl` included, are one
   package.
-- There are no versions and no download of packages yet: a dependency is a directory.
+- A dependency is a directory. Packages have no versions, and nothing is downloaded.
 
 The standard library:
 
@@ -1988,8 +2175,8 @@ Most values are an allocation of their own, or a place in a list. These two type
   a handle that names no value.
 - This is how values refer to each other without owning each other, where a `Weak`
   would need each value to be a `Shared` of its own.
-- There is no allocator behind `List`, `Map` or `String` to choose yet: they take
-  their memory from the system.
+- `List`, `Map` and `String` take their memory from the system; a program does not
+  choose another allocator for them.
 
 ## Memory as bytes
 
@@ -2757,7 +2944,7 @@ Datagram socket = new Datagram(ref Address::any(0))?;
   moved into a task and shared between tasks by `ref`.
 - A program that imports `std::net` is linked with the socket library on Windows
   (`ws2_32`); on the other systems sockets are part of the C library.
-- Not there yet: a second handle to one connection.
+- A connection has one handle: there is no second handle to the same connection.
 
 Many sockets in one task:
 
@@ -2883,92 +3070,16 @@ int a = geo::area(3, 4) + geo::inner::twice(5);
 
 ## Concurrency
 
-Status: being implemented, in both compilers. Done: `routine`, `invoke`, `group` and
-`wait` on threads of the operating system, results that go to places and to handles,
-the stack size, the borrow rules for tasks, handles that cannot leave their
-function, `mut` module-level variables per task with the warning that follows calls,
-the cell type, the checks for what can be sent and shared (`Send`, `Share`),
-`cancel`, `return?`, time limits, `std::sync` (`Atomic`, `Lock`, `Channel`,
-`Shared`), live values with `update()`, routines as function values, also with
-live values (`routine<float> function<...>`), and loops that run at once
-(`invoke for`, only in the compiler written in hkl). Tasks share threads: a thread whose
-task is done runs the next one. Not done: tasks that share a thread while they wait.
-On systems other than Windows, threads and locks go through
-`pthread` and the number of processors through `sysconf`: the tests pass on Linux
-(x64, and arm64 under emulation); on macOS this has not been run yet.
-
-How the implementation differs from the text below so far:
-
-- An `invoke` gives a handle wherever it is not assigned to a place of the result's
-  type, not used as a statement, and not behind `wait`.
-- For a generic type, the bounds of `unsafe extend ... with Send { }` and
-  `unsafe extend ... with Share { }` say when it can be sent or shared:
-  `unsafe extend<T: Send> Lock<T> with Share { }`.
-- `cancel tasks;` is a call of `hkl_cancel(ref tasks)` in the built-in file, so
-  `cancel 5;` gets the message of any argument of a wrong type. A task finds out that
-  it was asked to stop in `pause` (`std::time`) and in `send` and `receive` of a
-  channel, which then fail with `Error::Cancelled`.
-- The starting value of a live value is a number, a name, a call or something in
-  parentheses: `>` ends the list. It is worked out where the `invoke` is written and
-  again where the routine starts, so it should not depend on anything but constants.
-- Two tasks cannot show their live value in the same `live<T>`; in a loop, an
-  element of an array whose index is the loop variable is a place of its own, as for
-  results.
-- A `live<T>` that no `invoke` has named yet stops the program when it is read.
-- A routine is checked together with every function it calls: none of them may use
-  a module-level variable that cannot be shared, and for each `mut` one that they use
-  there is a warning at the routine that names the call it goes through. Calls
-  through function values and through values of an interface are not followed. The
-  module-level variables of the built-in file are left out of both.
-- A group is never moved or handed back, as the text below says; the compiler
-  rejects it.
-- An element of an array is a place of its own for a result or a live value only if
-  its index is the variable of the loop right around the `invoke`.
-- No function, method or closure hands back a type that holds a handle: not a
-  `Task<int>`, a `List<Task<int>>`, a `Task<int>?`, nor a type with a field that
-  holds one. A reference to a handle (`ref Task<int>`) is not handed back either.
-- After `wait tasks;` a group that was cancelled, or had a time limit, is as good as
-  new.
-- A task that computes for long asks `cancelled()` (`std::sync`) now and then.
-- A `Channel` stands in for the end that was not handed out yet, and for nothing
-  else: a `for` loop over a receiver ends when the last `Sender` is gone, also while
-  the `Channel` is still there.
-- What `update()` gives refers to its `live<T>` and cannot outlive it.
-- A stack size is how far the stack of the task can grow.
-- `(ref place) as ptr<T>` is the address of a place. `Cell<T>` and the `atomic_...`
-  functions are in the built-in file. An `if` whose condition is `on_windows()` or
-  `on_macos()` generates only the side that holds.
-- A routine as a value fits the type without its live values, or none of them: a
-  `routine<float, int> function<...>` does not fit a `routine<float> function<...>`.
-  Through a value, the starting values are worked out where the `invoke` is written
-  by code that the value brings along.
-- `routine<none> function<...>` is not a type: without live values it is
-  `routine function<...>`. At the top level, `routine<none>` and a `<` `>` with a
-  starting value in it begin a routine that is declared.
-- In the body of an `invoke for`, the place whose elements are changed is a
-  variable from around the loop, or a field of one (`self.pixels[i]`), indexed right
-  there with the loop variable. `grid[i][j]` in an inner `invoke for` over `j` is
-  not such a place: borrow the row first (`borrow int[5] row = borrow grid[i];`).
-- A part of an `invoke for` always runs on a thread other than the one of the loop,
-  also when there is only one part. The number of threads is worked out the first
-  time an `invoke for` runs, and kept from then on.
-- The threads that run the parts are started the first time an `invoke for` needs
-  them, and wait for the next loop after that: one thread for each part, every time,
-  would cost more than many loops take. A thread that is done looks for the next loop
-  for some tens of microseconds before it sleeps, and so does the loop while its parts
-  run. One loop uses these threads at a time; a loop that starts while another uses
-  them, in a part of it or in another task, starts threads of its own.
-- The body of an `invoke for` is checked together with every function it calls, as a
-  routine is: the `mut` module-level variables it uses are warned about, where the
-  body uses them or at the call they go through.
-
 A program does several things at once by starting routines as tasks. There is no
 `async` and no `await`: a task has a stack of its own, so a function is the same
 function whether a task runs it or not, and any function can be called from a task. A
 task runs on a thread of the operating system for as long as it runs, so it has a
-stack to itself and may call anything, also what waits.
+stack to itself and may call anything, also what waits. Tasks share threads: a thread
+whose task is done runs the next one. A task that waits keeps its thread while it
+waits. On systems other than Windows, threads and locks go through `pthread`, and the
+number of processors through `sysconf`.
 
-The words `routine`, `invoke`, `group`, `live`, `wait` and `cancel` become keywords.
+The words `routine`, `invoke`, `group`, `live`, `wait` and `cancel` are keywords.
 
 `group`, `live<T>` and `routine function<...>` are types of the built-in file
 underneath (`Group`, `Live<T>` and `RoutineFunction<F, L>`, where `L` is the tuple of
@@ -3001,7 +3112,8 @@ int sum = checksum("abc");               // an ordinary call, it runs right here
   There is no annotation, as with copying. A `ptr<T>` can be neither; a type that is
   built on `ptr` says so itself, with the interfaces `Send` (can be sent) and `Share`
   (can be shared), and with `unsafe`, since the compiler cannot check it:
-  `unsafe extend T with Send { }`.
+  `unsafe extend T with Send { }`. For a generic type, the bounds of such a block say
+  when it can be sent or shared: `unsafe extend<T: Send> Lock<T> with Share { }`.
 - A method can be a routine; `self` counts as a parameter.
 - Only a named function can be a routine. There is no routine closure.
 
@@ -3029,14 +3141,19 @@ int now = wait invoke checksum("abc");    // start one task and wait for it righ
   does, and gives the result.
 - The result of a task goes to the place the `invoke` is assigned to. The place is
   written when the task is done, and cannot be used before the wait. In a loop, an
-  element of an array can be that place if its index is the loop variable, so that
-  no two tasks write the same element.
+  element of an array can be that place if its index is the variable of the loop
+  right around the `invoke`, so that no two tasks write the same element.
 - Where the number of tasks is not known beforehand, the `invoke` gives a handle, a
   `Task<T>`, that can be stored, in a list for example; `wait` on the handle gives the
-  result: `Task<int> t = invoke work() in tasks;` and `int n = wait t;`. `wait` uses
+  result: `Task<int> t = invoke work() in tasks;` and `int n = wait t;`. An `invoke`
+  gives a handle wherever it is not assigned to a place of the result's type, not
+  used as a statement, and not behind `wait`. `wait` uses
   the handle up, wherever it is written: `println(ref wait next);` in a loop over
-  `(borrow handles).drain()` waits for each handle once. A handle cannot leave the
-  function it was made in: no function, method or closure hands one back.
+  `(borrow handles).drain()` waits for each handle once.
+- A handle cannot leave the function it was made in: no function, method or closure
+  hands back a type that holds one (a `Task<int>`, a `List<Task<int>>`, a
+  `Task<int>?`, a type with a field that holds one), nor a reference to a handle
+  (`ref Task<int>`).
 - What is passed with `ref` or `borrow` stays borrowed until the wait. So
   `invoke add(borrow total)` twice is an error, and a variable that only lives for one
   round of a loop cannot be passed by reference.
@@ -3059,9 +3176,10 @@ const int parser_stack = 512;
 routine<float progress = 0.0><parser_stack> int deep(ref str text) { ... }
 ```
 
-- A task gets a stack of a usual size when nothing is written.
+- A task gets the usual stack of a thread of the system when nothing is written.
 - A second pair of `<` `>` gives the size in kilobytes. It is a whole number that is
-  known when the program is compiled: a literal or a constant.
+  known when the program is compiled: a literal or a constant. The size is how far
+  the stack of the task can grow.
 - The first pair holds the live values, described below. `none` there says that the
   routine has none.
 
@@ -3091,12 +3209,16 @@ wait tasks;
   variable that can be assigned to. Nothing else can change it. `attach`, `publish`
   and `finish` of `Live<T>`, which the compiler calls where an `invoke` names a live
   value, where the routine assigns to it and where it ends, are not public.
-- The starting value is required. If it holds a comparison, it stands in parentheses,
-  because `>` ends the list.
+- The starting value is required. It is a number, a name, a call or something in
+  parentheses: `>` ends the list, so a comparison stands in parentheses. It is worked
+  out where the `invoke` is written and again where the routine starts, so it should
+  depend on nothing but constants.
 - The type must be one that can be copied.
 - The caller keeps the value in a `live<T>` and names it at the `invoke`:
-  `invoke<slot> f()`. A `live<T>` has no value before that; from the `invoke` on it
-  has the starting value.
+  `invoke<slot> f()`. A `live<T>` has no value before that, and reading it then stops
+  the program; from the `invoke` on it has the starting value.
+- Two tasks cannot show their live value in the same `live<T>`. In a loop, an element
+  of an array whose index is the loop variable is a place of its own, as for results.
 - Naming one is not required. In an `invoke` without it, and in an ordinary call, what
   the routine assigns is dropped.
 - A `live<T>` is read like a `T`: in comparisons and arithmetic, by `copy`, in
@@ -3128,8 +3250,9 @@ wait tasks;
   invoke<slot> work() in tasks;
   ```
 
-- `update()` waits for the next change instead of looking again and again. The loop
-  ends when the task is done:
+- `update()` waits for the next change instead of looking again and again. What it
+  gives refers to its `live<T>` and cannot outlive it. The loop ends when the task is
+  done:
 
   ```
   for (Status s in (ref status).update()) {
@@ -3155,7 +3278,13 @@ function<int(copy char)> plain = worker;
   and for several in the routine's order `routine<float, int> function<...>`. An
   `invoke` through the value names them as for the routine itself.
   A routine that has live values also fits the type without them; what it assigns is
-  then dropped.
+  then dropped. It fits the type with all of its live values or with none of them: a
+  `routine<float, int> function<...>` does not fit a `routine<float> function<...>`.
+- Through a value, the starting values are worked out where the `invoke` is written,
+  by code that the value brings along.
+- `routine<none> function<...>` is not a type: without live values it is
+  `routine function<...>`. At the top level, `routine<none>` and a `<` `>` with a
+  starting value in it begin a routine that is declared.
 - A routine fits a plain `function<...>` of the same parameters and result. A function
   that is not a routine does not fit a `routine function<...>`.
 - The stack size is not part of the type. It travels with the value.
@@ -3180,8 +3309,8 @@ int! main() {
 
 - A group is declared where it should live: in `main` for the whole run of the
   program, or as a module-level variable. There are no tasks that belong to nothing.
-- A group is never moved. It is passed by `ref`, also to routines, so a task can put
-  more tasks into the group it is in.
+- A group is never moved or handed back; the compiler rejects both. It is passed by
+  `ref`, also to routines, so a task can put more tasks into the group it is in.
 - A group is a variable of its own: it cannot be a field, be carried by a variant, or
   be inside another value (`List<group>`, `group?`), which could be moved away from
   what its tasks read.
@@ -3205,23 +3334,35 @@ int! main() {
 ### Stopping tasks
 
 - `cancel tasks;` asks every task of a group to stop. Nothing is stopped by force.
-- A task that was asked to stop finds out where it waits in the standard library (for
-  a channel, a lock, input, a pause): the call comes back with the error
+  It is a call of `hkl_cancel(ref tasks)` in the built-in file, so `cancel 5;` gets
+  the message of any argument of a wrong type.
+- A task that was asked to stop finds out where it waits in the standard library: in
+  `pause` and `pause_for` (`std::time`), in sending and receiving on a channel
+  (`std::sync`), and in the waits of `std::net`. The call comes back with the error
   `Error::Cancelled`. It is passed on with `?` like every other error, and everything
-  the task holds is released the usual way.
+  the task holds is released the usual way. Waiting for a lock and reading input do
+  not find it out.
+- A task that computes for long asks `cancelled()` (`std::sync`) now and then.
 - No parameter carries this. Every task knows the group it is in.
 - A group can have a time limit: `(ref tasks).limit(milliseconds)` asks its tasks to
   stop when that many milliseconds from now are over. Groups made by its tasks have
   it as well.
+- After `wait tasks;` a group that was cancelled, or had a time limit, is as good as
+  new.
 
 ### Module-level variables
 
 - A `mut` module-level variable exists once for every task. Each task starts with the
-  declared value. A program without tasks works as before.
+  declared value. In a program without tasks there is one of each.
 - A task has its own copy of every `mut` module-level variable, so nothing another
   task does changes it. A reference into one is followed as in "Borrow checking".
 - The compiler warns where a routine, or something a routine calls, uses one: the
   change is not seen by the other tasks.
+- A routine is checked together with every function it calls: none of them may use
+  a module-level variable that cannot be shared, and for each `mut` one that they use
+  there is a warning at the routine that names the call it goes through. Calls
+  through function values and through values of an interface are not followed. The
+  module-level variables of the built-in file are left out of both.
 - A module-level variable without `mut` exists once and is read by all tasks. If its
   type cannot be shared, a routine cannot use it, nor can the body of an
   `invoke for`.
@@ -3234,7 +3375,8 @@ These are in the standard library, written in hkl.
 
 - Nothing is changed through a `ref`, also not in `unsafe`, except inside one built-in
   cell type, `Cell<T>`. The compiler may rely on that. Everything below is built on
-  the cell.
+  the cell. `Cell<T>` and the `atomic_...` functions are in the built-in file, and
+  `(ref place) as ptr<T>` is the address of a place.
 - `Send` and `Share` are said for a type only in the package that declares it:
   "`Cell<T>` is declared in another package, so only that package can say `with
   Share` for it".
@@ -3260,7 +3402,9 @@ These are in the standard library, written in hkl.
 - Channels with a fixed number of places: `Channel<T>`. A channel has a sending end,
   `Sender<T>`, and a receiving end, `Receiver<T>`, each a value that is owned. It is
   closed when the last sending end dies. Receiving gives a `T?`, so a `for` loop takes
-  values until the channel is closed.
+  values until the channel is closed. A `Channel` stands in for the end that was not
+  handed out yet, and for nothing else: a `for` loop over a receiver ends when the
+  last `Sender` is gone, also while the `Channel` is still there.
 - A value in a channel goes to another task and waits there until it is received, so
   a channel carries no views: a `T` that is a reference, a slice, a `str`, a function
   value or a value of an interface, or holds one, is refused by `Channel<T>::new` and
@@ -3289,9 +3433,17 @@ invoke for (int i in 0..1000) {
   loop over the numbers of its places instead. The loop variable has the declared
   type, and the bounds are converted as in a `for`. It cannot be `mut`.
 - There is one part for every thread, and never more parts than numbers. The number
-  of threads is fixed when the program starts: the number of processors of the
-  machine, or the whole number in the environment variable `HKL_THREADS`. An empty
-  range does nothing.
+  of threads is worked out the first time an `invoke for` runs, and kept from then
+  on: the number of processors of the machine, or the whole number in the
+  environment variable `HKL_THREADS`. An empty range does nothing.
+- A part always runs on a thread other than the one of the loop, also when there is
+  only one part.
+- The threads that run the parts are started the first time an `invoke for` needs
+  them, and wait for the next loop after that: one thread for each part, every time,
+  would cost more than many loops take. A thread that is done looks for the next loop
+  for some tens of microseconds before it sleeps, and so does the loop while its parts
+  run. One loop uses these threads at a time; a loop that starts while another uses
+  them, in a part of it or in another task, starts threads of its own.
 - A part is a task like any other, also on a thread that ran parts before. It has its
   own `mut` module-level variables, which start with the declared value; the compiler
   warns where the body uses one, also through a call, because what the loop does to it
@@ -3310,8 +3462,10 @@ several tasks run at once:
   through the loop variable: `place[i] = value`, `place[i] += value`, a field of
   the element (`points[i].x = 1.0`), and `borrow place[i]`. Then every part touches
   only its own elements. The type of the elements must be one that can be sent to
-  another task. `place` is a variable or a field of one (`self.pixels[i]`), and `i`
-  is the loop variable of this `invoke for` itself.
+  another task. `place` is a variable or a field of one (`self.pixels[i]`), indexed
+  right there, and `i` is the loop variable of this `invoke for` itself. `grid[i][j]`
+  in an inner `invoke for` over `j` is not such a place: borrow the row first
+  (`borrow int[5] row = borrow grid[i];`).
 - A place whose elements are changed is used in the loop only like that, at `[i]`:
   reading it as a whole could see what another part is changing.
 - What a `heap` value holds is the place that holds the value: `(*boxed).name` is
@@ -3334,19 +3488,6 @@ several tasks run at once:
   tasks: "the body of this `invoke for` calls `bump_total`, which gets to the
   module-level variable `total`: that is a `Cell<int>`, which cannot be shared
   between tasks". A `mut` one gets the warning a routine gets.
-
-### Order of work
-
-1. The rule about `ref` and the cell type.
-2. Which types can be sent and shared; the rule for module-level variables.
-3. `routine`, `invoke`, `group` and `wait` on threads of the operating system. The
-   output buffer and the leak check of the runtime must work with several threads.
-4. Live values.
-5. Lock, atomic numbers, channels, the counting pointer.
-6. `cancel` and time limits.
-7. Loops that run at once (done: `invoke for`). Tasks reuse threads (done). Then:
-   whether tasks that wait should give their thread to others, for programs with very
-   many connections.
 
 ## Unsafe and C interop
 
@@ -3390,7 +3531,16 @@ several tasks run at once:
   instead of stopping the program; `size_for::<T>(count)`, the size in bytes of
   `count` values of `T`, which stops the program in every build when `count` is
   negative or the size does not fit an `int`; `on_windows()` and `on_macos()`; and
-  `program_args()`.
+  `program_args()`. An `if` whose condition is `on_windows()` or `on_macos()`
+  generates only the side that holds.
+- Calling a function declared `unsafe`, a function of C declared in an `extern` block
+  or a function through an `extern function<...>`, turning an `extern function<...>`
+  into a pointer or back, following a `ptr` with `*`, and making a slice of memory
+  with `slice_of` need an `unsafe` block.
+- The built-in `hkl_empty<T>()`, a value whose every byte is zero, is what the parser
+  writes for `live<T> name;` without a value. It is `unsafe`, and the parser writes
+  the call inside an `unsafe` block; a program that calls it needs one too.
+  `hkl_parallel` (`invoke for`) is not public: the compiler calls it by name.
 
 ### Functions that need `unsafe`
 
@@ -3799,219 +3949,6 @@ ptr<uint8>? counter = unsafe { (ref math).find_data("counter"); };
   finding promises.
 - A `Library` can be sent to another task and shared between tasks.
 
-## Provisional syntax chosen while writing the parser
-
-These were not discussed; they are the parser's current behaviour and open to change.
-
-- Literals (`1`, `"x"`, `true`) are patterns in `switch by` too, and so are constants.
-- An arm body is a block, or an expression followed by `,`.
-- `a..b` is a range.
-- Explicit generic arguments on a lowercase function need `::<`: `max::<int>(a, b)`.
-  A method takes them the same way, after its name: `(ref room).bytes::<int>()`.
-  They are as many as the function or method has generic parameters of its own (a
-  lifetime may be left out); a method is not given those of its type, which come
-  from the receiver. After an uppercase name, `<` opens them directly:
-  `new List<int>()`.
-- `if`, `while`, `for`, `switch`, `unsafe` and `{ }` need no `;` when used as a statement.
-- A generic extension declares its parameters after `extend`: `extend<T: Ordered> List<T> { ... }`.
-- An interface lists required interfaces after `:`: `interface Ordered: Equal { ... }`.
-- Module-level variables: `int limit = 10;`, `mut int counter = 0;`.
-- All keywords are reserved, so `new`, `type`, `heap`, `stack`, `by`, `with`, `auto`, `in`,
-  `public`, `private`, `null` and the mode words cannot be used as names. Construction is always `new T(...)`.
-- Operators: `+ - * / %`, `== != < > <= >=`, `&& || !`, `& | ^ ~ << >>`, `as`,
-  `= += -= *= /= %=`, unary `*` to reach what a `ptr<T>` or a `heap<T>` points at.
-- Strings use `"..."` with `\n \t \r \0 \\ \" \' \xNN \u{...}` and cannot span lines.
-  Characters use `'x'`.
-
-## Provisional rules chosen while writing name resolution
-
-- A mode is required on every variable or part of one that is handed to a call: `take(ref a)`,
-  `take(ref c.n)`, `take(copy items[0])`, `Shape::Circle(move r)`, `(ref v).len()`.
-  Reading a field or an element (`c.n`, `items[i]`) is not a call and needs none.
-- Storing a variable needs a mode as well: `Memory b = move a;`, `b = copy a;`,
-  `Memory { size = copy size; }`. Arithmetic such as `c += a` or `a + 1` only reads and needs none.
-- `return a;` needs no mode. The function signature says how the result is handed back:
-  `ref float32 f(...)`, `copy int get(ref self)`. Without a mode the result is moved out.
-- `none` is the empty value of a `T?`.
-- Implicit conversions: a `T` becomes a `T?` or `T!`, and a number widens to a larger type
-  of the same kind (`int32` to `int64`). Everything else needs `as`.
-- A parameter accepts only its own mode, except that a `move` parameter also accepts
-  `copy` and `deep`, which hand over a copy and keep the caller's value.
-- A name may not be declared twice in the same block; an inner block may reuse it.
-- A pattern may leave out the names to ignore the payload: `Shape::Circle => ...`.
-- A lifetime argument may be left out: `Parser` for `type Parser<a>`. Outside the
-  declaration of a function it is always left out (see "Lifetimes").
-- An interface is not a type: `void f(ref Named n)` is an error, `void f<T: Named>(ref T n)` is right.
-- An `extend ... with I` block must contain exactly the methods of `I`; methods with a
-  body in the interface are optional.
-- Built in until the standard library exists: `String`, `List<T>`, `Error`, and the
-  interfaces `Drop` (`drop`), `Deepcopy` (`deepcopy`), `From<E>` (`from`).
-- A name can be written with its module or namespace in front (`shapes::area`); see
-  "Modules and packages" and "Namespaces".
-
-## Provisional rules chosen while writing the type checker
-
-- A function that returns a value must end with `return`. The value of the last statement
-  of a function body is not returned implicitly. It may instead end with something that
-  does not come back: a `while true` without a `break` of its own (a `break` inside a
-  loop in it belongs to that loop), or a call of `panic`. `true` must be written out:
-  a condition that only happens to hold does not count.
-- A call of the built-in `panic` does not come back, like a `return`: it fits where a
-  value of any type is wanted (`default => panic("no such device"),` as a branch whose
-  value is used, `int n = panic("...");`), and nothing after it is checked for moves,
-  since nothing after it runs. There is no type for this that a program can write; it
-  is what `return`, `break` and `continue` already are. A function of the program
-  that calls `panic` is not such a call: calling it counts as coming back.
-- A function returning `T!E` may `return` a `T` or an `E`: `return Error::NotFound;`.
-- A string literal is a `str`. It does not become a `String` by itself, because that would
-  allocate invisibly: write `new String("text")`.
-- A whole-number literal fits any integer or float type; a decimal literal fits any float type.
-- A number written out and passed by `ref` (`ref 0.25`) is put in a temporary of the
-  type that the parameter refers to: a `float32` for `ref float32`, and for `ref T`
-  where `T` is a `float32`.
-- Widening keeps the kind: signed to larger signed, unsigned to larger unsigned, float to
-  larger float. `uint8` to `int` needs `as`.
-- `as` converts between numbers, a `char` to a whole number, a `uint8` or a
-  character written out to a `char`, a whole number to `char?` (`none` for a number
-  that is no character), `bool` to a whole number, between pointers and whole
-  numbers, a variant of an enum with numbers to a whole number, a whole number to
-  `Kind?` of such an enum (`none` when no variant has the number), and between an
-  `extern function<...>` and a `ptr<...>`. A generic parameter is neither side of
-  `as`: what it does depends on the type. For numbers the bound `Number` has
-  `from_int`, `from_float` and `to_float`.
-- Calling a function declared `unsafe`, a function of C declared in an `extern` block
-  or a function through an `extern function<...>`, turning an `extern function<...>`
-  into a pointer or back, following a `ptr` with `*`, and making a slice of memory
-  with `slice_of` need an `unsafe` block.
-- The built-in `hkl_empty<T>()`, a value whose every byte is zero, is what the parser
-  writes for `live<T> name;` without a value. It is `unsafe`, and the parser writes
-  the call inside an `unsafe` block; a program that calls it needs one too.
-  `hkl_parallel` (`invoke for`) is not public: the compiler calls it by name.
-- Only a `mut` variable can be assigned to or passed with `borrow`. A variable declared
-  without a value (`int x;`) may be assigned later without `mut`.
-- Nothing can be changed through a `ref`; a method with `borrow self` needs a `borrow` receiver.
-- `copy` is rejected for a type that implements `Drop` or contains `String`, `List`, `Error`,
-  a `heap<T>` or a `borrow`. `deep` needs `Deepcopy`.
-- `switch by` over an enum must name every variant or have `default`; over an enum with
-  numbers it needs `default`, since the number may be none of the variants; over a
-  `dynamic<...>` only the listed variants may and must appear; over other values (except
-  `bool` with both cases) it needs `default`.
-- `if` and `switch by` branches may have different types when the value is not used.
-  Where the value goes somewhere with a type (a `return`, a variable declared with its
-  type, an assignment, an argument of a call), each branch is checked against that
-  type and converted to it, as a `return` of it would be: in a function that returns
-  `int!Problem`, `return switch by code { 0 => 7, default => Problem::Empty, };` is
-  `return 7;` or `return Problem::Empty;`. A branch that does not fit is shown where it
-  is. An `if` without `else` gives no value.
-- A `type` or `enum` may not contain itself except behind `heap<T>`, `ptr<T>` or a list.
-- `==` and `!=` work on any two values of the same type. Two `heap<T>` are equal when
-  what they hold is.
-
-Not checked yet: methods of `String`, `List`, `str` and slices. Their results have an
-unknown type, which fits everywhere.
-
-## Interfaces and generics: rules as implemented
-
-- A call of a generic function checks its bounds: `max(true, false)` is rejected when `bool`
-  does not implement `Ordered`. A generic caller must declare the bound itself (`<U: Ordered>`).
-- A generic type checks its bounds wherever it is named: `Sorted<bool>` for `type Sorted<T: Ordered>`.
-- Built-in types get an interface the same way as others: `extend int with Ordered { ... }`.
-- A bound is satisfied by an interface that requires it: `U: Ordered` is enough where
-  `Equal` is wanted, if `interface Ordered: Equal`.
-- `extend T with I` must also implement every interface `I` requires.
-- A method in `extend T with I` repeats the interface's signature: `self` mode,
-  parameter modes and types, result mode and type. `Self` and `T` are interchangeable.
-  It has one freedom: where the interface declares `borrow self`, the method may take
-  `ref self`. Whoever may change a value may also read it, so the method fits every
-  use of the interface.
-- The built-in interfaces have fixed signatures: `void drop(borrow self)`,
-  `T deepcopy(ref self)`, `T from(move E)`.
-- Copying a generic value (`copy value`, or a `copy T` parameter) is allowed inside the
-  function and checked at every call: the type the function is used with must be copyable.
-  The requirement passes through generic callers.
-- A `copy` parameter of a type that owns a resource is an error at the declaration; a
-  `deep` parameter needs `Deepcopy`, for a generic `T` as the bound `T: Deepcopy`.
-- An interface can have generic parameters: `interface Seq<T> { ref T at(ref self, copy int index); }`.
-  A type implements it for some arguments, `extend<T> List<T> with Seq<T>` or
-  `extend Bag with Seq<int>`, and an interface can require one with arguments,
-  `interface Contiguous<T>: Seq<T>`, which the implementing type then implements as
-  well. As a bound it is written with its arguments: `<T, C: Seq<T>>`.
-- A method with a body in a generic interface works for every type that implements
-  the interface: in the body, the interface's parameters are the arguments with which
-  the type implements it. For a `List<int>` and `extend<T> List<T> with Seq<T>`, the
-  `T` of a method of `Seq` is `int`. The same holds for the methods of an interface
-  that the bound of a generic parameter requires.
-- A generic argument that only a bound names follows from the others: with
-  `int count<T, C: Seq<T>>(ref C c)`, `count(ref list)` for a `List<int>` makes `C` a
-  `List<int>` and, through how a `List<int>` implements `Seq`, `T` an `int`. It also
-  follows through a generic parameter of the caller, from the caller's own bounds.
-- A type can implement one generic interface for several arguments. Then a call
-  whose argument follows from a bound cannot tell which is meant: "`count` cannot
-  tell which `Seq` of `Twice` is meant, as it implements `Seq<int>` and `Seq<bool>`:
-  write the generic arguments out, as in `name::<...>(...)`". Written out, as
-  `count::<int, Twice>(ref twice)`, it is fine.
-
-```
-type Box<K> { int value; }
-extend Box<Apple> with Named { str name(ref self) { return "apple"; } }
-extend Box<Pear> with Named { str name(ref self) { return "pear"; } }
-extend Box<Apple> { int weight(ref self) { return 1; } }
-extend Box<Pear> { int weight(ref self) { return 2; } }
-extend<K> Box<K> { int doubled(ref self) { return self.value * 2; } }
-```
-
-- An `extend` block can be written for some generic arguments of a type:
-  `extend Box<Apple>`. Its functions are those of a `Box<Apple>` only. A `Box<Pear>`
-  has the functions of its own block, also through a generic bound and through a
-  `heap<Named>`; a `Box<Plum>` has neither: "`Box<Plum>` has no method named `name`",
-  and it does not fit `T: Named`.
-- Two blocks may each have a function of one name when no type is named by both:
-  `Box<Apple>` and `Box<Pear>` do not meet, `Box<K>` and `Box<int>` do. Where they
-  meet it is an error: "`Box<K>` already has a function named `weight`", and for an
-  interface "`Box<int>` already implements `Named`".
-- `Drop`, `Deepcopy`, `Zero`, `Send` and `Share` are implemented for every argument
-  of a type or for none: `extend Box<Pear> with Drop` is an error that says to write
-  `extend<K> Box<K> with Drop`. The compiler acts on these by the type's name.
-- A function of a type's own and a function of an interface with one name is an
-  error: "`Lone` already has a function named `name`". Two functions of one name
-  in one block, or in two blocks of the type's own, were errors before and stay so.
-- Two interfaces may each have a function of one name, and a type may implement
-  both (`interface Ranked { bool less(...); }` next to `Ordered` for an `int`). A
-  generic bound says which is meant: with `T: Ranked` it is the `less` of `Ranked`,
-  and a `heap<Ranked>` calls that one too. Called on the type itself it is not clear
-  which is meant, and that is an error: "`Twice` has a function `name` of `Named`
-  and one of `Titled`, so it is not clear which is meant: call it in a generic
-  function whose parameter has one of these interfaces as its bound".
-- A `for` loop walks a generic parameter by position when an interface of its bounds
-  has `int len(ref self)` and `ref T at(ref self, copy int index)`
-  (`for (T x in ref c)`), and takes values out of it when one has
-  `T? next(borrow self)` (`for (T x in borrow it)`).
-- A generic interface cannot yet be used as the type of a value: `heap<Seq<int>>` is
-  an error. Use a generic parameter with the bound instead.
-- Whether a value of a generic type is copied with its parameter follows from its
-  fields. A `Handle<T>` of two numbers can be copied whatever `T` is, so a function
-  that takes a `copy Handle<T>` works for a `T` that cannot be copied. A `Pair<T>` of
-  two `T` is copied only where `T` can be.
-- A generic argument that only a literal decides follows the type the result of the
-  call is wanted as: `Box<float32> b = wrap(0.5);` makes the `T` of `wrap` a
-  `float32`, and so does a result that is returned, assigned or passed on as one.
-  Where nothing decides it, a decimal literal is a `float` and a whole one an `int`.
-- A generic argument that nothing in the call decides follows the type the result is
-  wanted as in the same way: `PriorityQueue<int, Natural<int>> q = smallest_first();`.
-- A bound is checked also for a generic argument that only the result decides:
-  `bool flag = number_at(ref bytes, 0);` is an error, since `number_at` needs a
-  `Number` and a `bool` is not one.
-- A method called on a number that is written out and has no type yet, as in
-  `{255:x}`, takes it as an `int`, and a decimal one as a `float`.
-- A function of an interface that takes no `self` belongs to the type, not to a
-  value: `interface Number { Self zero(); }`. It is called with the type in front,
-  `Money::zero()`, also on a built-in type, `int8::largest()`, `float32::epsilon()`,
-  and on a generic parameter whose bound has it: with `<T: Number>`, `T::zero()` is the
-  zero of whatever `T` stands for.
-- `auto` is accepted for: `Deepcopy`, when every field or payload can be deep-copied;
-  `Drop`; `From<E>`, on an enum with exactly one variant that carries just an `E`, which
-  then wraps the error; and a user interface whose methods all have bodies.
-
 ## Code generation
 
 The compiler generates LLVM IR and has clang turn it into a program:
@@ -4069,26 +4006,12 @@ The compiler generates LLVM IR and has clang turn it into a program:
   installed on the machine instead: about 10 KB, but the program then needs the
   Visual C++ runtime where it runs. On other systems the C library is always shared.
 
-Supported: all number types except `float128`/`float256`, `bool`, `char`, `str`,
-`type`, `enum`, `ptr<T>`, `ref`/`borrow`, `T?`, `T!`, `?`, `none`, `From` (written or `auto`),
-functions, methods, constructors, field initialisers, `switch by` (enums, numbers, strings, `T?`, `T!`),
-`if`, `while`, `for` over a range, `break`, `continue`, blocks as values, mode blocks,
-`unsafe`, `extern "C"`, `heap` variables, `Drop`, and `deep` with `Deepcopy`.
+`float128` and `float256` are reserved names: the compiler rejects a program that uses
+them, with a message that names the type. Whatever the code generator cannot compile
+is an error of this kind, and `hklc check` reports it too (see "The compiler").
 
-Generics are supported: generic functions, generic types, methods of generic types,
-methods called through an interface bound, and methods whose body is written in the
-interface.
-
-Arrays (`T[N]`), slices (`T[]`), indexing, array literals, and `for` over an array, a slice
-or a list are supported. An index into an array, slice or list is checked; out of range
-stops the program with exit code 101.
-
-Also supported: tuples (`(int, bool) pair = (5, true);`, `pair.0`), ranges that take a
-part of an array, slice or text (`xs[1..4]`, `text[0..5]`), a single byte of a text
-(`text[4]`), `heap<T>` values, and `==` / `!=` on every type.
-
-Not supported yet, and reported as such: `float128` and `float256`, which are reserved
-for later.
+An index into an array, slice or list is checked; out of range stops the program with
+exit code 101.
 
 A `float16` is a `half` in LLVM, 2 bytes. It is only stored and moved as one: it is
 converted by two functions of the runtime (`hkl_half_to_float`, `hkl_double_to_half`,
@@ -4096,7 +4019,7 @@ rounding to the nearest, ties to even), and computed with and compared as a `flo
 which gives the same results. So a program needs nothing from a C compiler's library
 for it. It is printed and written into a `format` text as a `float32` is.
 
-Rules that came with these:
+Rules for values:
 
 - `heap value` moves a value into its own allocation and gives a `heap<T>`:
   `heap<Node>? next = heap new Node(2, none);`. A `heap<T>` owns its allocation and frees
@@ -4123,7 +4046,7 @@ Rules that came with these:
   order they are declared, before `main` runs, and are released when `main` returns, the
   last one first. A module-level variable cannot be moved.
 
-Rules that came with collections:
+Rules for indexing and collections:
 
 - `value[i]` on a `type` calls its `at` method, which must return a reference:
   `ref T at(ref self, copy int index)`. It is used for reading and for `value[i] = x`;
@@ -4184,7 +4107,7 @@ change_all(borrow [move text]);           // fine
   `List` is built on.
 - `size_of::<T>()` gives the size of a `T` in bytes.
 - `panic("message")` stops the program with exit code 101, and so does not come back
-  (see "Provisional rules chosen while writing the type checker"). It writes the message and,
+  (see "Functions and blocks"). It writes the message and,
   on a second line, where the `panic` is written:
 
   ```
@@ -4247,8 +4170,7 @@ How it works:
   `ref Res r = ref make();` and `str view = (ref text()).as_str();` stay valid.
 - `x?` takes the value out of `x`, like a move, unless it can simply be copied.
 - Leak check: with the environment variable `HKL_LEAK_CHECK` set, a program that ends
-  with memory it allocated and never freed says so and exits with code 102. The
-  compiler's own end-to-end tests all run with it on. It counts what `heap`, `List` and
+  with memory it allocated and never freed says so and exits with code 102. It counts what `heap`, `List` and
   `String` allocate, not what a program takes from C itself (`malloc` through `extern`).
 - A part can be taken out of a temporary: `String name = make_person().name;` moves the
   name out and releases the rest of the person right away. This works through fields and
@@ -4299,7 +4221,7 @@ How values are represented:
   that is not one of these is written through a pointer passed in front of the other
   arguments: the
   hkl declaration `str name_of(copy int id)` is the C function
-  `void name_of(hkl_str* out, int64_t id)`. A `ref T` parameter is a `T*` in C, as before.
+  `void name_of(hkl_str* out, int64_t id)`. A `ref T` parameter is a `T*` in C.
 - An `extern function<...>` is a struct with one pointer in it, the address of the
   code; LLVM passes such a struct as the pointer, so it goes to and from C as it is.
   A call through it checks the address against null and calls it with the types of C:
@@ -4343,35 +4265,12 @@ The built-in declarations and the standard library are described under "Modules 
 
 ## The compiler
 
-The compiler is written in hkl. Its source is the package in `src/`.
+The compiler, `hklc`, is written in hkl. A release has it for Windows, Linux and
+macOS, each for x64 and arm64, together with the language server. The programs for
+Linux carry their C library (musl) and run on every Linux. What is in a release needs
+nothing installed to run, and clang to build programs. How the compiler itself is
+built and tested is described in `CONTRIBUTING.md`.
 
-- **Building it.** It takes a compiler to build the compiler: that of a release (stage
-  0). The file `stage0` names it, with the SHA-256 of each of its archives.
-  `bootstrap.ps1` (or `bootstrap.sh`) downloads it for this system and checks it, it
-  builds the compiler from `src/` (stage 1), and that builds itself into `build/hklc`
-  (stage 2). So `src/` uses only what the language and the std of that release have:
-  something new is used there once a release has it. After each release, `stage0`
-  moves on to it.
-- **With clang alone.** Each release also carries the compiler as LLVM IR, which the
-  repository hkl-llvm-bootstrap keeps, one tag for each release. It is the submodule
-  `bootstrap/`, which is not fetched by default:
-  `git submodule update --init --checkout bootstrap`. When it is there, the script
-  lets clang build stage 0 from it instead of downloading anything. The IR is written
-  for one system, so it is there three times, for Windows, Linux and macOS, each in
-  both ways LLVM writes pointers. Any machine writes all of them (`ir --target`), and
-  writes the same bytes as any other.
-- **Parts of their own.** The standard library (`std/`, hkl-stdlib), the language
-  server (`lsp/`, hkl-lsp) and the examples (`examples/`, examples) are repositories of
-  their own, here as submodules: `git clone --recursive`, or
-  `git submodule update --init` after a plain clone.
-- **For other machines.** `dist.ps1` (or `dist.sh`) builds the compiler and the
-  language server for Windows, Linux and macOS, each for x64 and arm64, and packs
-  each pair into an archive in `dist/` (`hkl-linux-x64.tar.gz`, `hkl-windows-arm64.zip`,
-  ...). It uses `zig cc` for that. The programs for Linux carry their C library
-  (musl) and run on every Linux. What is in an archive needs nothing installed to run,
-  and clang to build programs. Run so far, with all tests: Windows x64, Linux x64,
-  and Linux arm64 under emulation. The programs for macOS and for Windows on arm64
-  are built but have not been run.
 - **Stages.** Reading the files of a program and linking them into one module (which
   gives every declaration in a namespace, and every name that more than one file
   declares, a name of its own that ends in the file and the namespaces, such as
@@ -4460,13 +4359,13 @@ The compiler is written in hkl. Its source is the package in `src/`.
   change is not optimised again. Without such a linker, each unit is optimised on its
   own. A release build checks no overflow either way. `check` and `test` also ask
   the code generator about every function of the package of the main file, and say
-  what it cannot compile yet: such a function is a mistake whether or not the
+  what it cannot compile: such a function is a mistake whether or not the
   program at hand uses it, while a build only compiles what the program uses. The
   functions of another package are asked about where that package is checked. Each
   stage
   can also print its result in a fixed form: `tokens`, `tree`, `linked`, `resolved`,
   `expanded`, `typed`, `borrowed`, `ir`. `ir` prints the whole program as one text
-  that clang can compile by itself, which is what `bootstrap/` holds for a release;
+  that clang can compile by itself;
   `hklc ir --units <dir> file.hkl` writes the text of every unit into `<dir>`, one
   `.ll` file per unit, the way a build compiles them.
 - `hklc test [file or directory]` finds the files of tests, builds them and runs every
@@ -4482,22 +4381,6 @@ The compiler is written in hkl. Its source is the package in `src/`.
   written the usual way, one declaration a line with `public` first.
 - **The standard library** is part of the compiler (`embed`); if `HKL_STD` names a
   directory, it is read from there instead.
-- **Tests.** `tests/cases` holds programs, each with a `.expect` file that says what
-  `hklc check` prints for it and, for a program that is run, what it prints and how it
-  ends. `tests/runner.hkl` does all of them; `test.ps1` (`test.sh`) builds and runs it,
-  and checks the examples. For a release, the compiler must also build itself into
-  the same code twice over (stage 2 and stage 3).
-- **The language server** for editors is written in hkl too, in `lsp/server`, on top
-  of the compiler's own stages. It hands every message to the editor at its level: an
+- **The language server** for editors is written in hkl too, on top of the
+  compiler's own stages. It hands every message to the editor at its level: an
   error, a warning, or an info as "information".
-- **History.** The first compiler was written in Rust: it first emitted C, then LLVM IR.
-  The compiler in hkl was ported from it stage by stage and compared with it on every
-  test program until both wrote the same LLVM IR, text for text. The Rust compiler is
-  no longer in the repository; it is in its history.
-
-## Open questions
-
-- Exact contents of the built-in `Error` enum: to be extended while writing the standard library.
-- Standard library scope needed for self-hosting.
-- Package versions and downloading packages: deferred.
-- Concurrency, still to be decided: the usual stack size of a task.
