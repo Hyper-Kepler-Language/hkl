@@ -1,0 +1,7 @@
+check: 1
+--- messages
+memory.hkl:2:12: error: `hkl_size_add` belongs to another package: declare it `public` to use it here
+   |
+ 2 |     return hkl_size_add(copy n, copy n);
+   |            ^^^^^^^^^^^^
+

@@ -1,0 +1,3 @@
+public int doubled(copy int n) {
+    return hkl_size_add(copy n, copy n);
+}
