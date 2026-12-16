@@ -7,35 +7,23 @@
     self.submodules = true;
 
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.11";
-    # Nixpkgs 26.11 builds nothing for x86_64-darwin any more; 26.05 is its last.
-    nixpkgs-x86_64-darwin.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
   };
 
   outputs =
     {
       self,
       nixpkgs,
-      nixpkgs-x86_64-darwin,
     }:
     let
       inherit (nixpkgs) lib;
 
+      # The flake is for Linux.
       systems = [
         "x86_64-linux"
         "aarch64-linux"
-        "x86_64-darwin"
-        "aarch64-darwin"
       ];
 
-      pkgsFor =
-        system:
-        if system == "x86_64-darwin" then
-          import nixpkgs-x86_64-darwin {
-            inherit system;
-            config.allowDeprecatedx86_64Darwin = true;
-          }
-        else
-          nixpkgs.legacyPackages.${system};
+      pkgsFor = system: nixpkgs.legacyPackages.${system};
 
       forAllSystems = f: lib.genAttrs systems (system: f (pkgsFor system));
 

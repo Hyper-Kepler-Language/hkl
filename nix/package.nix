@@ -21,9 +21,8 @@ let
   clang = llvmPackages.clang;
   # `ld.lld` wrapped by nixpkgs, so that what it links finds its libraries and its
   # dynamic loader on NixOS. hklc links with it for ThinLTO in `--release` builds.
-  # macOS builds use the linker of macOS for that.
   lld = llvmPackages.bintools;
-  ir = if stdenv.hostPlatform.isDarwin then "hklc-macos.ll" else "hklc-linux.ll";
+  ir = "hklc-linux.ll";
 in
 stdenv.mkDerivation {
   pname = "hkl";
@@ -92,8 +91,6 @@ stdenv.mkDerivation {
     platforms = [
       "x86_64-linux"
       "aarch64-linux"
-      "x86_64-darwin"
-      "aarch64-darwin"
     ];
   };
 }

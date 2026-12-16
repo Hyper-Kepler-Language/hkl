@@ -1,10 +1,8 @@
 # Builds hkl with Nix from the flake, on each system the flake is for, and uses it:
 # `nix flake check` (the package, a few programs built and run, and test.sh), then
 # `nix build`, `nix run` of a small program and a build of one that uses std, and the
-# same flake fetched from GitHub as `nix profile install github:...` would.
-#
-# macOS runners can be slow to get, so their results are reported without failing
-# the workflow, as in release.yml.
+# same flake fetched from GitHub as `nix profile install github:...` would. The flake
+# is for Linux.
 
 name: nix
 
@@ -37,13 +35,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { system: x86_64-linux, runner: ubuntu-24.04, optional: false }
-          - { system: aarch64-linux, runner: ubuntu-24.04-arm, optional: false }
-          - { system: aarch64-darwin, runner: macos-15, optional: true }
-          - { system: x86_64-darwin, runner: macos-15-intel, optional: true }
+          - { system: x86_64-linux, runner: ubuntu-24.04 }
+          - { system: aarch64-linux, runner: ubuntu-24.04-arm }
     name: ${{ matrix.system }}
     runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.optional }}
     env:
       # The commit as GitHub serves it, for the flake fetched from there.
       FLAKE_GITHUB: github:${{ github.event.pull_request.head.repo.full_name || github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}
