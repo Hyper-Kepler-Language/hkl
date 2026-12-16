@@ -4672,7 +4672,9 @@ The target:
   with `sizeof`, `_Alignof` and `offsetof`. Every difference is an error that names
   the struct and the field ("struct `Shape`: the field `depth` is 40 in C and 44 in
   hkl"), and the command then fails. The programs are run, so `--check` checks for the
-  system the command runs on, without `--target`.
+  system the command runs on: without `--target`, or with one that names that system
+  and its processor (`--target x86_64-linux-gnu` on Linux on x64), which writes
+  `raw.linux-x64.hkl`. A `--target` that names another system is an error with `--check`.
 
 ## Code generation
 

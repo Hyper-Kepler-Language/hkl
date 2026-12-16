@@ -128,6 +128,26 @@ if [ $made = yes ]; then
     report 'built for this machine, it still takes raw.hkl' $fine
 fi
 
+# `--check` with a `--target` that names this machine checks, and writes the file of
+# that target; with one for another system it is refused.
+case "$(uname -m)" in
+    aarch64|arm64) cpu=aarch64; word=arm64 ;;
+    *) cpu=x86_64; word=x64 ;;
+esac
+case $system in
+    windows) here_triple=$cpu-pc-windows-msvc; far_triple=x86_64-linux-gnu ;;
+    macos) here_triple=$cpu-apple-macos; far_triple=x86_64-linux-gnu ;;
+    *) here_triple=$cpu-linux-gnu; far_triple=x86_64-windows-msvc ;;
+esac
+here_file="raw.$system-$word.hkl"
+said=$("$hklc" bind tests/bind/mapping/mapping.h --target $here_triple --check -o "$package" 2>&1) && fine=yes || fine=no
+[ -f "$package/$here_file" ] || fine=no
+report "--check with --target $here_triple, this machine, checks and writes $here_file" $fine "$said"
+"$hklc" bind tests/bind/mapping/mapping.h --target $far_triple --check -o "$package" > "$out/far.txt" 2>&1
+code=$?
+[ $code = 2 ] && grep -q "names another one" "$out/far.txt" && fine=yes || fine=no
+report '--check with --target for another system is refused' $fine "$(cat "$out/far.txt")"
+
 "$hklc" bind tests/bind/no_such_header.h -o "$out/none" > /dev/null 2>&1
 [ $? -eq 1 ] && fine=yes || fine=no
 report 'a header that is not there is refused' $fine

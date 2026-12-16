@@ -74,6 +74,10 @@ in
     ];
     dontConfigure = true;
     dontInstall = true;
+    # The flags the clang of Nix adds for hardening (`-fPIC` among them) are for
+    # Linux: bind's tests also run clang for Windows (`--target x86_64-windows-msvc`),
+    # which refuses them.
+    hardeningDisable = [ "all" ];
     buildPhase = ''
       runHook preBuild
       export HOME=$TMPDIR HKL_CACHE=$TMPDIR/hkl-cache

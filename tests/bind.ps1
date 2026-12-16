@@ -112,6 +112,15 @@ try {
         Report 'built for this machine, it still takes raw.hkl' ($said -match 'file \d+ raw\.hkl') ''
     }
 
+    # `--check` with a `--target` that names this machine checks, and writes the file
+    # of that target; with one for another system it is refused.
+    $hereTarget = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
+    $hereFile = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'raw.windows-arm64.hkl' } else { 'raw.windows-x64.hkl' }
+    $said = & $Hklc bind tests\bind\mapping\mapping.h --target $hereTarget --check -o $package 2>&1 | Out-String
+    Report "--check with --target $hereTarget, this machine, checks and writes $hereFile" (($LASTEXITCODE -eq 0) -and (Test-Path (Join-Path $package $hereFile))) $said
+    $said = & $Hklc bind tests\bind\mapping\mapping.h --target x86_64-linux-gnu --check -o $package 2>&1 | Out-String
+    Report '--check with --target for another system is refused' (($LASTEXITCODE -eq 2) -and $said.Contains('names another one')) $said
+
     & $Hklc bind tests\bind\no_such_header.h -o (Join-Path $out 'none') *> $null
     Report 'a header that is not there is refused' ($LASTEXITCODE -eq 1) ''
     & $Hklc bind tests\bind\mapping\mapping.h --name Mapping -o (Join-Path $out 'none') *> $null

@@ -227,8 +227,8 @@ public int bind_command(ref str[] args) {
         eprintln(ref format "{header}: there is no such file");
         return 1;
     }
-    if o.check && o.has_target {
-        eprintln("`--check` runs what it builds, so it checks for the system it runs on: leave out `--target`, or check on that system");
+    if o.check && !target_is_here() {
+        eprintln("`--check` runs what it builds, so it checks for the system it runs on: `--target` names another one; leave out `--check`, or check on that system");
         return 2;
     }
     String whole = whole_path(ref header);
