@@ -2105,6 +2105,44 @@ Versions, and packages taken with git:
 - `hklc update` takes the newest versions that fit for every package taken with git,
   and `hklc update <name>` for those imported as `<name>` only; both write `hkl.lock`
   and say what changed. They work on the package of the current directory.
+- `hklc import <package>` adds a package taken with git to the dependencies of the
+  package of the current directory (the nearest `hkl.toml`, going up, as for
+  `hklc update`), fetches it and writes `hkl.lock`, so that the next build needs no
+  network:
+
+  ```
+  $ hklc import sqlite3
+  added sqlite3 0.1.0 (https://github.com/Hyper-Kepler-Language/common-sqlite3) to hkl.toml
+  ```
+
+  - `hklc import <name>` takes a common package: the repository
+    `https://github.com/Hyper-Kepler-Language/common-<name>`. Its name is the name of
+    a package, a small letter first, then small letters, digits and `_`, and it is the
+    name the dependency gets. The environment variable `HKL_COMMON` names another
+    place for the common packages: the name is put after it, so
+    `HKL_COMMON=file:///srv/mirror/common-` takes `file:///srv/mirror/common-sqlite3`.
+  - `hklc import git:<address>` takes the repository at the address, which is written
+    as `git = "..."` is. The dependency gets the name that the `hkl.toml` of the
+    version taken gives under `[package]`.
+  - `@<requirement>` after either asks for versions, as `version = "..."` does:
+    `hklc import sqlite3@0.1`, `hklc import git:https://github.com/owner/name@1.2`.
+    Only an `@` after the last `/` of the address, followed by a requirement, is
+    read as one, so `ssh://git@host/...` is an address. Without it, the newest release
+    is taken (the newest tag `vMAJOR.MINOR.PATCH` without a pre-release), and the
+    requirement written is the versions compatible with it: `"1"` for 1.4.2, `"0.3"`
+    for 0.3.1, and `"0.0.3"` for 0.0.3.
+  - It writes `<name> = { git = "<address>", version = "<requirement>" }` as the last
+    dependency under `[dependencies]`, or under a new `[dependencies]` at the end of
+    the file. The other lines stay as they are, comments too, and the new ones end as
+    the file's lines do (`\r\n` or `\n`).
+  - A dependency of that name that is there already is an error that says to change
+    it in `hkl.toml` or run `hklc update <name>`. One taken from the same repository
+    is not: with `@`, its requirement is replaced, and without, `hklc import` says it
+    is there and changes nothing.
+  - No `hkl.toml` in the current directory or above, a repository that cannot be
+    reached (with what git said), one without versions, and no version that fits are
+    errors, and so is anything that the program's packages then do not agree on, as
+    for a build. After an error, `hkl.toml` and `hkl.lock` are as they were.
 - The program `git` fetches a package: the tags of its repository into the cache of
   the compiler (see "The compiler"), and the commit of the version taken is checked out
   there once, as the repository has the files, with their line ends. git asks for no
@@ -5123,8 +5161,10 @@ built and tested is described in `CONTRIBUTING.md`.
   was compiled or came from the cache, how many declarations were checked and how many came from the
   cache, and how long the steps took, and names the packages that have a
   version: the main package, and each package taken with git with its address and
-  commit. `hklc update [name]` takes newer versions of the packages taken with git
-  (see "Modules and packages"). Every message of the compiler is an
+  commit. `hklc import <package>` adds a package taken with git to `hkl.toml`, a
+  common package of Hyper-Kepler-Language by its name (or one of the place
+  `HKL_COMMON` names) or another with `git:<address>`, and `hklc update [name]` takes
+  newer versions of the packages taken with git (see "Modules and packages"). Every message of the compiler is an
   error, a warning or an info. An error stops `check` and a build; a warning says that
   something is likely not meant, and an info says what the compiler did where the
   program left it open, like a value that is not given and is zero. Neither stops

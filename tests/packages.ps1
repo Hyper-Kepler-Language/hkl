@@ -16,6 +16,12 @@
 # whose commit is gone, git missing, a repository that cannot be reached, a package
 # without a version, and a package taken with git that names a directory outside it.
 #
+# Then `hklc import`: `vec` as a common package (`HKL_COMMON` names the repositories
+# here), `geom` with `git:`, versions with `@`, into an hkl.toml with `\r\n` and
+# comments that stay; a dependency that is there already, an hkl.toml that is put back
+# when the versions do not fit, the errors, and a build of what was imported without
+# the repositories and without git.
+#
 # Everything is made in build\packages, with a cache of its own (HKL_CACHE).
 
 param(
@@ -33,6 +39,7 @@ if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force $out | Out-Null
 $savedCache = $env:HKL_CACHE
 $savedPath = $env:PATH
+$savedCommon = $env:HKL_COMMON
 $env:HKL_CACHE = Join-Path $out 'cache'
 
 # Writes a file with lines that end in `\n`.
@@ -229,9 +236,86 @@ try {
     $env:PATH = Join-Path $out 'nothing'
     Test-Fails 'git missing' @('check', $program) @('packages are taken with the program `git`, and it cannot be started')
     $env:PATH = $savedPath
+
+    # ----- hklc import -----
+    # A common package is the repository that `HKL_COMMON` names with the package's
+    # name after it: here those above.
+    $common = (Get-Address $repos) + '/'
+    $env:HKL_COMMON = $common
+    $untagged = Join-Path $repos 'untagged'
+    New-Item -ItemType Directory -Force $untagged | Out-Null
+    Invoke-Git $untagged @('init', '-q')
+    Write-Text (Join-Path $untagged 'hkl.toml') @('[package]', 'name = "untagged"', 'version = "0.1.0"')
+    Invoke-Git $untagged @('add', '-A')
+    Invoke-Git $untagged @('commit', '-q', '-m', 'first')
+
+    # hkl.toml with `\r\n`, comments, no `[dependencies]` and no end at its last line.
+    $imports = Join-Path $out 'imports'
+    New-Item -ItemType Directory -Force $imports | Out-Null
+    $importsToml = Join-Path $imports 'hkl.toml'
+    $first = "# A program that imports.`r`n[package]`r`nname = `"imports`"  # its name`r`nversion = `"0.1.0`"`r`n`r`n[link]`r`nlibraries = []  # none"
+    [IO.File]::WriteAllText($importsToml, $first)
+    Write-Text (Join-Path $imports 'main.hkl') @('import geom;', 'import std::io;', 'import vec;', '',
+        'int main() {', '    print_int(geom_value());', '    println("");', '    print_int(vec_version());', '    println("");', '    return 0;', '}')
+    $empty = Join-Path $out 'empty'
+    New-Item -ItemType Directory -Force $empty | Out-Null
+    Push-Location $empty
+    try {
+        Test-Fails 'import without hkl.toml' @('import', 'vec') @('`hklc import` adds the dependency to the `hkl.toml` of the package of the current directory, and there is none in', 'with `[package]` and `name = "..."` under it')
+    } finally {
+        Pop-Location
+    }
+    Push-Location $imports
+    try {
+        # The newest release of vec is 0.3.0, whose hkl.toml says 0.2.9.
+        Test-Fails 'import of a version whose hkl.toml says another' @('import', 'vec') @('the tag v0.3.0 of `', 'says `version = "0.2.9"`')
+        $passed = [IO.File]::ReadAllText($importsToml) -ceq $first -and -not (Test-Path (Join-Path $imports 'hkl.lock'))
+        Write-Result $passed 'a failed import leaves hkl.toml as it was' @{ Code = 0; Text = [IO.File]::ReadAllText($importsToml) }
+        Test-Fails 'import of no name of a package' @('import', 'Vec-2') @('`Vec-2` is no name of a common package')
+        Test-Fails 'import of a version no tag has' @('import', 'vec@0.9') @("no tag of ``${common}vec`` is a version that ``version = `"0.9`"`` takes: its tags are v0.1.0, v0.1.1, v0.1.2, v0.1.3-rc.1, v0.2.0, v0.3.0")
+        Test-Fails 'import of no version requirement' @('import', 'vec@latest') @('`latest` in `hklc import vec@latest` is no version requirement')
+        Test-Works 'import of a common package at a version' @('import', 'vec@0.1') @("added vec 0.1.2 (${common}vec) to hkl.toml")
+        Test-Works 'import of a package that is there' @('import', 'vec') @("vec (${common}vec) is a dependency in hkl.toml already, with ``version = `"0.1`"``")
+        Test-Works 'import with git: and the newest version' @('import', "git:$geomAddress") @("added geom 1.0.0 ($geomAddress) to hkl.toml")
+        # A comment on the line of vec stays when its version changes.
+        [IO.File]::WriteAllText($importsToml, [IO.File]::ReadAllText($importsToml).Replace('version = "0.1" }', 'version = "0.1" }  # vectors'))
+        $before = [IO.File]::ReadAllText($importsToml)
+        Test-Fails 'import of a version another package does not take' @('import', 'vec@0.2') @("no version of ``${common}vec`` fits all that ask for it")
+        Write-Result ([IO.File]::ReadAllText($importsToml) -ceq $before) 'hkl.toml is put back when the versions do not fit' @{ Code = 0; Text = [IO.File]::ReadAllText($importsToml) }
+        Test-Works 'import of a package that is there at another version' @('import', 'vec@0.1.1') @("changed vec to ``version = `"0.1.1`"``, taking 0.1.2 (${common}vec), in hkl.toml")
+        Test-Fails 'import of a repository that cannot be reached' @('import', "git:file:///$($out -replace '\\', '/')/nowhere") @('fetching `file:///', 'failed: ')
+        Test-Fails 'import of a common package that is not there' @('import', 'nothing') @("fetching ``${common}nothing`` failed: ")
+        Test-Fails 'import of a repository without versions' @('import', "git:$(Get-Address $untagged)") @('has no version to import: it has no tag `vMAJOR.MINOR.PATCH`')
+    } finally {
+        Pop-Location
+    }
+    $text = [IO.File]::ReadAllText($importsToml)
+    $wanted = "# A program that imports.`r`n[package]`r`nname = `"imports`"  # its name`r`nversion = `"0.1.0`"`r`n`r`n[link]`r`nlibraries = []  # none`r`n`r`n[dependencies]`r`nvec = { git = `"${common}vec`", version = `"0.1.1`" }  # vectors`r`ngeom = { git = `"$geomAddress`", version = `"1`" }`r`n"
+    Write-Result ($text -ceq $wanted) 'hkl.toml after the imports, with its comments and line ends' @{ Code = 0; Text = $text }
+    Test-File 'hkl.lock after the imports' (Join-Path $imports 'hkl.lock') @("git = `"${common}vec`"`nversion = `"0.1.2`"", "git = `"$geomAddress`"`nversion = `"1.0.0`"")
+
+    # A name that the package has for a directory already, with `git:` and a version:
+    # the name is the one in the repository's hkl.toml.
+    $taken = New-Program 'imports_taken' @('vec = "../vec"') @('int main() { return 0; }')
+    Push-Location (Split-Path $taken)
+    try {
+        Test-Fails 'import of a name the package has already' @('import', "git:$vecAddress@0.2") @('has a dependency `vec` already, the directory `../vec`: change it there')
+    } finally {
+        Pop-Location
+    }
+
+    # What was imported builds without the repositories, and is checked without git.
+    $importsMain = Join-Path $imports 'main.hkl'
+    Rename-Item $repos 'repos-away'
+    $env:PATH = Join-Path $out 'nothing'
+    Test-Works 'check of the imports without the network and without git' @('check', $importsMain)
+    $env:PATH = $savedPath
+    Test-Works 'run of the imports without the network' @('run', $importsMain) @("1027`n102")
+    Rename-Item (Join-Path $out 'repos-away') 'repos'
 } finally {
     $env:PATH = $savedPath
     $env:HKL_CACHE = $savedCache
+    $env:HKL_COMMON = $savedCommon
 }
 if ($script:failed -gt 0) { exit 1 }
 exit 0

@@ -36,6 +36,7 @@ import std::text;
 import bind_read;
 import bind_write;
 import driver;
+import packages;
 import target;
 
 // What the command was asked to do.
@@ -78,21 +79,6 @@ private String package_name(ref str header) {
         return format "c_{out}";
     }
     return out;
-}
-
-// Whether a package can have this name: a module of hkl, a small letter first, then
-// small letters, digits and `_`.
-private bool good_package_name(ref str name) {
-    if (ref name).len() == 0 || !((ref name).byte(0) >= 'a' && (ref name).byte(0) <= 'z') {
-        return false;
-    }
-    for (int i in 0..(ref name).len()) {
-        uint8 b = (ref name).byte(copy i);
-        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_') {
-            return false;
-        }
-    }
-    return !reserved_word(ref name);
 }
 
 // Runs a command, its output into `out` and its error output into `err`; gives its

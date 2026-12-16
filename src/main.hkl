@@ -241,6 +241,9 @@ int! main(copy str[] args) {
     if (ref words).len() == 2 && (ref words[0]).equals("update") {
         return update_command(ref words[1]);
     }
+    if (ref words).len() == 2 && (ref words[0]).equals("import") {
+        return import_command(ref words[1]);
+    }
     if (ref words).len() == 4 && (ref words[0]).equals("ir") && (ref words[1]).equals("--units") {
         return units_command(ref words[3], ref words[2], ref setup);
     }
@@ -262,6 +265,8 @@ int! main(copy str[] args) {
         eprintln("       hklc doc <std, file.hkl or directory> [-o <directory>]   (the reference, from the comments)");
         eprintln("       hklc bind <header.h> [--link <library>] [--name <package>] [-o <directory>] [-I <dir>] [-D <macro>] [--include-all] [--check]");
         eprintln("       hklc cache [clear]");
+        eprintln("       hklc import <name>[@<version>]   (a common package of Hyper-Kepler-Language, into hkl.toml and hkl.lock)");
+        eprintln("       hklc import git:<address>[@<version>]   (the package of a repository, into hkl.toml and hkl.lock)");
         eprintln("       hklc update [<name>]   (the newest versions of the packages taken with git, into hkl.lock)");
         eprintln("       hklc tokens <file.hkl>");
         eprintln("       hklc tree <file.hkl>");
