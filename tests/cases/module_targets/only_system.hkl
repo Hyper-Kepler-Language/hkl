@@ -1,0 +1,5 @@
+// The plain file of `only_system`: not taken where there is one for the system.
+
+public str chosen() {
+    return 3;
+}

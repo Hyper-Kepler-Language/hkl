@@ -1,0 +1,5 @@
+// The file of `pick` for windows: not taken where there is one for the processor too.
+
+public str chosen() {
+    return 1;
+}

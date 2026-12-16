@@ -2,8 +2,8 @@
 # Runs the tests of the compiler.
 #
 #   ./test.sh                  all cases in tests/cases, the examples, the files of std,
-#                              the libraries, bind, the packages taken with git and the cache
-#                              of checked units
+#                              the libraries, bind, the files for one target, the packages
+#                              taken with git and the cache of checked units
 #   ./test.sh --accept         write what the compiler does now to the .expect files
 #   ./test.sh switch           only the cases whose name contains "switch"
 #   ./test.sh --sanitize address   only the cases, every program built with --sanitize address
@@ -64,6 +64,10 @@ sh tests/libraries.sh "$hklc" || libraries=1
 bind=0
 sh tests/bind.sh "$hklc" || bind=1
 
+# The files of a module for one target, chosen with --target (tests/targets.sh).
+targets=0
+sh tests/targets.sh "$hklc" || targets=1
+
 # Packages taken with git, from repositories made for the test (tests/packages.sh).
 packages=0
 sh tests/packages.sh "$hklc" || packages=1
@@ -72,4 +76,4 @@ sh tests/packages.sh "$hklc" || packages=1
 cache=0
 sh tests/cache.sh "$hklc" || cache=1
 
-[ $failed -eq 0 ] && [ $bad -eq 0 ] && [ $libraries -eq 0 ] && [ $bind -eq 0 ] && [ $packages -eq 0 ] && [ $cache -eq 0 ]
+[ $failed -eq 0 ] && [ $bad -eq 0 ] && [ $libraries -eq 0 ] && [ $bind -eq 0 ] && [ $targets -eq 0 ] && [ $packages -eq 0 ] && [ $cache -eq 0 ]

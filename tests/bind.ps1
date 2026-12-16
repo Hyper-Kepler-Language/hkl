@@ -10,6 +10,8 @@
 #   package, and compares what it prints with app.expect.
 # - binds again over a lib.hkl of its own: lib.hkl stays as it is, raw.hkl is made
 #   anew and is the same (but for its head, which has the command line).
+# - binds for another target with `--target x86_64-linux-gnu`: raw.linux-x64.hkl, the
+#   same as raw-linux.expect, beside raw.hkl, and taken for that target only.
 # - a header that is not there, and a name that cannot be a package, are refused.
 #
 # Everything is written into build\bind.
@@ -89,6 +91,26 @@ try {
     Report 'binding again keeps lib.hkl and makes the same raw.hkl' ($again -and $kept -and $same) $said
     $said = & $Hklc check $lib 2>&1 | Out-String
     Report 'the lib.hkl of its own is accepted' ($LASTEXITCODE -eq 0) $said
+
+    # For another target: raw.linux-x64.hkl beside raw.hkl, made as on Linux, which
+    # `import raw;` takes when the package is built for linux-x64.
+    $before = Get-Body $raw
+    $said = & $Hklc bind tests\bind\mapping\mapping.h --target x86_64-linux-gnu -o $package 2>&1 | Out-String
+    $other = Join-Path $package 'raw.linux-x64.hkl'
+    $made = ($LASTEXITCODE -eq 0) -and (Test-Path $other)
+    Report 'with --target, bind writes raw.linux-x64.hkl' $made $said
+    if ($made) {
+        $expected = (Get-Content -Raw (Join-Path $here 'mapping\raw-linux.expect')) -replace "`r", ''
+        $head = (Get-Content -Raw $other) -replace "`r", ''
+        $kept = ([System.IO.File]::ReadAllText($lib) -eq $mine) -and ((Get-Body $raw) -eq $before)
+        Report 'raw.linux-x64.hkl is as on Linux, and raw.hkl and lib.hkl stay' ((Get-Body $other) -eq $expected -and $kept -and $head.Contains('So it is raw.linux-x64.hkl')) ''
+        $said = & $Hklc linked --target x86_64-linux-gnu $lib 2>&1 | Out-String
+        Report 'built for linux-x64, the package takes raw.linux-x64.hkl' ($said -match 'file \d+ raw\.linux-x64\.hkl' -and $said -notmatch 'file \d+ raw\.hkl') ''
+        $said = & $Hklc check --target x86_64-linux-gnu $lib 2>&1 | Out-String
+        Report 'the package is accepted for linux-x64' ($LASTEXITCODE -eq 0) $said
+        $said = & $Hklc linked $lib 2>&1 | Out-String
+        Report 'built for this machine, it still takes raw.hkl' ($said -match 'file \d+ raw\.hkl') ''
+    }
 
     & $Hklc bind tests\bind\no_such_header.h -o (Join-Path $out 'none') *> $null
     Report 'a header that is not there is refused' ($LASTEXITCODE -eq 1) ''

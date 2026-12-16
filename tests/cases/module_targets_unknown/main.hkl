@@ -1,0 +1,9 @@
+// A file of a module whose name has a word after the module's name that names no
+// target is an error when the module is imported, even where another file fits:
+// `raw.freebsd.hkl` and `raw.linux-x86.hkl` would be taken for no target.
+
+import raw;
+
+int main() {
+    return raw::value();
+}

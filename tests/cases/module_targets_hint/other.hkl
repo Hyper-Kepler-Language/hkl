@@ -1,0 +1,5 @@
+import helper;
+
+public int other_value() {
+    return helper_value();
+}

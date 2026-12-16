@@ -1,0 +1,9 @@
+// The file of `pick` for macos on arm64.
+
+public str chosen() {
+    return "pick: the file for the system and the processor";
+}
+
+public bool fits() {
+    return on_macos();
+}

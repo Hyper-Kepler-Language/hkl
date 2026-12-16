@@ -1,0 +1,5 @@
+// The raw layer of `zlibish` for macos.
+
+public str made_for() {
+    return "raw for macos";
+}

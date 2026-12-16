@@ -12,6 +12,9 @@
 #   package, and compares what it prints with app.expect.
 # - binds again over a lib.hkl of its own: lib.hkl stays as it is, raw.hkl is made
 #   anew and is the same (but for its head, which has the command line).
+# - binds for another target with `--target`: raw.linux-x64.hkl on Windows and
+#   raw.windows-x64.hkl elsewhere, the same as raw-<that system>.expect, beside raw.hkl,
+#   and taken for that target only.
 # - a header that is not there, and a name that cannot be a package, are refused.
 #
 # Everything is written into build/bind.
@@ -91,6 +94,39 @@ else
 fi
 said=$("$hklc" check "$lib" 2>&1) && fine=yes || fine=no
 report 'the lib.hkl of its own is accepted' $fine "$said"
+
+# For another target: its file of `raw` beside raw.hkl, made as on that system, which
+# `import raw;` takes when the package is built for it.
+if [ $system = windows ]; then
+    other=linux; triple=x86_64-linux-gnu
+else
+    other=windows; triple=x86_64-windows-msvc
+fi
+file="raw.$other-x64.hkl"
+body "$package/raw.hkl" > "$out/before.txt"
+said=$("$hklc" bind tests/bind/mapping/mapping.h --target $triple -o "$package" 2>&1) && made=yes || made=no
+[ -f "$package/$file" ] || made=no
+report "with --target, bind writes $file" $made "$said"
+if [ $made = yes ]; then
+    body "$package/$file" > "$out/raw-$other.actual"
+    body "$package/raw.hkl" > "$out/after.txt"
+    if cmp -s "$out/raw-$other.actual" "$here/mapping/raw-$other.expect" && cmp -s "$lib" "$out/mine.hkl" && cmp -s "$out/before.txt" "$out/after.txt" && grep -q "So it is $file" "$package/$file"; then
+        report "$file is as on that system, and raw.hkl and lib.hkl stay" yes
+    else
+        report "$file is as on that system, and raw.hkl and lib.hkl stay" no "  what was made is in $out/raw-$other.actual"
+    fi
+    said=$("$hklc" linked --target $triple "$lib" 2>&1)
+    if echo "$said" | grep -q "^file [0-9]* $file " && ! echo "$said" | grep -q "^file [0-9]* raw.hkl "; then
+        report "built for $other-x64, the package takes $file" yes
+    else
+        report "built for $other-x64, the package takes $file" no
+    fi
+    said=$("$hklc" check --target $triple "$lib" 2>&1) && fine=yes || fine=no
+    report "the package is accepted for $other-x64" $fine "$said"
+    said=$("$hklc" linked "$lib" 2>&1)
+    echo "$said" | grep -q "^file [0-9]* raw.hkl " && fine=yes || fine=no
+    report 'built for this machine, it still takes raw.hkl' $fine
+fi
 
 "$hklc" bind tests/bind/no_such_header.h -o "$out/none" > /dev/null 2>&1
 [ $? -eq 1 ] && fine=yes || fine=no

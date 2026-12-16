@@ -1,0 +1,7 @@
+// A package with a raw layer for every target, as `hklc bind --target` makes them.
+
+import raw;
+
+public bool raw_fits() {
+    return raw::fits();
+}

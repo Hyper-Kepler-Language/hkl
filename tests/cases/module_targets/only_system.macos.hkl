@@ -1,0 +1,9 @@
+// The file of `only_system` for macos.
+
+public str chosen() {
+    return "only_system: the file for the system";
+}
+
+public bool fits() {
+    return on_macos();
+}

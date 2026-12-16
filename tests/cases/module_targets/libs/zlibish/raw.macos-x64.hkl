@@ -1,0 +1,5 @@
+// The raw layer of `zlibish` for macos on x64.
+
+public bool fits() {
+    return on_macos();
+}

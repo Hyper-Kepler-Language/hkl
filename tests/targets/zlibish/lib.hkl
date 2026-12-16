@@ -1,0 +1,7 @@
+// The safe layer: the same for every target.
+
+import raw;
+
+public str made_for() {
+    return raw::made_for();
+}

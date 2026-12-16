@@ -1,0 +1,9 @@
+// A program whose dependency has a raw layer for some targets only.
+
+import std::io;
+import zlibish;
+
+int main() {
+    println(zlibish::made_for());
+    return 0;
+}

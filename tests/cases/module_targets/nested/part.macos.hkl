@@ -1,0 +1,5 @@
+// The file of `nested::part` for macos.
+
+public bool fits() {
+    return on_macos();
+}

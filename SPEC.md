@@ -1840,7 +1840,9 @@ One file is one module.
 Imports:
 
 - `import geometry::shapes;` reads `geometry/shapes.hkl`, looked up from the root of the
-  package the importing file belongs to. Each file is read once.
+  package the importing file belongs to. Each file is read once. A module may have a
+  file for each target instead, `geometry/shapes.linux.hkl`; see "Files for one
+  target" below.
 - A file sees its own declarations, the declarations of the modules it imports that it
   may use (see below), and what is built into the language. Importing is not passed
   on by itself: if `a` imports `b` and `b` imports `c`, `a` does not see `c` unless it
@@ -1913,6 +1915,43 @@ Imports:
   out, and that only where the type says `with Zero`: "the field `h` of `Rect` belongs
   to another package: declare it `public` to use it here".
 - Error messages name the file they point into.
+
+Files for one target:
+
+- A module may have a file for each target it is built for, with the target in the
+  name of the file between the module's name and `.hkl`: `NAME.SYSTEM.hkl` or
+  `NAME.SYSTEM-PROCESSOR.hkl`. The system is `windows`, `linux` or `macos`, the
+  processor `x64` or `arm64`: the words that `as "name"` takes for a C name of one
+  system (see "Unsafe and C interop"). A package of C bindings carries its raw layer
+  this way, `raw.windows-x64.hkl`, `raw.linux-x64.hkl`, `raw.linux-arm64.hkl`,
+  `raw.macos.hkl`, as `hklc bind --target` makes them (see "Binding a C library").
+- `import NAME;` takes, for the target being built for (what `--target` names, or the
+  machine the compiler runs on), `NAME.SYSTEM-PROCESSOR.hkl` if it is there, else
+  `NAME.SYSTEM.hkl`, else `NAME.hkl`. The most specific file wins, as with the C names
+  of `as`. That is so wherever a module is looked up by its name: in the program's
+  own package, in a dependency (`import zlib::raw;`, and `lib.windows.hkl` for
+  `import zlib;`), and below a directory (`import geometry::shapes;` takes
+  `geometry/shapes.linux.hkl`).
+- The module is still `NAME`: the target is no part of any name in the language. A
+  file imports `raw`, writes `raw::compress`, and is told to add `import raw;`.
+- A `--target` that names no processor, like `--target linux`, takes only
+  `NAME.SYSTEM.hkl` and `NAME.hkl`.
+- The files for other targets are not read: they are not checked when the program is
+  built for one target, and may hold what is wrong for it (a header of another system
+  declares other things). Each target is checked by building, or checking, for it:
+  `hklc check --target aarch64-linux-gnu main.hkl`. The cache of checked units keeps
+  what it found for each target apart.
+- Where no file fits the target but there are files of the module for other targets,
+  the import is an error that names them: "the module `raw` of the package `zlib` has
+  no file for linux-arm64: there are `raw.linux-x64.hkl` and `raw.windows-x64.hkl`;
+  `hklc bind --target aarch64-linux-gnu` makes one". Without any file of the module it
+  is the error for a module that is not there.
+- A file beside the module's whose name has another word after the module's name,
+  `raw.freebsd.hkl` or `raw.linux-x86.hkl`, is an error at every `import raw;`, also
+  where another file fits: it names no target, so it would be taken for none. A file
+  of another module (`rawer.hkl`, `raw_extra.linux.hkl`) is no file of `raw`.
+- The language server checks for the machine it runs on. `hklc doc` writes the page
+  of a module from its file for the target, once.
 
 Packages:
 
@@ -4458,7 +4497,9 @@ import sqlite3::raw;     // the declarations of C, called in `unsafe`
   `--include-all` and `--check` (both below).
 - It writes `raw.hkl` every time: the raw layer, what the header declares, written as
   hkl declares it and called in `unsafe`. Its head says that it is generated and not
-  to be changed, the command that made it, the version of clang and the target.
+  to be changed, the command that made it, the version of clang and the target. With
+  `--target` it writes the file of `raw` for that target instead, `raw.linux-x64.hkl`
+  (see "The target" below).
 - `lib.hkl`, the main file of the package, is the safe layer: it gives the
   declarations of C types and functions that keep what C asks for, who owns what, how
   long a pointer is good, which number is a failure. None of that is in a header, so
@@ -4466,7 +4507,7 @@ import sqlite3::raw;     // the declarations of C, called in `unsafe`
   start that imports `raw` (`import raw;`, a module of the same package), and never
   changes it after that. `hkl.toml` is written the same way, once: the name of the
   package and `[link] libraries` from `--link`. Running the command again makes
-  `raw.hkl` anew and nothing else.
+  `raw.hkl` (or the file for its `--target`) anew and nothing else.
 - The header is read by clang, the C compiler that builds every program (or what
   `HKL_CC` names), three times: `clang -E -dD` for the macros and for which file is a
   header of the system, `-Xclang -ast-dump=json` for the declarations, and once more
@@ -4599,8 +4640,29 @@ The target:
   type of an enum and the layout of structs differ between systems, and a header may
   declare other things for another one. It is made for the system the command runs
   on, or for what `--target` names, as `hklc build --target` does: `hklc bind
-  --target x86_64-linux-gnu zlib.h`. A package for several systems has a `raw.hkl`
-  made on or for each.
+  --target x86_64-linux-gnu zlib.h`.
+- With `--target`, the file is named for the target: `raw.linux-x64.hkl`, or
+  `raw.linux.hkl` for a `--target` that names no processor. Its head says which
+  target it is for. Without `--target` it is `raw.hkl`, for the machine the command
+  runs on.
+- A package for several systems has a file of `raw` made on or for each, beside one
+  `lib.hkl` and one `hkl.toml`, and `import raw;` takes the one for the target a
+  program is built for (see "Files for one target"):
+
+  ```
+  zlib/hkl.toml
+  zlib/lib.hkl                the safe layer, for every target
+  zlib/raw.windows-x64.hkl    hklc bind zlib.h --target x86_64-windows-msvc -o zlib
+  zlib/raw.linux-x64.hkl      hklc bind zlib.h --target x86_64-linux-gnu -o zlib
+  zlib/raw.linux-arm64.hkl    hklc bind zlib.h --target aarch64-linux-gnu -o zlib
+  zlib/raw.macos-arm64.hkl    hklc bind zlib.h --target aarch64-apple-macos -o zlib
+  ```
+
+  A program built for a target with no file of `raw` stops at the import with an
+  error that names the files there are and the command that makes the missing one.
+  A `raw.hkl` beside them is taken for every target that has no file of its own. Such
+  a package can be a repository of git of its own, taken as a dependency with `git`
+  and `version`.
 
 `--check`:
 
@@ -5021,7 +5083,8 @@ built and tested is described in `CONTRIBUTING.md`.
   each file (`<key>.checked`), so that what did not change is not checked again. Its
   key is made from the compiler itself (the digest of its own program file), the
   target, the file's place among the files of the program and the outline of the
-  whole program: every file without the bodies of its functions and methods, with
+  whole program: every file, by the name of the file that was read for the target
+  (`raw.linux-x64.hkl`, not `raw`), without the bodies of its functions and methods, with
   every declaration, import, type, interface (with its bodies, which `auto` copies),
   module-level variable and constant, what the files embed, and the packages they
   belong to. In it, every function, `extend` block and interface is kept with the

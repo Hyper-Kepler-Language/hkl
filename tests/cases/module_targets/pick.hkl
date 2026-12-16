@@ -1,0 +1,5 @@
+// The plain file of `pick`: not taken where there is one for the target.
+
+public str chosen() {
+    return 2;
+}
