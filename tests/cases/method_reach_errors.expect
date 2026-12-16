@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/method_reach_errors/main.hkl:18:19: error: the method `len` of `List` belongs to the interface `Container`, which is declared in a module this file does not import: add `import std::container;`
+    |
+ 18 |     int counted = (ref numbers()).len();
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+helper.hkl:3:12: error: the method `as_bytes` of `str` is declared in a module this file does not import: add `import std::text;`
+   |
+ 3 |     return (ref text).as_bytes().len();
+   |            ^^^^^^^^^^^^^^^^^^^^^
+
+pkg/lib.hkl:4:24: error: the method `as_ptr` of `T[]` is declared in a module this file does not import: add `import std::memory;`
+   |
+ 4 |     ptr<uint8> start = (ref data).as_ptr();
+   |                        ^^^^^^^^^^^^^^^^^^^
+
+3 errors

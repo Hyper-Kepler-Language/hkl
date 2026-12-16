@@ -1,0 +1,51 @@
+// Arithmetic on numbers written out and constants is worked out exactly when the
+// program is compiled; only what it comes to must fit the type it takes, not what
+// it passes through. `as` still says what becomes of a number that does not fit.
+import std::io;
+import std::list;
+import std::string;
+
+const uint8 top = 255;
+const int8 low = -128;
+const int32 limit = 2147483647;
+
+T same<T>(copy T value) {
+    return value;
+}
+
+int main() {
+    uint8 sum = 200 + 55;
+    int8 below = -100 - 28;
+    uint8 product = 15 * 17;
+    uint16 shifted = (1 << 16) - 1;
+    uint64 high = 1 << 63;
+    int lowest = -(1 << 63);
+    uint64 all = 0xFFFFFFFFFFFFFFFF - 0 + 0;
+    int64 through = (9223372036854775807 + 1) / 2;
+    int8 masked = -1 & 0x7F;
+    int8 inverted = ~0;
+    uint8 inverted_byte = ~0 & 0xFF;
+    uint8 wrapped = (200 + 100) as uint8;
+    int8 rest = -17 % 5;
+    int8 divided = -17 / 5;
+    println(ref format "{sum} {below} {product} {shifted} {high} {lowest} {all} {through}");
+    println(ref format "{masked} {inverted} {inverted_byte} {wrapped} {rest} {divided}");
+
+    // With a constant in it, the number has the type of the constant.
+    uint8 from_top = top - 256 + 1;
+    int8 from_low = low + 0;
+    int32 from_limit = limit + limit - limit;
+    uint8 next = top - 1;
+    println(ref format "{from_top} {from_low} {from_limit} {next}");
+
+    // Next to a value, and in what is wanted as another type.
+    uint8 level = 250;
+    uint8 raised = level + (2 + 3);
+    float32 half = 1 / 2 + 0.5;
+    float16 large = 65000 + 504;
+    List<uint8> bytes = List::of([100 + 155, 1 << 7]);
+    uint8 settled = same(127 + 128);
+    bool equal = level == 200 + 50;
+    println(ref format "{raised} {half} {large} {bytes[0]} {bytes[1]} {settled} {equal}");
+    return 0;
+}

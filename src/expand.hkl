@@ -89,6 +89,9 @@ private type Expander {
     // The name of `Form` of `std::string` inside the compiler: what `{x:8}` in a
     // `format` text makes a value of.
     String form_name;
+    // The value of a constant is being gone through: it is worked out as a whole
+    // (`fit`), not piece by piece.
+    bool in_constant;
 }
 
 // Where a name is in a table, or -1.
@@ -170,7 +173,7 @@ public List<Diag> expand(borrow Module module) {
         (borrow file_packages).push(copy module.file_packages[i]);
     }
     mut Expander x = new Expander(new Map<String, int>(), new List<AliasDecl>(), new Map<String, int>(), new List<VarDecl>(), new Map<String, int>(), new List<Value>(), new List<String>(), new List<Diag>(), 0, new List<String>(),
-        new List<int>(), new List<Visibility>(), move file_packages, move file_starts, deep module.file_imports, copy module.builtin_file, 0, new List<String>(), new List<String>(), std_form_name(ref module));
+        new List<int>(), new List<Visibility>(), move file_packages, move file_starts, deep module.file_imports, copy module.builtin_file, 0, new List<String>(), new List<String>(), std_form_name(ref module), false);
     for (int i in 0..(ref module.items).len()) {
         switch by module.items[i].kind {
             ItemKind::Alias decl => {
@@ -827,14 +830,21 @@ private bool literal(borrow Expander x, ref str name, copy Span span, borrow Lis
 private Expr typed_number(ref Expander x, copy int at, move Expr number, copy bool negative, copy Span span) {
     mut Type declared = deep x.consts[at].ty;
     declared.span = copy span;
-    // The smallest `int` has no positive number to be the negative of: it is written
-    // as the number above it, less one.
-    bool smallest = switch by number.kind {
-        ExprKind::Int size => negative && size == 9223372036854775808,
+    // The number and the `-` in front of it take the declared type, so the smallest
+    // number of a type would be the negative of one it cannot hold (128 for an
+    // `int8`): a negative whole number is written as the number above it, less one,
+    // which every type holds whose value it is.
+    mut uint64 above_size = 0;
+    bool whole_negative = switch by number.kind {
+        ExprKind::Int size => negative && size > 0,
         default => false,
     };
-    if smallest {
-        Expr above = new Expr(ExprKind::Int(9223372036854775807), copy span);
+    if whole_negative {
+        switch by number.kind {
+            ExprKind::Int size => { above_size = size - 1; }
+            default => {}
+        }
+        Expr above = new Expr(ExprKind::Int(copy above_size), copy span);
         Expr negated = new Expr(ExprKind::Unary(UnOp::Neg, heap move above), copy span);
         Expr one = new Expr(ExprKind::Int(1), copy span);
         Expr whole = new Expr(ExprKind::Binary(BinOp::Sub, heap move negated, heap move one), copy span);
@@ -845,6 +855,215 @@ private Expr typed_number(ref Expander x, copy int at, move Expr number, copy bo
         return new Expr(ExprKind::Cast(heap move negated, move declared), copy span);
     }
     return new Expr(ExprKind::Cast(heap move number, move declared), copy span);
+}
+
+// ----- whole numbers worked out where they are written -----
+//
+// An expression made only of whole numbers written out, whole-number constants and
+// arithmetic (`+ - * / % << >> & | ^`, `~` and `-` in front) is worked out when the
+// program is compiled, exactly as the value of a constant is, and stands where it
+// is written as the number it comes to: `200 + 100` is `300`, which the type
+// checker then holds to the type it takes, as it does a number written out. With a
+// constant in it, the number has the type of the constant (`top + 1` with a `uint8`
+// `top` is a `uint8`) and must fit it here.
+
+// The type of a constant, if it is a whole-number type; `Prim::Void` if not.
+private Prim const_whole_type(ref Expander x, copy int at) {
+    switch by x.consts[at].ty.kind {
+        TypeKind::Primitive prim => {
+            if whole_bits(copy prim) > 0 {
+                return copy prim;
+            }
+        }
+        default => {}
+    }
+    return Prim::Void;
+}
+
+private bool worked_out_op(copy BinOp op) {
+    return op == BinOp::Add || op == BinOp::Sub || op == BinOp::Mul || op == BinOp::Div || op == BinOp::Rem || op == BinOp::BitAnd || op == BinOp::BitOr || op == BinOp::BitXor || op == BinOp::Shl || op == BinOp::Shr;
+}
+
+// Whether `expr` is made only of whole numbers written out, whole-number constants
+// and that arithmetic. `typed` is the constant whose type it takes, -1 for none;
+// constants of two types make it no such expression (the type checker says why).
+// `worked` is set where there is something to work out: an operator other than a
+// `-` in front of a number, or a constant.
+private bool numbers_only(ref Expander x, ref Expr expr, borrow int typed, borrow bool worked) {
+    switch by expr.kind {
+        ExprKind::Int size => { return true; }
+        ExprKind::Path segments => {
+            String name = const_name(ref x, ref expr);
+            if (ref name).len() == 0 {
+                return false;
+            }
+            int at = index_in(ref x.const_at, ref name);
+            Prim prim = const_whole_type(ref x, copy at);
+            if prim == Prim::Void {
+                return false;
+            }
+            if typed >= 0 && const_whole_type(ref x, copy typed) != prim {
+                return false;
+            }
+            if typed < 0 {
+                typed = copy at;
+            }
+            worked = true;
+            return true;
+        }
+        ExprKind::Unary (op, inner) => {
+            if op == UnOp::BitNot {
+                worked = true;
+            } else if op != UnOp::Neg {
+                return false;
+            }
+            // `-5` is a number written out; `-(-5)` and `-(2 * 3)` are worked out.
+            switch by inner.kind {
+                ExprKind::Int size => {}
+                default => { worked = true; }
+            }
+            return numbers_only(ref x, ref inner, borrow typed, borrow worked);
+        }
+        ExprKind::Binary (op, left, right) => {
+            if !worked_out_op(copy op) {
+                return false;
+            }
+            worked = true;
+            if !numbers_only(ref x, ref left, borrow typed, borrow worked) {
+                return false;
+            }
+            // The amount of a shift does not give the result its type.
+            if op == BinOp::Shl || op == BinOp::Shr {
+                mut int amount_typed = -1;
+                return numbers_only(ref x, ref right, borrow amount_typed, borrow worked);
+            }
+            return numbers_only(ref x, ref right, borrow typed, borrow worked);
+        }
+        default => {}
+    }
+    return false;
+}
+
+// The value of an expression `numbers_only` said yes to. `Value::Nothing` after an
+// error, which is said here, or for a constant without a value, said where it is
+// declared.
+private Value numbers_value(borrow Expander x, ref Expr expr, borrow bool leave) {
+    Span span = copy expr.span;
+    switch by expr.kind {
+        ExprKind::Int size => { return Value::Int(wide(copy size)); }
+        ExprKind::Path segments => {
+            String name = const_name(ref x, ref expr);
+            Value value = value_of(borrow x, ref name, copy span);
+            return switch by value {
+                Value::Int found => Value::Int(copy found),
+                default => Value::Nothing,
+            };
+        }
+        ExprKind::Unary (op, inner) => {
+            Value value = numbers_value(borrow x, ref inner, borrow leave);
+            switch by value {
+                Value::Int found => {
+                    if op == UnOp::BitNot {
+                        return Value::Int(wide_not(copy found));
+                    }
+                    return Value::Int(wide_negate(copy found));
+                }
+                default => {}
+            }
+        }
+        ExprKind::Binary (op, left_side, right_side) => {
+            Value left = numbers_value(borrow x, ref left_side, borrow leave);
+            if is_nothing(ref left) {
+                return Value::Nothing;
+            }
+            Value right = numbers_value(borrow x, ref right_side, borrow leave);
+            mut Wide a = wide(0);
+            mut Wide b = wide(0);
+            switch by left {
+                Value::Int found => { a = copy found; }
+                default => {}
+            }
+            switch by right {
+                Value::Int found => { b = copy found; }
+                default => { return Value::Nothing; }
+            }
+            // A shift by a negative amount or by 64 places or more is left to the
+            // type checker, which says how far the type can be shifted.
+            if (op == BinOp::Shl || op == BinOp::Shr) && (b.negative || b.hi != 0 || b.lo >= 64) {
+                leave = true;
+                return Value::Nothing;
+            }
+            int said = (ref x.diags).len();
+            Value result = int_op(borrow x, copy op, copy a, copy b, copy span);
+            if is_nothing(ref result) && (ref x.diags).len() == said {
+                fail(borrow x, "this works out to a number that does not fit in 64 bits", copy span);
+            }
+            return result;
+        }
+        default => {}
+    }
+    return Value::Nothing;
+}
+
+// Puts in the number that an expression of numbers written out and constants comes
+// to; see above. False if `expr` is no such expression, or one with nothing to work
+// out (`5`, `-5`).
+private bool work_out_numbers(borrow Expander x, borrow Expr expr) {
+    if x.in_constant {
+        return false;
+    }
+    switch by expr.kind {
+        ExprKind::Unary (op, inner) => {}
+        ExprKind::Binary (op, left, right) => {}
+        default => { return false; }
+    }
+    mut int typed = -1;
+    mut bool worked = false;
+    if !numbers_only(ref x, ref expr, borrow typed, borrow worked) || !worked {
+        return false;
+    }
+    Span span = copy expr.span;
+    int said = (ref x.diags).len();
+    mut bool leave = false;
+    Value value = numbers_value(borrow x, ref expr, borrow leave);
+    mut Wide found = wide(0);
+    switch by value {
+        Value::Int number => { found = copy number; }
+        default => {
+            if leave && (ref x.diags).len() == said {
+                return false;
+            }
+            expr.kind = ExprKind::Int(0);
+            return true;
+        }
+    }
+    if typed >= 0 {
+        Prim prim = const_whole_type(ref x, copy typed);
+        int bits = whole_bits(copy prim);
+        bool signed = is_signed(copy prim);
+        if wide_less(copy found, lowest(copy bits, copy signed)) || wide_less(highest(copy bits, copy signed), copy found) {
+            String shown = wide_text(copy found);
+            fail(borrow x, ref unfit_message(ref shown, prim_word(copy prim), copy prim), copy span);
+            expr.kind = ExprKind::Int(0);
+            return true;
+        }
+        Expr number = new Expr(ExprKind::Int(copy found.lo), copy span);
+        expr = typed_number(ref x, copy typed, move number, copy found.negative, copy span);
+        return true;
+    }
+    if found.hi != 0 {
+        String shown = wide_text(copy found);
+        fail(borrow x, ref format "{shown} does not fit in 64 bits", copy span);
+        expr.kind = ExprKind::Int(0);
+        return true;
+    }
+    Expr number = new Expr(ExprKind::Int(copy found.lo), copy span);
+    if found.negative {
+        expr.kind = ExprKind::Unary(UnOp::Neg, heap move number);
+    } else {
+        expr = move number;
+    }
+    return true;
 }
 
 // ----- aliases -----
@@ -1147,10 +1366,12 @@ private void expand_block(borrow Expander x, borrow Block block) {
 
 private void expand_var(borrow Expander x, borrow VarDecl decl) {
     expand_type(borrow x, borrow decl.ty);
+    x.in_constant = copy decl.constant;
     switch by borrow decl.init {
         some init => { expand_expr(borrow x, borrow init); }
         none => {}
     }
+    x.in_constant = false;
 }
 
 private void expand_pattern(borrow Expander x, borrow Pattern pattern) {
@@ -1227,6 +1448,9 @@ private void expand_expr(borrow Expander x, borrow Expr expr) {
         if literal(borrow x, ref named, copy span, borrow made) {
             expr = (borrow made).remove(0);
         }
+        return;
+    }
+    if work_out_numbers(borrow x, borrow expr) {
         return;
     }
     mut bool is_format = false;

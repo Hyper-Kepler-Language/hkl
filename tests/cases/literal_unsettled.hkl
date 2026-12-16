@@ -1,0 +1,41 @@
+// A whole number written out that an `int` cannot hold is fine wherever it takes a
+// type that holds it, also one that is settled later, as by what a generic call is
+// wanted as; and with `as`, which says what becomes of it.
+import std::io;
+import std::list;
+import std::string;
+
+type Box<T> {
+    T value;
+}
+
+type Wide {
+    uint64 bits;
+}
+
+T same<T>(copy T value) {
+    return value;
+}
+
+uint64 largest() {
+    return 0xFFFFFFFFFFFFFFFF;
+}
+
+int main() {
+    uint64 settled = same(0xFFFFFFFFFFFFFFFF);
+    List<uint64> listed = List::of([0xFFFFFFFFFFFFFFFF, 1]);
+    int counted = (ref List::of([-9223372036854775808, 9223372036854775807])).len();
+    int64 cast = 0xFFFFFFFFFFFFFFFF as int64;
+    int64 negative_cast = -0xFFFFFFFFFFFFFFFF as int64;
+    float whole = 18446744073709551615;
+    Box<uint64> boxed = Box { value = 0x8000000000000000; };
+    Wide wide = new Wide(0xFFFFFFFFFFFFFFFF);
+    bool equal = settled == 0xFFFFFFFFFFFFFFFF;
+    int picked = switch by settled {
+        0xFFFFFFFFFFFFFFFF => 1,
+        default => 0,
+    };
+    println(ref format "{settled} {listed[0]} {counted} {cast} {negative_cast} {whole}");
+    println(ref format "{boxed.value} {wide.bits} {equal} {picked} {largest()} {-9223372036854775808}");
+    return 0;
+}

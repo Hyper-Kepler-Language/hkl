@@ -1,0 +1,6 @@
+// `as_ptr` of a slice is declared in `std::memory`, which this package does not
+// import, though the program that uses the package does.
+public int first_address(ref uint8[] data) {
+    ptr<uint8> start = (ref data).as_ptr();
+    return 0;
+}

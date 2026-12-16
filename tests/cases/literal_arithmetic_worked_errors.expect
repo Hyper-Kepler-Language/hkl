@@ -1,0 +1,33 @@
+check: 1
+--- messages
+tests/cases/literal_arithmetic_worked_errors.hkl:9:12: error: 256 does not fit in a `uint8`, which holds 0 to 255
+   |
+ 9 |     return top + 1;
+   |            ^^^^^^^
+
+tests/cases/literal_arithmetic_worked_errors.hkl:13:12: error: 128 does not fit in an `int8`, which holds -128 to 127
+    |
+ 13 |     return -low;
+    |            ^^^^
+
+tests/cases/literal_arithmetic_worked_errors.hkl:17:12: error: this divides by zero
+    |
+ 17 |     return 1 / (2 - 2);
+    |            ^^^^^^^^^^^
+
+tests/cases/literal_arithmetic_worked_errors.hkl:21:12: error: this divides by zero
+    |
+ 21 |     return 7 % 0;
+    |            ^^^^^
+
+tests/cases/literal_arithmetic_worked_errors.hkl:25:12: error: this works out to a number that does not fit in 64 bits
+    |
+ 25 |     return (1 << 62) * (1 << 62) * (1 << 62);
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/literal_arithmetic_worked_errors.hkl:29:12: error: 18446744073709551616 does not fit in 64 bits
+    |
+ 29 |     return 0xFFFFFFFFFFFFFFFF + 1;
+    |            ^^^^^^^^^^^^^^^^^^^^^^
+
+6 errors

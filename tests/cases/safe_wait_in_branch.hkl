@@ -2,6 +2,7 @@
 // every path: in each branch, or after them.
 import std::env;
 import std::io;
+import std::list;
 import std::string;
 
 routine int measure(ref String text) {

@@ -1,0 +1,21 @@
+// A whole number written out that nothing gives a type is an `int`, and must fit
+// one: the elements of `List::of` whose list goes nowhere that says its type, the
+// argument of a generic function that nothing settles, and a number a method is
+// called on.
+import std::io;
+import std::list;
+import std::string;
+
+T same<T>(copy T value) {
+    return value;
+}
+
+int main() {
+    int counted = (ref List::of([0xFFFFFFFFFFFFFFFF, 1])).len();
+    int nested = (ref List::of([(1, 9223372036854775808)])).len();
+    same(18446744073709551615);
+    println(ref format "{0x8000000000000000}");
+    int negated = (ref List::of([-0xFFFFFFFFFFFFFFFF])).len();
+    int worked_out = (ref List::of([0xFFFFFFFFFFFFFFFF - 1])).len();
+    return 0;
+}

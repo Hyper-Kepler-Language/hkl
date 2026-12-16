@@ -1,0 +1,20 @@
+// A method is a declaration of its module: a file reaches the methods of the modules
+// it imports itself, not those that another file of the program imports. The
+// package `pkg` and the module `helper` call methods of `std::memory` and
+// `std::text`, which only this file imports. A method that implements an interface
+// is reachable only where the interface is: `len` of `Container` on the `List` that
+// `maker` hands out needs `std::container`, which this file does not import (nor
+// `std::list`, which passes the interfaces of containers on).
+import std::memory;
+import std::text;
+import helper;
+import maker;
+import pkg;
+
+int main() {
+    uint8[3] bytes = [1, 2, 3];
+    ptr<uint8> start = (ref bytes).as_ptr();
+    uint8[] text_bytes = (ref "abc").as_bytes();
+    int counted = (ref numbers()).len();
+    return first_address(ref bytes) + text_length(ref "abc") + counted;
+}

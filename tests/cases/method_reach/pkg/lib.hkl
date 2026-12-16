@@ -1,0 +1,9 @@
+// An import with a list of names reaches the methods of its module too: `as_ptr` of
+// a slice is declared in `std::memory`.
+import std::memory::{until_zero};
+public import std::text;
+
+public bool has_bytes(ref uint8[] data) {
+    ptr<uint8> start = (ref data).as_ptr();
+    return (start as int) != 0 && (ref until_zero(ref data)).len() == 3;
+}

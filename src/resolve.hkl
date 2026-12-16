@@ -626,21 +626,28 @@ private String out_of_reach(ref Resolver r, ref str name) {
     if imported {
         return format "`{shown}` is not among the names this file imports from its module: add it to the list in `{{ ... }}`";
     }
-    if file >= (ref r.file_names).len() {
-        return format "`{shown}` is declared in a module this file does not import";
+    return not_imported(ref r.file_names, ref r.import_paths, ref r.file_packages, copy file, copy r.current_file, ref format "`{shown}`");
+}
+
+// What is said of something declared in the file `file` that the file `current` uses
+// without importing its module: "`what` is declared in a module this file does not
+// import: add `import geometry::shapes;`".
+public String not_imported(ref List<String> file_names, ref List<List<String>> import_paths, ref List<int> file_packages, copy int file, copy int current, ref str shown) {
+    if file >= (ref file_names).len() {
+        return format "{shown} is declared in a module this file does not import";
     }
     // How this file's package imports the module, as loading the program found it.
-    int package = if r.current_file < (ref r.file_packages).len() { copy r.file_packages[r.current_file]; } else { -1; };
-    if file < (ref r.import_paths).len() && package >= 0 && package < (ref r.import_paths[file]).len() {
-        ref String import_path = ref r.import_paths[file][package];
+    int package = if current < (ref file_packages).len() { copy file_packages[current]; } else { -1; };
+    if file < (ref import_paths).len() && package >= 0 && package < (ref import_paths[file]).len() {
+        ref String import_path = ref import_paths[file][package];
         if (ref import_path).len() == 0 {
-            return format "`{shown}` is declared in a package that this one does not depend on: name it under `[dependencies]` in its `hkl.toml` to import its modules";
+            return format "{shown} is declared in a package that this one does not depend on: name it under `[dependencies]` in its `hkl.toml` to import its modules";
         }
-        return format "`{shown}` is declared in a module this file does not import: add `import {import_path};`";
+        return format "{shown} is declared in a module this file does not import: add `import {import_path};`";
     }
     // The module as an import names it: without `.hkl` and what the name says about a
     // target, with `::` between its parts.
-    mut str path = (ref r.file_names[file]).as_str();
+    mut str path = (ref file_names[file]).as_str();
     while ends_with(ref path, ".hkl") {
         path = path[0..(ref path).len() - 4];
     }
@@ -655,7 +662,7 @@ private String out_of_reach(ref Resolver r, ref str name) {
             (borrow module).push_byte(copy b);
         }
     }
-    return format "`{shown}` is declared in a module this file does not import: add `import {module};`";
+    return format "{shown} is declared in a module this file does not import: add `import {module};`";
 }
 
 private void resolve_item(borrow Resolver r, ref Item item) {

@@ -1,0 +1,4 @@
+// `as_bytes` of a `str` is declared in `std::text`, which this file does not import.
+public int text_length(ref str text) {
+    return (ref text).as_bytes().len();
+}
