@@ -1,0 +1,45 @@
+// The smallest number of each type, as the value of a constant, of a module-level
+// variable and of a variant of an enum, works where it is used: it is not the
+// negative of a number the type cannot hold.
+import std::io;
+import std::string;
+
+const int8 low8 = -128;
+const int16 low16 = -32768;
+const int32 low32 = -2147483648;
+const int64 low64 = -9223372036854775808;
+const int low = -9223372036854775808;
+const int32 near32 = -2147483647;
+const int8 minus_one = -1;
+const int32 from_constant = low32;
+const int8 worked_out = -127 - 1;
+
+int8 module8 = -128;
+int32 module32 = -2147483648;
+int64 module64 = -9223372036854775808;
+
+enum Low8: int8 { Least = -128, Most = 127 }
+enum Low32: int32 { Least = -2147483648 }
+enum Low64: int64 { Least = -9223372036854775808 }
+
+int main() {
+    int8 a = low8;
+    int16 b = low16;
+    int32 c = low32;
+    int64 d = low64;
+    int e = low;
+    println(ref format "{a} {b} {c} {d} {e} {near32} {minus_one} {from_constant} {worked_out}");
+    println(ref format "{module8} {module32} {module64}");
+    println(ref format "{Low8::Least as int8} {Low8::Most as int8} {Low32::Least as int32} {Low64::Least as int64}");
+    // Used in arithmetic and compared, they keep their type.
+    int32 above = low32 + 1;
+    bool lowest = c == low32;
+    int8 negated = -(-(-128));
+    int16 cast = (-32768) as int16;
+    println(ref format "{above} {lowest} {negated} {cast}");
+    switch by c {
+        low32 => { println("the smallest int32"); }
+        default => { println("another"); }
+    }
+    return 0;
+}
