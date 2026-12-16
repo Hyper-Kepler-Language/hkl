@@ -415,6 +415,11 @@ private type Checker {
     // The numbers written out that were found not to fit their type, by where they
     // are: each is reported once.
     Map<Span, bool> unfit;
+    // The whole numbers written out in the item being checked that an `int` cannot
+    // hold, by where they are, and those of them that took a type that can (or went
+    // through `as`). One that took no type is an `int`, where it does not fit.
+    Map<Span, String> large_numbers;
+    Map<Span, bool> placed_numbers;
 }
 
 // Checks the types of a module. `block_modes` are the modes that `mode` blocks give
@@ -449,7 +454,7 @@ public Typed check_types_known(ref Module module, ref List<BlockMode> block_mode
         new List<ParLoop>(), 0, new Map<Span, bool>(), new Map<Span, bool>(), false,
         new List<int>(), new List<String>(), new List<int>(), new Map<Span, bool>(), new List<bool>(),
         new Map<String, int>(), new Map<String, bool>(), new Map<String, bool>(), new Map<String, bool>(), false,
-        new Map<Span, bool>());
+        new Map<Span, bool>(), new Map<Span, String>(), new Map<Span, bool>());
     c.info.vector_name = simd_vector_name(ref module);
     collect(borrow c, ref module);
     mut List<String> facts = new List<String>();
@@ -1681,6 +1686,50 @@ private void check_foreign_marks(borrow Checker c, ref Module module, ref Extend
 }
 
 private void check_item(borrow Checker c, ref Module module, copy int index) {
+    check_item_inner(borrow c, ref module, copy index);
+    unplaced_numbers(borrow c);
+}
+
+// A whole number written out that nothing gives a type is an `int` (in `(ref
+// List::of([1, 2])).len()`, `{255:x}`, or the argument of a generic function whose
+// parameter nothing settles), and must fit it like any other.
+private void unplaced_numbers(borrow Checker c) {
+    Map<Span, String> large = replace(borrow c.large_numbers, new Map<Span, String>());
+    Map<Span, bool> placed = replace(borrow c.placed_numbers, new Map<Span, bool>());
+    for (int i in 0..(ref large).len()) {
+        Span span = copy (ref large).key_at(copy i);
+        if (ref placed).contains(ref span) {
+            continue;
+        }
+        String shown = new String((ref large).value_at(copy i));
+        Ty plain = int_ty();
+        unfit(borrow c, ref shown, ref plain, Prim::Int, copy span);
+    }
+}
+
+// The number written out that `as` converts, also with `-` in front.
+private void place_cast_number(borrow Checker c, ref Expr inner) {
+    switch by inner.kind {
+        ExprKind::Int size => { (borrow c.placed_numbers).insert(copy inner.span, true); }
+        ExprKind::Unary (op, deeper) => {
+            if op == UnOp::Neg {
+                (borrow c.placed_numbers).insert(copy inner.span, true);
+                place_cast_number(borrow c, ref deeper);
+            }
+        }
+        default => {}
+    }
+}
+
+// A number written out that took a type of numbers, which says whether it fits.
+private void place_number(borrow Checker c, copy Span span, ref Ty want) {
+    Prim prim = prim_of(ref want);
+    if int_bits(copy prim) > 0 || float_bits(copy prim) > 0 {
+        (borrow c.placed_numbers).insert(copy span, true);
+    }
+}
+
+private void check_item_inner(borrow Checker c, ref Module module, copy int index) {
     switch by module.items[index].kind {
         ItemKind::Fn decl => { check_function(borrow c, ref module, copy c.first_fn[index]); }
         ItemKind::Extern block => {
@@ -2764,7 +2813,10 @@ private void literal_fits(borrow Checker c, ref Module module, ref Expr value, r
         default => {}
     }
     switch by value.kind {
-        ExprKind::Int size => { whole_fits(borrow c, copy size, false, ref want, copy value.span); }
+        ExprKind::Int size => {
+            place_number(borrow c, copy value.span, ref want);
+            whole_fits(borrow c, copy size, false, ref want, copy value.span);
+        }
         ExprKind::Float number => { decimal_fits(borrow c, copy number, ref want, copy value.span); }
         ExprKind::Unary (op, inner) => {
             if op == UnOp::Neg {
@@ -2928,7 +2980,11 @@ private void tail_fits(borrow Checker c, ref Module module, ref Block block, ref
 // `-` in front of a number written out, also more than once: `-128`, `-(-5)`.
 private void negated_fits(borrow Checker c, ref Expr inner, copy bool negative, ref Ty want, copy Span span) {
     switch by inner.kind {
-        ExprKind::Int size => { whole_fits(borrow c, copy size, copy negative, ref want, copy span); }
+        ExprKind::Int size => {
+            place_number(borrow c, copy inner.span, ref want);
+            place_number(borrow c, copy span, ref want);
+            whole_fits(borrow c, copy size, copy negative, ref want, copy span);
+        }
         ExprKind::Float number => {
             float plain = copy number;
             float signed = if negative { -plain; } else { copy plain; };
@@ -3586,7 +3642,12 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
     bool viewed = copy c.viewed_literal;
     c.viewed_literal = false;
     switch by expr.kind {
-        ExprKind::Int value => { return Ty::IntLit; }
+        ExprKind::Int value => {
+            if value > 0x7FFFFFFFFFFFFFFF {
+                (borrow c.large_numbers).insert(copy span, format "{value}");
+            }
+            return Ty::IntLit;
+        }
         ExprKind::Float value => { return Ty::FloatLit; }
         ExprKind::Str value => { return str_ty(); }
         ExprKind::Char value => {
@@ -3673,6 +3734,8 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
             c.taking_address = cast_takes_address(ref to, ref inner);
             Ty from = infer(borrow c, ref module, ref inner);
             c.taking_address = false;
+            // `as` says what becomes of a number written out that does not fit.
+            place_cast_number(borrow c, ref inner);
             type_bounds(borrow c, ref module, ref to, copy span);
             // `(ref place) as ptr<T>` is the address of the place, whatever is there: also
             // that of a C function as a value, which is not turned into a pointer here.
@@ -3739,6 +3802,19 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
         }
         ExprKind::Unary (op, inner) => {
             Ty ty = infer(borrow c, ref module, ref inner);
+            // The smallest `int` is written `-9223372036854775808`; a number with
+            // `-` in front that is smaller still does not fit an `int` as a whole.
+            switch by inner.kind {
+                ExprKind::Int size => {
+                    if op == UnOp::Neg && size >= 0x8000000000000000 {
+                        (borrow c.placed_numbers).insert(copy inner.span, true);
+                        if size > 0x8000000000000000 {
+                            (borrow c.large_numbers).insert(copy span, format "-{size}");
+                        }
+                    }
+                }
+                default => {}
+            }
             return unary(borrow c, ref module, copy op, ref ty, copy span);
         }
         ExprKind::Binary (op, left_side, right_side) => {

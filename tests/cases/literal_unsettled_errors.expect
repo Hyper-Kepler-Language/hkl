@@ -1,0 +1,33 @@
+check: 1
+--- messages
+tests/cases/literal_unsettled_errors.hkl:14:34: error: 18446744073709551615 does not fit in an `int`, which holds -9223372036854775808 to 9223372036854775807
+    |
+ 14 |     int counted = (ref List::of([0xFFFFFFFFFFFFFFFF, 1])).len();
+    |                                  ^^^^^^^^^^^^^^^^^^
+
+tests/cases/literal_unsettled_errors.hkl:15:37: error: 9223372036854775808 does not fit in an `int`, which holds -9223372036854775808 to 9223372036854775807
+    |
+ 15 |     int nested = (ref List::of([(1, 9223372036854775808)])).len();
+    |                                     ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/literal_unsettled_errors.hkl:16:10: error: 18446744073709551615 does not fit in an `int`, which holds -9223372036854775808 to 9223372036854775807
+    |
+ 16 |     same(18446744073709551615);
+    |          ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/literal_unsettled_errors.hkl:17:26: error: 9223372036854775808 does not fit in an `int`, which holds -9223372036854775808 to 9223372036854775807
+    |
+ 17 |     println(ref format "{0x8000000000000000}");
+    |                          ^^^^^^^^^^^^^^^^^^
+
+tests/cases/literal_unsettled_errors.hkl:18:34: error: -18446744073709551615 does not fit in an `int`, which holds -9223372036854775808 to 9223372036854775807
+    |
+ 18 |     int negated = (ref List::of([-0xFFFFFFFFFFFFFFFF])).len();
+    |                                  ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/literal_unsettled_errors.hkl:19:37: error: 18446744073709551614 does not fit in an `int`, which holds -9223372036854775808 to 9223372036854775807
+    |
+ 19 |     int worked_out = (ref List::of([0xFFFFFFFFFFFFFFFF - 1])).len();
+    |                                     ^^^^^^^^^^^^^^^^^^^^^^
+
+6 errors
