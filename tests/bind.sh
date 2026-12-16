@@ -51,6 +51,16 @@ body() {
     sed -n '/^\/\/ ----- types -----$/,$p' "$1"
 }
 
+# The enums of a raw file: the alias of each type that constants have, and the
+# constants. They are the same for every system (C leaves only their sign to the
+# compiler, and bind writes one for all).
+enums() {
+    for name in $(sed -n 's/^public const \([A-Z][A-Za-z0-9_]*\) .*/\1/p' "$1" | sort -u); do
+        grep "^public type $name = " "$1"
+    done
+    grep '^public const [A-Z]' "$1"
+}
+
 said=$("$hklc" bind tests/bind/mapping/mapping.h -o "$package" --check 2>&1) && fine=yes || fine=no
 report 'mapping.h, with --check' $fine "$said"
 [ -f "$package/raw.hkl" ] || exit 1
@@ -117,10 +127,17 @@ if [ $made = yes ]; then
     if [ -z "${NIX_CC:-}" ]; then
         cmp -s "$out/raw-$other.actual" "$here/mapping/raw-$other.expect" || same=no
     fi
-    if [ $same = yes ] && cmp -s "$lib" "$out/mine.hkl" && cmp -s "$out/before.txt" "$out/after.txt" && grep -q "So it is $file" "$package/$file"; then
+    if [ $same = yes ] && cmp -s "$lib" "$out/mine.hkl" && cmp -s "$out/before.txt" "$out/after.txt" && tr '\n' ' ' < "$package/$file" | sed 's|  *// *| |g' | grep -q "So it is $file"; then
         report "$file is as on that system, and raw.hkl and lib.hkl stay" yes
     else
         report "$file is as on that system, and raw.hkl and lib.hkl stay" no "  what was made is in $out/raw-$other.actual"
+    fi
+    enums "$package/raw.hkl" > "$out/enums-$system.txt"
+    enums "$package/$file" > "$out/enums-$other.txt"
+    if [ -s "$out/enums-$system.txt" ] && cmp -s "$out/enums-$system.txt" "$out/enums-$other.txt"; then
+        report "the enums of raw.hkl and $file are the same" yes
+    else
+        report "the enums of raw.hkl and $file are the same" no "  see $out/enums-$system.txt and $out/enums-$other.txt"
     fi
     said=$("$hklc" linked --target $triple "$lib" 2>&1)
     if echo "$said" | grep -q "^file [0-9]* $file " && ! echo "$said" | grep -q "^file [0-9]* raw.hkl "; then

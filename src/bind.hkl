@@ -329,9 +329,9 @@ private int bind_with(ref BindOptions o, ref List<String> clang, ref str whole, 
     (borrow head).push_str(ref format "// C compiler: {version}\n");
     if o.has_target {
         String target = file_target();
-        push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign, the type of an enum and the layout of structs differ between systems. So it is {raw_name}, the file of the module `raw` that `import raw;` takes when a program is built for {target}; another target gets a file made for it (`--target`).");
+        push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign and the layout of structs differ between systems. So it is {raw_name}, the file of the module `raw` that `import raw;` takes when a program is built for {target}; another target gets a file made for it (`--target`).");
     } else {
-        push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign, the type of an enum and the layout of structs differ between systems, so another one gets a file of its own made for it with `--target`, such as raw.linux-x64.hkl, which `import raw;` takes for that target.");
+        push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign and the layout of structs differ between systems, so another one gets a file of its own made for it with `--target`, such as raw.linux-x64.hkl, which `import raw;` takes for that target.");
     }
     mut List<CheckLine> checks = new List<CheckLine>();
     mut List<String> left_out = new List<String>();

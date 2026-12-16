@@ -381,7 +381,9 @@ extend Number {
 }
 
 // enum color
-public type Color = uint32;
+// C leaves the sign of an enum to the compiler: `unsigned int` here. It is `int32`
+// on every system, and C gets the same bits.
+public type Color = int32;
 
 // typedef mode
 public type Mode = int32;
@@ -390,7 +392,9 @@ public type Mode = int32;
 public type Big = uint32;
 
 // enum flags
-public type Flags = uint32;
+// C leaves the sign of an enum to the compiler: `unsigned int` here. It is `int32`
+// on every system, and C gets the same bits.
+public type Flags = int32;
 
 // typedef byte_t
 public type Byte_t = uint8;

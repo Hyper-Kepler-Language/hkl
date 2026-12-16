@@ -4654,13 +4654,24 @@ How C becomes hkl:
   hides (see "Variables and mutability"); two parameters of one function with the
   same name, or one named by a word of the language, get `_` too.
 - An enum of C is open: C may give a value that none of its names has, and flags are
-  combined with `|`. So it is an alias of its type of number, which clang gives (an
-  `enum` of C is `int` on Windows, and `unsigned int` elsewhere when no value is
-  negative), and a constant for each name. Two names for one number are two
-  constants. An enum with numbers of hkl would hold an unknown value safely too, but
-  hkl could not make a combination of flags or a value that only a newer library
-  knows, and the names would be written `E::Name` instead of C's `NAME`. The safe
-  layer can make one where the values are known.
+  combined with `|`. So it is an alias of a type of number and a constant for each
+  name. Two names for one number are two constants. An enum with numbers of hkl would
+  hold an unknown value safely too, but hkl could not make a combination of flags or
+  a value that only a newer library knows, and the names would be written `E::Name`
+  instead of C's `NAME`. The safe layer can make one where the values are known.
+- The type of number is the same on every system. C leaves the sign of an enum
+  without a fixed type to the compiler: MSVC makes it `int`, GCC and clang `unsigned
+  int` when no value is negative. Only the sign differs, not the size, and C gives
+  each name the type `int`. So an enum of 4 bytes is `int32` when all its values fit
+  one, else `uint32` when none is negative, on every system; a comment says so where
+  the compiler of the target gives it the other sign. The bits C gets and gives are
+  the same either way: a 32-bit number goes to C and comes back as its 32 bits, and a
+  value of C above the largest `int32` that no name has is negative in hkl, which `as
+  uint32` gives back. So one `lib.hkl` passes the constants to C, and compares what C
+  gives with them, the same way for every target. An enum with a fixed type (`enum E :
+  uint8_t`) has that type, and one whose values need more than 4 bytes, or that has
+  negative values and values above the largest `int32`, has the type the compiler of
+  the target gives it.
 - A macro without parameters whose value clang works out to a whole number, a number
   with a fraction or a text is a constant, of the type C gives the value. So is one
   whose value is a whole number made a pointer or a pointer to a function, like
@@ -4715,16 +4726,18 @@ How C becomes hkl:
   a value is left out.
 - Left out, and listed at the end of `raw.hkl` with the reason: a function that takes
   or gives as a value what hkl would not pass as C does (above), one that takes a
-  `va_list`, one whose body is in the header (`static inline`: the library has no
-  such function), a variable of each thread (`_Thread_local`, which hkl has no
-  declaration for) or of the header itself (`static`), a typedef of a type hkl cannot
-  write (a function type itself, not a pointer to one), and a function or a variable
-  that needs one.
+  `va_list` (a pointer to one, `va_list *`, is a `ptr<uint8>` like a pointer to
+  anything else hkl cannot write: C takes NULL there), one whose body is in the
+  header (`static inline`: the library has no such function), a variable of each
+  thread (`_Thread_local`, which hkl has no declaration for) or of the header itself
+  (`static`), a typedef of a type hkl cannot write (a function type itself, not a
+  pointer to one), and a function or a variable that needs one.
 
 The target:
 
-- `raw.hkl` is made for one target: the size of `long`, whether `char` has a sign, the
-  type of an enum and the layout of structs differ between systems, and a header may
+- `raw.hkl` is made for one target: the size of `long`, whether `char` has a sign and
+  the layout of structs differ between systems (the type of an enum does not, see
+  above), and a header may
   declare other things for another one. It is made for the system the command runs
   on, or for what `--target` names, as `hklc build --target` does: `hklc bind
   --target x86_64-linux-gnu zlib.h`.

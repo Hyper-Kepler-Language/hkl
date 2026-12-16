@@ -1791,6 +1791,14 @@ private void write_record(borrow String out, borrow Bind b, borrow Out o, copy i
 
 // The number type of the values of enum `e`: what clang says about its size and sign,
 // else what its values need.
+//
+// C leaves the sign of an enum without a fixed type to the compiler: MSVC makes it
+// `int`, GCC and clang `unsigned int` when no value is negative. An enum of 4 bytes is
+// therefore `int32` on every system when all its values fit one (C gives each of its
+// names the type `int`), else `uint32` when none is negative: the bits C gets and gives
+// are the same, so one safe layer serves every system. Only an enum with negative
+// values and values above the largest `int32` keeps what the compiler of the target
+// says, as its size differs too.
 private void enum_number(borrow Bind b, borrow Out o, copy int e) {
     int size = fact(ref o, ref format "hkl_bind_e{e}_size");
     int signed = fact(ref o, ref format "hkl_bind_e{e}_signed");
@@ -1798,6 +1806,12 @@ private void enum_number(borrow Bind b, borrow Out o, copy int e) {
         str sign = if signed == 1 { "int"; } else { "uint"; };
         o.enum_numbers[e] = format "{sign}{size * 8}";
         o.enum_sizes[e] = copy size;
+        if size == 4 && (ref b.enums[e].fixed).len() == 0 {
+            String same = number_for_every_system(ref b, copy e);
+            if (ref same).len() > 0 {
+                o.enum_numbers[e] = move same;
+            }
+        }
         return;
     }
     // An enum without a name: C gives its values the type `int` while they fit.
@@ -1820,6 +1834,37 @@ private void enum_number(borrow Bind b, borrow Out o, copy int e) {
         o.enum_numbers[e] = if negative { new String("int64"); } else { new String("uint64"); };
         o.enum_sizes[e] = 8;
     }
+}
+
+// The number type of enum `e` of 4 bytes on every system: `int32` when all its values
+// fit one, else `uint32` when none is negative; empty when neither is so, or a value is
+// not known.
+private String number_for_every_system(ref Bind b, copy int e) {
+    mut bool fits = true;
+    mut bool negative = false;
+    for (CConstant constant in ref b.enums[e].constants) {
+        switch by parse_int((ref constant.value).as_str()) {
+            some n => {
+                if n < 0 {
+                    negative = true;
+                }
+                if n < -2147483648 || n > 2147483647 {
+                    fits = false;
+                }
+                if n > 4294967295 {
+                    return new String("");
+                }
+            }
+            none => { return new String(""); }
+        }
+    }
+    if fits {
+        return new String("int32");
+    }
+    if negative {
+        return new String("");
+    }
+    return new String("uint32");
 }
 
 // A whole number (in decimal) as a value of the number type `number` takes it: wrapped
@@ -1870,6 +1915,15 @@ private void write_enum(borrow String out, borrow String constants, borrow Bind 
             (borrow c_words).push_str(ref format "typedef {typedef_name}");
         }
         push_origin(borrow out, ref b, (ref c_words).as_str(), (ref b.enums[e].file).as_str(), copy b.enums[e].own);
+        // Where the compiler of this target gives it the other sign (see `enum_number`).
+        if (ref b.enums[e].fixed).len() == 0 && fact(ref o, ref format "hkl_bind_e{e}_size") == 4 {
+            str c_sign = if fact(ref o, ref format "hkl_bind_e{e}_signed") == 1 { "int"; } else { "unsigned int"; };
+            bool c_signed = c_sign == "int";
+            bool written_signed = (ref number).as_str() == "int32";
+            if c_signed != written_signed {
+                (borrow out).push_str(ref format "// C leaves the sign of an enum to the compiler: `{c_sign}` here. It is `{number}`\n// on every system, and C gets the same bits.\n");
+            }
+        }
         (borrow out).push_str(ref format "public type {name} = {number};\n\n");
     }
     if (ref b.enums[e].constants).len() == 0 {

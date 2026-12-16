@@ -385,7 +385,9 @@ public type Color = int32;
 public type Mode = int32;
 
 // enum big, typedef big
-public type Big = int32;
+// C leaves the sign of an enum to the compiler: `int` here. It is `uint32`
+// on every system, and C gets the same bits.
+public type Big = uint32;
 
 // enum flags
 public type Flags = int32;
@@ -432,7 +434,7 @@ public const int32 anon_limit = 64;   // ANON_LIMIT
 
 // Big
 public const Big big_one = 1;   // BIG_ONE
-public const Big big_high = -2147483648;   // BIG_HIGH
+public const Big big_high = 2147483648;   // BIG_HIGH
 
 // Flags
 public const Flags flag_a = 1;   // FLAG_A
