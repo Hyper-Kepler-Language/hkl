@@ -13,7 +13,7 @@
       flake = false;
     };
     lsp = {
-      url = "github:Hyper-Kepler-Language/hkl-lsp/340ed272a09a2ae50c76f6c0d45db877d6913866";
+      url = "github:Hyper-Kepler-Language/hkl-lsp/c2c4e37d768eab8b9abb8e80b2460f587f34dfdc";
       flake = false;
     };
     examples = {
