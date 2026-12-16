@@ -260,6 +260,92 @@ String package_root(ref str dir) {
     return new String(ref dir);
 }
 
+// ----- the files of the standard library -----
+
+// A path from the root, with `/` between its parts and without `.` and `name/..`: a
+// path that is not one is taken from the current directory.
+private String absolute_path(ref str path) {
+    String plain = slashes(ref path);
+    if is_absolute(ref plain) {
+        return plain_path(ref plain);
+    }
+    switch by current_dir() {
+        ok here => {
+            return plain_path(ref join_path(ref slashes(ref here), ref plain));
+        }
+        error => {}
+    }
+    return plain_path(ref plain);
+}
+
+// Whether two paths that `absolute_path` gave name one place. Windows does not tell
+// capitals from small letters in a path.
+private bool same_place(ref str first, ref str second) {
+    if on_windows() {
+        return (ref to_lower(ref first)).equals(ref to_lower(ref second));
+    }
+    return first == second;
+}
+
+// The directory of the standard library that a file is part of, with `/` between its
+// parts, or an empty text for a file of a program. A file of the standard library is
+// checked as part of it: with the other files of that directory as the standard
+// library, and with what they declare for the whole library, without `public`, in reach.
+//
+// The directory a file is in is one of the standard library when
+// - `HKL_STD` names it: the compiler reads the standard library from there, or
+// - it holds `builtin.hkl` and the file of every module of the standard library that
+//   the compiler knows, from `io.hkl` to `library.hkl`: a checkout of hkl-stdlib, the
+//   `std` of a checkout of hkl, or a copy of one.
+// A program cannot be taken for the standard library by giving a file a name of one
+// of its modules: it would need all of them, and `builtin.hkl` beside them.
+public String std_dir_of(ref str file) {
+    String path = slashes(ref file);
+    if !ends_with(ref path, ".hkl") {
+        return new String("");
+    }
+    mut String dir = new String(".");
+    if has_parent(ref path) && last_slash(ref path) >= 0 {
+        dir = parent(ref path);
+    }
+    switch by env_var("HKL_STD") {
+        some named => {
+            if (ref named).len() > 0 && same_place(ref absolute_path(ref named), ref absolute_path(ref dir)) {
+                return new String(ref dir);
+            }
+        }
+        none => {}
+    }
+    if !file_exists(ref join_path(ref dir, "builtin.hkl")) {
+        return new String("");
+    }
+    for (int i in 0..std_count) {
+        str name = std_name(copy i);
+        if !file_exists(ref join_path(ref dir, ref format "{name}.hkl")) {
+            return new String("");
+        }
+    }
+    return dir;
+}
+
+// What identifies a file of the standard library among the files of a program:
+// `builtin` for `builtin.hkl`, `std:list` for `list.hkl`. The modules that import it
+// name it the same way, so it is read only once.
+public String std_key(ref str file) {
+    String path = slashes(ref file);
+    str whole = (ref path).as_str();
+    int from = last_slash(ref whole) + 1;
+    mut int to = (ref whole).len();
+    if ends_with(ref whole, ".hkl") {
+        to -= 4;
+    }
+    str name = whole[from..to];
+    if name == "builtin" {
+        return new String("builtin");
+    }
+    return format "std:{name}";
+}
+
 // ----- packages -----
 
 // Adds the texts between quotes in `value` to a list, each below `root` if one is given.
@@ -462,8 +548,13 @@ bool read_into(ref str path, borrow String text) {
 
 // A module of the standard library that still has to be read. The standard library
 // is part of the compiler; if `HKL_STD` names a directory, it is read from there
-// instead.
-private Pending std_pending(ref str key, ref str module_name) {
+// instead. For a program that is a file of the standard library, it is read from that
+// file's directory, `std_dir`.
+private Pending std_pending(ref str key, ref str module_name, ref str std_dir) {
+    if (ref std_dir).len() > 0 {
+        String path = join_path(ref std_dir, ref format "{module_name}.hkl");
+        return new Pending(new String(ref key), format "std/{module_name}.hkl", move path, false, -1);
+    }
     switch by env_var("HKL_STD") {
         some dir => {
             String path = join_path(ref slashes(ref dir), ref format "{module_name}.hkl");
@@ -491,7 +582,9 @@ public String dir_of(ref str file) {
 // - If `a` is a dependency of the package, the rest is looked up in that package.
 //   `import a;` alone is the dependency's `lib.hkl`.
 // - Otherwise the path is looked up from the root of the package itself.
-private String find_module(ref List<String> segments, copy int package, borrow List<Package> packages, ref PackageGraph graph, ref str main_root, borrow List<Pending> queue, borrow String key) {
+//
+// `std_dir` is where the standard library is read from, as `std_pending` says.
+private String find_module(ref List<String> segments, copy int package, borrow List<Package> packages, ref PackageGraph graph, ref str main_root, ref str std_dir, borrow List<Pending> queue, borrow String key) {
     mut String written = new String("");
     for (int i in 0..(ref segments).len()) {
         if i > 0 {
@@ -510,7 +603,7 @@ private String find_module(ref List<String> segments, copy int package, borrow L
         for (int i in 0..std_count) {
             if (ref wanted).len() > 0 && (ref wanted).equals(std_name(copy i)) {
                 (borrow key).push_str(ref format "std:{wanted}");
-                (borrow queue).push(std_pending(ref key, ref wanted));
+                (borrow queue).push(std_pending(ref key, ref wanted, ref std_dir));
                 return new String("");
             }
         }
@@ -613,7 +706,14 @@ public Loaded load_with(ref str main_file, ref str added) {
     if has_parent(ref main_path) && last_slash(ref main_path) >= 0 {
         dir = parent(ref main_path);
     }
-    String root = package_root(ref dir);
+    // A file of the standard library is checked as the module of the standard library
+    // it is, among the other files of its directory; it belongs to no package.
+    String std_dir = std_dir_of(ref main_path);
+    bool in_std = (ref std_dir).len() > 0;
+    mut String root = new String(ref std_dir);
+    if !in_std {
+        root = package_root(ref dir);
+    }
     // The packages of the program, those taken with git fetched if they are not in
     // the cache yet. What is wrong with them is not about a file of the program.
     PackageGraph graph = package_graph(ref root, Fetching::Missing, ref new List<String>());
@@ -636,8 +736,14 @@ public Loaded load_with(ref str main_file, ref str added) {
     mut List<List<Wanted>> wanted = new List<List<Wanted>>();
 
     mut List<Pending> queue = new List<Pending>();
-    (borrow queue).push(new Pending(new String("main"), new String(ref main_file), new String(ref main_path), false, 0));
-    (borrow queue).push(std_pending("builtin", "builtin"));
+    mut String main_key = new String("main");
+    mut int main_package = 0;
+    if in_std {
+        main_key = std_key(ref main_path);
+        main_package = -1;
+    }
+    (borrow queue).push(new Pending(new String(ref main_key), new String(ref main_file), new String(ref main_path), false, copy main_package));
+    (borrow queue).push(std_pending("builtin", "builtin", ref std_dir));
     mut int next_start = 0;
     // What the unit of every file is named after.
     mut List<Pending> read_files = new List<Pending>();
@@ -655,7 +761,7 @@ public Loaded load_with(ref str main_file, ref str added) {
             (borrow errors).push(problem(ref format "cannot read `{path}`", new Span(0, 0)));
             continue;
         }
-        if (ref pending.key).equals("main") {
+        if (ref pending.key).equals(ref main_key) {
             (borrow text).push_str(ref added);
         }
         int start = copy next_start;
@@ -678,7 +784,7 @@ public Loaded load_with(ref str main_file, ref str added) {
             switch by item.kind {
                 ItemKind::Import decl => {
                     mut String key = new String("");
-                    String wrong = find_module(ref decl.path, copy pending.package, borrow packages, ref graph, ref root, borrow queue, borrow key);
+                    String wrong = find_module(ref decl.path, copy pending.package, borrow packages, ref graph, ref root, ref std_dir, borrow queue, borrow key);
                     if (ref wrong).len() > 0 {
                         (borrow errors).push(problem(ref wrong, copy item.span));
                     } else {

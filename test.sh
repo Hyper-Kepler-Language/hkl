@@ -1,8 +1,9 @@
 #!/bin/sh
 # Runs the tests of the compiler.
 #
-#   ./test.sh                  all cases in tests/cases, the examples, the libraries, bind,
-#                              the packages taken with git and the cache of checked units
+#   ./test.sh                  all cases in tests/cases, the examples, the files of std,
+#                              the libraries, bind, the packages taken with git and the cache
+#                              of checked units
 #   ./test.sh --accept         write what the compiler does now to the .expect files
 #   ./test.sh switch           only the cases whose name contains "switch"
 #   ./test.sh --sanitize address   only the cases, every program built with --sanitize address
@@ -46,6 +47,14 @@ if ! "$hklc" check tests/fuzz/main.hkl > /dev/null 2>&1; then
     echo "FAILED tests/fuzz/main.hkl is not accepted"
     bad=$((bad + 1))
 fi
+
+# Every file of the standard library is accepted, checked as part of it.
+for file in std/*.hkl; do
+    if ! "$hklc" check "$file" > /dev/null 2>&1; then
+        echo "FAILED $file is not accepted"
+        bad=$((bad + 1))
+    fi
+done
 
 # Libraries built by the compiler, used from C and from hkl (tests/libraries.sh).
 libraries=0

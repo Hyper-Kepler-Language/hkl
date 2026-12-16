@@ -2091,6 +2091,12 @@ The standard library:
   error that names the import to add.
 - The standard library is a package of its own, so a program sees only its `public`
   declarations. Its files share their other helpers among themselves.
+- A file of the standard library itself, as `hklc check` and the language server get
+  it, is checked as part of the standard library: as the module it is, with the other
+  files of its directory as the rest of the library. A file is one of the standard
+  library when its directory is the one `HKL_STD` names, or holds `builtin.hkl` and
+  the file of every module of the standard library: a checkout of hkl-stdlib, or `std/`
+  of hkl. A file of a program named like a module, `memory.hkl`, stays the program's.
 - Only what belongs to the language itself needs no import: `Error` (behind `T!`),
   `Equal` and `Ordered` (behind `==` and `<`) with their implementations for the
   primitive types, `Drop`, `Deepcopy`, `From`, `Zero`, the methods of `str` (`len`,

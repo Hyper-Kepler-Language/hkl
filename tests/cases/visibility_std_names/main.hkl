@@ -1,0 +1,9 @@
+// A program with files named like those of the standard library, `builtin.hkl` and
+// `memory.hkl`, is still a program: what the standard library shares among its own
+// files, such as `hkl_size_add`, stays out of its reach.
+import builtin;
+import memory;
+
+int main() {
+    return doubled(one());
+}

@@ -1,7 +1,8 @@
 # Runs the tests of the compiler.
 #
-#   .\test.ps1                 all cases in tests\cases, the examples, the libraries, bind,
-#                              the packages taken with git and the cache of checked units
+#   .\test.ps1                 all cases in tests\cases, the examples, the files of std,
+#                              the libraries, bind, the packages taken with git and the cache
+#                              of checked units
 #   .\test.ps1 -Accept         write what the compiler does now to the .expect files
 #   .\test.ps1 -Only switch    only the cases whose name contains "switch"
 #   .\test.ps1 -Sanitize address   only the cases, every program built with --sanitize address:
@@ -60,6 +61,15 @@ try {
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FAILED tests/fuzz/main.hkl is not accepted"
         $bad += 1
+    }
+
+    # Every file of the standard library is accepted, checked as part of it.
+    foreach ($file in Get-ChildItem std -Filter *.hkl) {
+        & $hklc check "std/$($file.Name)" *> $null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "FAILED std/$($file.Name) is not accepted"
+            $bad += 1
+        }
     }
 
     # Libraries built by the compiler, used from C and from hkl (tests\libraries.ps1).

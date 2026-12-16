@@ -466,3 +466,30 @@ jobs:
           gh pr create --base main --head "$branch" --title "Build the compiler with $tag" \
             --body "The release $tag becomes stage 0: src/ may now use what it has." \
             || { echo "no pull request could be made: write this into stage0 on main:"; cat stage0; exit 1; }
+
+      # The repositories that follow a release learn of it at once: hkl-lsp publishes
+      # the extension, hkl-llvm-bootstrap takes the IR, the website is built from it.
+      # Each also checks on a timer, so without the token (a secret of this repository
+      # that may write the contents of those three) they only learn of it later.
+      - name: Tell the repositories that follow a release
+        if: ${{ !contains(github.ref_name, '-') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_DISPATCH_TOKEN }}
+        run: |
+          set -u
+          if [ -z "$GH_TOKEN" ]; then
+            echo "no RELEASE_DISPATCH_TOKEN: the repositories find the release on their own timers"
+            exit 0
+          fi
+          failed=0
+          for repo in hkl-lsp hkl-llvm-bootstrap Hyper-Kepler-Language.github.io; do
+            if gh api "repos/Hyper-Kepler-Language/$repo/dispatches" -f event_type=release \
+                -f "client_payload[tag]=$GITHUB_REF_NAME" > /dev/null; then
+              echo "told $repo of $GITHUB_REF_NAME"
+            else
+              echo "could not tell $repo"
+              failed=1
+            fi
+          done
+          exit $failed
