@@ -25,5 +25,7 @@ one by one: true true
 utf16: 97 233 8364 55357 56832
 and back: true
 half a pair is refused: true true
+mended: a😀�b�, the same as the strict way where it is whole: true
+mended alone: [a�] [��]
 bytes: 10, the first 97, the last 128
 --- messages

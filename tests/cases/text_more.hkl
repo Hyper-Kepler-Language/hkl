@@ -91,6 +91,11 @@ void characters() {
         error why => why == Error::InvalidData,
     };
     println(ref format "half a pair is refused: {first} {second}");
+    // The lossy way mends instead: every half that stands alone is one U+FFFD.
+    uint16[6] broken = [97, 55357, 56832, 56832, 98, 55357];
+    String mended = from_utf16_lossy(ref broken);
+    println(ref format "mended: {mended}, the same as the strict way where it is whole: {from_utf16_lossy((ref wide).as_slice()) == text}");
+    println(ref format "mended alone: [{from_utf16_lossy(ref lonely)}] [{from_utf16_lossy(ref swapped)}]");
     uint8[] bytes = (ref text).as_bytes();
     println(ref format "bytes: {(ref bytes).len()}, the first {bytes[0]}, the last {bytes[9]}");
 }
