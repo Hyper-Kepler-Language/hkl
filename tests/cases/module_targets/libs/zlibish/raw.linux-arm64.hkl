@@ -1,0 +1,5 @@
+// The raw layer of `zlibish` for linux on arm64.
+
+public bool fits() {
+    return !on_windows() && !on_macos();
+}

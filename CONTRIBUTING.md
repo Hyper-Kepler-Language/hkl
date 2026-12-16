@@ -81,7 +81,12 @@ standard library inside itself otherwise.
   program calls `mapping.c` through it. raw.hkl differs between systems (`long`,
   `char`, how C types an enum), so it is compared with `raw-windows.expect` or
   `raw-linux.expect`; after a change to what `bind` writes, copy the new one from
-  `build/bind` and look at the difference before you keep it; `tests/packages.sh`
+  `build/bind` and look at the difference before you keep it. It also binds for the
+  other one of those two systems with `--target`, which writes `raw.linux-x64.hkl`
+  or `raw.windows-x64.hkl`, and compares that with its `.expect` too;
+  `tests/targets.sh` (`tests/targets.ps1`): a package with a file of `raw` for some
+  targets only, checked and turned into IR for several with `--target`, so that
+  every target is asked for on every machine; `tests/packages.sh`
   (`tests/packages.ps1`): packages taken with git from repositories that it makes,
   with tags, reached with `file://`. It needs `git`, and no network; and
   `tests/cache.sh` (`tests/cache.ps1`): programs in `tests/cache` whose files change

@@ -11,6 +11,7 @@ import std::map;
 import std::string;
 import std::text;
 import ast;
+import target;
 import token;
 
 // The mode a `mode` block gives to a variable written without one, by the span of
@@ -637,14 +638,17 @@ private String out_of_reach(ref Resolver r, ref str name) {
         }
         return format "`{shown}` is declared in a module this file does not import: add `import {import_path};`";
     }
-    // The module as an import names it: without `.hkl`, with `::` between its parts.
+    // The module as an import names it: without `.hkl` and what the name says about a
+    // target, with `::` between its parts.
     mut str path = (ref r.file_names[file]).as_str();
     while ends_with(ref path, ".hkl") {
         path = path[0..(ref path).len() - 4];
     }
+    String named_text = without_target(ref path);
+    str named = (ref named_text).as_str();
     mut String module = new String("");
-    for (int i in 0..(ref path).len()) {
-        uint8 b = (ref path).byte(copy i);
+    for (int i in 0..(ref named).len()) {
+        uint8 b = (ref named).byte(copy i);
         if b == '/' || b == '\\' {
             (borrow module).push_str("::");
         } else {

@@ -1,8 +1,11 @@
 // The system a program is built for: the one the compiler runs on, or what
 // `--target` names. The parser asks which C name a system has for a function, the
-// code generator what `on_windows()` and `on_macos()` are in the program, and the
-// driver how such a program is linked.
+// code generator what `on_windows()` and `on_macos()` are in the program, the driver
+// how such a program is linked, and loading which file of a module is the one for
+// the target (`raw.linux-x64.hkl`, `raw.linux.hkl` or `raw.hkl`).
 
+import std::fs;
+import std::list;
 import std::string;
 import std::text;
 
@@ -118,6 +121,24 @@ bool has_target() {
     return target_number != 0;
 }
 
+// Whether the program is built for the machine the compiler runs on: no `--target`,
+// or one that names its system and its processor. Such a program runs here.
+bool target_is_here() {
+    if target_number == 0 {
+        return true;
+    }
+    mut int here = 2;
+    if on_windows() {
+        here = 1;
+    } else if on_macos() {
+        here = 3;
+    }
+    if target_number != here {
+        return false;
+    }
+    return processor_number != 3 && processor_number == own_processor();
+}
+
 // The text after `--target`; empty without one.
 String target_triple() {
     return new String(ref target_text);
@@ -158,4 +179,197 @@ bool target_codeview() {
     }
     String lower = to_lower(ref target_text);
     return !contains(ref lower, "gnu") && !contains(ref lower, "mingw");
+}
+
+// ----- the files of a module for one target -----
+//
+// A module may have a file for each target: `NAME.SYSTEM-PROCESSOR.hkl` or
+// `NAME.SYSTEM.hkl` beside, or instead of, `NAME.hkl`, with the words that `as "name"`
+// takes for a system and a processor. `import NAME;` takes the most specific one
+// there is for the target.
+
+// The target as the name of a file of a module says it: `linux-x64`, or only the
+// system when the processor is not known (`--target linux`).
+public String file_target() {
+    str system = target_system();
+    str processor = target_processor();
+    if (ref processor).len() == 0 {
+        return new String(ref system);
+    }
+    return format "{system}-{processor}";
+}
+
+// Whether a word is a system as the name of a file of a module says it.
+private bool system_word(ref str word) {
+    return word == "windows" || word == "linux" || word == "macos";
+}
+
+// Whether what comes between the name of a module and `.hkl` in the name of a file
+// names a target: a system, or a system and a processor with `-` between them.
+private bool target_word(ref str word) {
+    if system_word(ref word) {
+        return true;
+    }
+    switch by find(ref word, "-") {
+        some at => {
+            str system = word[0..at];
+            str processor = word[(at + 1)..(ref word).len()];
+            return system_word(ref system) && (processor == "x64" || processor == "arm64");
+        }
+        none => {}
+    }
+    return false;
+}
+
+// Where the last `/` or `\` of a path is, or -1.
+private int last_separator(ref str path) {
+    mut int found = -1;
+    for (int i in 0..(ref path).len()) {
+        uint8 b = (ref path).byte(copy i);
+        if b == '/' || b == '\\' {
+            found = copy i;
+        }
+    }
+    return found;
+}
+
+// A path without `.hkl` without what its last part says about a target: `geo/raw`
+// for `geo/raw.linux-x64`. A path whose last part names no target stays as it is.
+public String without_target(ref str path) {
+    int from = last_separator(ref path) + 1;
+    str last = path[from..(ref path).len()];
+    switch by find(ref last, ".") {
+        some at => {
+            str word = last[(at + 1)..(ref last).len()];
+            if target_word(ref word) {
+                return new String(path[0..(from + at)]);
+            }
+        }
+        none => {}
+    }
+    return new String(ref path);
+}
+
+// What the directory of a module has for it.
+public type ModuleFile {
+    // The name of the module: the last part of the path it was looked up by.
+    public String stem;
+    // The file for the target being built for, or an empty text if none fits.
+    public String path;
+    // The names of the files of the module for one target, as `raw.linux-x64.hkl`.
+    public List<String> targets;
+    // The names of the files that have a word after the module's name that names no
+    // target, as `raw.freebsd.hkl`.
+    public List<String> unknown;
+}
+
+// Looks up the file of a module for the target: `base` is its path without `.hkl`,
+// `geometry/shapes`. Takes `base.SYSTEM-PROCESSOR.hkl` if it is there, else
+// `base.SYSTEM.hkl`, else `base.hkl`.
+public ModuleFile module_file(ref str base) {
+    int slash = last_separator(ref base);
+    str stem = base[(slash + 1)..(ref base).len()];
+    mut ModuleFile out = new ModuleFile(new String(ref stem), new String(""), new List<String>(), new List<String>());
+    mut String dir = new String(".");
+    if slash == 0 {
+        dir = new String("/");
+    } else if slash > 0 {
+        dir = new String(base[0..slash]);
+    }
+    String prefix = format "{stem}.";
+    switch by list_dir(ref dir) {
+        ok names => {
+            for (int i in 0..(ref names).len()) {
+                str name = (ref names[i]).as_str();
+                int from = (ref prefix).len();
+                int to = (ref name).len() - 4;
+                if to <= from || !starts_with(ref name, ref prefix) || !ends_with(ref name, ".hkl") {
+                    continue;
+                }
+                str word = name[from..to];
+                if target_word(ref word) {
+                    (borrow out.targets).push(new String(ref name));
+                } else {
+                    (borrow out.unknown).push(new String(ref name));
+                }
+            }
+        }
+        error => {}
+    }
+    str system = target_system();
+    str processor = target_processor();
+    if (ref processor).len() > 0 {
+        String specific = format "{base}.{system}-{processor}.hkl";
+        if file_exists(ref specific) {
+            out.path = move specific;
+            return out;
+        }
+    }
+    String general = format "{base}.{system}.hkl";
+    if file_exists(ref general) {
+        out.path = move general;
+        return out;
+    }
+    String plain = format "{base}.hkl";
+    if file_exists(ref plain) {
+        out.path = move plain;
+    }
+    return out;
+}
+
+// Names of files as a sentence writes them: "`a`", "`a` and `b`", "`a`, `b` and `c`".
+private String listed_files(ref List<String> names) {
+    mut String out = new String("");
+    int count = (ref names).len();
+    for (int i in 0..count) {
+        if i > 0 && i == count - 1 {
+            (borrow out).push_str(" and ");
+        } else if i > 0 {
+            (borrow out).push_str(", ");
+        }
+        ref String name = ref names[i];
+        (borrow out).push_str(ref format "`{name}`");
+    }
+    return out;
+}
+
+// What is wrong with the files that `module_file` found for a module, or an empty
+// text. `module` says which module it is, as in "the module `raw` of the package
+// `zlib`".
+// - A file whose name has a word after the module's name that names no target is
+//   wrong, whether or not another file fits: it is for no target, and would be
+//   taken for none.
+// - Files for other targets and none for this one: the program cannot be built for
+//   this target.
+public String module_file_problem(ref ModuleFile found, ref str module) {
+    ref String stem = ref found.stem;
+    int unknown = (ref found.unknown).len();
+    if unknown > 0 {
+        String files = listed_files(ref found.unknown);
+        str names = if unknown == 1 { "names no target that hkl knows, so it is no file"; } else { "name no target that hkl knows, so they are no files"; };
+        return format "{files} {names} of {module}: after the name of the module comes the system, `windows`, `linux` or `macos`, and for one processor only `-x64` or `-arm64` after that, as in `{stem}.linux-x64.hkl`";
+    }
+    if (ref found.path).len() > 0 || (ref found.targets).len() == 0 {
+        return new String("");
+    }
+    String target = file_target();
+    String files = listed_files(ref found.targets);
+    str there = if (ref found.targets).len() == 1 { "there is"; } else { "there are"; };
+    str processor = target_processor();
+    if (ref stem).equals("raw") && (ref processor).len() > 0 {
+        str machine = if processor == "arm64" { "aarch64"; } else { "x86_64"; };
+        str system = target_system();
+        mut str rest = "linux-gnu";
+        if system == "windows" {
+            rest = "windows-msvc";
+        } else if system == "macos" {
+            rest = "apple-macos";
+        }
+        return format "{module} has no file for {target}: {there} {files}; `hklc bind --target {machine}-{rest}` makes one";
+    }
+    if (ref processor).len() > 0 {
+        str system = target_system();
+        return format "{module} has no file for {target}: {there} {files}; add `{stem}.{target}.hkl`, `{stem}.{system}.hkl` or `{stem}.hkl`";
+    }
+    return format "{module} has no file for {target}: {there} {files}; add `{stem}.{target}.hkl` or `{stem}.hkl`";
 }

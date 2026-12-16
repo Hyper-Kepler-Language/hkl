@@ -483,7 +483,7 @@ jobs:
             exit 0
           fi
           failed=0
-          for repo in hkl-lsp hkl-llvm-bootstrap Hyper-Kepler-Language.github.io; do
+          for repo in hkl-lsp hkl-llvm-bootstrap Hyper-Kepler-Language.github.io packages common-sqlite3 common-zlib common-sdl3 common-raylib common-windows; do
             if gh api "repos/Hyper-Kepler-Language/$repo/dispatches" -f event_type=release \
                 -f "client_payload[tag]=$GITHUB_REF_NAME" > /dev/null; then
               echo "told $repo of $GITHUB_REF_NAME"

@@ -1,0 +1,6 @@
+// The raw layer of `zlibish` for windows-arm64, with a mistake: only a build for
+// that target sees it.
+
+public str made_for() {
+    return 64;
+}

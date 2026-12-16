@@ -14,6 +14,7 @@ import std::string;
 import std::text;
 import load;
 import stdlib;
+import target;
 
 // A line without the line end that Windows adds.
 private str without_return(ref str line) {
@@ -327,9 +328,20 @@ public int doc_command(ref str what, ref str out_dir) {
             return 2;
         }
         for (int i in 0..(ref files).len()) {
-            // `geometry/shapes.hkl` is the module `geometry::shapes`.
+            // `geometry/shapes.hkl` is the module `geometry::shapes`, and so is
+            // `geometry/shapes.linux-x64.hkl`: of the files of a module for several
+            // targets, the one an import takes for the target is documented.
             str relative = (ref names[i]).as_str();
-            str stem = relative[0..(ref relative).len() - 4];
+            String stem_text = without_target(relative[0..(ref relative).len() - 4]);
+            str stem = (ref stem_text).as_str();
+            if is_dir(ref what) {
+                String base = path_join(ref what, ref stem);
+                ModuleFile found = module_file(ref base);
+                String own = path_join(ref what, ref relative);
+                if !(ref found.path).equals(ref own) {
+                    continue;
+                }
+            }
             mut String title = new String("");
             mut String file_name = new String("");
             for (int k in 0..(ref stem).len()) {

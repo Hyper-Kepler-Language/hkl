@@ -11,6 +11,7 @@ import link;
 import packages;
 import parser;
 import stdlib;
+import target;
 import token;
 
 // The modules of the standard library: the name of each after `std::`.
@@ -520,7 +521,7 @@ private String file_unit(ref str key, ref str path, copy int package, ref List<P
         inside = new String(whole[(slash + 1)..(ref whole).len()]);
     }
     if ends_with(ref inside, ".hkl") {
-        inside = new String(ref without_ending(ref inside));
+        inside = without_target(ref without_ending(ref inside));
     }
     mut String out = new String(ref names[package]);
     List<str> parts = split(ref inside, '/');
@@ -582,6 +583,8 @@ public String dir_of(ref str file) {
 // - If `a` is a dependency of the package, the rest is looked up in that package.
 //   `import a;` alone is the dependency's `lib.hkl`.
 // - Otherwise the path is looked up from the root of the package itself.
+// - Of the files of the module, the one for the target is read: `raw.linux-x64.hkl`,
+//   else `raw.linux.hkl`, else `raw.hkl` (`module_file` in target.hkl).
 //
 // `std_dir` is where the standard library is read from, as `std_pending` says.
 private String find_module(ref List<String> segments, copy int package, borrow List<Package> packages, ref PackageGraph graph, ref str main_root, ref str std_dir, borrow List<Pending> queue, borrow String key) {
@@ -645,14 +648,42 @@ private String find_module(ref List<String> segments, copy int package, borrow L
         }
         skip = 1;
     }
-    mut String path = new String(ref packages[owner].root);
+    mut String base = new String(ref packages[owner].root);
     if skip == (ref segments).len() {
-        path = join_path(ref path, "lib");
+        base = join_path(ref base, "lib");
     }
     for (int i in skip..(ref segments).len()) {
-        path = join_path(ref path, ref segments[i]);
+        base = join_path(ref base, ref segments[i]);
     }
-    (borrow path).push_str(".hkl");
+    // The file for the target: `raw.linux-x64.hkl`, `raw.linux.hkl` or `raw.hkl`.
+    ModuleFile found = module_file(ref base);
+    // The module as messages name it: with its package if that is not the main one,
+    // as in "the module `raw` of the package `zlib`".
+    mut String described = format "the module `{written}`";
+    if skip < (ref segments).len() && (is_dependency || owner != 0) {
+        mut String inside = new String("");
+        for (int i in skip..(ref segments).len()) {
+            if i > skip {
+                (borrow inside).push_str("::");
+            }
+            (borrow inside).push_str(ref segments[i]);
+        }
+        mut String package_name = new String(ref packages[owner].name);
+        if (ref package_name).len() == 0 && is_dependency {
+            package_name = new String(ref segments[0]);
+        }
+        if (ref package_name).len() > 0 {
+            described = format "the module `{inside}` of the package `{package_name}`";
+        }
+    }
+    String wrong = module_file_problem(ref found, ref described);
+    if (ref wrong).len() > 0 {
+        return wrong;
+    }
+    mut String path = new String(ref found.path);
+    if (ref path).len() == 0 {
+        path = format "{base}.hkl";
+    }
 
     mut String shown = new String(ref path);
     String prefix = join_path(ref main_root, "");
@@ -660,7 +691,7 @@ private String find_module(ref List<String> segments, copy int package, borrow L
         str whole = (ref path).as_str();
         shown = new String(whole[(ref prefix).len()..(ref whole).len()]);
     }
-    if !file_exists(ref path) {
+    if (ref found.path).len() == 0 {
         return format "cannot find module `{written}`: there is no file `{shown}`";
     }
     // The same file reached over two ways is one module.
@@ -931,8 +962,9 @@ private List<String> import_paths_of(ref Pending read, ref List<Package> package
         str whole = (ref file).as_str();
         inside = new String(whole[(ref prefix).len()..(ref whole).len()]);
     }
+    // `raw.linux-x64.hkl` is the module `raw`.
     if ends_with(ref inside, ".hkl") {
-        inside = new String(ref without_ending(ref inside));
+        inside = without_target(ref without_ending(ref inside));
     }
     mut String module_path = new String("");
     List<str> parts = split(ref inside, '/');

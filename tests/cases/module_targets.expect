@@ -1,0 +1,12 @@
+check: 0
+tests/cases/module_targets/main.hkl: ok, 1 declarations
+--- messages
+--- run: 0
+pick: the file for the system and the processor
+the file of pick is for this system: true
+only_system: the file for the system
+the file of only_system is for this system: true
+only_plain: the plain file
+the file of nested::part is for this system: true
+the raw file of zlibish is for this system: true
+--- messages

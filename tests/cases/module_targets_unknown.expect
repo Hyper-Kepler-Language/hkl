@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/module_targets_unknown/main.hkl:5:1: error: `raw.freebsd.hkl` and `raw.linux-x86.hkl` name no target that hkl knows, so they are no files of the module `raw`: after the name of the module comes the system, `windows`, `linux` or `macos`, and for one processor only `-x64` or `-arm64` after that, as in `raw.linux-x64.hkl`
+   |
+ 5 | import raw;
+   | ^^^^^^^^^^^
+

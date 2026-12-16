@@ -5,9 +5,12 @@
 //             [--include-all] [--check]
 //
 // It writes the raw layer: `raw.hkl`, every declaration of the header as hkl declares
-// it, made again each time the command runs. The safe layer, `lib.hkl`, is written by
-// hand; the command writes it only if there is none, as a start that imports `raw`,
-// and never changes it after that. `hkl.toml` too is written only if there is none.
+// it, made again each time the command runs. With `--target` it is the file of the
+// module `raw` for that target, `raw.linux-x64.hkl`, which `import raw;` takes when a
+// program is built for it (see `module_file` in target.hkl). The safe layer,
+// `lib.hkl`, is written by hand; the command writes it only if there is none, as a
+// start that imports `raw`, and never changes it after that. `hkl.toml` too is
+// written only if there is none.
 //
 // The header is read by clang, the C compiler every hkl program is built with (or
 // what `HKL_CC` names), three times:
@@ -224,8 +227,8 @@ public int bind_command(ref str[] args) {
         eprintln(ref format "{header}: there is no such file");
         return 1;
     }
-    if o.check && o.has_target {
-        eprintln("`--check` runs what it builds, so it checks for the system it runs on: leave out `--target`, or check on that system");
+    if o.check && !target_is_here() {
+        eprintln("`--check` runs what it builds, so it checks for the system it runs on: `--target` names another one; leave out `--check`, or check on that system");
         return 2;
     }
     String whole = whole_path(ref header);
@@ -324,7 +327,13 @@ private int bind_with(ref BindOptions o, ref List<String> clang, ref str whole, 
         none => { return 1; },
     };
     read_answers(borrow out, (ref answers).as_str());
-    // raw.hkl.
+    // raw.hkl, or with `--target` the file of the module `raw` for that target:
+    // `raw.linux-x64.hkl`.
+    mut String raw_name = new String("raw.hkl");
+    if o.has_target {
+        String target = file_target();
+        raw_name = format "raw.{target}.hkl";
+    }
     String name = deep o.name;
     String command = deep o.command;
     mut String head = format "// The raw layer of the package `{name}`: what {path_name(ref whole)} declares, as hkl\n";
@@ -332,7 +341,12 @@ private int bind_with(ref BindOptions o, ref List<String> clang, ref str whole, 
     (borrow head).push_str("// What programs use is the safe layer, lib.hkl, which is written by hand.\n//\n");
     (borrow head).push_str(ref format "//   {command}\n//\n");
     (borrow head).push_str(ref format "// C compiler: {version}\n");
-    push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign, the type of an enum and the layout of structs differ between systems, so another one gets raw.hkl made for it (`--target`).");
+    if o.has_target {
+        String target = file_target();
+        push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign, the type of an enum and the layout of structs differ between systems. So it is {raw_name}, the file of the module `raw` that `import raw;` takes when a program is built for {target}; another target gets a file made for it (`--target`).");
+    } else {
+        push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign, the type of an enum and the layout of structs differ between systems, so another one gets a file of its own made for it with `--target`, such as raw.linux-x64.hkl, which `import raw;` takes for that target.");
+    }
     mut List<CheckLine> checks = new List<CheckLine>();
     mut List<String> left_out = new List<String>();
     String raw = write_raw(borrow b, borrow out, ref head, borrow checks, borrow left_out);
@@ -344,7 +358,7 @@ private int bind_with(ref BindOptions o, ref List<String> clang, ref str whole, 
             return 1;
         }
     }
-    String raw_path = path_join(ref dir, "raw.hkl");
+    String raw_path = path_join(ref dir, ref raw_name);
     if !write_text(ref raw_path, ref raw) {
         return 1;
     }
@@ -386,7 +400,7 @@ private int bind_with(ref BindOptions o, ref List<String> clang, ref str whole, 
     for (String path in ref written) {
         println(ref format "wrote {path}");
     }
-    print_counts(ref raw, ref left_out, ref b);
+    print_counts(ref raw, ref raw_name, ref left_out, ref b);
     if o.check {
         return check_layouts(ref o, ref clang, ref whole, ref raw_path, ref checks);
     }
@@ -405,7 +419,7 @@ private bool write_text(ref str path, ref str text) {
 }
 
 // How many of each were written, counted in the text.
-private void print_counts(ref str raw, ref List<String> left_out, ref Bind b) {
+private void print_counts(ref str raw, ref str raw_name, ref List<String> left_out, ref Bind b) {
     mut int functions = 0;
     mut int variables = 0;
     mut int types = 0;
@@ -439,7 +453,7 @@ private void print_counts(ref str raw, ref List<String> left_out, ref Bind b) {
     int skipped = (ref left_out).len();
     int macros = (ref b.macro_functions).len();
     if skipped + macros > 0 {
-        println(ref format "left out, as the end of raw.hkl says: {skipped} declarations, {macros} macros with arguments");
+        println(ref format "left out, as the end of {raw_name} says: {skipped} declarations, {macros} macros with arguments");
     }
 }
 

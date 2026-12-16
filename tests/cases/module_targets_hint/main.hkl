@@ -1,0 +1,8 @@
+// A name of a module with a file for each system that this file does not import:
+// the message names the module as `import` writes it, without the system.
+
+import other;
+
+int main() {
+    return other_value() + helper_value();
+}

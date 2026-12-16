@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/module_targets_hint/main.hkl:7:28: error: `helper_value` is declared in a module this file does not import: add `import helper;`
+   |
+ 7 |     return other_value() + helper_value();
+   |                            ^^^^^^^^^^^^
+

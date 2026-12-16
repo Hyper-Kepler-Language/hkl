@@ -20,17 +20,17 @@
     "lsp": {
       "flake": false,
       "locked": {
-        "lastModified": 1797434670,
-        "narHash": "sha256-gzw1NWCumrcQF9qDv6Zm6AfJ/pkAal59WgyrDi+turs=",
+        "lastModified": 1797441452,
+        "narHash": "sha256-WLkQb8DK1ss2SS14uKVnIViaAQG8QhWoVjFNZUR19Nk=",
         "owner": "Hyper-Kepler-Language",
         "repo": "hkl-lsp",
-        "rev": "340ed272a09a2ae50c76f6c0d45db877d6913866",
+        "rev": "c2c4e37d768eab8b9abb8e80b2460f587f34dfdc",
         "type": "github"
       },
       "original": {
         "owner": "Hyper-Kepler-Language",
         "repo": "hkl-lsp",
-        "rev": "340ed272a09a2ae50c76f6c0d45db877d6913866",
+        "rev": "c2c4e37d768eab8b9abb8e80b2460f587f34dfdc",
         "type": "github"
       }
     },

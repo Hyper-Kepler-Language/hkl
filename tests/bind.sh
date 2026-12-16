@@ -12,6 +12,9 @@
 #   package, and compares what it prints with app.expect.
 # - binds again over a lib.hkl of its own: lib.hkl stays as it is, raw.hkl is made
 #   anew and is the same (but for its head, which has the command line).
+# - binds for another target with `--target`: raw.linux-x64.hkl on Windows and
+#   raw.windows-x64.hkl elsewhere, the same as raw-<that system>.expect, beside raw.hkl,
+#   and taken for that target only.
 # - a header that is not there, and a name that cannot be a package, are refused.
 #
 # Everything is written into build/bind.
@@ -91,6 +94,66 @@ else
 fi
 said=$("$hklc" check "$lib" 2>&1) && fine=yes || fine=no
 report 'the lib.hkl of its own is accepted' $fine "$said"
+
+# For another target: its file of `raw` beside raw.hkl, made as on that system, which
+# `import raw;` takes when the package is built for it.
+if [ $system = windows ]; then
+    other=linux; triple=x86_64-linux-gnu
+else
+    other=windows; triple=x86_64-windows-msvc
+fi
+file="raw.$other-x64.hkl"
+body "$package/raw.hkl" > "$out/before.txt"
+said=$("$hklc" bind tests/bind/mapping/mapping.h --target $triple -o "$package" 2>&1) && made=yes || made=no
+[ -f "$package/$file" ] || made=no
+report "with --target, bind writes $file" $made "$said"
+if [ $made = yes ]; then
+    body "$package/$file" > "$out/raw-$other.actual"
+    body "$package/raw.hkl" > "$out/after.txt"
+    # The clang of Nix (NIX_CC) reads the headers of its C library for every target,
+    # so what it makes for another system is not that system's: there only that the
+    # file is made, and that raw.hkl and lib.hkl stay, is checked.
+    same=yes
+    if [ -z "${NIX_CC:-}" ]; then
+        cmp -s "$out/raw-$other.actual" "$here/mapping/raw-$other.expect" || same=no
+    fi
+    if [ $same = yes ] && cmp -s "$lib" "$out/mine.hkl" && cmp -s "$out/before.txt" "$out/after.txt" && grep -q "So it is $file" "$package/$file"; then
+        report "$file is as on that system, and raw.hkl and lib.hkl stay" yes
+    else
+        report "$file is as on that system, and raw.hkl and lib.hkl stay" no "  what was made is in $out/raw-$other.actual"
+    fi
+    said=$("$hklc" linked --target $triple "$lib" 2>&1)
+    if echo "$said" | grep -q "^file [0-9]* $file " && ! echo "$said" | grep -q "^file [0-9]* raw.hkl "; then
+        report "built for $other-x64, the package takes $file" yes
+    else
+        report "built for $other-x64, the package takes $file" no
+    fi
+    said=$("$hklc" check --target $triple "$lib" 2>&1) && fine=yes || fine=no
+    report "the package is accepted for $other-x64" $fine "$said"
+    said=$("$hklc" linked "$lib" 2>&1)
+    echo "$said" | grep -q "^file [0-9]* raw.hkl " && fine=yes || fine=no
+    report 'built for this machine, it still takes raw.hkl' $fine
+fi
+
+# `--check` with a `--target` that names this machine checks, and writes the file of
+# that target; with one for another system it is refused.
+case "$(uname -m)" in
+    aarch64|arm64) cpu=aarch64; word=arm64 ;;
+    *) cpu=x86_64; word=x64 ;;
+esac
+case $system in
+    windows) here_triple=$cpu-pc-windows-msvc; far_triple=x86_64-linux-gnu ;;
+    macos) here_triple=$cpu-apple-macos; far_triple=x86_64-linux-gnu ;;
+    *) here_triple=$cpu-linux-gnu; far_triple=x86_64-windows-msvc ;;
+esac
+here_file="raw.$system-$word.hkl"
+said=$("$hklc" bind tests/bind/mapping/mapping.h --target $here_triple --check -o "$package" 2>&1) && fine=yes || fine=no
+[ -f "$package/$here_file" ] || fine=no
+report "--check with --target $here_triple, this machine, checks and writes $here_file" $fine "$said"
+"$hklc" bind tests/bind/mapping/mapping.h --target $far_triple --check -o "$package" > "$out/far.txt" 2>&1
+code=$?
+[ $code = 2 ] && grep -q "names another one" "$out/far.txt" && fine=yes || fine=no
+report '--check with --target for another system is refused' $fine "$(cat "$out/far.txt")"
 
 "$hklc" bind tests/bind/no_such_header.h -o "$out/none" > /dev/null 2>&1
 [ $? -eq 1 ] && fine=yes || fine=no

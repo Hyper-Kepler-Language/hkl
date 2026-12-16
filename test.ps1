@@ -1,8 +1,8 @@
 # Runs the tests of the compiler.
 #
 #   .\test.ps1                 all cases in tests\cases, the examples, the files of std,
-#                              the libraries, bind, the packages taken with git and the cache
-#                              of checked units
+#                              the libraries, bind, the files for one target, the packages
+#                              taken with git and the cache of checked units
 #   .\test.ps1 -Accept         write what the compiler does now to the .expect files
 #   .\test.ps1 -Only switch    only the cases whose name contains "switch"
 #   .\test.ps1 -Sanitize address   only the cases, every program built with --sanitize address:
@@ -80,6 +80,10 @@ try {
     & (Join-Path $root 'tests\bind.ps1') -Hklc $hklc
     $bind = $LASTEXITCODE -ne 0
 
+    # The files of a module for one target, chosen with --target (tests\targets.ps1).
+    & (Join-Path $root 'tests\targets.ps1') -Hklc $hklc
+    $targets = $LASTEXITCODE -ne 0
+
     # Packages taken with git, from repositories made for the test (tests\packages.ps1).
     & (Join-Path $root 'tests\packages.ps1') -Hklc $hklc
     $packages = $LASTEXITCODE -ne 0
@@ -88,7 +92,7 @@ try {
     & (Join-Path $root 'tests\cache.ps1') -Hklc $hklc
     $cache = $LASTEXITCODE -ne 0
 
-    if ($failed -or $bad -gt 0 -or $libraries -or $bind -or $packages -or $cache) { exit 1 }
+    if ($failed -or $bad -gt 0 -or $libraries -or $bind -or $targets -or $packages -or $cache) { exit 1 }
 } finally {
     Pop-Location
 }

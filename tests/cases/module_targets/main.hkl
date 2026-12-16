@@ -1,0 +1,28 @@
+// A module with a file for each target. `import pick;` takes `pick.SYSTEM-PROCESSOR.hkl`
+// over `pick.SYSTEM.hkl` over `pick.hkl`; `pick.hkl` and the files for one system
+// would not even be accepted. `only_system` has no file for a processor, and
+// `only_plain` only `only_plain.hkl`. A dependency, `zlibish`, has a `raw` for every
+// target, and a module below a directory has files for each system.
+
+import std::io;
+import std::string;
+import pick;
+import only_system;
+import only_plain;
+import nested::part;
+import zlibish;
+
+int main() {
+    println(pick::chosen());
+    bool pick_fits = pick::fits();
+    println(ref format "the file of pick is for this system: {pick_fits}");
+    println(only_system::chosen());
+    bool system_fits = only_system::fits();
+    println(ref format "the file of only_system is for this system: {system_fits}");
+    println(only_plain::chosen());
+    bool part_fits = part::fits();
+    println(ref format "the file of nested::part is for this system: {part_fits}");
+    bool raw_fits = zlibish::raw_fits();
+    println(ref format "the raw file of zlibish is for this system: {raw_fits}");
+    return 0;
+}

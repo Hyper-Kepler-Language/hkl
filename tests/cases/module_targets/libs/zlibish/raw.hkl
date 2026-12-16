@@ -1,0 +1,5 @@
+// The plain raw layer: not taken where there is one for the target.
+
+public bool fits() {
+    return 4;
+}

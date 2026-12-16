@@ -1,0 +1,5 @@
+// A module with one file, for every target.
+
+public str chosen() {
+    return "only_plain: the plain file";
+}
