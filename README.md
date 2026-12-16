@@ -58,6 +58,9 @@ best of 2: 40
   has an archive for Windows, Linux and macOS, each for x64 and arm64, with `hklc` and
   the language server `hkl-lsp`. Unpack it, put its directory on your `PATH`, and
   install [clang](https://releases.llvm.org/), which `hklc` uses to build programs.
+- **Nix.** `nix profile install github:Hyper-Kepler-Language/hkl` builds `hklc` and
+  `hkl-lsp` from source, with clang; `nix run github:Hyper-Kepler-Language/hkl -- run hello.hkl`
+  runs a program without installing.
 - **VS Code.** The extension
   [hkl](https://marketplace.visualstudio.com/items?itemName=HyperKeplerLanguage.hkl)
   brings the compiler and the language server with it: errors as you type,
