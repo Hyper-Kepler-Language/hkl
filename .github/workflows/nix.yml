@@ -1,0 +1,109 @@
+# Builds hkl with Nix from the flake, on each system the flake is for, and uses it:
+# `nix flake check` (the package, a few programs built and run, and test.sh), then
+# `nix build`, `nix run` of a small program and a build of one that uses std, and the
+# same flake fetched from GitHub as `nix profile install github:...` would. The flake
+# is for Linux.
+
+name: nix
+
+on:
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - stage0
+      - .gitmodules
+      - .github/workflows/nix.yml
+  push:
+    branches: [main]
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - stage0
+      - .gitmodules
+      - .github/workflows/nix.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: x86_64-linux, runner: ubuntu-24.04 }
+          - { system: aarch64-linux, runner: ubuntu-24.04-arm }
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      # The commit as GitHub serves it, for the flake fetched from there.
+      FLAKE_GITHUB: github:${{ github.event.pull_request.head.repo.full_name || github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Nix version
+        run: nix --version
+
+      # flake.nix takes std, lsp and examples as inputs pinned to commits; they must be
+      # the commits this repository's submodules point at.
+      - name: The flake's submodules are the repository's
+        run: |
+          for s in std lsp examples; do
+            want=$(git ls-tree HEAD "$s" | awk '{print $3}')
+            if ! grep -q "/$want\"" flake.nix; then
+              echo "flake.nix takes $s at another commit than the submodule, $want: move its input there"
+              exit 1
+            fi
+          done
+
+      - name: nix flake check
+        run: nix flake check -L
+
+      - name: nix build
+        run: |
+          nix build -L
+          ls -l result/bin
+
+      - name: nix run, a small program
+        run: |
+          cd "$RUNNER_TEMP"
+          printf 'import std::io;\n\nint main() {\n    println("hello from hkl");\n    return 0;\n}\n' > hello.hkl
+          out=$(nix run "$GITHUB_WORKSPACE" -- run hello.hkl)
+          echo "$out"
+          [ "$out" = "hello from hkl" ]
+
+      - name: nix run, a build of a program that uses std
+        run: |
+          cd "$RUNNER_TEMP"
+          cp "$GITHUB_WORKSPACE/examples/std/wordcount.hkl" .
+          nix run "$GITHUB_WORKSPACE" -- build wordcount.hkl -o wordcount
+          echo "one two two" > words.txt
+          ./wordcount words.txt | tee counted
+          grep -qx "two: 2" counted
+          nix run "$GITHUB_WORKSPACE" -- build wordcount.hkl -o wordcount-release --release
+          ./wordcount-release words.txt
+
+      - name: The flake from GitHub
+        run: |
+          nix build -L "$FLAKE_GITHUB" -o result-github
+          nix run "$FLAKE_GITHUB" -- run "$RUNNER_TEMP/hello.hkl"
+          nix profile install "$FLAKE_GITHUB"
+          hklc run "$RUNNER_TEMP/hello.hkl"
+
+      - name: Keep flake.lock
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: flake-lock-${{ matrix.system }}
+          path: flake.lock
+          if-no-files-found: ignore

@@ -185,6 +185,26 @@ a pre-release). The workflow `.github/workflows/release.yml` then:
 hkl-llvm-bootstrap takes in `hkl-llvm-ir.tar.gz`, one tag for each release, and
 hkl-lsp publishes the extension to the Marketplace from the same archives.
 
+## Nix
+
+`flake.nix` builds `hklc` and `hkl-lsp` from source, as `bootstrap.sh` does: stage 0
+is `hkl-llvm-ir.tar.gz` of the release that `stage0` names, checked against the
+SHA-256 that `stage0` lists for it, and clang builds it. The flake reads `stage0`, so
+it follows when the pull request after a release moves `stage0` on: a release needs
+nothing done to the flake. `nix flake update` takes newer nixpkgs into `flake.lock`.
+The submodules `std`, `lsp` and `examples` are inputs of the flake, pinned to the
+commits the submodules point at: when one moves, move its input in `flake.nix` to the
+same commit and run `nix flake lock`. The workflow `nix.yml` fails when they differ.
+
+```sh
+nix develop            # a shell with clang, lld and git: ./bootstrap.sh, ./test.sh
+nix build              # result/bin/hklc and result/bin/hkl-lsp
+nix flake check        # the package, a few programs built and run, and test.sh
+```
+
+`.github/workflows/nix.yml` runs these on Linux, x64 and arm64, when the flake
+changes. The flake is for Linux.
+
 ## Inside the compiler
 
 What the compiler does with a program, the units it compiles and its cache are
