@@ -1,0 +1,58 @@
+check: 1
+--- messages
+tests/cases/annotations_value_errors.hkl:19:19: error: a parameter of an annotation is a number, a `bool`, a `char`, a `str` or an enum with numbers
+    |
+ 19 | annotation listed(List<int> values) on field;
+    |                   ^^^^^^^^^
+
+tests/cases/annotations_value_errors.hkl:20:19: error: a parameter of an annotation is a number, a `bool`, a `char`, a `str` or an enum with numbers: the variants of `Shape` are not numbers
+    |
+ 20 | annotation shaped(Shape shape) on field;
+    |                   ^^^^^
+
+tests/cases/annotations_value_errors.hkl:21:29: error: a constant must be known when the program is compiled: only literals, other constants, arithmetic and comparisons are allowed here
+    |
+ 21 | annotation off(int number = counter) on field;
+    |                             ^^^^^^^
+
+tests/cases/annotations_value_errors.hkl:26:12: error: 300 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 26 |     @sized(300) int a;
+    |            ^^^
+
+tests/cases/annotations_value_errors.hkl:27:12: error: this value is not a `uint8`
+    |
+ 27 |     @sized("big") int b;
+    |            ^^^^^
+
+tests/cases/annotations_value_errors.hkl:29:12: error: a constant must be known when the program is compiled: only literals, other constants, arithmetic and comparisons are allowed here
+    |
+ 29 |     @sized(count()) int d;
+    |            ^^^^^^^
+
+tests/cases/annotations_value_errors.hkl:30:15: error: `level` of `@sized` is a `Level`: its value is one of its variants, as in `Level::...`
+    |
+ 30 |     @sized(1, Shape::Empty) int e;
+    |               ^^^^^^^^^^^^
+
+tests/cases/annotations_value_errors.hkl:31:22: error: this value is not a `char`
+    |
+ 31 |     @sized(1, mark = 7) int f;
+    |                      ^
+
+tests/cases/annotations_value_errors.hkl:32:23: error: `level` of `@sized` is a `Level`: its value is one of its variants, as in `Level::...`
+    |
+ 32 |     @sized(1, level = 1) int g;
+    |                       ^
+
+tests/cases/annotations_value_errors.hkl:33:12: error: a constant must be known when the program is compiled: only literals, other constants, arithmetic and comparisons are allowed here
+    |
+ 33 |     @sized(counter) int h;
+    |            ^^^^^^^
+
+tests/cases/annotations_value_errors.hkl:37:12: error: 300 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 37 |     @sized(base * 30) int x = 1;
+    |            ^^^^^^^^^
+
+11 errors

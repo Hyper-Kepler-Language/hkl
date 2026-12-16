@@ -568,6 +568,7 @@ private void dump_item(borrow String out, copy int outer, ref Item item) {
             open(borrow out, copy depth, "type ");
             put(borrow out, ref decl.name);
             put(borrow out, "\n");
+            dump_annotations(borrow out, depth + 1, ref decl.annotations);
             dump_generics(borrow out, depth + 1, ref decl.generics);
             for (int i in 0..(ref decl.fields).len()) {
                 ref Field field = ref decl.fields[i];
@@ -576,6 +577,7 @@ private void dump_item(borrow String out, copy int outer, ref Item item) {
                 put(borrow out, " visibility=");
                 put_visibility(borrow out, copy field.visibility);
                 close(borrow out, copy field.span);
+                dump_annotations(borrow out, depth + 2, ref field.annotations);
                 dump_type(borrow out, depth + 2, ref field.ty);
             }
         }
@@ -583,6 +585,7 @@ private void dump_item(borrow String out, copy int outer, ref Item item) {
             open(borrow out, copy depth, "enum ");
             put(borrow out, ref decl.name);
             put(borrow out, "\n");
+            dump_annotations(borrow out, depth + 1, ref decl.annotations);
             dump_generics(borrow out, depth + 1, ref decl.generics);
             for (int i in 0..(ref decl.variants).len()) {
                 ref Variant variant = ref decl.variants[i];
@@ -640,6 +643,24 @@ private void dump_item(borrow String out, copy int outer, ref Item item) {
             put(borrow out, "\n");
             dump_functions(borrow out, depth + 1, ref block.fns);
         }
+        ItemKind::Annotation decl => {
+            open(borrow out, copy depth, "annotation ");
+            put(borrow out, ref decl.name);
+            put(borrow out, " on=");
+            put_joined(borrow out, ref decl.places, ",");
+            put(borrow out, "\n");
+            for (int i in 0..(ref decl.params).len()) {
+                ref AnnotationParam param = ref decl.params[i];
+                open(borrow out, depth + 1, "param ");
+                put(borrow out, ref param.name);
+                close(borrow out, copy param.span);
+                dump_type(borrow out, depth + 2, ref param.ty);
+                switch by param.fallback {
+                    some value => { dump_expr(borrow out, depth + 2, ref value, false); }
+                    none => {}
+                }
+            }
+        }
         ItemKind::Namespace decl => {
             open(borrow out, copy depth, "namespace ");
             put(borrow out, ref decl.name);
@@ -691,6 +712,7 @@ private void dump_function(borrow String out, copy int depth, ref FnDecl decl) {
     put(borrow out, " variadic=");
     put_flag(borrow out, copy decl.variadic);
     close(borrow out, copy decl.span);
+    dump_annotations(borrow out, depth + 1, ref decl.annotations);
     if decl.c_callable {
         line(borrow out, depth + 1, "c_callable");
     }
@@ -896,10 +918,28 @@ private void dump_var(borrow String out, copy int depth, ref VarDecl decl) {
         none => {}
     }
     close(borrow out, copy decl.span);
+    dump_annotations(borrow out, depth + 1, ref decl.annotations);
     dump_type(borrow out, depth + 1, ref decl.ty);
     switch by decl.init {
         some value => { dump_expr(borrow out, depth + 1, ref value, false); }
         none => {}
+    }
+}
+
+// The annotations written on a declaration, a field or a variable.
+private void dump_annotations(borrow String out, copy int depth, ref List<Annotation> annotations) {
+    for (int i in 0..(ref annotations).len()) {
+        ref Annotation written = ref annotations[i];
+        open(borrow out, copy depth, "annotation @");
+        put(borrow out, ref written.name);
+        close(borrow out, copy written.span);
+        for (int k in 0..(ref written.args).len()) {
+            ref AnnotationArg arg = ref written.args[k];
+            open(borrow out, depth + 1, "arg name=");
+            put_or_dash(borrow out, ref arg.name);
+            close(borrow out, copy arg.span);
+            dump_expr(borrow out, depth + 2, ref arg.value, false);
+        }
     }
 }
 
@@ -1167,6 +1207,12 @@ private void dump_expr(borrow String out, copy int depth, ref Expr expr, copy bo
             line(borrow out, copy inner, "captures");
             dump_exprs(borrow out, inner + 1, ref closure.captures);
             dump_block(borrow out, copy inner, ref closure.body);
+        }
+        ExprKind::Has (subject, name) => {
+            open(borrow out, copy depth, "has ");
+            put(borrow out, ref name);
+            close(borrow out, copy span);
+            dump_expr(borrow out, copy inner, ref subject, false);
         }
         ExprKind::FieldLoop (name, body) => {
             open(borrow out, copy depth, "fieldloop ");

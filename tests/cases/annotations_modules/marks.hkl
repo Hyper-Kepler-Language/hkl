@@ -1,0 +1,33 @@
+// Annotations, and an interface whose `auto` method reads them.
+
+import std::string;
+
+public annotation json(str name = "", bool skip = false) on type, field;
+public annotation tag on field;
+
+public interface Keys {
+    String keys(ref self);
+
+    auto String keys(ref self) {
+        mut String out = new String("");
+        if type has json {
+            (borrow out).push_str(type.json.name);
+        } else {
+            (borrow out).push_str(type_name);
+        }
+        for field in self {
+            if !(field has json && field.json.skip) {
+                (borrow out).push_str(" ");
+                if field has json && (ref field.json.name).len() > 0 {
+                    (borrow out).push_str(field.json.name);
+                } else {
+                    (borrow out).push_str(field.name);
+                }
+                if field has tag {
+                    (borrow out).push_str("#");
+                }
+            }
+        }
+        return out;
+    }
+}

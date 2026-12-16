@@ -192,8 +192,6 @@ public List<Diag> expand(borrow Module module) {
             default => {}
         }
     }
-    write_autos(borrow module, borrow x.diags);
-
     // The type of a constant may be an alias (`const VkFormat undefined = 0;`): it is
     // the type the alias stands for.
     for (int i in 0..(ref x.consts).len()) {
@@ -212,6 +210,11 @@ public List<Diag> expand(borrow Module module) {
         Span span = copy x.consts[order[i]].span;
         value_of(borrow x, ref name, copy span);
     }
+
+    // The values of the annotations, which `auto` reads: every one a constant, worked
+    // out here.
+    annotation_values(borrow x, borrow module);
+    write_autos(borrow module, borrow x.diags);
 
     for (int i in 0..(ref module.items).len()) {
         expand_item(borrow x, borrow module.items[i]);
@@ -828,7 +831,12 @@ private bool literal(borrow Expander x, ref str name, copy Span span, borrow Lis
 // A number with the type of the constant it is the value of. The cast keeps the
 // declared type: an `int8` constant stays an `int8`.
 private Expr typed_number(ref Expander x, copy int at, move Expr number, copy bool negative, copy Span span) {
-    mut Type declared = deep x.consts[at].ty;
+    return typed_as(move number, copy negative, ref x.consts[at].ty, copy span);
+}
+
+// A number with the type `ty`, as `typed_number` makes it.
+private Expr typed_as(move Expr number, copy bool negative, ref Type ty, copy Span span) {
+    mut Type declared = deep ty;
     declared.span = copy span;
     // The number and the `-` in front of it take the declared type, so the smallest
     // number of a type would be the negative of one it cannot hold (128 for an
@@ -855,6 +863,322 @@ private Expr typed_number(ref Expander x, copy int at, move Expr number, copy bo
         return new Expr(ExprKind::Cast(heap move negated, move declared), copy span);
     }
     return new Expr(ExprKind::Cast(heap move number, move declared), copy span);
+}
+
+// ----- the values of annotations -----
+
+// What is known about the annotations of the program, and the enums with numbers,
+// whose variants a parameter of an annotation may have as its values.
+private type AnnotationTable {
+    List<AnnotationDecl> decls;
+    // The file each one is declared in, where the defaults of its parameters are
+    // worked out.
+    List<int> files;
+    // For each parameter of each one: whether its type is one an annotation may have.
+    List<List<bool>> fitting;
+    List<String> enum_names;
+    List<List<String>> enum_variants;
+    // The enums whose variants are not numbers.
+    List<String> other_enums;
+}
+
+private const str annotation_kinds = "a parameter of an annotation is a number, a `bool`, a `char`, a `str` or an enum with numbers";
+
+// Where the enum with numbers `name` is in the table, or -1.
+private int numbered_enum(ref AnnotationTable table, ref str name) {
+    for (int i in 0..(ref table.enum_names).len()) {
+        if table.enum_names[i] == name {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Whether a parameter of an annotation can have values of this type, which is said if
+// it cannot.
+private bool fitting_param(borrow Expander x, ref AnnotationTable table, ref Type ty) {
+    switch by ty.kind {
+        TypeKind::Primitive prim => {
+            if prim != Prim::Void && prim != Prim::Float128 && prim != Prim::Float256 {
+                return true;
+            }
+        }
+        TypeKind::Path path => {
+            if (ref path.segments).len() == 1 && (ref path.generics).len() == 0 && numbered_enum(ref table, ref path.segments[0]) >= 0 {
+                return true;
+            }
+            if (ref path.segments).len() == 1 && (ref table.other_enums).contains(ref path.segments[0]) {
+                String name = new String(ref path.segments[0]);
+                fail(borrow x, ref format "{annotation_kinds}: the variants of `{name}` are not numbers", copy ty.span);
+                return false;
+            }
+        }
+        default => {}
+    }
+    fail(borrow x, ref annotation_kinds, copy ty.span);
+    return false;
+}
+
+// The value one use of an annotation gives a parameter, worked out: a literal of the
+// type of the parameter. `use` names the annotation in messages.
+private Expr parameter_value(borrow Expander x, ref AnnotationTable table, ref AnnotationParam param, ref Expr given, ref str use) {
+    Span span = copy given.span;
+    switch by param.ty.kind {
+        TypeKind::Path path => {
+            // A variant of the enum: `Kind::Fast`.
+            String kind = new String(ref path.segments[0]);
+            int at = numbered_enum(ref table, ref kind);
+            mut bool fits = false;
+            switch by given.kind {
+                ExprKind::Path segments => {
+                    if (ref segments).len() == 2 && segments[0].name == kind && at >= 0 {
+                        for (int i in 0..(ref table.enum_variants[at]).len()) {
+                            if table.enum_variants[at][i] == segments[1].name {
+                                fits = true;
+                            }
+                        }
+                    }
+                }
+                default => {}
+            }
+            if !fits {
+                String param_name = new String(ref param.name);
+                fail(borrow x, ref format "`{param_name}` of `@{use}` is a `{kind}`: its value is one of its variants, as in `{kind}::...`", copy span);
+                return new Expr(ExprKind::Int(0), copy span);
+            }
+            return deep given;
+        }
+        default => {}
+    }
+    Value worked = eval(borrow x, ref given);
+    if is_nothing(ref worked) {
+        return new Expr(ExprKind::Int(0), copy span);
+    }
+    VarDecl as_constant = new VarDecl(true, false, Storage::Auto, deep param.ty, new String(ref param.name), deep given, copy span, none, false, new List<Annotation>());
+    Value value = fit(borrow x, ref worked, ref as_constant);
+    return switch by value {
+        Value::Int found => typed_as(new Expr(ExprKind::Int(copy found.lo), copy span), copy found.negative, ref param.ty, copy span),
+        Value::Float found => typed_as(new Expr(ExprKind::Float(if found < 0.0 { -found; } else { copy found; }), copy span), found < 0.0, ref param.ty, copy span),
+        Value::Bool found => new Expr(ExprKind::Bool(copy found), copy span),
+        Value::Char found => new Expr(ExprKind::Char(copy found), copy span),
+        Value::Str found => new Expr(ExprKind::Str(new String(ref found)), copy span),
+        default => new Expr(ExprKind::Int(0), copy span),
+    };
+}
+
+// Works out the value of every parameter of one use of an annotation, from what it
+// gives, positional values first and then named ones, or from the default of the
+// parameter. Name resolution has checked which values are given.
+private void use_values(borrow Expander x, ref AnnotationTable table, borrow Annotation use) {
+    mut int at = -1;
+    for (int i in 0..(ref table.decls).len()) {
+        if table.decls[i].name == use.name {
+            at = copy i;
+        }
+    }
+    if at < 0 {
+        return;
+    }
+    int here = copy x.current_file;
+    String shown = new String(ref use.name);
+    mut int positional = 0;
+    while positional < (ref use.args).len() && is_unnamed(ref use.args[positional]) {
+        positional += 1;
+    }
+    mut List<AnnotationArg> values = new List<AnnotationArg>();
+    for (int k in 0..(ref table.decls[at].params).len()) {
+        ref AnnotationParam param = ref table.decls[at].params[k];
+        mut Expr? written = none;
+        if k < positional {
+            written = deep use.args[k].value;
+        }
+        for (int i in copy positional..(ref use.args).len()) {
+            switch by use.args[i].name {
+                some name => {
+                    if name == param.name {
+                        written = deep use.args[i].value;
+                    }
+                }
+                none => {}
+            }
+        }
+        mut Expr value = new Expr(ExprKind::Int(0), copy use.span);
+        if table.fitting[at][k] {
+            switch by written {
+                some given => { value = parameter_value(borrow x, ref table, ref param, ref given, ref shown); }
+                none => {
+                    // The default is worked out where the annotation is declared.
+                    switch by param.fallback {
+                        some fallback => {
+                            x.current_file = copy table.files[at];
+                            value = parameter_value(borrow x, ref table, ref param, ref fallback, ref shown);
+                            x.current_file = copy here;
+                        }
+                        none => {}
+                    }
+                }
+            }
+        }
+        (borrow values).push(new AnnotationArg(new String(ref param.name), move value, copy use.span));
+    }
+    use.values = move values;
+}
+
+private bool is_unnamed(ref AnnotationArg arg) {
+    return switch by arg.name {
+        some name => false,
+        none => true,
+    };
+}
+
+private void list_values(borrow Expander x, ref AnnotationTable table, borrow List<Annotation> annotations) {
+    for (int i in 0..(ref annotations).len()) {
+        use_values(borrow x, ref table, borrow annotations[i]);
+    }
+}
+
+// The annotations of the variables declared in a function, in the order they are
+// written: taken out of the body, then put back with their values.
+private type LocalAnnotations {
+    // Taking them out (false), or putting them back (true).
+    bool back;
+    List<List<Annotation>> found;
+    int next;
+}
+
+private void local_block(borrow LocalAnnotations locals, borrow Block block) {
+    for (int i in 0..(ref block.stmts).len()) {
+        switch by borrow block.stmts[i] {
+            Stmt::Let decl => {
+                if (ref decl.annotations).len() > 0 {
+                    if locals.back {
+                        decl.annotations = replace(borrow locals.found[locals.next], new List<Annotation>());
+                        locals.next += 1;
+                    } else {
+                        (borrow locals.found).push(replace(borrow decl.annotations, new List<Annotation>()));
+                    }
+                }
+            }
+            Stmt::Run value => {}
+        }
+    }
+}
+
+extend LocalAnnotations with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by borrow expr.kind {
+            ExprKind::Nested block => { local_block(borrow self, borrow block); }
+            ExprKind::Unsafe block => { local_block(borrow self, borrow block); }
+            ExprKind::ModeBlock (passing, names, block) => { local_block(borrow self, borrow block); }
+            ExprKind::If (cond, then, otherwise) => { local_block(borrow self, borrow then); }
+            ExprKind::While (cond, body) => { local_block(borrow self, borrow body); }
+            ExprKind::For loop => { local_block(borrow self, borrow loop.body); }
+            ExprKind::FieldLoop (name, body) => { local_block(borrow self, borrow body); }
+            ExprKind::Closure closure => { local_block(borrow self, borrow closure.body); }
+            default => {}
+        }
+        return false;
+    }
+}
+
+private void local_values(borrow Expander x, ref AnnotationTable table, borrow FnDecl decl) {
+    list_values(borrow x, ref table, borrow decl.annotations);
+    switch by borrow decl.body {
+        some body => {
+            mut LocalAnnotations locals = new LocalAnnotations(false, new List<List<Annotation>>(), 0);
+            local_block(borrow locals, borrow body);
+            walk_block(borrow locals, borrow body);
+            for (int i in 0..(ref locals.found).len()) {
+                list_values(borrow x, ref table, borrow locals.found[i]);
+            }
+            locals.back = true;
+            local_block(borrow locals, borrow body);
+            walk_block(borrow locals, borrow body);
+        }
+        none => {}
+    }
+}
+
+private void functions_values(borrow Expander x, ref AnnotationTable table, borrow List<FnDecl> functions) {
+    for (int i in 0..(ref functions).len()) {
+        local_values(borrow x, ref table, borrow functions[i]);
+    }
+}
+
+// Checks the types of the parameters of every annotation, and works out the values of
+// every use of one: on a type, a field, a function or a variable.
+private void annotation_values(borrow Expander x, borrow Module module) {
+    mut AnnotationTable table = new AnnotationTable(new List<AnnotationDecl>(), new List<int>(), new List<List<bool>>(), new List<String>(), new List<List<String>>(), new List<String>());
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Enum decl => {
+                if !is_numbered(ref decl) {
+                    (borrow table.other_enums).push(new String(ref decl.name));
+                } else {
+                    mut List<String> variants = new List<String>();
+                    for (int k in 0..(ref decl.variants).len()) {
+                        (borrow variants).push(new String(ref decl.variants[k].name));
+                    }
+                    (borrow table.enum_names).push(new String(ref decl.name));
+                    (borrow table.enum_variants).push(move variants);
+                }
+            }
+            default => {}
+        }
+    }
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Annotation decl => {
+                x.current_file = file_of(ref x, copy module.items[i].span);
+                mut AnnotationDecl made = deep decl;
+                mut List<bool> fitting = new List<bool>();
+                for (int k in 0..(ref made.params).len()) {
+                    // Through an alias, the type it stands for.
+                    expand_type(borrow x, borrow made.params[k].ty);
+                    (borrow fitting).push(fitting_param(borrow x, ref table, ref made.params[k].ty));
+                }
+                (borrow table.decls).push(move made);
+                (borrow table.files).push(copy x.current_file);
+                (borrow table.fitting).push(move fitting);
+            }
+            default => {}
+        }
+    }
+    // Every default is a constant of its type, also where no use needs it.
+    for (int i in 0..(ref table.decls).len()) {
+        x.current_file = copy table.files[i];
+        String shown = new String(ref table.decls[i].name);
+        for (int k in 0..(ref table.decls[i].params).len()) {
+            if !table.fitting[i][k] {
+                continue;
+            }
+            switch by table.decls[i].params[k].fallback {
+                some fallback => { parameter_value(borrow x, ref table, ref table.decls[i].params[k], ref fallback, ref shown); }
+                none => {}
+            }
+        }
+    }
+    for (int i in 0..(ref module.items).len()) {
+        x.current_file = file_of(ref x, copy module.items[i].span);
+        switch by borrow module.items[i].kind {
+            ItemKind::Type decl => {
+                list_values(borrow x, ref table, borrow decl.annotations);
+                for (int k in 0..(ref decl.fields).len()) {
+                    list_values(borrow x, ref table, borrow decl.fields[k].annotations);
+                }
+            }
+            ItemKind::Enum decl => { list_values(borrow x, ref table, borrow decl.annotations); }
+            ItemKind::Fn decl => { local_values(borrow x, ref table, borrow decl); }
+            ItemKind::Global decl => { list_values(borrow x, ref table, borrow decl.annotations); }
+            ItemKind::Extend decl => { functions_values(borrow x, ref table, borrow decl.methods); }
+            ItemKind::Interface decl => {
+                functions_values(borrow x, ref table, borrow decl.methods);
+                functions_values(borrow x, ref table, borrow decl.autos);
+            }
+            default => {}
+        }
+    }
+    x.current_file = 0;
 }
 
 // ----- whole numbers worked out where they are written -----
@@ -1596,6 +1920,9 @@ private void expand_expr(borrow Expander x, borrow Expr expr) {
         ExprKind::FieldLoop (name, body) => {
             fail(borrow x, "`for field in self` belongs in an `auto` method of an interface", copy span);
         }
+        ExprKind::Has (subject, name) => {
+            fail(borrow x, "`has` asks of a field or a type whether it carries an annotation: it belongs in an `auto` method of an interface", copy span);
+        }
         ExprKind::Closure closure => {
             expand_exprs(borrow x, borrow closure.captures);
             // The closure sees its parameters, what it captures and the module level:
@@ -1646,7 +1973,7 @@ private ExprKind build_text(move List<FormatPart> given, copy Span span, ref str
     mut List<Expr> empty = new List<Expr>();
     (borrow empty).push(new Expr(ExprKind::Str(new String("")), placed(copy span, 1)));
     Expr made = new Expr(ExprKind::New(string_type(copy span), move empty), placed(copy span, 2));
-    (borrow stmts).push(Stmt::Let(new VarDecl(false, true, Storage::Auto, string_type(copy span), new String(ref name), move made, placed(copy span, 0), none, false)));
+    (borrow stmts).push(Stmt::Let(new VarDecl(false, true, Storage::Auto, string_type(copy span), new String(ref name), move made, placed(copy span, 0), none, false, new List<Annotation>())));
     (borrow parts).reverse();
     while (ref parts).len() > 0 {
         mut List<Expr> args = new List<Expr>();
@@ -1871,6 +2198,7 @@ private void expand_item(borrow Expander x, borrow Item item) {
         ItemKind::Extern block => { expand_functions(borrow x, borrow block.fns); }
         // Linking has put its declarations among the others.
         ItemKind::Namespace decl => {}
+        ItemKind::Annotation decl => {}
     }
 }
 
@@ -1890,6 +2218,10 @@ private type Shape {
     // A `type` with `pack`: a field of it may be where no reference can point, so
     // `field.value` is a copy of the field.
     bool packed;
+    // The annotations the type carries, and those of each field; none for what a
+    // variant carries.
+    List<Annotation> annotations;
+    List<List<Annotation>> member_annotations;
 }
 
 extend Shape with Deepcopy auto;
@@ -1919,19 +2251,22 @@ private Shape? shape_of(ref Module module, ref str name) {
     }
     mut List<String> members = new List<String>();
     mut List<int> carried = new List<int>();
+    mut List<List<Annotation>> member_annotations = new List<List<Annotation>>();
     switch by module.items[at].kind {
         ItemKind::Type decl => {
             for (int i in 0..(ref decl.fields).len()) {
                 (borrow members).push(new String(ref decl.fields[i].name));
+                (borrow member_annotations).push(deep decl.fields[i].annotations);
             }
-            return new Shape(false, new String(ref decl.name), move members, move carried, false, decl.pack > 0);
+            return new Shape(false, new String(ref decl.name), move members, move carried, false, decl.pack > 0, deep decl.annotations, move member_annotations);
         }
         ItemKind::Enum decl => {
             for (int i in 0..(ref decl.variants).len()) {
                 (borrow members).push(new String(ref decl.variants[i].name));
                 (borrow carried).push((ref decl.variants[i].payload).len());
+                (borrow member_annotations).push(new List<Annotation>());
             }
-            return new Shape(true, new String(ref decl.name), move members, move carried, is_numbered(ref decl), false);
+            return new Shape(true, new String(ref decl.name), move members, move carried, is_numbered(ref decl), false, deep decl.annotations, move member_annotations);
         }
         default => {}
     }
@@ -2147,6 +2482,136 @@ extend Respanner with ExprVisitor {
     }
 }
 
+// Reads the annotations of a field or of the type in what `auto` writes: `field has
+// json` becomes `true` or `false`, and `field.json.name` the value. Code that runs
+// only where an annotation is carried, the body of `if field has json { ... }` and
+// what follows `field has json &&`, is left out where it is not: there nothing can
+// be read of it.
+private type AnnotationReader {
+    // `type`, or the name of the loop over the fields.
+    String subject;
+    List<Annotation> carried;
+    List<Diag> diags;
+}
+
+// Whether an expression is the subject of the reader.
+private bool is_subject(ref AnnotationReader reader, ref Expr expr) {
+    switch by expr.kind {
+        ExprKind::Path segments => { return (ref segments).len() == 1 && segments[0].name == reader.subject; }
+        default => {}
+    }
+    return false;
+}
+
+// Where the annotation `name` is among the carried ones, or -1.
+private int carried_at(ref AnnotationReader reader, ref str name) {
+    for (int i in 0..(ref reader.carried).len()) {
+        if reader.carried[i].name == name {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Whether a condition, through `&&`, asks for an annotation that is not carried: then
+// it never holds.
+private bool lacks(ref AnnotationReader reader, ref Expr cond) {
+    switch by cond.kind {
+        ExprKind::Has (subject, name) => { return is_subject(ref reader, ref subject) && carried_at(ref reader, ref name) < 0; }
+        ExprKind::Binary (op, left, right) => { return op == BinOp::And && (lacks(ref reader, ref left) || lacks(ref reader, ref right)); }
+        default => {}
+    }
+    return false;
+}
+
+// Gives an expression and everything in it one place: that of the read it stands for.
+private type Placer {
+    Span span;
+}
+
+extend Placer with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        expr.span = copy self.span;
+        return false;
+    }
+}
+
+extend AnnotationReader with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        Span span = copy expr.span;
+        // `a && b` where `a` never holds: `b` is not run, and is left out.
+        while true {
+            mut bool cut = false;
+            switch by expr.kind {
+                ExprKind::Binary (op, left, right) => { cut = op == BinOp::And && lacks(ref self, ref left); }
+                default => {}
+            }
+            if !cut {
+                break;
+            }
+            mut ExprKind kept = ExprKind::None;
+            switch by borrow expr.kind {
+                ExprKind::Binary (op, left, right) => { kept = replace(borrow left.kind, ExprKind::None); }
+                default => {}
+            }
+            expr.kind = move kept;
+        }
+        // 1: a `has`, 2: a read of a value.
+        mut int what = 0;
+        mut bool holds = false;
+        mut String wanted = new String("");
+        mut String param = new String("");
+        switch by borrow expr.kind {
+            ExprKind::If (cond, then, otherwise) => {
+                if lacks(ref self, ref cond) {
+                    then.stmts = new List<Stmt>();
+                }
+            }
+            ExprKind::Has (subject, name) => {
+                if is_subject(ref self, ref subject) {
+                    what = 1;
+                    holds = carried_at(ref self, ref name) >= 0;
+                }
+            }
+            ExprKind::Field (receiver, name) => {
+                switch by receiver.kind {
+                    ExprKind::Field (subject, of) => {
+                        if is_subject(ref self, ref subject) && of != "name" && of != "value" {
+                            what = 2;
+                            wanted = new String(ref of);
+                            param = new String(ref name);
+                        }
+                    }
+                    default => {}
+                }
+            }
+            default => {}
+        }
+        if what == 1 {
+            expr.kind = ExprKind::Bool(copy holds);
+            return true;
+        }
+        if what == 2 {
+            int at = carried_at(ref self, ref wanted);
+            if at >= 0 {
+                for (int i in 0..(ref self.carried[at].values).len()) {
+                    if self.carried[at].values[i].name == param {
+                        mut Expr made = deep self.carried[at].values[i].value;
+                        mut Placer placer = new Placer(copy span);
+                        walk_expr(borrow placer, borrow made);
+                        expr.kind = replace(borrow made.kind, ExprKind::None);
+                        return true;
+                    }
+                }
+            }
+            String subject = new String(ref self.subject);
+            (borrow self.diags).push(problem(ref format "`{subject}` does not carry `@{wanted}` here", copy span));
+            return true;
+        }
+        return false;
+    }
+}
+
 // Turns every loop over the fields into its body, once per field.
 private type FieldLooper {
     Shape shape;
@@ -2160,8 +2625,15 @@ private type FieldLooper {
 }
 
 // One copy of the body of a loop over the fields, for one field.
-private Stmt copy_for(borrow FieldLooper looper, ref Block inner, ref str loop_var, move Expr place, ref str label, move String what, copy Span span) {
+private Stmt copy_for(borrow FieldLooper looper, ref Block inner, ref str loop_var, move Expr place, ref str label, move String what, copy Span span, ref List<Annotation> carried) {
     mut Block copied = deep inner;
+    // What the field carries is read first: a `has` is decided, and the code that
+    // runs only for a field that carries an annotation is left out for one that does not.
+    mut AnnotationReader reader = new AnnotationReader(new String(ref loop_var), deep carried, new List<Diag>());
+    walk_block(borrow reader, borrow copied);
+    while (ref reader.diags).len() > 0 {
+        (borrow looper.diags).push((borrow reader.diags).remove(0));
+    }
     mut PartWriter writer = new PartWriter(new String(ref loop_var), new String(ref label), move place, new List<Diag>());
     walk_block(borrow writer, borrow copied);
     while (ref writer.diags).len() > 0 {
@@ -2197,13 +2669,15 @@ extend FieldLooper with ExprVisitor {
                 if self.shape.packed {
                     place = new Expr(ExprKind::Passed(Mode::Copy, heap move place), copy span);
                 }
-                (borrow stmts).push(copy_for(borrow self, ref bodies[0], ref loop_var, move place, ref member, format "the field `{member}` of `{type_name}`", copy span));
+                List<Annotation> carried = deep self.shape.member_annotations[i];
+                (borrow stmts).push(copy_for(borrow self, ref bodies[0], ref loop_var, move place, ref member, format "the field `{member}` of `{type_name}`", copy span, ref carried));
             }
             expr.kind = ExprKind::Nested(new Block(move stmts, copy span));
             return true;
         }
         // For an enum: what the variant the value is in carries.
         mut List<Arm> arms = new List<Arm>();
+        List<Annotation> no_annotations = new List<Annotation>();
         for (int i in 0..(ref self.shape.members).len()) {
             String variant = new String(ref self.shape.members[i]);
             int count = copy self.shape.carried[i];
@@ -2216,7 +2690,7 @@ extend FieldLooper with ExprVisitor {
                 mut List<PathSegment> segments = new List<PathSegment>();
                 (borrow segments).push(new PathSegment(format "field__{k}", new List<Type>()));
                 Expr place = new Expr(ExprKind::Path(move segments), copy span);
-                (borrow stmts).push(copy_for(borrow self, ref bodies[0], ref loop_var, move place, ref format "{k}", format "what `{type_name}::{variant}` carries", copy span));
+                (borrow stmts).push(copy_for(borrow self, ref bodies[0], ref loop_var, move place, ref format "{k}", format "what `{type_name}::{variant}` carries", copy span, ref no_annotations));
             }
             mut List<String> segments = new List<String>();
             (borrow segments).push(new String(ref self.shape.name));
@@ -2290,6 +2764,12 @@ extend Namer with ExprVisitor {
 
 // Turns the body of an `auto` method into the body for one type.
 private void instantiate(borrow Block body, ref Shape shape, ref str type_name, copy Span at, borrow List<Written> written, borrow List<Diag> diags) {
+    // The annotations of the type, read as `type has json` and `type.json.name`.
+    mut AnnotationReader reader = new AnnotationReader(new String("type"), deep shape.annotations, new List<Diag>());
+    walk_block(borrow reader, borrow body);
+    while (ref reader.diags).len() > 0 {
+        (borrow diags).push((borrow reader.diags).remove(0));
+    }
     // Every loop over the fields becomes its body, once per field.
     mut FieldLooper looper = new FieldLooper(deep shape, new String(ref type_name), copy at, (ref written).len(), new List<Written>(), new List<Diag>());
     walk_block(borrow looper, borrow body);

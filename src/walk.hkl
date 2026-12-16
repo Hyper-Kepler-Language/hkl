@@ -171,6 +171,7 @@ public void walk_expr<V: ExprVisitor>(borrow V visitor, borrow Expr expr) {
         ExprKind::Unsafe block => { walk_block(borrow visitor, borrow block); }
         ExprKind::ModeBlock (passing, vars, body) => { walk_block(borrow visitor, borrow body); }
         ExprKind::FieldLoop (name, body) => { walk_block(borrow visitor, borrow body); }
+        ExprKind::Has (subject, name) => { walk_expr(borrow visitor, borrow subject); }
         ExprKind::If (cond, then, otherwise) => {
             walk_expr(borrow visitor, borrow cond);
             walk_block(borrow visitor, borrow then);

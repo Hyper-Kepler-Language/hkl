@@ -23,7 +23,7 @@ public interface Seq<T>: Container {
         return copy (ref self).get((ref self).count() - 1);
     }
 
-    bool has(ref self, ref T wanted) {
+    bool holds(ref self, ref T wanted) {
         for (int i in 0..(ref self).count()) {
             if (ref self).get(copy i) == wanted {
                 return true;
@@ -133,7 +133,7 @@ int main() {
     (borrow xs).push(5);
     int f = (ref xs).first();
     println(ref format "{total(ref xs)} {f} {(ref xs).first()} {(ref xs).empty()} {total_view(ref xs)}");
-    println(ref format "{(ref xs).copied_last()} {(ref xs).has(4)} {(ref xs).has(7)} {(ref xs).view_len()}");
+    println(ref format "{(ref xs).copied_last()} {(ref xs).holds(4)} {(ref xs).holds(7)} {(ref xs).view_len()}");
     mut Pile<int> pile = new Pile<int>(new List<int>());
     (borrow pile.items).push(10);
     (borrow pile.items).push(20);
@@ -143,6 +143,6 @@ int main() {
     (borrow names).push(new String("a"));
     (borrow names).push(new String("b"));
     String wanted = new String("b");
-    println(ref format "{(ref names).first()} {(ref names).has(ref wanted)} {(ref names).view_len()}");
+    println(ref format "{(ref names).first()} {(ref names).holds(ref wanted)} {(ref names).view_len()}");
     return 0;
 }

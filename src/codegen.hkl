@@ -3906,8 +3906,8 @@ private String drop_fn(borrow Gen g, ref Module module, ref Ty given, copy Span 
         }
         Ty::Failable inner => {
             PartAt has_at = part_ptr(borrow g, ref module, ref ty, ref v, 0, copy span);
-            String has = load(borrow g, "i1", ref has_at.at);
-            String end = when_begin(borrow g, ref has);
+            String present = load(borrow g, "i1", ref has_at.at);
+            String end = when_begin(borrow g, ref present);
             PartAt found = part_ptr(borrow g, ref module, ref ty, ref v, 1, copy span);
             glue_release(borrow g, ref module, ref inner, ref found.at, ref pt, copy span);
             start(borrow g, ref end);
@@ -4026,8 +4026,8 @@ private String deep_fn(borrow Gen g, ref Module module, ref Ty ty, copy Span spa
     switch by ty {
         Ty::Failable inner => {
             PartAt has_at = part_ptr(borrow g, ref module, ref ty, ref v, 0, copy span);
-            String has = load(borrow g, "i1", ref has_at.at);
-            String end = when_begin(borrow g, ref has);
+            String present = load(borrow g, "i1", ref has_at.at);
+            String end = when_begin(borrow g, ref present);
             PartAt from = part_ptr(borrow g, ref module, ref ty, ref v, 1, copy span);
             PartAt to = part_ptr(borrow g, ref module, ref ty, ref result, 1, copy span);
             glue_copy_part(borrow g, ref module, ref inner, ref from.at, ref to.at, ref pt, copy span);
@@ -4314,8 +4314,8 @@ private String glue_eq_fn(borrow Gen g, ref Module module, ref Ty given, copy Sp
         Ty::Failable inner => {
             glue_eq_part(borrow g, ref module, ref ty, 0, ref differ, copy span);
             PartAt has_at = part_ptr(borrow g, ref module, ref ty, ref a, 0, copy span);
-            String has = load(borrow g, "i1", ref has_at.at);
-            String end = when_begin(borrow g, ref has);
+            String present = load(borrow g, "i1", ref has_at.at);
+            String end = when_begin(borrow g, ref present);
             glue_eq_part(borrow g, ref module, ref ty, 1, ref differ, copy span);
             start(borrow g, ref end);
         }
@@ -7660,6 +7660,10 @@ private Val expr1_expr_inner(borrow Gen g, ref Module module, ref Expr expr, cop
             unsupported(borrow g, "this", copy span);
             return nothing();
         }
+        ExprKind::Has (subject, name) => {
+            unsupported(borrow g, "this", copy span);
+            return nothing();
+        }
         ExprKind::Break => { return expr1_leave_loop(borrow g, ref module, true); }
         ExprKind::Invoke (call_expr, tasks, lives) => { return task_invoke(borrow g, ref module, ref expr, false, "", Ty::Unknown, copy want); }
         ExprKind::Wait inner => { return task_wait(borrow g, ref module, ref inner, ref expr, copy want); }
@@ -9227,8 +9231,8 @@ private Val expr1_for_next(borrow Gen g, ref Module module, ref Type ty, ref str
             store(borrow g, ref ret_ll, ref got, ref slot);
             Val answer = place(ref slot, deep sig.ret);
             Val has_val = part(borrow g, ref module, ref answer, 0, copy span);
-            String has = operand(borrow g, ref module, ref has_val, copy span);
-            cond_br(borrow g, ref has, ref inside, ref end);
+            String present = operand(borrow g, ref module, ref has_val, copy span);
+            cond_br(borrow g, ref present, ref inside, ref end);
             start(borrow g, ref inside);
             expr1_push_loop(borrow g, ref head, ref end);
             open_scope(borrow g);
@@ -11978,6 +11982,7 @@ private bool task_own_task_in(ref Expr expr) {
         ExprKind::Unsafe block => { return task_starts_own_tasks(ref block); }
         ExprKind::ModeBlock (passing, vars, body) => { return task_starts_own_tasks(ref body); }
         ExprKind::FieldLoop (name, body) => { return task_starts_own_tasks(ref body); }
+        ExprKind::Has (subject, name) => { return false; }
         ExprKind::If (cond, then, otherwise) => {
             if task_own_task_in(ref cond) || task_starts_own_tasks(ref then) {
                 return true;

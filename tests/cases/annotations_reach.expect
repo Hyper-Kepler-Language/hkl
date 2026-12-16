@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/annotations_reach/main.hkl:10:5: error: `secret` is private to its file: remove `private` to use it here
+    |
+ 10 |     @secret int c;
+    |     ^^^^^^^
+
+tests/cases/annotations_reach/main.hkl:11:5: error: `inside` is declared in a module this file does not import: add `import inner;`
+    |
+ 11 |     @inside int d;
+    |     ^^^^^^^
+
+2 errors

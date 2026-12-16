@@ -1,0 +1,53 @@
+check: 1
+--- messages
+tests/cases/annotations_syntax.hkl:6:26: error: expected `on` and where the annotation may be written, as in `on type, field`, found `;`
+   |
+ 6 | annotation nowhere(int a);
+   |                          ^
+
+tests/cases/annotations_syntax.hkl:7:19: error: an annotation is written on a `variable`, a `field`, a `type` or a `function`: `on` lists some of these, with commas between them
+   |
+ 7 | annotation odd on types;
+   |                   ^^^^^
+
+tests/cases/annotations_syntax.hkl:8:30: error: `field` is listed twice after `on`
+   |
+ 8 | annotation doubled on field, field;
+   |                              ^^^^^
+
+tests/cases/annotations_syntax.hkl:9:18: error: a parameter of an annotation is a value written where the annotation is used: it is not passed, so it has no mode
+   |
+ 9 | annotation moded(ref int a) on field;
+   |                  ^^^
+
+tests/cases/annotations_syntax.hkl:10:47: error: an annotation with a body, as for `compile void annotate(ref Meta m) { ... }`, is not supported yet: for now an annotation is data, which `auto` methods read, and its declaration ends with `;`
+    |
+ 10 | annotation json(str name = "") on type, field {
+    |                                               ^
+
+tests/cases/annotations_syntax.hkl:17:1: error: an annotation is written on a variable, a field, a type or a function, not on an `import`
+    |
+ 17 | import std::list;
+    | ^^^^^^
+
+tests/cases/annotations_syntax.hkl:20:1: error: an annotation is written on a variable, a field, a type or a function, not on an `extend` block: it is written on the methods in it
+    |
+ 20 | extend String {
+    | ^^^^^^
+
+tests/cases/annotations_syntax.hkl:26:5: error: an annotation is written on a function with a body: on a method in an `extend` block, not in an interface
+    |
+ 26 |     @plain
+    |     ^
+
+tests/cases/annotations_syntax.hkl:30:2: error: expected the name of an annotation after `@`, found `Plain`: names of values and functions must start with a lowercase letter
+    |
+ 30 | @Plain
+    |  ^^^^^
+
+tests/cases/annotations_syntax.hkl:34:5: error: an annotation in a function is written on the declaration of a variable
+    |
+ 34 |     @plain
+    |     ^^^^^^
+
+10 errors

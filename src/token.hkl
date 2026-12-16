@@ -16,7 +16,7 @@ public enum Kw {
     Switch, By, Default, If, Else, While, For, In, Break, Continue, Copy, Deep, Ref,
     Borrow, Move, Dynamic, Function, Failable, Errorable, Heap, Stack, Ptr, Import,
     Public, Private, Unsafe, Extern, As, True, False, NoneValue, SelfValue, Namespace,
-    Null, When,
+    Null, When, Annotation, Has,
 }
 
 // Built-in primitive types. They are keywords, so they may start lowercase.
@@ -34,6 +34,8 @@ public enum Punct {
     Gt,
     Le, Ge, Plus, Minus, Star, Slash, Percent, Bang, Question, AndAnd, OrOr, Amp, Pipe,
     Caret, Tilde, Shl, PlusEq, MinusEq, StarEq, SlashEq, PercentEq,
+    // `@` in front of the name of an annotation: `@json(name = "port")`.
+    At,
 }
 
 // A piece of the text after `format`.
@@ -124,6 +126,8 @@ public Kw? kw_from_word(ref str word) {
         "self" => { return Kw::SelfValue; }
         "namespace" => { return Kw::Namespace; }
         "when" => { return Kw::When; }
+        "annotation" => { return Kw::Annotation; }
+        "has" => { return Kw::Has; }
         default => { return none; }
     }
     return none;
@@ -225,6 +229,8 @@ public str kw_word(copy Kw kw) {
         Kw::SelfValue => "self",
         Kw::Namespace => "namespace",
         Kw::When => "when",
+        Kw::Annotation => "annotation",
+        Kw::Has => "has",
     };
 }
 
@@ -334,6 +340,7 @@ public str punct_text(copy Punct sign) {
         Punct::StarEq => "*=",
         Punct::SlashEq => "/=",
         Punct::PercentEq => "%=",
+        Punct::At => "@",
     };
 }
 

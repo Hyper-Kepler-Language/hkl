@@ -30,8 +30,9 @@ Guiding rules:
 - A source file is UTF-8. A byte order mark at its start (which Windows PowerShell
   writes) is skipped.
 - Paths use `::` (`Shape::Circle`, `std::io`).
+- `@` stands before the name of an annotation: `@json(name = "port")` (see "Annotations").
 - All keywords are reserved, so `new`, `type`, `heap`, `stack`, `by`, `with`, `auto`, `in`,
-  `public`, `private`, `null`, `when` and the mode words cannot be used as names. Construction is always `new T(...)`.
+  `public`, `private`, `null`, `when`, `annotation`, `has` and the mode words cannot be used as names. Construction is always `new T(...)`.
 - Operators: `+ - * / %`, `== != < > <= >=`, `&& || !`, `& | ^ ~ << >>`, `as`,
   `= += -= *= /= %=`, unary `*` to reach what a `ptr<T>` or a `heap<T>` points at.
 - Strings use `"..."` with `\n \t \r \0 \\ \" \' \xNN \u{...}` and cannot span lines.
@@ -1675,6 +1676,131 @@ type Vehicle<P: Parts> { int number; P parts; }
 - A field that cannot do what the loop asks is an error at the `extend ... auto;`
   line that names the field, as for every `auto`.
 - `examples/components.hkl` shows both ways side by side.
+
+## Annotations
+
+```
+public annotation json(str name = "", bool skip = false) on type, field;
+
+@json(name = "config-v1")
+public type Config {
+    @json(name = "listen-port") int port;
+    @json(skip = true) String cache;
+    int retries;
+}
+```
+
+An annotation is data that a program writes on its declarations, for code that
+`auto` writes to read. It changes nothing about what the program does.
+
+### Declaring
+
+- `annotation name(parameters) on places;` declares one. Its name is lowercase, and
+  it is among the names of values of its module: no function or variable there has
+  the same one. `public` and `private` work as for every declaration, and so does
+  importing: a file reaches an annotation through its own imports and what they pass
+  on with `public import`, as it reaches a type.
+- A parameter has a type, a name, and maybe a default after `=`: `str name = ""`. It
+  has no mode: its value is written where the annotation is used. The types are the
+  numbers, `bool`, `char`, `str`, and an enum whose variants are numbers (see "Type
+  declarations"). A default is a constant of the type of the parameter.
+- An annotation without parameters leaves out the parentheses: `annotation marker on
+  field;`.
+- `on` lists where it may be written, with commas between them: `variable` (a
+  module-level variable or one in a function), `field`, `type` (a `type` or an
+  `enum`) and `function` (also a method in an `extend` block). `on` is a word of its
+  own only there.
+- A declaration ends with `;`. What an annotation does besides being data, a
+  `compile void annotate(ref Meta m) { ... }` in a body after the places, comes with
+  functions that run while the program is compiled; until then a body is an error:
+  "an annotation with a body ... is not supported yet".
+
+### Using
+
+```
+@note(text = "runs it")
+@marker
+void run() {
+    @limit(low = 2) mut int count = 3;
+}
+
+extend Point {
+    @marker
+    int sum(ref self) { return self.x + self.y; }
+}
+```
+
+- `@name` or `@name(values)` stands before a declaration, a field or a variable,
+  before `public` and `private`; several may stand one after another. An annotation
+  of another module may be written with the module in front: `@marks::tag`.
+- The values are positional, in the order of the parameters, or named, `name =
+  value`; positional ones come first. Every parameter without a default gets a value,
+  none gets two.
+- A value is a constant: a literal, a `const`, or their arithmetic, worked out when
+  the program is compiled, as the value of a `const` is. It must fit the type of the
+  parameter: `@sized(300)` for a `uint8` is "300 does not fit in a `uint8`, which
+  holds 0 to 255". A parameter that is an enum gets one of its variants:
+  `@limit(case = Case::Upper)`.
+- Each of these is an error: a name that is no annotation, or one that this file
+  cannot reach; an annotation on a place its `on` does not list ("`@range` is not
+  written on a variable: it is declared `on field`"); the same annotation twice on
+  one place; a value too many, a name that is no parameter, a parameter given twice,
+  one without a default and without a value; a value that is not a constant or not
+  of the type. An annotation is not written on an `import`, an alias, an interface or
+  its methods, an `extend` block (but on the methods in it), a declaration of C or a
+  namespace, nor before a `when`: on the declarations inside it.
+
+### Reading from `auto`
+
+```
+interface Keys {
+    String keys(ref self);
+
+    auto String keys(ref self) {
+        mut String out = new String("");
+        if type has json {
+            (borrow out).push_str(type.json.name);
+        }
+        for field in self {
+            if !(field has json && field.json.skip) {
+                (borrow out).push_str(" ");
+                if field has json && (ref field.json.name).len() > 0 {
+                    (borrow out).push_str(field.json.name);
+                } else {
+                    (borrow out).push_str(field.name);
+                }
+            }
+        }
+        return out;
+    }
+}
+
+extend Config with Keys auto;   // "config-v1 listen-port retries"
+```
+
+- In an `auto` method, `field has json` says whether the field of a `for field in
+  self` loop carries `@json`, and `type has json` whether the type does. Both are
+  known when the program is compiled: what `auto` writes for each field has `true` or
+  `false` there.
+- `field.json.name` is the value `@json` gives its parameter `name` on that field,
+  the value written or the default, as a literal of the parameter's type;
+  `type.json.name` is that of the type. A value is read only where the code runs for
+  a field or type that carries the annotation: in the body of an `if` whose condition
+  is `field has json`, or has it joined with `&&` (`if field has json &&
+  field.json.skip`), and after `field has json &&`. Anywhere else it is an error:
+  "`field.json` is read only where `field` is known to carry `@json`: inside `if
+  field has json { ... }`". A field has no defaults of an annotation it does not
+  carry.
+- Where a field does not carry the annotation, that code is left out of what `auto`
+  writes for it: the body of such an `if`, and what follows `field has json &&`. So
+  it is not checked for that field either.
+- What the variants of an enum carry has no annotations: `field has json` is
+  `false` there. The enum itself carries them as a type.
+- `type` stands for the type in these two forms only; `has` is a keyword, and asks
+  only of the field of a loop over the fields or of `type`. The annotation is named
+  as in the file of the interface, which imports the module that declares it.
+- Annotations that check what they are written on, and that add code, are declared
+  with an `annotate` function in their body. That comes later.
 
 ## Values of an interface
 

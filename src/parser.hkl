@@ -812,15 +812,19 @@ private void!Diag field_into(borrow Parser p, borrow List<Field> fields) {
         parse_when_block(borrow p, WhenPlace::Fields, false, false, Visibility::Package, borrow items, borrow fields, borrow fns)?;
         return;
     }
+    List<Annotation> annotations = parse_annotations(borrow p)?;
     Span start = span(ref p);
     Visibility visibility = parse_visibility(borrow p);
     if at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
+        if (ref annotations).len() > 0 {
+            return problem(ref on_one_only("fields"), copy annotations[0].span);
+        }
         return fail(ref p, "`when` chooses between fields: `public` and `private` are written on each field inside it");
     }
     Type ty = parse_type(borrow p)?;
     String field_name = ident(borrow p, "a field name")?;
     expect(borrow p, Punct::Semi)?;
-    (borrow fields).push(new Field(copy visibility, move ty, move field_name, since(ref p, copy start)));
+    (borrow fields).push(new Field(copy visibility, move ty, move field_name, since(ref p, copy start), move annotations));
     return;
 }
 
@@ -876,11 +880,173 @@ private bool import_ahead(ref Parser p) {
 }
 
 private Item!Diag parse_item(borrow Parser p) {
+    List<Annotation> annotations = parse_annotations(borrow p)?;
     Span start = span(ref p);
     Visibility visibility = parse_visibility(borrow p);
     bool is_unsafe = parse_unsafe_word(borrow p);
-    ItemKind kind = parse_item_kind(borrow p, copy start, copy visibility, copy is_unsafe)?;
+    if (ref annotations).len() > 0 && at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
+        return problem(ref on_one_only("declarations"), copy annotations[0].span);
+    }
+    mut ItemKind kind = parse_item_kind(borrow p, copy start, copy visibility, copy is_unsafe)?;
+    if (ref annotations).len() > 0 {
+        mut bool taken = true;
+        switch by borrow kind {
+            ItemKind::Type decl => { decl.annotations = move annotations; }
+            ItemKind::Enum decl => { decl.annotations = move annotations; }
+            ItemKind::Fn decl => { decl.annotations = move annotations; }
+            ItemKind::Global decl => { decl.annotations = move annotations; }
+            default => { taken = false; }
+        }
+        if !taken {
+            str what = switch by kind {
+                ItemKind::Import decl => "an `import`",
+                ItemKind::Alias decl => "another name for a type",
+                ItemKind::Interface decl => "an interface",
+                ItemKind::Extend decl => "an `extend` block: it is written on the methods in it",
+                ItemKind::Extern block => "a declaration of C",
+                ItemKind::Namespace decl => "a namespace",
+                ItemKind::Annotation decl => "an annotation",
+                default => "this",
+            };
+            // The declaration itself was read: the parser goes on after it.
+            (borrow p.diags).push(problem(ref format "an annotation is written on a variable, a field, a type or a function, not on {what}", copy start));
+        }
+    }
     return new Item(copy visibility, move kind, since(ref p, copy start));
+}
+
+// ----- annotations -----
+
+// What is said of an annotation written before a `when`.
+private String on_one_only(ref str what) {
+    return format "an annotation is written on one declaration: put it on the {what} inside the `when`";
+}
+
+// The name of an annotation, maybe with the modules and namespaces it is in, which
+// linking takes apart: `json`, `marks::json`.
+private String!Diag annotation_name(borrow Parser p, ref str what) {
+    mut String name = ident(borrow p, ref what)?;
+    while at(ref p, Punct::ColonColon) && is_ident(ref p, 1) {
+        bump(borrow p);
+        String part = take_name(borrow p);
+        (borrow name).push_str("::");
+        (borrow name).push_str(ref part);
+    }
+    return name;
+}
+
+// `@json` or `@json(name = "port", skip = true)` before a declaration, a field or a
+// variable; as many as are written. The values are positional or named, and checked
+// against the declaration of the annotation once every name is known.
+private List<Annotation>!Diag parse_annotations(borrow Parser p) {
+    mut List<Annotation> out = new List<Annotation>();
+    while at(ref p, Punct::At) {
+        Span start = bump(borrow p);
+        String name = annotation_name(borrow p, "the name of an annotation after `@`")?;
+        mut List<AnnotationArg> args = new List<AnnotationArg>();
+        if eat(borrow p, Punct::LParen) {
+            bool outer = copy p.no_init;
+            p.no_init = false;
+            while !at(ref p, Punct::RParen) {
+                Span arg_start = span(ref p);
+                mut String? arg_name = none;
+                if is_ident(ref p, 0) && at_ahead(ref p, 1, Punct::Eq) {
+                    arg_name = take_name(borrow p);
+                    bump(borrow p);
+                }
+                Expr value = parse_expr(borrow p)?;
+                (borrow args).push(new AnnotationArg(move arg_name, move value, since(ref p, copy arg_start)));
+                if !eat(borrow p, Punct::Comma) {
+                    break;
+                }
+            }
+            expect(borrow p, Punct::RParen)?;
+            p.no_init = copy outer;
+        }
+        (borrow out).push(new Annotation(move name, move args, since(ref p, copy start), new List<AnnotationArg>()));
+    }
+    return out;
+}
+
+// `annotation json(str name = "", bool skip = false) on type, field;`: its parameters,
+// each a type, a name and maybe the value it has where a use gives none, and after
+// `on` where it may be written.
+private ItemKind!Diag parse_annotation_decl(borrow Parser p) {
+    expect_kw(borrow p, Kw::Annotation)?;
+    String name = ident(borrow p, "a name for the annotation (lowercase)")?;
+    mut List<AnnotationParam> params = new List<AnnotationParam>();
+    if eat(borrow p, Punct::LParen) {
+        bool outer = copy p.no_init;
+        p.no_init = false;
+        while !at(ref p, Punct::RParen) {
+            Span start = span(ref p);
+            if at_mode(ref p) {
+                return fail(ref p, "a parameter of an annotation is a value written where the annotation is used: it is not passed, so it has no mode");
+            }
+            Type ty = parse_type(borrow p)?;
+            String param = ident(borrow p, "a name for the parameter")?;
+            mut Expr? fallback = none;
+            if eat(borrow p, Punct::Eq) {
+                fallback = parse_expr(borrow p)?;
+            }
+            (borrow params).push(new AnnotationParam(move ty, move param, move fallback, since(ref p, copy start)));
+            if !eat(borrow p, Punct::Comma) {
+                break;
+            }
+        }
+        expect(borrow p, Punct::RParen)?;
+        p.no_init = copy outer;
+    }
+    // `on` is a word of its own only here.
+    if !is_ident(ref p, 0) || name_ahead(ref p, 0) != "on" {
+        return expected(ref p, "`on` and where the annotation may be written, as in `on type, field`");
+    }
+    bump(borrow p);
+    mut List<String> places = new List<String>();
+    while true {
+        Span place_at = span(ref p);
+        mut String place = new String("");
+        if at_kw(ref p, Kw::Type) {
+            place = new String("type");
+            bump(borrow p);
+        } else if at_kw(ref p, Kw::Function) {
+            place = new String("function");
+            bump(borrow p);
+        } else if is_ident(ref p, 0) {
+            place = take_name(borrow p);
+        }
+        if place != "variable" && place != "field" && place != "type" && place != "function" {
+            return problem("an annotation is written on a `variable`, a `field`, a `type` or a `function`: `on` lists some of these, with commas between them", copy place_at);
+        }
+        for (int i in 0..(ref places).len()) {
+            if places[i] == place {
+                return problem(ref format "`{place}` is listed twice after `on`", copy place_at);
+            }
+        }
+        (borrow places).push(move place);
+        if !eat(borrow p, Punct::Comma) {
+            break;
+        }
+    }
+    if at(ref p, Punct::LBrace) {
+        // What an annotation does besides being data, `compile void annotate(ref Meta m)
+        // { ... }` in its body, comes with compile-time functions. Until then the body is
+        // passed over and the annotation is data alone.
+        Span open = bump(borrow p);
+        mut int depth = 1;
+        while depth > 0 && !at_eof(ref p) {
+            if at(ref p, Punct::LBrace) {
+                depth += 1;
+            } else if at(ref p, Punct::RBrace) {
+                depth -= 1;
+            }
+            bump(borrow p);
+        }
+        (borrow p.diags).push(problem("an annotation with a body, as for `compile void annotate(ref Meta m) { ... }`, is not supported yet: for now an annotation is data, which `auto` methods read, and its declaration ends with `;`", copy open));
+    } else {
+        expect(borrow p, Punct::Semi)?;
+    }
+    return ItemKind::Annotation(new AnnotationDecl(move name, move params, move places));
 }
 
 // `unsafe` in front of a function, a method or an `extend` block, after `public` or
@@ -925,6 +1091,9 @@ private ItemKind!Diag parse_item_kind(borrow Parser p, copy Span start, copy Vis
     }
     if at_kw(ref p, Kw::Interface) {
         return parse_interface_decl(borrow p);
+    }
+    if at_kw(ref p, Kw::Annotation) {
+        return parse_annotation_decl(borrow p);
     }
     if at_kw(ref p, Kw::Extend) {
         return parse_extend_decl(borrow p, copy is_unsafe);
@@ -1137,7 +1306,7 @@ private ItemKind!Diag parse_type_decl(borrow Parser p) {
         field_into(borrow p, borrow fields)?;
     }
     expect(borrow p, Punct::RBrace)?;
-    return ItemKind::Type(new TypeDecl(move name, move generics, move fields, copy align, copy pack));
+    return ItemKind::Type(new TypeDecl(move name, move generics, move fields, copy align, copy pack, new List<Annotation>()));
 }
 
 // `pack 4` or `align 16` after the name of a type, if the word is there: the number,
@@ -1197,7 +1366,7 @@ private ItemKind!Diag parse_enum_decl(borrow Parser p) {
     }
     expect(borrow p, Punct::RBrace)?;
     p.no_init = copy outer;
-    return ItemKind::Enum(new EnumDecl(move name, move generics, move variants, move number));
+    return ItemKind::Enum(new EnumDecl(move name, move generics, move variants, move number, new List<Annotation>()));
 }
 
 // `Empty`, `float32 Circle` or `(float32, float32) Ellipse`.
@@ -1272,6 +1441,9 @@ private ItemKind!Diag parse_interface_decl(borrow Parser p) {
     mut List<FnDecl> methods = new List<FnDecl>();
     mut List<FnDecl> autos = new List<FnDecl>();
     while !at(ref p, Punct::RBrace) {
+        if at(ref p, Punct::At) {
+            return fail(ref p, "an annotation is written on a function with a body: on a method in an `extend` block, not in an interface");
+        }
         // `auto` in front: how the method is written for a type by `extend ... auto;`.
         if eat_kw(borrow p, Kw::Auto) {
             (borrow autos).push(parse_method(borrow p, false)?);
@@ -1404,7 +1576,10 @@ private List<FnDecl>!Diag parse_method_list(borrow Parser p, copy bool allow_no_
         if at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
             return fail(ref p, "`when` chooses declarations at the top of a file or in a namespace, fields in a type, and functions in an `extern` block: methods for one system are chosen by putting the whole `extend` block under `when`");
         }
-        (borrow methods).push(parse_method(borrow p, copy allow_no_body)?);
+        List<Annotation> annotations = parse_annotations(borrow p)?;
+        mut FnDecl method = parse_method(borrow p, copy allow_no_body)?;
+        method.annotations = move annotations;
+        (borrow methods).push(move method);
     }
     expect(borrow p, Punct::RBrace)?;
     return methods;
@@ -1534,7 +1709,7 @@ private FnDecl!Diag fn_rest(borrow Parser p, copy Span start, copy Visibility vi
     if variadic && has_body {
         return problem("only a C function, declared in `extern`, takes more arguments with `...`", since(ref p, copy start));
     }
-    return new FnDecl(copy visibility, move ret, move name, move generics, move params, move body, move c_name, since(ref p, copy start), copy variadic, none, false, copy is_unsafe);
+    return new FnDecl(copy visibility, move ret, move name, move generics, move params, move body, move c_name, since(ref p, copy start), copy variadic, none, false, copy is_unsafe, new List<Annotation>());
 }
 
 // What follows `as` in a declaration of C: the name the function or the variable
@@ -1627,7 +1802,7 @@ private void!Diag parse_c_variable(borrow Parser p, copy Visibility visibility) 
     }
     expect(borrow p, Punct::Semi)?;
     Span whole = since(ref p, copy start);
-    mut VarDecl decl = new VarDecl(false, false, Storage::Auto, move ty, move name, none, copy whole, none, copy imported);
+    mut VarDecl decl = new VarDecl(false, false, Storage::Auto, move ty, move name, none, copy whole, none, copy imported, new List<Annotation>());
     decl.c_name = move c_name;
     (borrow p.extra).push(new Item(copy visibility, ItemKind::Global(move decl), copy whole));
     return;
@@ -2118,6 +2293,24 @@ private bool only_starts_type(ref Parser p, copy int index) {
 }
 
 private Stmt!Diag parse_stmt(borrow Parser p) {
+    // `@watch mut int x = 2;`: annotations on a variable.
+    if at(ref p, Punct::At) {
+        List<Annotation> annotations = parse_annotations(borrow p)?;
+        Span first = copy annotations[0].span;
+        mut Stmt stmt = parse_stmt(borrow p)?;
+        mut bool taken = false;
+        switch by borrow stmt {
+            Stmt::Let decl => {
+                decl.annotations = move annotations;
+                taken = true;
+            }
+            default => {}
+        }
+        if !taken {
+            (borrow p.diags).push(problem("an annotation in a function is written on the declaration of a variable", copy first));
+        }
+        return stmt;
+    }
     // `mut`, `stack` and `heap` (unless it is the type `heap<T>`) always start a declaration.
     if at_kw(ref p, Kw::Mut) || at_kw(ref p, Kw::Stack) || (at_kw(ref p, Kw::Heap) && !at_ahead(ref p, 1, Punct::Lt)) {
         return Stmt::Let(parse_var_decl(borrow p)?);
@@ -2207,7 +2400,7 @@ private VarDecl!Diag var_decl_rest(borrow Parser p, copy Span start, copy bool c
         init = new Expr(ExprKind::Unsafe(new Block(move calls, copy ty.span)), copy ty.span);
     }
     expect(borrow p, Punct::Semi)?;
-    return new VarDecl(copy constant, copy mutable, copy storage, move ty, move name, move init, since(ref p, copy start), none, false);
+    return new VarDecl(copy constant, copy mutable, copy storage, move ty, move name, move init, since(ref p, copy start), none, false, new List<Annotation>());
 }
 
 // Whether the type is `Group`, as `group` is read: the type of a group of tasks.
@@ -2581,6 +2774,10 @@ private Expr!Diag parse_postfix(borrow Parser p) {
         } else if at(ref p, Punct::Question) {
             bump(borrow p);
             value = new Expr(ExprKind::Try(heap move value), since(ref p, copy start));
+        } else if eat_kw(borrow p, Kw::Has) {
+            // `field has json`: whether the field carries the annotation.
+            String asked = annotation_name(borrow p, "the name of an annotation after `has`")?;
+            value = new Expr(ExprKind::Has(heap move value, move asked), since(ref p, copy start));
         } else {
             break;
         }
@@ -2818,6 +3015,14 @@ private Expr!Diag parse_primary(borrow Parser p) {
     }
     if at_kw(ref p, Kw::Function) && !at_ahead(ref p, 1, Punct::Lt) {
         return parse_closure(borrow p, copy start);
+    }
+    // `type` in an `auto` method: the type the method is written for, as in
+    // `type has json` and `type.json.name`.
+    if at_kw(ref p, Kw::Type) {
+        bump(borrow p);
+        mut List<PathSegment> segments = new List<PathSegment>();
+        (borrow segments).push(new PathSegment(new String("type"), new List<Type>()));
+        return new Expr(ExprKind::Path(move segments), since(ref p, copy start));
     }
     switch by p.toks[p.pos].tok {
         Tok::Int value => {

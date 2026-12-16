@@ -4113,6 +4113,7 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
         // Turned into the calls that build the text before this stage.
         ExprKind::Format parts => {}
         ExprKind::FieldLoop (name, body) => {}
+        ExprKind::Has (subject, name) => {}
     }
     return Ty::Unknown;
 }

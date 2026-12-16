@@ -1,0 +1,14 @@
+// An annotation is in reach through the imports of the file itself and what they
+// pass on with `public import`, like every other declaration.
+
+import marks;
+import relay;
+
+type Seen {
+    @open int a;
+    @passed_on int b;
+    @secret int c;
+    @inside int d;
+}
+
+void main() {}

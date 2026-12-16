@@ -1,0 +1,116 @@
+// Annotations: declared with typed parameters, written on types, fields, functions
+// and variables, and read by `auto` methods.
+
+import std::io;
+import std::string;
+
+enum Case: uint8 {
+    Keep,
+    Lower,
+    Upper,
+}
+
+const str config_name = "config-v1";
+const int top = 60000;
+
+annotation json(str name = "", bool skip = false) on type, field;
+annotation limit(int low, int high = 100, Case case = Case::Keep) on field, variable;
+annotation note(str text) on type, function, variable;
+annotation marker on field, function;
+
+interface Described {
+    String describe(ref self);
+
+    auto String describe(ref self) {
+        mut String out = new String("");
+        if type has json {
+            (borrow out).push_str(type.json.name);
+        } else {
+            (borrow out).push_str(type_name);
+        }
+        if type has note {
+            (borrow out).push_str(" (");
+            (borrow out).push_str(type.note.text);
+            (borrow out).push_str(")");
+        }
+        (borrow out).push_str(":");
+        for field in self {
+            if !(field has json && field.json.skip) {
+                (borrow out).push_str(" ");
+                if field has json && (ref field.json.name).len() > 0 {
+                    (borrow out).push_str(field.json.name);
+                } else {
+                    (borrow out).push_str(field.name);
+                }
+                if field has limit {
+                    int low = field.limit.low;
+                    int high = field.limit.high;
+                    (borrow out).push_str(ref format "[{low}..{high}]");
+                    if field.limit.case == Case::Upper {
+                        (borrow out).push_str("!");
+                    }
+                }
+                if field has marker {
+                    (borrow out).push_str("*");
+                }
+            }
+        }
+        return out;
+    }
+}
+
+@json(name = config_name)
+@note("settings of the server")
+type Config {
+    @json(name = "listen-port") @limit(1, top + 5535) int port;
+    @json(skip = true) String cache;
+    @limit(0, case = Case::Upper) int retries;
+    @marker bool verbose;
+}
+
+type Plain {
+    int a;
+    @json("b-renamed") int b;
+}
+
+// An enum carries annotations as a type; what its variants carry has none.
+@json(name = "shape")
+enum Shape {
+    Empty,
+    int Square,
+}
+
+extend Config with Described auto;
+extend Plain with Described auto;
+extend Shape with Described auto;
+
+@note("how many runs") mut int runs = 0;
+
+@note(text = "runs it")
+@marker
+void run() {
+    @limit(low = 2) @note("counted") mut int count = 3;
+    count += 1;
+    println(ref format "count {count}");
+}
+
+type Point { int x; int y; }
+
+extend Point {
+    @marker
+    int sum(ref self) { return self.x + self.y; }
+}
+
+void main() {
+    Config config = new Config(8080, new String("/tmp"), 3, true);
+    println(ref (ref config).describe());
+    Plain plain = new Plain(1, 2);
+    println(ref (ref plain).describe());
+    run();
+    Point point = new Point(1, 2);
+    println(ref format "{(ref point).sum()}");
+    Shape shape = Shape::Square(4);
+    println(ref (ref shape).describe());
+    runs += 1;
+    println(ref format "runs {runs}");
+}

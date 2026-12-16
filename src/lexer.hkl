@@ -623,6 +623,8 @@ private Tok!LexError punct(ref str src, borrow Cursor c) {
             found = Punct::Pipe;
         } else if a == '^' {
             found = Punct::Caret;
+        } else if a == '@' {
+            found = Punct::At;
         } else if a == '~' {
             found = Punct::Tilde;
         } else {
