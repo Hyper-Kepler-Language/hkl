@@ -3506,6 +3506,7 @@ private Ty apply_mode(borrow Checker c, ref Module module, copy Mode passing, re
         return Ty::Ref(heap move value);
     }
     if passing == Mode::Borrow {
+        check_kept(borrow c, ref module, ref place, "`borrow` hands over a place to change", copy span);
         check_borrowable(borrow c, ref module, ref place, copy span);
         return Ty::Borrow(heap move value);
     }
@@ -4880,6 +4881,9 @@ private Ty call_value(borrow Checker c, ref Module module, ref Ty callee, ref Li
                 if i < (ref params).len() {
                     coerce_value(borrow c, ref module, ref params[i], ref actual, ref args[i]);
                     passed_none(borrow c, ref args[i], ref params[i]);
+                    if is_borrow(ref params[i]) && !is_passed(ref args[i]) && !is_reference(ref actual) {
+                        check_kept(borrow c, ref module, ref args[i], "a `borrow` parameter changes what it is given", copy args[i].span);
+                    }
                 }
             }
             return same(ref ret);
@@ -5165,6 +5169,11 @@ private Ty call(borrow Checker c, ref Module module, ref Sig sig, move TyMap giv
             Ty given = branches_to(borrow c, ref module, ref expected, ref args[i], ref actual);
             coerce(borrow c, ref module, ref expected, ref given, copy args[i].span);
             passed_none(borrow c, ref args[i], ref expected);
+            // A value made right there, without a mode, where the function takes
+            // `borrow`: `setb(w + 0.0)`.
+            if is_borrow(ref expected) && !is_passed(ref args[i]) && !is_reference(ref actual) {
+                check_kept(borrow c, ref module, ref args[i], "a `borrow` parameter changes what it is given", copy args[i].span);
+            }
             // A part of what a call gives, without a mode, where the function takes
             // `borrow`. (A variable always has a mode.)
             if is_borrow(ref expected) && !is_passed(ref args[i]) && place_shaped(ref args[i]) && (ref root_local(ref c, ref args[i])).len() == 0 {
@@ -7441,6 +7450,130 @@ private String unchangeable_part(ref Checker c, ref Module module, ref Expr plac
     return new String("this is a value made here, not a place: what is assigned to it is lost at the end of the statement");
 }
 
+// Whether what is handed over with `borrow` is a place that someone keeps, so that
+// what is changed through it is not lost: a variable, a part of one or an element,
+// what a pointer or a `heap` value leads to, or what a call gives by `ref` or
+// `borrow` (a `ref` is refused with its own reason). A slice made right there is one
+// too, as `(borrow list).as_mut_slice()`: what it views is the caller's. A number, a
+// `none`, the result of arithmetic, of a cast or of a call that gives a value, `if`
+// and a block are values made right there, which nothing keeps.
+private bool kept_place(ref Checker c, ref Module module, ref Expr expr) {
+    if through_ptr(ref c, ref expr) {
+        return true;
+    }
+    switch by expr.kind {
+        ExprKind::SelfValue => { return true; }
+        ExprKind::Path segments => {
+            if (ref segments).len() == 1 {
+                return has_local(ref c, ref segments[0].name);
+            }
+            // `settings::level`: a module-level variable named with its namespaces.
+            int last = (ref segments).len() - 1;
+            return index_of(ref c.global_at, ref segments[last].name) >= 0;
+        }
+        ExprKind::Field (receiver, name) => {
+            if is_reference(ref seen_type(ref c, ref expr)) {
+                return true;
+            }
+            return kept_place(ref c, ref module, ref receiver);
+        }
+        ExprKind::TupleField (receiver, index) => {
+            if is_reference(ref seen_type(ref c, ref expr)) {
+                return true;
+            }
+            return kept_place(ref c, ref module, ref receiver);
+        }
+        ExprKind::Index (receiver, index) => {
+            bool range = switch by index.kind {
+                ExprKind::Range (lo, hi) => true,
+                default => false,
+            };
+            if !range {
+                if is_reference(ref seen_type(ref c, ref expr)) {
+                    return true;
+                }
+                return kept_place(ref c, ref module, ref receiver);
+            }
+        }
+        ExprKind::Passed (passing, inner) => {
+            if passing == Mode::Ref || passing == Mode::Borrow {
+                return kept_place(ref c, ref module, ref inner);
+            }
+            return false;
+        }
+        ExprKind::Unary (op, inner) => {
+            if derefs_heap(ref c, ref expr) {
+                return kept_place(ref c, ref module, ref inner);
+            }
+            return op == UnOp::Deref;
+        }
+        ExprKind::Int value => { return false; }
+        ExprKind::Float value => { return false; }
+        ExprKind::Str value => { return false; }
+        ExprKind::Char value => { return false; }
+        ExprKind::Bool value => { return false; }
+        ExprKind::None => { return false; }
+        default => {}
+    }
+    // What a call, a block or an operator gives.
+    Ty ty = seen_type(ref c, ref expr);
+    if is_reference(ref ty) || is_unknown(ref ty) {
+        return true;
+    }
+    mut List<String> seen = new List<String>();
+    return changes_elsewhere(ref c, ref module, ref ty, borrow seen);
+}
+
+// Whether what is changed in a value of this type may be changed somewhere else too:
+// a slice, a `borrow`, or a type with one of those in it, like a cursor that holds a
+// `borrow` of a list. Such a value made right there is a view to change through.
+private bool changes_elsewhere(ref Checker c, ref Module module, ref Ty ty, borrow List<String> seen) {
+    switch by ty {
+        Ty::Borrow inner => { return true; }
+        Ty::Slice inner => { return true; }
+        Ty::Heap inner => { return changes_elsewhere(ref c, ref module, ref inner, borrow seen); }
+        Ty::Failable inner => { return changes_elsewhere(ref c, ref module, ref inner, borrow seen); }
+        Ty::Array (inner, length) => { return changes_elsewhere(ref c, ref module, ref inner, borrow seen); }
+        Ty::ArrayOf (inner, length) => { return changes_elsewhere(ref c, ref module, ref inner, borrow seen); }
+        Ty::Tuple items => {
+            for (int i in 0..(ref items).len()) {
+                if changes_elsewhere(ref c, ref module, ref items[i], borrow seen) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        Ty::Named (name, args) => {
+            if !is_declared(ref c, ref name) {
+                return false;
+            }
+            String key = key_of(ref ty);
+            if !see(borrow seen, ref key) {
+                return false;
+            }
+            List<Ty> parts = parts_with(ref c, ref module, ref name, ref args);
+            mut bool found = false;
+            for (int i in 0..(ref parts).len()) {
+                if !found && changes_elsewhere(ref c, ref module, ref parts[i], borrow seen) {
+                    found = true;
+                }
+            }
+            forget(borrow seen, ref key);
+            return found;
+        }
+        default => {}
+    }
+    return false;
+}
+
+// A value made right there, handed over with `borrow`: what is changed in it is lost.
+// `what` says what takes it and why: "a `borrow` parameter changes what it is given".
+private void check_kept(borrow Checker c, ref Module module, ref Expr given, ref str what, copy Span span) {
+    if !kept_place(ref c, ref module, ref given) {
+        fail(borrow c, ref format "this is no variable: {what}, so it takes a variable, a part of one or an element; this would change a value nobody keeps", copy span);
+    }
+}
+
 // The checks for borrowing a place for changing: `(borrow place)`, a `borrow`
 // argument or receiver given without a mode, and a `borrow` result.
 private void check_borrowable(borrow Checker c, ref Module module, ref Expr place, copy Span span) {
@@ -9664,6 +9797,11 @@ private Ty method_call(borrow Checker c, ref Module module, ref Expr receiver, r
                 // that is only a copy, for a value that owns nothing.
                 str word = mode_word(copy sig.self_mode);
                 take_out(borrow c, ref module, ref receiver_ty, ref format ", and `{name}` takes its receiver by `{word}`: call it on a value of your own, or on `deep` of this one", copy receiver.span);
+            }
+            // A value made right there, without a mode, borrowed for changing:
+            // `new List<int>().push(1)`.
+            if sig.has_self && sig.self_mode == Mode::Borrow && !is_passed(ref receiver) && !is_reference(ref receiver_ty) {
+                check_kept(borrow c, ref module, ref receiver, ref format "`{name}` changes its receiver", copy receiver.span);
             }
             // A part of what a call gives, without a mode, borrowed for changing:
             // `(ref one).get().numbers.push(5)`. (A variable always has a mode.)

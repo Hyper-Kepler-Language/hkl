@@ -1,0 +1,5 @@
+check: 0
+tests/cases/borrow_places.hkl: ok, 10 declarations
+--- messages
+--- run: 0
+4 3 3 4 6 1 2 4 9--- messages

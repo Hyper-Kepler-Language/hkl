@@ -1,0 +1,68 @@
+check: 1
+--- messages
+tests/cases/borrow_temporary_errors.hkl:33:10: error: this is no variable: a `borrow` parameter changes what it is given, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 33 |     setb(w + 0.0);                      // arithmetic
+    |          ^^^^^^^
+
+tests/cases/borrow_temporary_errors.hkl:34:10: error: this is no variable: a `borrow` parameter changes what it is given, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 34 |     setb(make());                       // what a call gives
+    |          ^^^^^^
+
+tests/cases/borrow_temporary_errors.hkl:35:10: error: this is no variable: a `borrow` parameter changes what it is given, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 35 |     setb(2.0);                          // a number
+    |          ^^^
+
+tests/cases/borrow_temporary_errors.hkl:36:10: error: this is no variable: a `borrow` parameter changes what it is given, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 36 |     setb(w as float32);                 // a cast
+    |          ^^^^^^^^^^^^
+
+tests/cases/borrow_temporary_errors.hkl:37:10: error: this is no variable: a `borrow` parameter changes what it is given, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 37 |     setb(if w > 0.0 { 1.0; } else { 2.0; });   // the value of an `if`
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/borrow_temporary_errors.hkl:38:10: error: this is no variable: a `borrow` parameter changes what it is given, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 38 |     setb(make_pair().a);                // a part of what a call gives
+    |          ^^^^^^^^^^^^^
+
+tests/cases/borrow_temporary_errors.hkl:39:10: error: this is no variable: `borrow` hands over a place to change, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 39 |     setb(borrow (w + 0.0));             // `borrow` in front changes nothing
+    |          ^^^^^^^^^^^^^^^^
+
+tests/cases/borrow_temporary_errors.hkl:40:10: error: this is no variable: `borrow` hands over a place to change, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 40 |     fill(borrow [1, 2, 3]);             // an array written out
+    |          ^^^^^^^^^^^^^^^^
+
+tests/cases/borrow_temporary_errors.hkl:41:11: error: this is no variable: `borrow` hands over a place to change, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 41 |     clear(borrow none);                 // a `none`
+    |           ^^^^^^^^^^^
+
+tests/cases/borrow_temporary_errors.hkl:42:6: error: this is no variable: `borrow` hands over a place to change, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 42 |     (borrow new List<int>()).push(1);   // a receiver made right there
+    |      ^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/borrow_temporary_errors.hkl:43:5: error: this is no variable: `push` changes its receiver, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 43 |     new List<int>().push(2);            // also without a mode
+    |     ^^^^^^^^^^^^^^^
+
+tests/cases/borrow_temporary_errors.hkl:45:14: error: this is no variable: a `borrow` parameter changes what it is given, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 45 |         setb(w + 0.0);                  // `w` is borrowed, the sum is still made here
+    |              ^^^^^^^
+
+tests/cases/borrow_temporary_errors.hkl:48:7: error: this is no variable: a `borrow` parameter changes what it is given, so it takes a variable, a part of one or an element; this would change a value nobody keeps
+    |
+ 48 |     f(w * 2.0);                         // through a function value
+    |       ^^^^^^^
+
+13 errors
