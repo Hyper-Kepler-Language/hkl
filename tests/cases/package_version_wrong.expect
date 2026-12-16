@@ -1,0 +1,4 @@
+check: 1
+--- messages
+error: `version = "1.2"` in `tests/cases/package_version_wrong/hkl.toml` is no version: it is MAJOR.MINOR.PATCH, as in "1.2.0", and a pre-release has more after a `-`, as in "1.2.0-rc.1"
+

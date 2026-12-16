@@ -1,0 +1,10 @@
+import std::io;
+import std::list;
+import lib;
+
+int main() {
+    (borrow numbers).push(1);
+    print_int(first_plus() + counted(false));
+    println("");
+    return 0;
+}

@@ -226,7 +226,12 @@ private Tok!LexError number(ref str src, borrow Cursor c) {
             }
         }
         if is_float {
-            tok = Tok::Float(parse_float(ref text));
+            float value = parse_float(ref text);
+            // Too large for every float type: it would be infinity.
+            if value > 1.7976931348623157e308 {
+                return fail(ref c, ref unfit_message(ref text, "float", Prim::Float), copy start);
+            }
+            tok = Tok::Float(copy value);
         } else {
             switch by parse_uint(ref text, 10) {
                 some value => { tok = Tok::Int(copy value); }

@@ -1,0 +1,13 @@
+// An import that lists names lists names the module declares or passes on; a name
+// that is passed on has the name of its own module in front, not that of the module
+// that passes it on; and two modules passed on that declare the same name are told
+// apart as any two imports are.
+import pkg;
+import pkg::{Other, Missing};
+
+int main() {
+    pkg::Other other = new pkg::Other(1);
+    int d = value();
+    int e = left::value() + right::value();
+    return 0;
+}

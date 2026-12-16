@@ -44,6 +44,8 @@ public type LinkImport {
     // The names taken from the module, if only some are.
     public List<String>? names;
     public Span span;
+    // `public import`: every file that imports this file imports the module too.
+    public bool passed;
 }
 
 // What a declared name is.
@@ -195,8 +197,9 @@ public CodeUnits link_units(borrow List<LinkFile> files, copy int builtin, ref L
     }
 
     // The imports, each named by the last part of its path or by what `as` says. An
-    // import that lists names must list names the module really has, that this file
-    // may use.
+    // import that lists names must list names the module really has, or passes on,
+    // that this file may use. What the imported modules pass on with `public import`
+    // is imported too, and the stages after this one see it among the imports.
     for (int index in 0..(ref files).len()) {
         l.file = copy index;
         mut List<LinkImport> imports = new List<LinkImport>();
@@ -205,17 +208,26 @@ public CodeUnits link_units(borrow List<LinkFile> files, copy int builtin, ref L
             switch by import_decl.names {
                 some listed => {
                     for (int k in 0..(ref listed).len()) {
-                        String wrong = not_offered(ref l, copy import_decl.target, ref listed[k]);
-                        if (ref wrong).len() > 0 {
+                        mut List<int> chain = new List<int>();
+                        if !passes_on(ref l, ref files, copy import_decl.target, ref listed[k], borrow chain) {
+                            String wrong = not_offered(ref l, copy import_decl.target, ref listed[k]);
                             (borrow l.diags).push(problem(ref wrong, copy import_decl.span));
                         }
                     }
                 }
                 none => {}
             }
-            (borrow imports).push(copy_import(ref import_decl));
+            mut List<int> chain = new List<int>();
+            take_import(ref l, ref files, borrow imports, ref import_decl, copy import_decl.span, borrow chain);
         }
         (borrow l.imports).push(move imports);
+    }
+    for (int index in 0..(ref files).len()) {
+        mut List<LinkImport> taken = new List<LinkImport>();
+        for (int i in 0..(ref l.imports[index]).len()) {
+            (borrow taken).push(copy_import(ref l.imports[index][i]));
+        }
+        files[index].imports = move taken;
     }
 
     for (int index in 0..(ref files).len()) {
@@ -434,6 +446,99 @@ private String not_offered(ref Linker l, copy int file, ref str name) {
     return format "the imported module has no {word}`{name}`";
 }
 
+// ----- imports that are passed on -----
+
+// Adds an import to the imports of the file being linked, and what its module passes
+// on with `public import`, as if the file imported that itself, down a chain of such
+// imports. What is passed on keeps the name the `public import` gives it, so a name
+// it brings in has one name in front, that of the module that declares it. Through
+// an import that lists names, a module passes on only the listed names it does not
+// declare itself. A module that comes round again ends the chain.
+private void take_import(ref Linker l, ref List<LinkFile> files, borrow List<LinkImport> out, ref LinkImport wanted, copy Span span, borrow List<int> chain) {
+    // What is passed on is the importing file's import; it passes nothing on itself.
+    mut LinkImport taken = copy_import(ref wanted);
+    if (ref chain).len() > 0 {
+        taken.span = copy span;
+        taken.passed = false;
+    }
+    (borrow out).push(move taken);
+    int target = copy wanted.target;
+    if has_int(ref chain, copy target) {
+        return;
+    }
+    (borrow chain).push(copy target);
+    for (int i in 0..(ref files[target].imports).len()) {
+        ref LinkImport passed = ref files[target].imports[i];
+        if !passed.passed {
+            continue;
+        }
+        switch by wanted.names {
+            some listed => {
+                mut List<String> names = new List<String>();
+                for (int k in 0..(ref listed).len()) {
+                    int own = decl_in(ref l, copy target, ref listed[k]);
+                    if own < 0 && child_of(ref l, copy target, ref listed[k]) < 0 && lists_name(ref passed, ref listed[k]) {
+                        (borrow names).push(new String(ref listed[k]));
+                    }
+                }
+                if (ref names).len() > 0 {
+                    mut LinkImport narrowed = copy_import(ref passed);
+                    narrowed.names = move names;
+                    take_import(ref l, ref files, borrow out, ref narrowed, copy span, borrow chain);
+                }
+            }
+            none => { take_import(ref l, ref files, borrow out, ref passed, copy span, borrow chain); }
+        }
+    }
+    (borrow chain).remove((ref chain).len() - 1);
+}
+
+// Whether a module, or one it passes on, offers a declaration or a namespace of this
+// name that the file being linked may use.
+private bool passes_on(ref Linker l, ref List<LinkFile> files, copy int target, ref str name, borrow List<int> chain) {
+    int found = decl_in(ref l, copy target, ref name);
+    int child = child_of(ref l, copy target, ref name);
+    if (found >= 0 && decl_seen(ref l, copy found)) || (child >= 0 && space_seen(ref l, copy child)) {
+        return true;
+    }
+    if found >= 0 || child >= 0 || has_int(ref chain, copy target) {
+        return false;
+    }
+    (borrow chain).push(copy target);
+    for (int i in 0..(ref files[target].imports).len()) {
+        ref LinkImport passed = ref files[target].imports[i];
+        if passed.passed && lists_name(ref passed, ref name) && passes_on(ref l, ref files, copy passed.target, ref name, borrow chain) {
+            return true;
+        }
+    }
+    (borrow chain).remove((ref chain).len() - 1);
+    return false;
+}
+
+// The name of the module, among those a file passes on, that declares `name` so
+// that the file being linked may use it; an empty text if none does.
+private String passed_by(ref Linker l, copy int file, ref str name, borrow List<int> chain) {
+    if has_int(ref chain, copy file) || file >= (ref l.imports).len() {
+        return new String("");
+    }
+    (borrow chain).push(copy file);
+    for (int i in 0..(ref l.imports[file]).len()) {
+        ref LinkImport passed = ref l.imports[file][i];
+        if !passed.passed || !lists_name(ref passed, ref name) {
+            continue;
+        }
+        int found = decl_in(ref l, copy passed.target, ref name);
+        if found >= 0 && decl_seen(ref l, copy found) {
+            return given_name(ref passed);
+        }
+        String further = passed_by(ref l, copy passed.target, ref name, borrow chain);
+        if (ref further).len() > 0 {
+            return further;
+        }
+    }
+    return new String("");
+}
+
 // ----- copies of what is not changed -----
 
 private List<String> copy_names(ref List<String> names) {
@@ -454,7 +559,7 @@ private List<String>? copy_optional_names(ref List<String>? names) {
 }
 
 private LinkImport copy_import(ref LinkImport import_decl) {
-    return new LinkImport(copy_names(ref import_decl.qualifier), copy import_decl.target, copy_optional_names(ref import_decl.names), copy import_decl.span);
+    return new LinkImport(copy_names(ref import_decl.qualifier), copy import_decl.target, copy_optional_names(ref import_decl.names), copy import_decl.span, copy import_decl.passed);
 }
 
 // ----- finding names -----
@@ -775,7 +880,13 @@ private int find_member(borrow Linker l, copy int space, ref str member, ref Lis
     if found >= 0 {
         (borrow l.diags).push(problem(ref hidden_message(ref format "`{written}::{member}`", copy l.decls[found].visibility, copy l.decls[found].file, copy l.file, ref l.packages), copy span));
     } else if l.spaces[space].parent < 0 && elsewhere {
-        (borrow l.diags).push(problem(ref format "the module `{written}` has no {word}`{member}`", copy span));
+        mut List<int> chain = new List<int>();
+        String passer = passed_by(ref l, copy l.spaces[space].file, ref member, borrow chain);
+        if (ref passer).len() > 0 {
+            (borrow l.diags).push(problem(ref format "`{member}` is declared in `{passer}`, which the module `{written}` passes on: write `{passer}::{member}`, or `{member}` alone", copy span));
+        } else {
+            (borrow l.diags).push(problem(ref format "the module `{written}` has no {word}`{member}`", copy span));
+        }
     } else if elsewhere {
         (borrow l.diags).push(problem(ref format "the namespace `{written}` has no {word}`{member}`", copy span));
     } else {
@@ -1185,12 +1296,24 @@ private void link_type_path(borrow Linker l, borrow TypePath path, copy Span spa
         return;
     }
     if qualifier == 0 {
-        str first = (ref path.segments[0]).as_str();
+        // A copy: the name in the path is given another one here.
+        String first = new String(ref path.segments[0]);
         if first == "Self" || is_type_param(ref l, ref first) {
             return;
         }
+        // A keyword means the type of the built-in file, whatever the file declares.
+        if path.keyword && l.builtin >= 0 {
+            int builtin = decl_in(ref l, copy l.builtin, ref first);
+            if builtin >= 0 {
+                path.segments[0] = internal_name(ref l, copy builtin);
+                return;
+            }
+        }
         int found = find_plain(borrow l, ref first, copy span, false, true);
         if found >= 0 {
+            if !path.keyword {
+                keyword_type(borrow l, copy found, ref first, copy span);
+            }
             path.segments[0] = internal_name(ref l, copy found);
         }
         return;
@@ -1207,6 +1330,37 @@ private void link_type_path(borrow Linker l, borrow TypePath path, copy Span spa
         (borrow path.segments).remove(0);
     }
     path.segments[0] = internal_name(ref l, copy found);
+}
+
+// `group`, `live<T>`, `extern function<...>` and `routine function<...>` are types of
+// the built-in file underneath, and a program writes them with their keywords: one
+// spelling for each. Only the built-in file names them. A type of the program that
+// has one of these names is its own, and is not meant.
+private void keyword_type(borrow Linker l, copy int decl, ref str name, copy Span span) {
+    if l.builtin < 0 || l.file == l.builtin || l.decls[decl].file != l.builtin {
+        return;
+    }
+    str spelling = if name == "ExternFunction" {
+        "extern function<...>`, as in `extern function<int32(copy ptr<uint8>)>";
+    } else if name == "RoutineFunction" {
+        "routine function<...>`, as in `routine function<int(copy char)>";
+    } else if name == "Live" {
+        "live<T>`, as in `live<float>";
+    } else if name == "Group" {
+        "group`, as in `group tasks;";
+    } else {
+        "";
+    };
+    if (ref spelling).len() == 0 {
+        return;
+    }
+    // A declaration without a value has its type looked at twice.
+    for (int i in 0..(ref l.diags).len()) {
+        if l.diags[i].span == span {
+            return;
+        }
+    }
+    (borrow l.diags).push(problem(ref format "`{name}` is how the built-in file names this type underneath its keyword, and a program writes the keyword: `{spelling}`", copy span));
 }
 
 // ----- statements and expressions -----
@@ -1250,6 +1404,7 @@ private void link_path(borrow Linker l, borrow List<PathSegment> segments, copy 
         }
         int found = find_plain(borrow l, ref first, copy span, false, true);
         if found >= 0 {
+            keyword_type(borrow l, copy found, ref first, copy span);
             segments[0].name = internal_name(ref l, copy found);
         }
         return;
@@ -1287,6 +1442,11 @@ private void link_pattern(borrow Linker l, borrow Pattern pattern) {
             }
         }
         PatternKind::Literal literal => { link_expr(borrow l, borrow literal); }
+        PatternKind::Tuple parts => {
+            for (int i in 0..(ref parts).len()) {
+                link_pattern(borrow l, borrow parts[i]);
+            }
+        }
         PatternKind::Default => {}
         // A constant that can be seen here stands for its value; any other name is a
         // new name for the value.

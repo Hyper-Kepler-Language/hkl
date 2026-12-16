@@ -1,0 +1,193 @@
+// `pack` and `align` lay a type out as C does: the size, the alignment and the place
+// of every field, fields that are where their types could not be, read and set where
+// they are, and types aligned to 16 wherever they are kept.
+
+import std::io;
+import std::list;
+import std::map;
+import std::memory;
+import std::string;
+
+enum Kind: uint16 { File = 1, Folder = 2 }
+
+extend Kind with Show auto;
+extend Kind with Hash auto;
+extend Kind with Deepcopy auto;
+extend Kind with Zero { }
+
+type Inner {
+    int32 p;
+    int32 q;
+}
+
+extend Inner with Show auto;
+extend Inner with Hash auto;
+extend Inner with Deepcopy auto;
+
+// 1 + 2 + 8 + 8 + 8 = 27 bytes, aligned to 1.
+type Entry pack 1 {
+    uint8 flags;
+    Kind kind;
+    uint64 size;
+    Inner inner;
+    float32[2] pair;
+}
+
+extend Entry with Show auto;
+extend Entry with Hash auto;
+extend Entry with Deepcopy auto;
+
+extend Entry {
+    uint64 doubled(ref self) {
+        return self.size * 2;
+    }
+
+    void grow(borrow self, copy uint64 more) {
+        self.size += more;
+        self.inner.q = self.inner.q + 1;
+    }
+}
+
+// Fields aligned to 2 at most, the whole to 8: a at 0, b at 2, c at 10, 16 bytes.
+type Mixed pack 2 align 8 {
+    uint8 a;
+    float64 b;
+    uint8 c;
+}
+
+type Wide align 16 {
+    int32 x;
+}
+
+// Aligned to 16 because of its field, as in C.
+type HoldsWide {
+    uint8 first;
+    Wide wide;
+}
+
+enum Carry {
+    Wide Some,
+    Nothing,
+}
+
+// A type with numbers side by side, packed: every byte of it is a number.
+type Record pack 1 {
+    uint8 tag;
+    uint32 size;
+    uint16 kind;
+}
+
+int place_of(ref Entry entry, copy ptr<uint8> field) {
+    return (field as int) - ((ref entry) as ptr<uint8> as int);
+}
+
+void touch(borrow Entry entry) {
+    entry.size = entry.size + 100;
+    entry.pair[1] = 9.5;
+}
+
+uint64 total(ref List<Entry> entries) {
+    mut uint64 sum = 0;
+    for (Entry e in ref entries) {
+        sum += e.size;
+    }
+    return sum;
+}
+
+routine Wide make_wide(copy int32 x) {
+    return new Wide(copy x);
+}
+
+bool aligned_to(copy int address, copy int bytes) {
+    return address % bytes == 0;
+}
+
+int main() {
+    println(ref format "Entry {size_of::<Entry>()} {align_of::<Entry>()}");
+    println(ref format "Mixed {size_of::<Mixed>()} {align_of::<Mixed>()}");
+    println(ref format "Wide {size_of::<Wide>()} {align_of::<Wide>()}");
+    println(ref format "HoldsWide {size_of::<HoldsWide>()} {align_of::<HoldsWide>()}");
+    println(ref format "Carry {size_of::<Carry>()} {align_of::<Carry>()}");
+    println(ref format "Record {size_of::<Record>()} {align_of::<Record>()}");
+
+    mut Entry e = new Entry(1, Kind::Folder, 4096, new Inner(5, 6), [1.5, 2.5]);
+    println(ref format "places {place_of(ref e, (ref e.kind) as ptr<uint8>)} {place_of(ref e, (ref e.size) as ptr<uint8>)} {place_of(ref e, (ref e.inner) as ptr<uint8>)} {place_of(ref e, (ref e.inner.q) as ptr<uint8>)} {place_of(ref e, (ref e.pair) as ptr<uint8>)}");
+    Mixed m = new Mixed(1, 2.5, 3);
+    int mixed_at = (ref m) as ptr<uint8> as int;
+    println(ref format "mixed {m.a} {m.b} {m.c} at {((ref m.b) as ptr<uint8> as int) - mixed_at} {((ref m.c) as ptr<uint8> as int) - mixed_at}");
+
+    // Read and set where they are.
+    println(ref format "{e}");
+    touch(borrow e);
+    (borrow e).grow(4);
+    e.flags += 1;
+    e.inner.p = e.inner.p * 10;
+    e.pair[0] += 1.0;
+    println(ref format "{e.flags} {e.size} {e.inner.p} {e.inner.q} {e.pair[0]} {e.pair[1]} {(ref e).doubled()}");
+    switch by e.kind {
+        Kind::File => { println("file"); }
+        Kind::Folder => { println("folder"); }
+        default => { println("other"); }
+    }
+    uint64 size = copy e.size;
+    Inner inner = copy e.inner;
+    println(ref format "copied {size} {inner.q}");
+
+    // In a list, behind `heap`, compared, hashed, copied.
+    mut List<Entry> entries = new List<Entry>();
+    for (int i in 0..4) {
+        (borrow entries).push(new Entry(0, Kind::File, i as uint64, new Inner(0, 0), [0.0, 0.0]));
+    }
+    entries[2].size = 50;
+    entries[3].inner.p += 7;
+    println(ref format "total {total(ref entries)} {entries[3].inner.p}");
+    heap<Entry> boxed = heap deep e;
+    println(ref format "boxed {boxed.size} {(*boxed).inner.q}");
+    Entry zero = new Entry();
+    println(ref format "zero {zero.size} {zero == e} {e == deep e}");
+    mut Map<Entry, int> seen = new Map<Entry, int>();
+    (borrow seen).insert(deep e, 1);
+    println(ref format "hashed {(ref seen).contains(ref e)}");
+
+    // Aligned to 16 on the stack, in a list, behind `heap`, in an enum, in a `T?`.
+    Wide on_stack = new Wide(1);
+    HoldsWide holds = new HoldsWide(2, new Wide(3));
+    mut List<Wide> wides = new List<Wide>();
+    mut bool all = aligned_to(address_of(ref on_stack), 16) && aligned_to(address_of(ref holds.wide), 16);
+    for (int i in 0..9) {
+        (borrow wides).push(new Wide(i as int32));
+    }
+    for (int i in 0..9) {
+        all = all && aligned_to(address_of(ref wides[i]), 16);
+    }
+    heap<Wide> boxed_wide = heap new Wide(4);
+    all = all && aligned_to(address_of(ref *boxed_wide), 16);
+    Carry carried = Carry::Some(new Wide(8));
+    switch by carried {
+        Carry::Some w => { all = all && aligned_to(address_of(ref w), 16) && w.x == 8; }
+        Carry::Nothing => { all = false; }
+    }
+    Wide? maybe = new Wide(9);
+    switch by maybe {
+        some w => { all = all && aligned_to(address_of(ref w), 16); }
+        none => { all = false; }
+    }
+    // Captured by a closure, given back by a task, made by `zeroed`.
+    function<bool()> check = function bool() with (copy on_stack) {
+        return aligned_to(address_of(ref on_stack), 16);
+    };
+    heap<function<bool()>> kept = heap function bool() with (copy on_stack) {
+        return aligned_to(address_of(ref on_stack), 16);
+    };
+    Task<Wide> task = invoke make_wide(10);
+    Wide from_task = wait task;
+    Wide zero_wide = zeroed();
+    all = all && check() && (*kept)() && from_task.x == 10 && zero_wide.x == 0;
+    println(ref format "aligned to 16 everywhere: {all}, holds {holds.first} {holds.wide.x}");
+
+    // Numbers side by side, as bytes.
+    Record record = new Record(1, 70005, 3);
+    uint8[] raw = bytes_of(ref record);
+    println(ref format "bytes {(ref raw).len()} {raw[0]} {raw[1]} {raw[2]} {raw[5]}");
+    return 0;
+}

@@ -20,11 +20,6 @@ tests/cases/expressions/main.hkl:19:16: error: `a` is already declared in this b
  19 |     int a = 1; int a = 2; int limit = 4; int _ = 1; int _ = 2;
     |                ^^^^^^^^^^
 
-tests/cases/expressions/main.hkl:19:27: error: `limit` is a constant: a variable cannot have its name
-    |
- 19 |     int a = 1; int a = 2; int limit = 4; int _ = 1; int _ = 2;
-    |                           ^^^^^^^^^^^^^^
-
 tests/cases/expressions/main.hkl:20:13: error: a variable needs a mode here: write `move`, `copy`, `deep`, `ref` or `borrow` in front of it
     |
  20 |     int b = a; int c = copy a; int d = counter; int e = limit; int g = d + a;
@@ -34,6 +29,11 @@ tests/cases/expressions/main.hkl:20:40: error: a variable needs a mode here: wri
     |
  20 |     int b = a; int c = copy a; int d = counter; int e = limit; int g = d + a;
     |                                        ^^^^^^^
+
+tests/cases/expressions/main.hkl:20:57: error: a variable needs a mode here: write `move`, `copy`, `deep`, `ref` or `borrow` in front of it
+    |
+ 20 |     int b = a; int c = copy a; int d = counter; int e = limit; int g = d + a;
+    |                                                         ^^^^^
 
 tests/cases/expressions/main.hkl:21:9: error: a variable must be passed with a mode: this parameter is declared `copy`
     |
@@ -85,7 +85,7 @@ tests/cases/expressions/main.hkl:22:30: error: `self` is not available here: the
  22 |     nothing(); println("x"); self; a.method(); (ref a).method(b, copy c); counter.go(); limit.go();
     |                              ^^^^
 
-tests/cases/expressions/main.hkl:22:36: error: a variable must be passed with a mode: write `(ref x).method()` or `(borrow x).method()`
+tests/cases/expressions/main.hkl:22:36: error: a variable must be passed with a mode: write `(ref a).method()` or `(borrow a).method()`
     |
  22 |     nothing(); println("x"); self; a.method(); (ref a).method(b, copy c); counter.go(); limit.go();
     |                                    ^
@@ -95,10 +95,15 @@ tests/cases/expressions/main.hkl:22:63: error: a variable must be passed with a 
  22 |     nothing(); println("x"); self; a.method(); (ref a).method(b, copy c); counter.go(); limit.go();
     |                                                               ^
 
-tests/cases/expressions/main.hkl:22:75: error: a variable must be passed with a mode: write `(ref x).method()` or `(borrow x).method()`
+tests/cases/expressions/main.hkl:22:75: error: a variable must be passed with a mode: write `(ref counter).go()` or `(borrow counter).go()`
     |
  22 |     nothing(); println("x"); self; a.method(); (ref a).method(b, copy c); counter.go(); limit.go();
     |                                                                           ^^^^^^^
+
+tests/cases/expressions/main.hkl:22:89: error: a variable must be passed with a mode: write `(ref limit).go()` or `(borrow limit).go()`
+    |
+ 22 |     nothing(); println("x"); self; a.method(); (ref a).method(b, copy c); counter.go(); limit.go();
+    |                                                                                         ^^^^^
 
 tests/cases/expressions/main.hkl:23:11: error: the constructor of `P` takes 1 argument, but 2 were given
     |
@@ -115,20 +120,10 @@ tests/cases/expressions/main.hkl:23:63: error: an enum value is made from a vari
  23 |     P p = new P(1, 2); Q q = new Q(); Q q2 = new Q(a); Sh s = new Sh(1); P z = P { x = 1; y = 2; }; Q w = Sh { }; Q v = Q { b = 1; }; Missing m = Missing { }; List<int> xs = new List<int>(a);
     |                                                               ^^^^^^^^^
 
-tests/cases/expressions/main.hkl:23:80: error: `P` can only be built field by field inside `extend P`; use `new P(...)` here
-    |
- 23 |     P p = new P(1, 2); Q q = new Q(); Q q2 = new Q(a); Sh s = new Sh(1); P z = P { x = 1; y = 2; }; Q w = Sh { }; Q v = Q { b = 1; }; Missing m = Missing { }; List<int> xs = new List<int>(a);
-    |                                                                                ^^^^^^^^^^^^^^^^^^^
-
 tests/cases/expressions/main.hkl:23:107: error: only a `type` can be built field by field
     |
  23 |     P p = new P(1, 2); Q q = new Q(); Q q2 = new Q(a); Sh s = new Sh(1); P z = P { x = 1; y = 2; }; Q w = Sh { }; Q v = Q { b = 1; }; Missing m = Missing { }; List<int> xs = new List<int>(a);
     |                                                                                                           ^^
-
-tests/cases/expressions/main.hkl:23:121: error: `Q` can only be built field by field inside `extend Q`; use `new Q(...)` here
-    |
- 23 |     P p = new P(1, 2); Q q = new Q(); Q q2 = new Q(a); Sh s = new Sh(1); P z = P { x = 1; y = 2; }; Q w = Sh { }; Q v = Q { b = 1; }; Missing m = Missing { }; List<int> xs = new List<int>(a);
-    |                                                                                                                         ^^^^^^^^^^^^
 
 tests/cases/expressions/main.hkl:23:125: error: `Q` has no field named `b`
     |
@@ -335,7 +330,7 @@ tests/cases/expressions/main.hkl:30:14: error: a variable needs a mode here: wri
  30 |     add(heap a, heap move a); [a, b]; (a, b); a as int; a?; -a; a..b; a[b]; [a; limit];
     |              ^
 
-tests/cases/expressions/main.hkl:31:19: error: `Sh::Circle` carries 1 value, but 2 were named
+tests/cases/expressions/main.hkl:31:19: error: `Sh::Circle` carries 1 value, but 2 were named; if the value is a tuple, its parts are matched as `Sh::Circle ((a, b))`
     |
  31 |     switch by s { Sh::Circle (x, y) => {} Sh::Rect r => {} Sh::Nope => {} P => {} Sh => {} some v => {} x => {} limit => {} Sh::Circle 1 => {} Sh::Rect (k, k) => {} ok Sh::Empty => {} default => {} }
     |                   ^^^^^^^^^^^^^^^^^
@@ -349,6 +344,11 @@ tests/cases/expressions/main.hkl:31:60: error: the enum `Sh` has no variant `Nop
     |
  31 |     switch by s { Sh::Circle (x, y) => {} Sh::Rect r => {} Sh::Nope => {} P => {} Sh => {} some v => {} x => {} limit => {} Sh::Circle 1 => {} Sh::Rect (k, k) => {} ok Sh::Empty => {} default => {} }
     |                                                            ^^^^^^^^
+
+tests/cases/expressions/main.hkl:31:113: error: `limit` is a variable here, which hides the constant `limit`: in a pattern the name could mean either, so give the value another name
+    |
+ 31 |     switch by s { Sh::Circle (x, y) => {} Sh::Rect r => {} Sh::Nope => {} P => {} Sh => {} some v => {} x => {} limit => {} Sh::Circle 1 => {} Sh::Rect (k, k) => {} ok Sh::Empty => {} default => {} }
+    |                                                                                                                 ^^^^^
 
 tests/cases/expressions/main.hkl:31:157: error: `k` is already declared in this block
     |

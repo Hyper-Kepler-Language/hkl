@@ -1,0 +1,103 @@
+// A number written out must fit the type it takes: wherever it gets that type, one
+// that does not fit is an error at the number. `as` says what becomes of it instead.
+// Constants are in literal_fit_constant_errors, since they are worked out first.
+import std::list;
+import std::map;
+import std::simd;
+
+type Pixel {
+    uint8 red;
+    int8 shade;
+}
+
+extend Pixel {
+    void tint(borrow self, copy uint8 amount) {
+        self.red = copy amount;
+    }
+}
+
+type Box<T> {
+    T value;
+}
+
+enum Maybe<T> {
+    T Just,
+    Nothing,
+}
+
+enum Level: uint8 { Low = 1, High = 256 }
+
+uint8 module_level = 300;
+
+uint8 handed_back() {
+    return 256;
+}
+
+uint8? maybe() {
+    return 999;
+}
+
+void take(copy uint16 value) {}
+
+T same<T>(copy T value) {
+    return value;
+}
+
+T larger<T: Ordered>(copy T a, copy T b) {
+    return if a < b { b; } else { a; };
+}
+
+int main() {
+    uint8 declared = 300;
+    int8 low = -129;
+    int8 high = 128;
+    uint32 unsigned_negative = -1;
+    uint64 also_negative = -1;
+    int8 hex = 0xFF;
+    uint16 binary = 0b1_0000_0000_0000_0000;
+    int64 too_large_hex = 0xFFFFFFFFFFFFFFFF;
+    int32 large = 2147483648;
+    mut uint8 assigned = 0;
+    assigned = 256;
+    assigned += 300;
+    assigned -= -1;
+    take(65536);
+    uint8[3] array = [1, 2, 300];
+    uint8[2][2] nested = [[1, 2], [3, 400]];
+    (uint8, (int8, uint16)) tuple = (1, (-200, 70000));
+    uint8[4] repeated = [256; 4];
+    List<uint8> listed = List::of([1, 2, 500]);
+    List<(uint8, int)> pairs = List::of([(501, 1)]);
+    mut List<uint8> pushed = new List<uint8>();
+    (borrow pushed).push(502);
+    mut Map<uint8, int> counts = new Map<uint8, int>();
+    (borrow counts).insert(503, 1);
+    int counted = (ref counts)[504];
+    Box<uint8> boxed_value = Box { value = 505; };
+    Box<uint8> made_box = new Box<uint8>(506);
+    Maybe<uint8> carried = Maybe::Just(507);
+    uint8 settled = same(600);
+    uint8 compared = larger(700, copy declared);
+    bool equal = declared == 300;
+    bool less = -1 < declared;
+    uint8 added = declared + 1000;
+    uint8 branch = if equal { 256; } else { 0; };
+    uint8 switched = switch by declared {
+        1 => 2,
+        256 => 3,
+        default => 1024,
+    };
+    Pixel built = Pixel { red = 256; shade = -128; };
+    mut Pixel made = new Pixel(255, 128);
+    (borrow made).tint(2000);
+    heap<uint8> boxed = heap 300;
+    uint8? optional = 301;
+    float32 decimal = 3.5e38;
+    float32 negative_decimal = -1e39;
+    float16 half = 65520.0;
+    float16 whole_half = 70000;
+    for (uint8 b in 0..256) {}
+    for (uint8 b in [1, 2, 257]) {}
+    Vector<uint8, 4> lanes = [1, 2, 3, 258] as Vector<uint8, 4>;
+    return 0;
+}

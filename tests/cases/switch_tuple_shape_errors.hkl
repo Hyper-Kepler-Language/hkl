@@ -1,0 +1,22 @@
+// A tuple that a variant carries is matched with a pattern of its own.
+enum Holder {
+    (int, int) Two,
+    Pair One,
+}
+
+type Pair {
+    int a;
+}
+
+int main() {
+    Holder h = Holder::One(new Pair(1));
+    (int, int)? maybe = none;
+    int n = switch by maybe {
+        some (a, b) => a,
+        none => 0,
+    };
+    return switch by h {
+        Holder::Two (a, b) => a,
+        Holder::One (a, b) => 0,
+    };
+}

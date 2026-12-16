@@ -1,0 +1,151 @@
+// Calls the C library of mapping.c through the package that `hklc bind` made of
+// mapping.h (tests/bind.ps1 binds it into build/bind/mapping).
+
+import std::io;
+import std::memory;
+import std::string;
+import mapping::raw;
+
+// A text of C, up to its zero.
+private String from_c(copy ptr<uint8> text) {
+    mut String out = new String("");
+    mut int i = 0;
+    unsafe {
+        while text[i] != 0 {
+            (borrow out).push_byte(copy text[i]);
+            i += 1;
+        }
+    }
+    return out;
+}
+
+unsafe extern "C" int32 measure(copy ptr<Shape> shape, copy int32 scale) {
+    return shape[0].depth as int32 * scale;
+}
+
+unsafe extern "C" int32 ascending(copy ptr<uint8> a, copy ptr<uint8> b) {
+    int32 x = (a as ptr<int32>)[0];
+    int32 y = (b as ptr<int32>)[0];
+    return if x < y { -1; } else if x > y { 1; } else { 0; };
+}
+
+extern "C" int32 twice(copy int32 value) {
+    return value * 2;
+}
+
+extern "C" bool positive(copy int32 value) {
+    return value > 0;
+}
+
+extern "C" void shown(copy int32 value) {
+    println(ref format "called back with {value}");
+}
+
+int main() {
+    // An opaque struct, behind a pointer.
+    ptr<Counter> counter = unsafe { counter_new(40); };
+    int32 added = unsafe { counter_add(copy counter, 2); };
+    int64 wide = unsafe { counter_wide(copy counter); };
+    bool even = unsafe { counter_is_even(copy counter); };
+    println(ref format "counter {added} {wide} {even}");
+    unsafe { counter_free(copy counter); }
+
+    // A struct with nested, anonymous and bit-field parts, and a C function in it.
+    mut Shape shape = new Shape();
+    shape.corners[2] = new Point_t(3, 4);
+    shape.color.g = 5;
+    shape.anonymous = Shape_anonymous::of_whole(6);
+    shape.depth = 7;
+    shape.type_ = 8;
+    shape.format_ = 9;
+    shape.measure = measure;
+    int32 area = unsafe { shape_area((ref shape) as ptr<Shape>); };
+    println(ref format "area {area} whole {(ref shape.anonymous).as_whole()}");
+
+    // More arguments with `...`, a union, C functions as values.
+    int32 sum = unsafe { sum_ints(3, 10 as int32, 20 as int32, 30 as int32); };
+    Value value = Value::of_d(2.5);
+    float64 back = unsafe { value_as_double((ref value) as ptr<Value>); };
+    mut int32[5] numbers = [5, 3, 9, 1, 7];
+    unsafe { sort_ints((borrow numbers) as ptr<int32>, 5, ascending); }
+    int32 applied = unsafe { apply(twice, 21); };
+    unsafe { use_callback(shown, 11); }
+    println(ref format "sum {sum} union {back} sorted {numbers} applied {applied}");
+
+    // Texts, enums as numbers, names hkl spells differently.
+    String name = from_c(unsafe { mapping_name(); });
+    Color next = unsafe { next_color(color_green); };
+    Mode toggled = unsafe { toggle(mode_on); };
+    int32 camel = unsafe { camelCase(5); };
+    int32 upper = unsafe { mapping_Upper(5); };
+    int32 moved = unsafe { move_(5); };
+    println(ref format "{name} {next} {toggled} {camel} {upper} {moved}");
+    println(ref format "{color_lime == color_green} {mode_broken} {anon_limit} {flag_a | flag_c}");
+
+    // Constants of macros.
+    println(ref format "{mapping_version} {mapping_name_} {mapping_pi} {mapping_half} {mapping_mask} {mapping_negative}");
+    println(ref format "{mapping_largest} {mapping_shifted} {mapping_combined} {mapping_third}");
+    print(ref mapping_escaped);
+
+    // Structs and unions as values, and a `bool` through a C function as a value.
+    Point_t point = unsafe { point_add(new Point_t(1, 2), new Point_t(10, 20)); };
+    Vec2 scaled = unsafe { vec2_scale(new Vec2(1.5, -2.0), 2.0); };
+    Quad quad = unsafe { quad_sum(new Quad([1.0, 2.0, 3.0, 4.0]), new Quad([0.5, 0.5, 0.5, 0.5])); };
+    Bits flipped = unsafe { bits_flip(Bits::of_word(0xFFFF0000)); };
+    bool checked = unsafe { check_twice(positive, 0); };
+    println(ref format "{point.x} {point.y} {scaled.x} {scaled.y} {quad.m} {(ref flipped).as_word()} {checked}");
+
+    // A field of no fixed length.
+    Buffer buffer = new Buffer(12, []);
+    uint64 length = unsafe { buffer_length((ref buffer) as ptr<Buffer>); };
+    println(ref format "buffer {length}");
+
+    // A parameter that has the name of a constant: `anon_limit` in `clamp_to`.
+    int32 clamped = unsafe { clamp_to(100, anon_limit); };
+    int32 kept = unsafe { clamp_to(7, anon_limit); };
+    println(ref format "clamped {clamped} {kept}");
+
+    // Text goes to C as it is: a pointer to `char` is a `ptr<uint8>`.
+    int32 count = unsafe { count_char(str_start("banana"), 'a' as int8); };
+    ptr<uint8>[2] texts = [str_start("one"), str_start("three")];
+    uint64 total = unsafe { total_length((ref texts) as ptr<ptr<uint8>>, 2); };
+    // Numbers as pointers and C functions, which C compares.
+    int32 sorted = unsafe { is_marker(mapping_sorted); };
+    int32 reversed = unsafe { is_marker(mapping_reversed); };
+    println(ref format "text {count} {total} markers {sorted} {reversed} {mapping_invalid as int64} {mapping_high as uint64} {mapping_nothing as uint64}");
+
+    // Variables of C.
+    unsafe {
+        mapping_total = 0;
+        counter_free(counter_new(1));
+    }
+    ptr<Counter> more = unsafe { counter_new(0); };
+    unsafe { counter_add(copy more, 5); }
+    unsafe { counter_free(copy more); }
+    String version = from_c(unsafe { (ref mapping_version_text) as ptr<uint8>; });
+    String greeting = from_c(unsafe { copy mapping_greeting; });
+    Point_t origin = unsafe { copy mapping_origin; };
+    unsafe {
+        mapping_origin.y += 1;
+        mapping_compare = mapping_reversed;
+        type_ += 1;
+    }
+    int32 marked = unsafe { is_marker(copy mapping_compare); };
+    println(ref format "variables {unsafe { copy mapping_total; }} {version} {greeting} {origin.x} {unsafe { copy mapping_origin.y; }} {marked} {unsafe { copy type_; }}");
+
+    // Packed and aligned structs, laid out as C lays them out.
+    mut Packed_two two = new Packed_two();
+    two.tag = 1;
+    two.value = 2.5;
+    two.count = 3;
+    float64 two_sum = unsafe { packed_two_sum((ref two) as ptr<Packed_two>); };
+    mut Holds_block holds = new Holds_block();
+    holds.tag = 4;
+    holds.block.x = 1.5;
+    holds.block.y = 2.0;
+    float32 block_total = unsafe { holds_block_sum((ref holds) as ptr<Holds_block>); };
+    Aligned_value aligned = Aligned_value::of_i(77);
+    int64 aligned_int = unsafe { aligned_value_int((ref aligned) as ptr<Aligned_value>); };
+    println(ref format "packed {two_sum} aligned {block_total} {aligned_int} at a multiple of 16: {address_of(ref holds) % 16 == 0}");
+    return 0;
+}

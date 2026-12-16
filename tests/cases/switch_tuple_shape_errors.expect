@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/switch_tuple_shape_errors.hkl:20:9: error: `Holder::One` carries 1 value, but 2 were named; if the value is a tuple, its parts are matched as `Holder::One ((a, b))`
+    |
+ 20 |         Holder::One (a, b) => 0,
+    |         ^^^^^^^^^^^^^^^^^^
+

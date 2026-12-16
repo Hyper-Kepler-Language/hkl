@@ -1,0 +1,4 @@
+// Whether `keep` copies its `T` is seen where it is called, in another file.
+public int keep<T>(ref T value) {
+    return 1;
+}

@@ -1,0 +1,43 @@
+// `ref none` and `borrow none` as arguments: the `none` is of the type that the
+// parameter refers to.
+import std::io;
+import std::string;
+
+type Holder {
+    int n;
+}
+
+extend Holder {
+    int count(ref self, ref String? maybe, borrow int? slot) {
+        switch by maybe {
+            some text => { return (ref text).len(); }
+            none => {}
+        }
+        return self.n;
+    }
+}
+
+int size_of(ref String? maybe) {
+    switch by maybe {
+        some text => { return (ref text).len(); }
+        none => { return -1; }
+    }
+}
+
+int pick<T>(ref T? value) {
+    switch by value {
+        some v => { return 1; }
+        none => { return 0; }
+    }
+}
+
+int main() {
+    Holder h = new Holder(7);
+    print_int(size_of(ref none));
+    println("");
+    print_int((ref h).count(ref none, borrow none));
+    println("");
+    print_int(pick::<int>(ref none));
+    println("");
+    return 0;
+}

@@ -1,0 +1,12 @@
+check: 0
+tests/cases/extern_variable_c/main.hkl: ok, 19 declarations
+--- messages
+--- run: 0
+41 -5000000000 200 0.25 true
+43 7 false
+143 143
+3.55.0 hello from C
+3 4 1.5 27 5 60
+true 42
+true 9 9
+--- messages

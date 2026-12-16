@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/import_private_errors.hkl:2:1: error: an `import` is this file's own already: leave out `private`, or write `public import` to pass it on to the files that import this one
+   |
+ 2 | private import std::io;
+   | ^^^^^^^
+

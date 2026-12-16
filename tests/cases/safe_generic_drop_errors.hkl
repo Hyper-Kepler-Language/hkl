@@ -1,0 +1,44 @@
+// In generic code, a value of a generic parameter may be of a type whose `drop` reads
+// what it refers to: it uses its references until it is released, at the end of its
+// block. What it refers to cannot be changed or moved before that, whatever the code
+// does with the value after its last use.
+import std::io;
+import std::list;
+import std::string;
+
+type Watch { str seen; }
+
+extend Watch with Drop {
+    void drop(borrow self) { println(ref self.seen); }
+}
+
+Watch watch_of(copy str text) { return new Watch(copy text); }
+
+void kept<T>(copy function<T(copy str)> make) {
+    mut String text = new String("a text of the generic function");
+    T value = make((ref text).as_str());
+    (borrow text).push_str(" that grows");
+}
+
+void in_a_list<T>(copy function<T(copy str)> make) {
+    mut String text = new String("a text of the generic function");
+    mut List<T> values = new List<T>();
+    (borrow values).push(make((ref text).as_str()));
+    text = new String("another");
+}
+
+void optional<T>(copy function<T(copy str)> make, borrow String text) {
+    T? value = make((ref text).as_str());
+    (borrow text).clear();
+}
+
+void in_a_tuple<T>(copy function<T(copy str)> make) {
+    mut String text = new String("a text of the generic function");
+    (T, int) pair = (make((ref text).as_str()), 1);
+    String gone = move text;
+}
+
+int main() {
+    kept(watch_of);
+    return 0;
+}

@@ -1,0 +1,7 @@
+check: 0
+tests/cases/safe_live_wait_in_branch.hkl: ok, 3 declarations
+--- messages
+--- run: 0
+999
+999 999 999
+--- messages

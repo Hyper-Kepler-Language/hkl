@@ -1,0 +1,53 @@
+// A `wait` frees what the tasks of a group borrowed only on the path it is on: after
+// a branch, a loop or an arm that may not have waited, the tasks may still run, and
+// what they borrowed cannot be moved or changed.
+import std::env;
+import std::io;
+import std::string;
+
+routine int measure(ref String text) {
+    mut int total = 0;
+    for (int k in 0..1000) {
+        str view = (ref text).as_str();
+        total += (ref view).byte(k % 8) as int;
+    }
+    return total;
+}
+
+void consume(move String text) {}
+
+bool seldom() { return (ref args()).len() > 1000; }
+
+void in_a_branch() {
+    mut String text = new String("the text a task reads");
+    group tasks;
+    int n = invoke measure(ref text) in tasks;
+    if seldom() { wait tasks; }
+    consume(move text);
+}
+
+void in_an_arm() {
+    mut String text = new String("the text a task reads");
+    group tasks;
+    int n = invoke measure(ref text) in tasks;
+    switch by (ref args()).len() {
+        1000 => { wait tasks; }
+        default => {}
+    }
+    text = new String("another");
+}
+
+void in_a_loop() {
+    mut String text = new String("the text a task reads");
+    group tasks;
+    int n = invoke measure(ref text) in tasks;
+    while seldom() {
+        wait tasks;
+        break;
+    }
+    (borrow text).push_str("more");
+}
+
+int main() {
+    return 0;
+}

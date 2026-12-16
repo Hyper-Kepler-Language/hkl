@@ -1,0 +1,68 @@
+check: 1
+--- messages
+tests/cases/extern_variable_errors.hkl:19:5: error: `text` is a variable of C, so its type is one that C has: a number, a `bool`, a `ptr<T>`, an `extern function<...>`, an enum with numbers, an array of those or a `type` made of them, not `str`
+    |
+ 19 |     str text;
+    |     ^^^
+
+tests/cases/extern_variable_errors.hkl:20:5: error: `owned` is a variable of C, so its type is one that C has: a number, a `bool`, a `ptr<T>`, an `extern function<...>`, an enum with numbers, an array of those or a `type` made of them, not `String`
+    |
+ 20 |     String owned;
+    |     ^^^^^^
+
+tests/cases/extern_variable_errors.hkl:21:5: error: `numbers` is a variable of C, so its type is one that C has: a number, a `bool`, a `ptr<T>`, an `extern function<...>`, an enum with numbers, an array of those or a `type` made of them, not `List<int>`
+    |
+ 21 |     List<int> numbers;
+    |     ^^^^^^^^^
+
+tests/cases/extern_variable_errors.hkl:22:5: error: `holder` is a variable of C, so its type is one that C has: a number, a `bool`, a `ptr<T>`, an `extern function<...>`, an enum with numbers, an array of those or a `type` made of them, not `Holder`
+    |
+ 22 |     Holder holder;
+    |     ^^^^^^
+
+tests/cases/extern_variable_errors.hkl:23:5: error: `maybe` is a variable of C, so its type is one that C has: a number, a `bool`, a `ptr<T>`, an `extern function<...>`, an enum with numbers, an array of those or a `type` made of them, not `int32?`
+    |
+ 23 |     int32? maybe;
+    |     ^^^^^^
+
+tests/cases/extern_variable_errors.hkl:24:5: error: `letter` is a variable of C, so its type is one that C has: a number, a `bool`, a `ptr<T>`, an `extern function<...>`, an enum with numbers, an array of those or a `type` made of them, not `char`
+    |
+ 24 |     char letter;
+    |     ^^^^
+
+tests/cases/extern_variable_errors.hkl:25:5: error: `pair` is a variable of C, so its type is one that C has: a number, a `bool`, a `ptr<T>`, an `extern function<...>`, an enum with numbers, an array of those or a `type` made of them, not `(int32, int32)`
+    |
+ 25 |     (int32, int32) pair;
+    |     ^^^^^^^^^^^^^^
+
+tests/cases/extern_variable_errors.hkl:26:5: error: `closure` is a variable of C, so its type is one that C has: a number, a `bool`, a `ptr<T>`, an `extern function<...>`, an enum with numbers, an array of those or a `type` made of them, not `function<int(int)>`
+    |
+ 26 |     function<int(copy int)> closure;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/extern_variable_errors.hkl:27:5: error: `view` is a variable of C, so its type is one that C has: a number, a `bool`, a `ptr<T>`, an `extern function<...>`, an enum with numbers, an array of those or a `type` made of them, not `int32[]`
+    |
+ 27 |     int32[] view;
+    |     ^^^^^^^
+
+tests/cases/extern_variable_errors.hkl:36:23: error: `counter` is a variable of C, which C may change at any time: using it needs an `unsafe` block
+    |
+ 36 |     int32 read = copy counter;
+    |                       ^^^^^^^
+
+tests/cases/extern_variable_errors.hkl:37:5: error: `counter` is a variable of C, which C may change at any time: using it needs an `unsafe` block
+    |
+ 37 |     counter = 5;
+    |     ^^^^^^^
+
+tests/cases/extern_variable_errors.hkl:38:26: error: `counter` is a variable of C, which C may change at any time: using it needs an `unsafe` block
+    |
+ 38 |     ptr<int32> at = (ref counter) as ptr<int32>;
+    |                          ^^^^^^^
+
+tests/cases/extern_variable_errors.hkl:39:20: error: `plain` is a variable of C, which C may change at any time: using it needs an `unsafe` block
+    |
+ 39 |     int32 x = copy plain.x;
+    |                    ^^^^^
+
+13 errors

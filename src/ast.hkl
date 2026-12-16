@@ -187,6 +187,11 @@ public type Module {
     public int builtin_file;
     // The pieces of code that `extend ... auto;` wrote, in the order they were made.
     public List<Written> written;
+    // For each file, how a file of each package of the program imports it, by the
+    // number of the package: `shapes::circle`, `geometry` for the `lib.hkl` of the
+    // dependency `geometry`, `std::list`; an empty text where that package cannot.
+    // Empty when it is not known.
+    public List<List<String>> import_paths;
 }
 
 // A piece of code written by `extend Type with Interface auto;`.
@@ -228,7 +233,7 @@ public type FileImport {
 
 // The module of a single text that starts at `base`.
 public Module module_of(move List<Item> items) {
-    return new Module(move items, new List<int>(), new List<List<FileImport>>(), new List<String>(), new List<int>(), -1, new List<Written>());
+    return new Module(move items, new List<int>(), new List<List<FileImport>>(), new List<String>(), new List<int>(), -1, new List<Written>(), new List<List<String>>());
 }
 
 // A module with other declarations, for the same files as `like`.
@@ -249,7 +254,7 @@ public Module module_like(ref Module like, move List<Item> items, move List<Writ
     for (int i in 0..(ref like.file_packages).len()) {
         (borrow file_packages).push(copy like.file_packages[i]);
     }
-    return new Module(move items, move file_starts, move file_imports, move file_names, move file_packages, copy like.builtin_file, move written);
+    return new Module(move items, move file_starts, move file_imports, move file_names, move file_packages, copy like.builtin_file, move written, deep like.import_paths);
 }
 
 // Who may use a declaration: its own file (`private`), the files of its package (no
@@ -371,6 +376,12 @@ public type TypeDecl {
     public String name;
     public List<GenericParam> generics;
     public List<Field> fields;
+    // `type Context align 16 { ... }`: the alignment the type asks for, in bytes; 0
+    // for the one its fields give it.
+    public int align;
+    // `type Header pack 1 { ... }`: no field is aligned to more than this many bytes,
+    // as C's `#pragma pack(1)`; 0 for a type that is not packed.
+    public int pack;
 }
 
 public type Field {
@@ -583,6 +594,10 @@ public type Taken {
 public type TypePath {
     public List<String> segments;
     public List<Type> generics;
+    // Made by the parser of a keyword: `group`, `live<T>`, `extern function<...>` and
+    // `routine function<...>` are types of the built-in file underneath, whose names
+    // a program does not write.
+    public bool keyword;
 }
 
 extend Mode with Deepcopy auto;
@@ -651,6 +666,20 @@ public type VarDecl {
     public String name;
     public Expr? init;
     public Span span;
+    // A variable of C, declared in an `extern "C"` block: the name it has in C. C
+    // defines it, and it is used only in `unsafe`.
+    public String? c_name;
+    // `dynamic int32 counter;`: a variable of C that a dynamic library has, which
+    // Windows reaches only through the library's pointer to it.
+    public bool c_dynamic;
+}
+
+// Whether a module-level variable is one of C.
+public bool is_c_variable(ref VarDecl decl) {
+    return switch by decl.c_name {
+        some name => true,
+        none => false,
+    };
 }
 
 public enum Storage {
@@ -831,6 +860,8 @@ public enum PatternKind {
     (TypePath, List<Pattern>) Variant,
     // `some value`, `none`, `ok value`, `error why`: the cases of a `T?` or `T!`.
     (Outcome, heap<Pattern>?) Case,
+    // `(some x, none)`: the parts of a tuple, each matched by a pattern.
+    List<Pattern> Tuple,
 }
 
 public enum Outcome {

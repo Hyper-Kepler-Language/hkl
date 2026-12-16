@@ -1,0 +1,35 @@
+// Variables of C, as they are written: C gives one its value, only C has them, a
+// name for another system follows `as` as for a function, and `dynamic` goes only in
+// front of a variable.
+extern "C" {
+    int32 with_value = 4;
+}
+
+extern "Rust" {
+    int32 other;
+}
+
+extern "Rust" int32 alone;
+
+extern "C" {
+    int32 no_name as;
+}
+
+extern "C" {
+    int32 bad_system as "x" plan9 "y";
+}
+
+unsafe extern "C" int32 promised;
+
+// `dynamic` is for a variable of a dynamic library; a function of one is declared as
+// any other.
+extern "C" {
+    dynamic int32 from_a_library;
+    dynamic int32 call_it();
+}
+
+extern "C" dynamic dynamic int32 twice;
+
+int main() {
+    return 0;
+}

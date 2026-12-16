@@ -1,0 +1,5 @@
+// `version` in `hkl.toml` is MAJOR.MINOR.PATCH.
+
+int main() {
+    return 0;
+}

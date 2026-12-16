@@ -80,6 +80,39 @@ int widened = copy small;   // fine: a number on its own is widened
   larger float. `uint8` to `int` needs `as`.
 - Numeric literals adapt to the type they are used with: a whole-number literal fits
   any integer or float type; a decimal literal fits any float type.
+
+```
+uint8 top = 255;
+int8 low = -128;
+uint8 over = 300;                // error: 300 does not fit in a `uint8`, which holds 0 to 255
+uint32 all = -1;                 // error: -1 does not fit in a `uint32`, which holds 0 to 4294967295
+int8 bits = 0xFF;                // error: 255 does not fit in an `int8`, which holds -128 to 127
+int8 meant = 0xFF as int8;       // -1: `as` says what becomes of it
+float32 far = 1e40;              // error: 1e+40 does not fit in a `float32`, ...
+```
+
+- A number written out must fit the type it takes, wherever it takes it: a variable
+  declared with its type, an assignment and `+=` and the other `op=`, an argument, a
+  `return`, a field, an element of an array and a part of a tuple (also inside
+  others), a branch of an `if` or a `switch by` whose value is used, a case of a
+  `switch by`, the other side of an operator (`level == 300`, `level + 300`), a range
+  or an array that a `for` loop goes through, a key in `map[key]`, and a generic
+  argument that the wanted type settles (`List<uint8> bytes = List::of([1, 300]);`).
+  One that does not fit is an error at the number, which says what the type holds.
+  The `-` in front is part of the number: `int8 low = -128;` fits, `uint32 all = -1;`
+  does not.
+- Only the value counts, however it is written: `0xFF` is 255 as `255` is, so `int8
+  bits = 0xFF;` is an error, and `0xFF as int8` says that the bits are meant.
+  `0xFFFFFFFFFFFFFFFF` fits a `uint64` and not an `int`.
+- A float type holds the numbers that are nearer to its largest number than to
+  infinity: up to about 3.4e38 for a `float32`, 65504 for a `float16`. A number
+  written out beyond that is an error, as `float32 far = 1e40;` and `float16 h =
+  70000;` are, and one too large for a `float` is an error where it is written. A
+  number that a float type keeps only nearly, as `0.1`, is not one that does not fit.
+- `as` is how a program says what becomes of a number that does not fit: `300 as
+  uint8` keeps the low bits (44), `-1 as uint32` is 4294967295. A constant made of
+  numbers written out and arithmetic is worked out when the program is compiled, and
+  its value must fit its type (see "Constants and type aliases").
 - `as` converts between numbers, a `char` to a whole number, a `uint8` or a
   character written out to a `char`, a whole number to `char?` (`none` for a number
   that is no character), `bool` to a whole number, between pointers and whole
@@ -195,12 +228,75 @@ extern "C" {
   enum is there for C enums that are not `int`, and for fields that C keeps in a
   `uint8_t` or a `uint64_t`.
 
+### How a type is laid out
+
+```
+type Header pack 1 {           // C's #pragma pack(1), or __attribute__((packed))
+    uint8 tag;
+    uint32 size;               // at byte 1
+    uint16 kind;               // at byte 5: 7 bytes in all, aligned to 1
+}
+
+type Context align 16 {        // C's _Alignas(16), __declspec(align(16))
+    uint64[154] registers;
+}
+
+type Wire pack 2 align 8 {     // both: `pack` comes first
+    uint8 kind;
+    float64 value;             // at byte 2
+}
+```
+
+- A `type` is laid out as C lays out a struct: its fields in the order they are
+  written, each at the next place that is a multiple of its alignment; the whole is
+  aligned as its most aligned field, and as large as a multiple of that. A number is
+  aligned to its size, a pointer to 8, an array as its elements.
+- `pack N` after the name of the type aligns no field to more than N bytes, as C's
+  `#pragma pack(N)` does; `pack 1` is C's `__attribute__((packed))`. `align N` aligns
+  the type to N bytes, as `_Alignas(N)` on a struct of C, `__attribute__((aligned(N)))`
+  or `__declspec(align(N))` do, and its size grows to a multiple of N. N is 1, 2, 4, 8
+  or 16. The two are words only there: elsewhere `pack` and `align` are names.
+- `align` raises the alignment and never lowers it: `align 2` on a type with an
+  `int64` in it is an error. hkl aligns a type to at most 16 bytes, which is what
+  memory from `malloc` is aligned to on every system hkl builds for; `align 32` is an
+  error.
+- A type with a field of a type that has `align` is aligned as that field, as in C.
+  Every place that keeps a value is aligned so: a variable, a field, an element of a
+  `List`, a `heap`, what an enum, a `T?`, a closure or a task holds.
+- Only a `type` with fields and without generic parameters has `pack` or `align`. An
+  enum is laid out as its number, or as a tag with room for what its variants carry.
+- A packed type holds only what C has in a struct: numbers, `bool`, `char`, pointers,
+  enums with numbers, `extern function<...>`, vectors, arrays of these and `type`s made
+  of these that have no `drop`. A field of it may be at an address its type cannot be
+  at, like `size` above at byte 1. Such a field is read, set with `=` and copied where
+  it is, but no `ref` or `borrow` points at it or at a part of it: "a `ref` cannot
+  point at `header.size`: it is a part of a packed type, so its address is only known
+  to be a multiple of 1, and a `uint32` is at a multiple of 4". Copied into a variable
+  it can be pointed at. `(ref header.size) as ptr<uint32>` gives its address, for C.
+  A field whose place is a multiple of what its type needs, as a `uint8`, or an
+  `int32` at byte 4 of a type with `pack 4`, can be pointed at as any other.
+- `format` shows such a field from a copy, and in an `auto` method of a packed type
+  `field.value` is a copy of the field.
+- A packed type has no field of a type that asks with `align` for more than its
+  `pack`: MSVC puts such a field where its alignment says, GCC and clang where the
+  packing says, so C does not agree with itself about it.
+
 ## Variables and mutability
 
 - Immutable by default; `mut` opts in.
 - Only a `mut` variable can be assigned to or passed with `borrow`. A variable declared
   without a value (`int x;`) may be assigned later without `mut`.
 - A name may not be declared twice in the same block; an inner block may reuse it.
+- A parameter or a variable may have the name of a constant, a module-level variable
+  or a function, also one that is imported: `void read(copy int32 tokenType)` next to
+  `const int32 tokenType = 7;`. Where the parameter or variable can be seen, the name
+  is it and the other is hidden: for a parameter that is the whole function, the types
+  of its parameters and its result included, and for a variable the rest of its block.
+  Elsewhere the name keeps its meaning. A closure sees its parameters, what it captures
+  and everything at module level, so in its body and its types a variable of the
+  function around it hides nothing unless it is captured. A number parameter is not
+  hidden this way: it is nearer than a constant of its name, and no parameter or
+  variable of its code takes its name.
 - Module-level variables: `int limit = 10;`, `mut int counter = 0;`.
 - `new T(args)` calls the constructor. It has nothing to do with allocation.
   `new T()` with no values makes every field of a type with the automatic constructor
@@ -208,14 +304,29 @@ extern "C" {
 - A type without a constructor gets an automatic one that takes its fields in order.
 - A custom constructor is a function named `new` in an `extend` block. It may fail:
   `Memory! new(copy int size) { ... }`, called as `new Memory(1024)?`.
-- A custom constructor replaces the automatic one. Inside the type's own `extend` blocks,
-  a value is built field by field: `Memory { data = data; size = size; }`. A field that
+- A custom constructor replaces the automatic one.
+- A value can also be built field by field, by name: `Extent { width = 640; height =
+  480; }`. Each field is given once, in any order, with a mode where it stores a
+  variable (`name = move name;`, `text = ref text;` for a `ref` field). A field that
   is not given is zero (see "Zero"). Directly in the condition of `if`, `while` or
   `switch by` it needs parentheses.
+- Inside the type's own `extend` blocks every field can be named. Elsewhere this is
+  the automatic constructor with names, and it works where that one would: it names
+  only fields this file may use (see "Modules and packages"), and a field it may not
+  use is left out, which is only possible for a type that says `with Zero`. A type
+  with a constructor of its own is made with `new` outside its `extend` blocks, so
+  that nothing gets around what the constructor keeps true; one that says `with
+  Zero` can be built field by field anywhere, since every field zero is a value of it
+  and its fields could be set one by one after that anyway.
+- The generic arguments can be left out where the values decide them, as for `new`:
+  `Box { value = 3; }` is a `Box<int>`. Where they do not, they are written:
+  `Box<int> { tag = 1; }`.
 
 ```
 Vec2 a = new Vec2(1.0, 2.0);
 mut int count = 0;
+Image sky = Image { size = Extent { width = 640; height = 480; }; name = "sky"; };
+Box<int> boxed = Box { value = 3; };
 ```
 
 ## Zero
@@ -324,22 +435,39 @@ const VkFormat undefined = 0;
 ```
 
 - `const Type name = value;` is a module-level value that is worked out when the
-  program is compiled. Its type is a number, `bool`, `char` or `str`, or an alias of
-  one of those. The value is made of literals, other constants, arithmetic,
-  comparisons and `as`; anything else, like a call, is an error. A value that does not
-  fit the declared type is an error too.
+  program is compiled. Its type is a number, `bool`, `char`, `str`, `ptr<T>` or
+  `extern function<...>`, or an alias of one of those. The value is made of literals,
+  other constants, arithmetic, comparisons and `as`; anything else, like a call, is an
+  error. A value that does not fit the declared type is an error too: `const uint8
+  sum = 200 + 100;` ("300 does not fit in a `uint8`, which holds 0 to 255"), and
+  `const float32 huge = 1e40;`.
 - With an alias as its type, also an alias of an alias (`const VkFormat undefined =
   0;`), the constant has the type the alias stands for, so `undefined` is an `int32`
   like any other, and works wherever a constant does: in arithmetic, as a pattern, as
   the length of an array. The value must fit that type: `const Small too_large =
   256;` with `type Small = uint8;` is an error. An alias of anything else, as of a
-  `type` or an array, is the error "a constant is a number, a `bool`, a `char` or a
-  `str`".
-- A constant is a value, not a place: it is used without a passing mode, cannot be
-  assigned to, and a variable or a parameter cannot take its name. That holds where
-  the constant can be seen: a constant this file may not use (`private` to another
-  file, or not `public` in another package), or one in a module this file does not
-  import, leaves the name free.
+  `type` or an array, is the error "a constant is a number, a `bool`, a `char`, a
+  `str`, a `ptr<T>` or an `extern function<...>`".
+- A constant that is a `ptr<T>` or an `extern function<...>` is a whole number made one
+  with `as`, or `null<T>`: `const Destructor transient = -1 as Destructor;` with `type
+  Destructor = extern function<void(copy ptr<uint8>)>;`, `const Handle invalid = -1 as
+  Handle;`. That is what C has in `SQLITE_TRANSIENT` (`((sqlite3_destructor_type)-1)`)
+  and `INVALID_HANDLE_VALUE`: a number that C compares or passes on, which leads to no
+  code and no memory that the program found. Making one needs no `unsafe`, as a whole
+  number `as ptr<T>` needs none anywhere; following it, or calling it, does. The number
+  is an address of 64 bits: from the smallest `int64` up to the largest `uint64`, where
+  `-1` and `0xFFFFFFFFFFFFFFFF` are the same address. The type after `as` is the type
+  of the constant, so `const ptr<int> p = -1 as ptr<uint8>;` is an error. Such a
+  constant is not a number: nothing is worked out with it in another constant, and it
+  is not the length of an array or a number argument. It is compared with `==` and
+  `!=`, and as a pattern of `switch by` it matches that address.
+- A constant is a value, not a place: it is used without a passing mode and cannot be
+  assigned to. A parameter or a variable may have its name, and hides it where it can
+  be seen (see "Variables and mutability"). There the name is the variable, so it is
+  no constant: `int[size]` in a function with a parameter `size` is an error, and so
+  is `size` as the number of `[value; size]` or as a generic argument. A constant
+  this file may not use (`private` to another file, or not `public` in another
+  package), or one in a module this file does not import, is not seen at all.
 - The length of an array type may be a constant: `int[cells]`.
 - `[value; count]` is an array with `count` places that all hold `value`:
   `int[cells] grid = [0; cells];`. The count is a whole number, a constant, or
@@ -373,7 +501,8 @@ const VkFormat undefined = 0;
   were written there (`limit => ...`, `Shape::Circle limit => ...`, `some limit => ...`).
   This holds for constants of every kind: numbers, `str`, `char` and `bool`. Any other
   lone name, also one of a constant that this file cannot see, is a new name for the
-  value.
+  value. Where a parameter, a variable or a number parameter of the constant's name
+  hides it, the name could be either, and a lone name of it in a pattern is an error.
 
 ## Text with values in it
 
@@ -476,6 +605,9 @@ UTF-8, and every position and length counts bytes.
   `String::from_bytes(ref bytes)` makes a text of bytes and fails with
   `Error::InvalidData` if they are not UTF-8; `String::from_bytes_lossy` puts the
   character U+FFFD in the place of every byte that is not. `is_utf8(ref bytes)` asks.
+  `push_bytes(ref bytes)` adds bytes to a `String` as they are, as `push_byte` adds
+  one, for bytes that are known to be UTF-8 already: nothing checks them, and what
+  reads characters shows a byte that is not UTF-8 as U+FFFD.
 - `chars(ref text)` hands out the characters of a text one by one, for a `for` loop,
   without allocating; `char_count` counts them. `to_utf16` gives the text as the
   16-bit numbers that the functions of Windows take, and `from_utf16` reads such
@@ -492,7 +624,9 @@ UTF-8, and every position and length counts bytes.
 - `trim_start` and `trim_end` take the spaces, tabs and line breaks off one end.
   `split_on(text, separator)` splits on a text where `split` splits on one byte.
   `lines(text)` gives the lines without their line breaks, which are `\n` or `\r\n`; a
-  line break at the very end starts no further line. All of these give views.
+  line break at the very end starts no further line. `words(text)` gives the parts
+  between spaces, tabs and line breaks, however many stand together, and no empty
+  ones. All of these give views.
 - `replace_all(text, part, instead)` and `replace_first` give a new `String`; so do
   `repeat(text, times)`, and `pad_left(text, width, fill)` and `pad_right`, which
   count characters.
@@ -990,8 +1124,10 @@ Limits:
   ...`) and borrowing what it leads to for changing (`(borrow bag[0].items).push(1)`)
   need no `mut` on that variable, also when it is a `ref`.
 - Inside a generic function, a value of a generic parameter is taken to be a view: it
-  may refer to what the arguments refer to. Where the function is used, the types are
-  known.
+  may refer to what the arguments refer to. Its type may also be one whose `drop`
+  reads what it refers to, so it uses its references until it is released, at the end
+  of its block, as such a value does (see "Borrows" above); so does a value that holds
+  one, like a `List<T>` or a `T?`. Where the function is used, the types are known.
 - What the arguments of one call refer to is kept as one: a call that may keep `value`
   in `list` keeps all that the argument `value` refers to.
 
@@ -1025,8 +1161,9 @@ float32 area(ref Shape s) {
   followed by `,`. Literals (`1`, `"x"`, `true`) are patterns too, and so are constants.
 - `switch by` over an enum must name every variant or have `default`; over an enum with
   numbers it needs `default`, since the number may be none of the variants; over a
-  `dynamic<...>` only the listed variants may and must appear; over other values (except
-  `bool` with both cases) it needs `default`.
+  `dynamic<...>` only the listed variants may and must appear; over a tuple, every
+  combination of the cases of its parts (see "Optional values and errors"); over other
+  values (except `bool` with both cases) it needs `default`.
 - `if` and `switch by` branches may have different types when the value is not used.
   Where the value goes somewhere with a type (a `return`, a variable declared with its
   type, an assignment, an argument of a call), each branch is checked against that
@@ -1208,6 +1345,17 @@ function<int(copy int)> square = function int(copy int x) { return x * x; };
 
 - There is no null: a value that may be missing is a `T?`. Only a raw `ptr<T>` can
   point at nothing, `null<T>` (see "Unsafe and C interop").
+- The error type `E` is any type: the built-in `Error`, an enum of the program
+  (`int!ParseError`, `int!codes::Problem`), a number (`List<uint8>!int32`, a code of
+  C), a `ptr<T>` or anything else `errorable<T, E>` takes. What stands after `!` is
+  read as a type without `?`, `!` and `[]` after it: those belong to the whole type, so
+  `int!Error?` is a `(int!Error)?` and `int!int32[2]` an array of two `int!int32`.
+  `(` right after `!` starts no type: in `function<int!(copy int)>` it starts the
+  parameters of a function whose result is an `int!`. An error type that needs `?`
+  or `[]` itself is written in the long form, `errorable<int, Error?>`.
+- A value of the type `E` itself is the error, also where it would fit `T` too: in a
+  function that returns `int!int32`, `return code;` with an `int32 code` is the
+  error, while `return 5;` and `return count;` with an `int count` are values.
 - `none` is the empty value of a `T?`.
 - A function returning `T!E` may `return` a `T` or an `E`: `return Error::NotFound;`.
 - `Error` is a built-in enum: `OutOfMemory`, `NotFound`, `PermissionDenied`,
@@ -1222,9 +1370,42 @@ function<int(copy int)> square = function int(copy int x) { return x * x; };
   `some 4`, `ok Shape::Empty`, `Tree::Branch (Tree::Leaf a, right)`. A value in a
   `heap<T>` is matched as the `T` it holds. A name alone as a whole arm takes everything
   else, like `default`, and names it.
+- A tuple is matched part by part, with a pattern for each part in parentheses:
+  `(0, _)`, `(some x, none)`, `some (a, b)` of a `(int, int)?`, `((a, b), true)`. A
+  tuple has two parts or more, and the pattern has as many. A variant that carries a
+  tuple is matched as `Holder::Two ((a, b))`: `Holder::Two (a, b)` names the values of
+  a variant that carries two.
 - Arms are tried in the order written. Every case must be handled by the arms taken
   together: `Maybe::Just true` and `Maybe::Just false` cover `Maybe::Just`, while
-  `Token::Number 0` alone does not cover `Token::Number`.
+  `Token::Number 0` alone does not cover `Token::Number`. Of a tuple, every
+  combination of the cases of its parts must be taken: the message names one that is
+  not, "missing `(some _, none)`".
+
+```
+String describe(copy int? a, copy int? b) {
+    return switch by (a, b) {
+        (some x, some y) => format "both {x} and {y}",
+        (some x, none)   => format "only {x}",
+        (none, some y)   => format "only {y}",
+        (none, none)     => new String("neither"),
+    };
+}
+
+switch by (borrow name, age) {
+    (some text, some years) => { (borrow text).push_str(ref format " is {years}"); }
+    default => {}
+}
+```
+
+- A tuple written right after `switch by` is not made: each part is matched where it
+  is, as if it were switched over alone, so `switch by (a, b)` copies nothing and
+  takes nothing, whatever `a` and `b` own. The names in the pattern of a part follow
+  how that part is given, as below: `switch by (borrow name, age)` has `borrow` names
+  in `name` and `ref` names in `age`, and `(move a, move b)` names that own. The parts
+  are given together, as the arguments of a call: one part cannot change what another
+  part looks at ("`name` is matched twice in one `switch by`, and one of the parts
+  changes it"). An arm takes them with a pattern of parts, or with `default` or `_`;
+  no one name takes them all.
 
 ```
 switch by divide(a, b) {
@@ -1662,9 +1843,29 @@ Imports:
   package the importing file belongs to. Each file is read once.
 - A file sees its own declarations, the declarations of the modules it imports that it
   may use (see below), and what is built into the language. Importing is not passed
-  on: if `a` imports `b` and `b` imports `c`, `a` does not see `c` unless it imports
-  `c` itself. Using a name from a module that is not imported is an error that names
-  the `import` to add.
+  on by itself: if `a` imports `b` and `b` imports `c`, `a` does not see `c` unless it
+  imports `c` itself, or `b` says `public import c;`. Using a name from a module that
+  is not imported is an error that names the `import` to add.
+- `public import` passes an import on: `public import raw;` in a module gives every
+  file that imports the module what `raw` declares too, as if that file imported
+  `raw` itself, and what `raw` passes on in turn; a chain ends where a module comes
+  round again. A library offers one import this way: when `lib.hkl` of the package
+  `vulkan` says `public import raw;`, `import vulkan;` is enough to use the types of
+  `vulkan::raw`. An import without a word is the file's own, and `private import` is
+  an error.
+- A name that is passed on is written plainly, or with the name the `public import`
+  gives its module in front (`raw::VkFormat`, or the name after `as`), never with
+  the name of the module that passes it on: "`Other` is declared in `more`, which
+  the module `pkg` passes on: write `more::Other`, or `Other` alone". So each name
+  has one module in front, the one that declares it.
+- `public import raw::{VkFormat, VkExtent2D};` passes on only the listed names. An
+  import that lists names may list names that the module passes on
+  (`import vulkan::{Device, VkFormat};`), and takes only those.
+- Passing an import on changes nothing about who may use a name: a file sees what is
+  passed on to it only where it may use it (the `public` names, and those without a
+  word if it is of the same package as their file). Names that meet are told apart
+  as for any two imports (see below); a module that a file imports itself and that is
+  passed on to it as well is one import.
 - A declaration has one of three levels. Who may use it:
 
   ```
@@ -1707,7 +1908,10 @@ Imports:
 - A method that implements an interface is reachable wherever the interface is.
 - A type with a field that a file may not use can only be made with `new` where all its
   fields can be used: a `private` field keeps it to its own file, a field without a
-  word to its own package. A constructor that the file may use works anywhere.
+  word to its own package. A constructor that the file may use works anywhere. Built
+  field by field, a value names only the fields the file may use; the others are left
+  out, and that only where the type says `with Zero`: "the field `h` of `Rect` belongs
+  to another package: declare it `public` to use it here".
 - Error messages name the file they point into.
 
 Packages:
@@ -1765,7 +1969,117 @@ tools = { path = "../tools" }
   in that dependency's package. Any other module is in the package of the file that
   imports it. The files of the standard library, `std/builtin.hkl` included, are one
   package.
-- A dependency is a directory. Packages have no versions, and nothing is downloaded.
+- A dependency is a directory, or a package taken with git at a version; see below.
+
+Versions, and packages taken with git:
+
+- `version = "MAJOR.MINOR.PATCH"` gives a package its version, where `name` may be
+  written: under `[package]` or at the top. A pre-release has more after a `-`:
+  `"1.0.0-rc.1"`, parts of letters, digits and `-` with dots between them. No number,
+  and no part of digits, has a `0` in front of other digits. Anything else is an error
+  that names the file. A program, or a package that is used as a directory, needs no
+  version; a package taken with git needs one, since its tags are compared with it.
+- A dependency may be taken with git, at a version:
+
+  ```
+  [dependencies]
+  mathlib = "../mathlib"                                                   # a directory
+  vulkan  = { git = "https://github.com/Hyper-Kepler-Language/hkl-vulkan", version = "0.2" }
+  ```
+
+  `git` is the address of the repository, `version` the versions the package works
+  with. A dependency is written `"path"`, `{ path = "..." }` or
+  `{ git = "...", version = "..." }`, and nothing else: another key (such as `tag`,
+  `branch` or `rev`), `path` with `git`, `git` without `version` and `version`
+  without `git` are errors. The commit of a version is in `hkl.lock`; code that has
+  no release yet is used as a directory, from a clone.
+- The address starts with `https://` or `ssh://` (`ssh://git@github.com/owner/name`;
+  the form `git@github.com:owner/name` is an error that says how to write it), or with
+  `file://` for a repository on this machine. `file://` reaches nothing that a
+  directory could not, and lets a package be taken by version from a repository on the
+  machine: a mirror, or the repositories that the tests of the compiler make.
+  `http://`, `git://` and the other ways of git are errors: the first two do not make
+  sure of the other end, and others start programs. An address with or without `/` or
+  `.git` at its end names the same package.
+- A version requirement is `MAJOR`, `MAJOR.MINOR` or `MAJOR.MINOR.PATCH`. It takes the
+  versions from the one written on, up to the next one that changes its first number
+  that is not 0:
+
+  | `version =` | takes |
+  |---|---|
+  | `"1.2"` | 1.2.0 and later, before 2.0.0 |
+  | `"1.2.3"` | 1.2.3 and later, before 2.0.0 |
+  | `"1"` | 1.0.0 and later, before 2.0.0 |
+  | `"0.2"` | 0.2.0 and later, before 0.3.0 |
+  | `"0.2.3"` | 0.2.3 and later, before 0.3.0 |
+  | `"0.0.3"` | 0.0.3 only |
+  | `"0"` | 0.0.0 and later, before 1.0.0 |
+
+  There are no other forms (`>=`, `~`, `*`, `=`, ranges): the rule gives the range, and
+  `hkl.lock` the exact version. A pre-release is taken only by a requirement that names
+  a pre-release, in full, of the same MAJOR.MINOR.PATCH: `"1.0.0-rc.1"` takes
+  1.0.0-rc.1, 1.0.0-rc.2, 1.0.0 and the later versions before 2.0.0; `"1.0"` takes no
+  pre-release.
+- A release is a tag `vMAJOR.MINOR.PATCH` of the repository: `v0.2.1`, `v1.0.0-rc.1`.
+  Other tags are not looked at. The `hkl.toml` at the top of the repository says the
+  same version at that tag; a tag whose `hkl.toml` is missing, names no version or
+  another one is an error that names the tag and what the file says.
+- A package taken with git, told apart by its address, has one version in the whole
+  program, however many packages ask for it: the one `hkl.lock` names while it fits all
+  that ask for it, else the newest tag that fits all that ask for it. The `hkl.toml` of
+  the version taken may ask for more packages; the versions are chosen again until
+  nothing changes, the same way every time. Older versions are not searched for one
+  that would fit better: if no tag fits all that ask, that is an error that lists who
+  asks for what, and the versions there are:
+
+  ```
+  error: no version of `https://.../vec` fits all that ask for it: `app` 1.0.0 asks
+  for `vec` "0.2", `geom` 1.0.0 asks for `vec` "0.1"; its tags are v0.1.0, v0.1.1, v0.2.0
+  ```
+
+  So two major versions of one package are never in one program.
+- The dependencies of a package taken with git are found the same way: those it takes
+  with git are part of the same choice, and its directories are below its own: a
+  directory outside it (`../other`, or a path from the root) is not part of the
+  repository and is an error.
+- `hkl.lock`, beside the `hkl.toml` of the main file's package, keeps the version and
+  the commit of every package taken with git, in the order of their addresses:
+
+  ```
+  # The version and the commit of every package of this program that is taken
+  # with git. hklc writes this file; `hklc update` takes the newest versions that fit.
+
+  [[package]]
+  git = "https://github.com/Hyper-Kepler-Language/hkl-vulkan"
+  version = "0.2.3"
+  commit = "4f2c9b0e7d1a3c5e8f60718293a4b5c6d7e8f901"
+  ```
+
+  The commit is what is built, so a tag that is moved later changes nothing, and the
+  commit is what makes sure of the files. `check`, a build, `run`, `test` and the other
+  commands that read a whole program write `hkl.lock` the first time, and again when
+  the packages change: a dependency added or removed, or one that asks for versions
+  the lock does not have. What still fits is kept. The lock belongs in version control,
+  so that everyone builds the same commits. Only the lock of the main file's package
+  is read, not those of its dependencies. A lock that cannot be read is an error;
+  `hklc update` writes it anew.
+- `hklc update` takes the newest versions that fit for every package taken with git,
+  and `hklc update <name>` for those imported as `<name>` only; both write `hkl.lock`
+  and say what changed. They work on the package of the current directory.
+- The program `git` fetches a package: the tags of its repository into the cache of
+  the compiler (see "The compiler"), and the commit of the version taken is checked out
+  there once, as the repository has the files, with their line ends. git asks for no
+  name or password: a repository it cannot reach is an error with what git said, and
+  so is a `git` that cannot be started. A build whose packages are all in `hkl.lock`
+  and in the cache starts no git and needs no network. A lock whose commit the
+  repository no longer has is an error that names the commit and says to run
+  `hklc update`.
+- Nothing of a package runs when it is fetched or read: hkl has no build scripts. The
+  C files of `[link] sources` are compiled as part of the build, as those of a
+  directory are.
+- The language server reads packages taken with git from `hkl.lock` and the cache
+  only: it starts no git and writes nothing while the user types. A package that is
+  not fetched yet is an error that says to run `hklc check`.
 
 The standard library:
 
@@ -1788,13 +2102,13 @@ The standard library:
 | `std::io` | `print`, `println`, `print_int`, `print_float`, `print_char`, `flush`, `eprint`, `eprintln`; `read_line`, `read_bytes`, `input_as_bytes`, `output_as_bytes`; the interfaces `Reader` and `Writer`; `standard_input`, `standard_output`, `standard_error`; `BufferedReader<R>` and `BufferedWriter<W>`; see "Readers and writers" |
 | `std::bytes` | `Bytes`, a buffer of bytes with a reading place, and `ByteOrder`: numbers of a fixed size written and read in either byte order; `bits_of_int`, `int_of_bits`, `bits_of_float32`, `float32_of_bits`, `bits_of_float`, `float_of_bits`; see "Readers and writers" |
 | `std::container` | the interfaces of all containers: `Container`, `Sequence<T>`, `Contiguous<T>`, `Growable<T>`, `Lookup<K>`, `Associative<K, V>`, `Iterator<T>` with the steps and ends of a chain (`map`, `filter`, `enumerate`, `zip`, `take`, `skip`, `chain`, `fold`, `any`, `all`, `find`, `count`, `collect`); `smallest`, `largest`, `total`; `View<T>`, `each`, `copied`; see "Containers" |
-| `std::list` | `List<T>`; `Drain<T>`, which takes its elements out; `each()`, which looks at them |
+| `std::list` | `List<T>` with `List::of([...])`; `Drain<T>`, which takes its elements out; `each()`, which looks at them |
 | `std::deque` | `Deque<T>`: a queue open at both ends |
 | `std::queue` | `PriorityQueue<T, O>`: a queue that hands out first what belongs first by an order; `smallest_first`, `largest_first` |
 | `std::set` | `Set<T>`: elements that are each there once; `both`, `either`, `without` |
 | `std::sort` | `sort`, `stable_sort`, `sort_by`, `sort_by_key`, `sort_with`, `select_nth`, `is_sorted`, `lower_bound`, `upper_bound`, `binary_search`, `reverse`; the orders `Natural`, `Descending`, `ByFunction`, `ByKey` and the interface `Order<T>`; the interface `Sortable<T>`; see "Containers" |
-| `std::string` | `String` with `push_str`, `push_byte`, `push_char`, `push_int`, `push_uint`, `push_float`, `insert`, `remove`, `truncate`, `pop`, `reserve`, `as_bytes`; `String::with_capacity`, `String::from_bytes`, `String::from_bytes_lossy`; `is_utf8`; the interface `Show` behind `format` |
-| `std::text` | numbers: `int_to_text`, `float_to_text`, `parse_int`, `parse_float`, and in other bases `parse_int_base`, `int_to_text_base`, `uint_to_text_base`; looking: `starts_with`, `ends_with`, `find`, `find_last`, `contains`, `occurrences`, `equal_ignoring_case`; cutting: `trim`, `trim_start`, `trim_end`, `split`, `split_on`, `lines`; building: `concat`, `join`, `replace_all`, `replace_first`, `repeat`, `pad_left`, `pad_right`, `to_upper`, `to_lower`; characters: `chars`, `char_count`, `to_utf16`, `from_utf16`; `is_digit`, `is_letter`, `is_space`; `str.to_string`, `str.as_bytes` |
+| `std::string` | `String` with `push_str`, `push_byte`, `push_bytes`, `push_char`, `push_int`, `push_uint`, `push_float`, `insert`, `remove`, `truncate`, `pop`, `reserve`, `as_bytes`; `String::with_capacity`, `String::from_bytes`, `String::from_bytes_lossy`; `is_utf8`; the interface `Show` behind `format` |
+| `std::text` | numbers: `int_to_text`, `float_to_text`, `parse_int`, `parse_float`, and in other bases `parse_int_base`, `int_to_text_base`, `uint_to_text_base`; looking: `starts_with`, `ends_with`, `find`, `find_last`, `contains`, `occurrences`, `equal_ignoring_case`; cutting: `trim`, `trim_start`, `trim_end`, `split`, `split_on`, `lines`, `words`; building: `concat`, `join`, `replace_all`, `replace_first`, `repeat`, `pad_left`, `pad_right`, `to_upper`, `to_lower`; characters: `chars`, `char_count`, `to_utf16`, `from_utf16`; `is_digit`, `is_letter`, `is_space`; `str.to_string`, `str.as_bytes` |
 | `std::fs` | whole files: `read_file`, `write_file`, `append_file`, and the same for bytes (`read_file_bytes`, `write_file_bytes`, `append_file_bytes`); `File`, a file that is open, with `SeekFrom`; `file_reader` for lines and `file_writer` (a `BufferedReader<File>` and a `BufferedWriter<File>`); `file_info`, `exists`, `is_file`, `is_dir`, `file_exists`; `copy_file`, `rename`, `remove_file`; directories: `create_dir`, `create_dir_all`, `remove_dir`, `remove_dir_all`, `list_dir`, `list_entries`, `walk_dir`, `current_dir`, `set_current_dir`, `temp_dir`; paths as text: `path_join`, `path_parent`, `path_name`, `path_stem`, `path_extension`, `path_with_extension`, `path_is_absolute`, `path_normalize`, `path_parts`; see "Files" |
 | `std::env` | `args`, `env_var`, `set_env_var`, `remove_env_var`, `env_vars`, `program_path` |
 | `std::process` | `exit`, `run`; `Command`, `Process`, `Stream`, `ProcessInput`, `ProcessOutput`; `capture` and `Finished`; see "Programs that are started" |
@@ -1817,8 +2131,17 @@ The standard library:
   `drain`, `sort` and `stable_sort` (for an ordered `T`), and `sort_by`,
   `stable_sort_by` and `reverse` (from `Sortable`). `List::with_capacity(n)` makes
   one with room for `n` elements. An empty list has no memory yet.
-- `String` has `push_str`, `push_byte`, `push_char`, `insert`, `remove`, `truncate`,
-  `pop`, `clear`, `reserve`, `len`, `is_empty`, `as_str`, `as_bytes`, `==` and `<`.
+- `List::of([1, 2, 3])` makes a list of the values written out in an array, in their
+  order, with room for just them; the generic argument follows from the values or
+  from where the list goes (`List<uint8> bytes = List::of([7, 8]);`). The array is
+  moved in, so a variable that owns something is written with `move` in it, as in
+  any array: `List::of([move first, move second])`. An array written out does not
+  become a list by itself, as a text written out does not become a `String`: that
+  would take memory where nothing says so. `List::of` is the word that says it, as
+  `new String("...")` is for text.
+- `String` has `push_str`, `push_byte`, `push_bytes`, `push_char`, `insert`, `remove`,
+  `truncate`, `pop`, `clear`, `reserve`, `len`, `is_empty`, `as_str`, `as_bytes`, `==`
+  and `<`.
   Text is UTF-8; `len` and positions count bytes, `chars` gives characters. See "Text".
 - A `Map` keeps its entries in the order they were added. A loop walks them:
   `for (Entry<K, V> entry in ref map) { ... entry.key ... entry.value ... }`.
@@ -2230,7 +2553,8 @@ call: what each reads or writes is inside a slice, and is checked.
   lanes are not a power of two. The compiler checks it where they are called:
   "`bytes_of` hands out every byte of its `T`, but a `Gap` is not numbers side by
   side: ...". A `type Gap { uint8 small; uint64 large; }` has seven bytes of room; put
-  the large fields first, or name the room as a field (`uint8[7] unused;`).
+  the large fields first, name the room as a field (`uint8[7] unused;`), or pack it
+  (`type Gap pack 1 { ... }`, see "How a type is laid out"), as a header of a file is.
 - The same rule holds for `compare_bytes`, `as_mut_bytes`, `as_slice_of`,
   `as_mut_slice_of`, `number_at` and `List<T>::from_bytes`: a type of the program that
   says `with Number` is a number for arithmetic, but these take it only when it is
@@ -2259,7 +2583,7 @@ call: what each reads or writes is inside a slice, and is checked.
 - `until_zero(ref bytes)` is the bytes before the first zero byte: the text in an array
   of C, `char name[256]`. `String::from_bytes` makes a `String` of it.
 - `address_of(ref value)` is where a value is, as a number; `align_of::<T>()` is the
-  alignment of a `T` (1, 2, 4 or 8), worked out when the program is compiled.
+  alignment of a `T` (1, 2, 4, 8 or 16), worked out when the program is compiled.
   `(ref items).as_ptr()` is where the elements of a slice start, for a function of C,
   as `as_ptr()` of a `List` is; it is a null pointer for an empty slice.
 
@@ -2305,7 +2629,11 @@ that the processor works on all at once. The compiler keeps it in the vector reg
   `Vector<T, lanes>` with `<T: Add, const int lanes>`; arithmetic on lanes of a
   generic type needs the same bounds as on single values.
 - Its size is that of its lanes: a `Vector<float32, 4>` takes 16 bytes, and a `bool`
-  lane takes one byte. It may be at any address in memory.
+  lane takes one byte. It is aligned as one lane, so it may be wherever a lane may be:
+  at any element of a slice of its lanes, and in memory from `malloc`. In a `type`
+  after a `uint8`, a `Vector<float32, 4>` starts at byte 4, and every lane is where a
+  `float32` needs to be, so a `ref` or `borrow` may point at one. In a packed type a
+  lane may be anywhere, and is read and set with `=` where it is, like a field there.
 
 `std::simd` also has the pieces that loops over many numbers are made of, and helpers
 that work on whole slices with them:
@@ -3085,7 +3413,12 @@ The words `routine`, `invoke`, `group`, `live`, `wait` and `cancel` are keywords
 underneath (`Group`, `Live<T>` and `RoutineFunction<F, L>`, where `L` is the tuple of
 the types of the live values), but the compiler writes them in its messages the way a
 program does: `group`, `live<float>`, `live<float, int>`, `routine function<int(char)>`,
-`routine<float, int> function<int(char)>`.
+`routine<float, int> function<int(char)>`. A program writes them with their keywords
+only, so that each has one spelling: written in a program, `Group`, `Live` and
+`RoutineFunction` are an error that names the keyword ("`Group` is how the built-in
+file names this type underneath its keyword, and a program writes the keyword:
+`group`, as in `group tasks;`"). A type of the program that has one of these names is
+its own; the keywords still mean the types of the built-in file.
 
 ### Routines
 
@@ -3156,7 +3489,9 @@ int now = wait invoke checksum("abc");    // start one task and wait for it righ
   (`ref Task<int>`).
 - What is passed with `ref` or `borrow` stays borrowed until the wait. So
   `invoke add(borrow total)` twice is an error, and a variable that only lives for one
-  round of a loop cannot be passed by reference.
+  round of a loop cannot be passed by reference. A `wait` frees it on the path it is
+  on: after `if flag { wait tasks; }` the tasks may still run, and what they borrowed
+  stays borrowed.
 - The result of a routine that can fail (`T!`, `T!E`) must be taken. An `invoke` of
   one that drops the result is an error.
 - `return? value;` and `return?;` leave a function early: its own tasks are asked to
@@ -3217,8 +3552,10 @@ wait tasks;
 - The caller keeps the value in a `live<T>` and names it at the `invoke`:
   `invoke<slot> f()`. A `live<T>` has no value before that, and reading it then stops
   the program; from the `invoke` on it has the starting value.
-- Two tasks cannot show their live value in the same `live<T>`. In a loop, an element
-  of an array whose index is the loop variable is a place of its own, as for results.
+- Two tasks cannot show their live value in the same `live<T>`, whatever groups they
+  are in: once a task named it, it is free again only after its group was waited for
+  on every path. In a loop, an element of an array whose index is the loop variable is
+  a place of its own, as for results.
 - Naming one is not required. In an `invoke` without it, and in an ordinary call, what
   the routine assigns is dropped.
 - A `live<T>` is read like a `T`: in comparisons and arithmetic, by `copy`, in
@@ -3376,6 +3713,9 @@ int! main() {
   `invoke for`.
 - State that tasks change together is a module-level variable without `mut` whose type
   is a lock or an atomic number.
+- A variable of C (see "Variables of C") is one place for every task, as it is for C.
+  Every use of it is `unsafe`, and what the block promises covers the other tasks, so
+  none of the rules above is checked for it and nothing is warned about.
 
 ### What tasks share
 
@@ -3544,8 +3884,8 @@ several tasks run at once:
   generates only the side that holds.
 - Calling a function declared `unsafe`, a function of C declared in an `extern` block
   or a function through an `extern function<...>`, turning an `extern function<...>`
-  into a pointer or back, following a `ptr` with `*`, and making a slice of memory
-  with `slice_of` need an `unsafe` block.
+  into a pointer or back, following a `ptr` with `*`, making a slice of memory with
+  `slice_of`, and using a variable of C (see "Variables of C") need an `unsafe` block.
 - The built-in `hkl_empty<T>()`, a value whose every byte is zero, is what the parser
   writes for `live<T> name;` without a value. It is `unsafe`, and the parser writes
   the call inside an `unsafe` block; a program that calls it needs one too.
@@ -3626,6 +3966,53 @@ int now = unsafe { c_time(null<int>); };     // C's `time(NULL)`
   would point at: write `null<int>` for a `ptr<int>`". `null` is a reserved word, so
   nothing else can have the name.
 
+### Structs as values
+
+```
+type Vector2 {
+    float32 x;
+    float32 y;
+}
+
+extern "C" {
+    Vector2 vector2_add(copy Vector2 a, copy Vector2 b);
+}
+
+Vector2 sum = unsafe { vector2_add(new Vector2(1.0, 2.0), new Vector2(3.0, 4.0)); };
+```
+
+- A `type` goes to a function of C and comes back from one as a value the way the C
+  of the system passes a struct: in registers, on the stack, or as a pointer to a
+  copy, as the calling convention of the system and the processor says. hkl does what
+  clang does for x64 Windows, x64 Linux and macOS, and arm64 Linux, macOS and Windows.
+- Such a `type` is a struct of C: its fields are numbers, `bool`, pointers, enums with
+  numbers, C functions as values, arrays of these with at least one element, and
+  other such `type`s, and nothing in it owns a resource. Any other `type` there is an
+  error that says what C has no type for: "`make_named` is a function of C, which
+  gives a struct of C, but C has no struct for `Named`: `Named` owns a resource, which
+  C would not release".
+- The same holds for a function that C calls (`extern "C"` with a body) and for an
+  `extern function<...>`: C calls them with structs as it passes them.
+- A type with `pack` or `align` (see "How a type is laid out") goes as C passes the
+  struct it is laid out as: a packed one whose fields are not where their alignment
+  would put them goes on the stack on x64 Linux and macOS, as C does it.
+- Not passed as values, and errors that say so: a `float16` inside a struct, a struct
+  without fields, an array without elements (`T[0]`), and a struct to or from a
+  function of C that takes more arguments with `...`. Such a value goes by `ptr<T>`.
+- The processor decides how a struct is passed. A program that passes one to C as a
+  value is built for a processor that is known: the one the compiler runs on, or the
+  one `--target` names. With a `--target` that names none, like `--target linux`,
+  that is an error that asks for it ("`--target` names it, as in `x86_64-linux-gnu`
+  or `aarch64-macos`").
+- A `bool` is C's `bool` (`_Bool`): one byte that is 0 or 1. It goes to C and comes
+  back as it is: as a parameter, as a result, as a field, and in an
+  `extern function<...>`.
+- A value of hkl that C has no type for (a `str`, a slice, a tuple, a `T?`, a `T!`, an
+  enum whose variants carry something, an array) goes to a function of C declared in
+  an `extern "C" { }` block as a pointer to a copy, and comes back through a pointer
+  passed first (see "How values are represented" under "Code generation"). A function
+  that C calls and an `extern function<...>` take and give none of them.
+
 ### Functions that C calls
 
 ```
@@ -3647,11 +4034,11 @@ int32 nine = triple(3);                   // an ordinary call, without `unsafe`
   `unsafe`.
 - One that reads or writes through the pointers it is given says `unsafe extern "C"`,
   so that hkl code calls it only in `unsafe` (see "Functions that need `unsafe`").
-- C passes numbers and pointers the same way hkl does, and nothing else, so such a
-  function takes and gives only those: whole numbers, `float32` and `float64`, enums
-  whose variants are numbers, `ptr<T>`, and C functions as values (below). Its
-  parameters are passed with `copy`. Any other type is an error where the function is
-  declared, which says so.
+- Such a function takes and gives values that C has: whole numbers, `float16`,
+  `float32` and `float64`, `bool`, enums whose variants are numbers, `ptr<T>`, C
+  functions as values (below), and structs of C (see "Structs as values"), each the
+  way the C of the system passes it. Its parameters are passed with `copy`. Any other
+  type is an error where the function is declared, which says so.
 - It has no generic parameters, is not a method and is not a routine: C needs one
   function at one address.
 - `as "name"` gives it a name in C as well, for C code of the program
@@ -3687,7 +4074,9 @@ ptr<uint8> address = unsafe { c_cos as ptr<uint8>; };
 
 - `extern function<Result(copy Type, ...)>` is a C function as a value: the address
   of its code and nothing else, eight bytes, which C takes as a pointer to a function.
-  What it takes and gives are numbers and pointers, as for a function that C calls.
+  What it takes and gives are values that C has, as for a function that C calls:
+  numbers, `bool`, pointers, enums with numbers, C functions as values and structs of
+  C.
 - It can be a field (a struct that C defines with a function in it then has C's
   layout), a variable, a module-level variable, an element of an array or a list, a
   parameter and a result of an `extern "C"` function, and a parameter and a result of
@@ -3706,8 +4095,13 @@ ptr<uint8> address = unsafe { c_cos as ptr<uint8>; };
   than a jump to address zero. `--release` keeps the check.
 - `value as ptr<uint8>` is the address, and `pointer as extern function<...>` makes a
   callable value of an address, which is how a function found with `dlsym` or
-  `GetProcAddress` is called. Both need `unsafe`. The null value is
-  `null<uint8> as extern function<...>`. One that is not given is null (see "Zero").
+  `GetProcAddress` is called. Both need `unsafe`: the pointer is an address the
+  program found, and `as` says what code is there.
+- A whole number `as extern function<...>` needs no `unsafe`, in a constant and
+  anywhere else, as a whole number `as ptr<T>` needs none: it is a number that C
+  compares or passes on, like `SQLITE_TRANSIENT`, not code the program found. The null
+  value is `0 as extern function<...>`. One that is not given is null (see "Zero").
+  Calling one needs `unsafe` as always.
 - A function declared `extern "C"` named right there also fits a plain
   `function<...>` of the same parameters and result, since it is hkl code, unless it
   is declared `unsafe extern "C"`. A value of type `extern function<...>` does not: it
@@ -3716,7 +4110,10 @@ ptr<uint8> address = unsafe { c_cos as ptr<uint8>; };
   that takes more arguments with `...` cannot be called through a value.
 - `extern function<...>` is the type `ExternFunction<F>` of the built-in file
   underneath, where `F` is the function type, but the compiler writes it in its
-  messages the way a program does: `extern function<int32(int32)>`.
+  messages the way a program does: `extern function<int32(int32)>`. A program writes
+  it so too: `ExternFunction` written in a program is an error that says to write
+  `extern function<...>`, as for the other types underneath a keyword (see
+  "Concurrency").
 - Generic code names it with a generic parameter for the function type:
   `bool loaded<F>(copy extern function<F> command)`, `unsafe extern function<F>!E
   needed<F>(...)`. Such a value is copied, compared, turned into a `ptr<uint8>` and
@@ -3731,6 +4128,67 @@ its address. That is what the runtime does with `pthread_create`.
 `extern function<...>` is the type to use for anything new: the function that C calls
 says so where it is declared, and the value can be kept, stored in a struct and
 called.
+
+### Variables of C
+
+```
+extern "C" {
+    int32 counter;                              // extern int32_t counter;
+    uint8[0] sqlite3_version;                   // extern const char sqlite3_version[];
+    Point origin;
+    extern function<int64(copy int64)> doubler;
+    int32 errors as "error_count" windows "_error_count";
+    dynamic int32 c_counter;                    // one of a dynamic library (a DLL)
+    int32 count_up();                           // functions and variables, in any order
+}
+extern "C" int32 limit;                         // one on its own
+
+int32 seen = unsafe { copy counter; };
+unsafe { counter += 1; }
+ptr<int32> at = unsafe { (ref counter) as ptr<int32>; };
+str version = unsafe { str_from((ref sqlite3_version) as ptr<uint8>, ...); };
+```
+
+- A declaration in an `extern "C"` block without parameters is a variable that C
+  defines: a type, a name and `;`. `as "name"` gives its name in C, with the names for
+  one system or processor that a function takes. It is a module-level variable of
+  the program, `public` or `private` as the block is, and one place for the whole
+  program and every task.
+- Every use of it is `unsafe`: reading it (a copy), assigning to it, `ref` and
+  `borrow` of it or of a part of it, and its address with `(ref name) as ptr<T>`.
+  C may read and change it at any time, also from another thread, and nothing checks
+  that it does not; what the `unsafe` block promises covers that. Without one it is
+  the error "`counter` is a variable of C, which C may change at any time: using it
+  needs an `unsafe` block". A reference to it is good as long as the program runs, and
+  the borrow checker follows it as one into a `mut` module-level variable.
+- Its type is one that C has in memory as hkl has it: a number, `bool`, `ptr<T>`,
+  `extern function<...>`, an enum with numbers, an array of those, and a `type` whose
+  fields are such and that owns nothing. Anything else, like `str`, `String`, `T?` or
+  a tuple, is an error that says so. An array whose length C does not give
+  (`extern const char name[];`) is declared with length 0; its address is what is
+  used, as for a field of no fixed length.
+- C gives it its value: it has no `=` here, is not given a value when the program
+  starts and is not released when it ends. A variable that C declares `const` is
+  declared the same way; writing it is a mistake that the `unsafe` around it allows,
+  and it may fault.
+- Only C: `extern "Rust" { int32 x; }` is an error. A variable of each thread
+  (`_Thread_local`, `__thread`) has no declaration in hkl.
+- `dynamic` in front says that a dynamic library has the variable: a DLL, a `.so`, a
+  `.dylib`. On Windows that matters: the import library of a DLL has no symbol for the
+  variable itself, only the pointer `__imp_name` to it, and that pointer is how the
+  program reaches it, as with `__declspec(dllimport)` in C. A variable of the program
+  itself (`[link] sources`) or of a static library (like the GUIDs of `uuid.lib`) is
+  reached by its own name, and the linkers find no `__imp_name` for one of a static
+  library, so neither way fits both. The header says which it is, as
+  `__declspec(dllimport)` does in C, and `hklc bind` writes `dynamic` where it does.
+  Without `dynamic`, a variable of a DLL is a link error that names it ("undefined
+  symbol: c_counter"), unless a `.def` file exported it without `DATA`: then its name
+  is a piece of code that jumps into the DLL, and that is what is read. A declaration
+  that is right is part of what the `unsafe` around a use promises, as the types of a
+  function of C are. The word is written only in front of a variable: a function of
+  a DLL is called through the code that its import library has, by its own name. On
+  Linux and macOS the dynamic linker finds a variable by its name either way, and the
+  word changes nothing there.
 
 ## Libraries
 
@@ -3796,14 +4254,18 @@ hklc build mathlib/lib.hkl --header
   whose name in C is that of another export, starts with `hkl_` like the names of the
   runtime, or is that of a function of C that the program declares.
 - An export takes and gives what any function that C calls does (see "Functions that
-  C calls"): whole numbers, `float16`, `float32` and `float64`, enums with numbers,
-  `ptr<T>` and `extern function<...>`. That is enough for an interface of C, but it
-  is written the way C writes one: a `bool` is a whole number, a text is a
-  `ptr<uint8>` with a length (or a zero at its end), a struct goes by `ptr<T>`, a
-  failure is a number that says which, a result that is more than a number is
-  written through a `ptr<T>` that the caller gives, and something the library keeps
-  for the caller is a `ptr<T>` to a type C does not look into, with an export that
-  makes it and one that frees it.
+  C calls"): whole numbers, `float16`, `float32` and `float64`, `bool`, enums with
+  numbers, `ptr<T>`, `extern function<...>` and structs of C. A struct that an export
+  takes or gives as a value is written into the header with its fields, so all its
+  fields are `public` and it has no generic arguments; otherwise that is an error,
+  "the export `hidden` takes or gives a `Hidden` as a value, so C needs its fields:
+  make every field `public`, each a value that C has". That is enough for an
+  interface of C, but it is written the way C writes one: a text is a `ptr<uint8>`
+  with a length (or a zero at its end), a large struct goes by `ptr<T>`, a failure is
+  a number that says which, a result that is more than a number is written through a
+  `ptr<T>` that the caller gives, and something the library keeps for the caller is a
+  `ptr<T>` to a type C does not look into, with an export that makes it and one that
+  frees it.
 - Everything else in the library is its own: the functions and module-level
   variables of the program, the standard library and the runtime of
   `std/builtin.hkl`. A library is compiled as one text, as `--debug` builds are,
@@ -3888,7 +4350,8 @@ double mathlib_length(Point *point);
   in hkl, and the types they use. It has the usual guard against being read twice,
   and `extern "C"` for C++.
 - `int` and `int64` are `int64_t`, the other whole numbers `int8_t` to `uint64_t`;
-  `float` and `float64` are `double`, `float32` is `float`, `float16` is `_Float16`.
+  `float` and `float64` are `double`, `float32` is `float`, `float16` is `_Float16`,
+  `bool` is the `bool` of `stdbool.h`.
   `ptr<T>` is `T*`, and `ptr<T>` of a type C has no name for is `void*`. An
   `extern function<int32(copy int32)>` is `int32_t (*)(int32_t)`.
 - An enum with numbers is its type of number, with a name for each variant:
@@ -3898,6 +4361,11 @@ double mathlib_length(Point *point);
   pointer, an enum with numbers, an `extern function<...>`, an array of these or
   another such `type`; hkl lays it out as C does. Any other is declared without its
   fields, and C only holds a pointer to it.
+- A `type` with `pack` is written between `#pragma pack(push, 1)` and
+  `#pragma pack(pop)`, which every C compiler reads. One with `align` is
+  `struct MATHLIB_ALIGNED(16) Block { ... }`: the header defines that word as
+  `__declspec(align(16))` for MSVC and as `__attribute__((aligned(16)))` for the
+  others, and names it after the library. So C lays them out as hkl does.
 
 ### Linking with a library
 
@@ -3951,12 +4419,192 @@ ptr<uint8>? counter = unsafe { (ref math).find_data("counter"); };
   how it is called, and nothing checks that the library's function takes and gives
   that, so finding it is `unsafe`, as calling it is.
 - `find_data(name)` gives where a variable of the library is, as a `ptr<uint8>?`;
-  `unsafe` too.
+  `unsafe` too. A variable of a library that the program is linked with is declared
+  instead (see "Variables of C").
 - A function or a place found in a library belongs to it: it is not used after the
   `Library` is gone. An `extern function<...>` is a plain address that can be copied
   anywhere, so nothing can check this; it is part of what the `unsafe` around the
   finding promises.
 - A `Library` can be sent to another task and shared between tasks.
+
+### Binding a C library
+
+```
+hklc bind sqlite3.h --link sqlite3
+```
+
+```
+sqlite3/hkl.toml     [package] name = "sqlite3", [link] libraries = ["sqlite3"]
+sqlite3/raw.hkl      every declaration of sqlite3.h as hkl declares it: written by the command
+sqlite3/lib.hkl      the safe layer: written by hand
+```
+
+```
+import sqlite3;          // lib.hkl, what a program uses
+import sqlite3::raw;     // the declarations of C, called in `unsafe`
+```
+
+- `hklc bind <header.h>` makes a package of hkl from the header of a C library. The
+  options: `--link <library>` (any number of times) for `[link] libraries`,
+  `--name <package>` (the name of the header in small letters without one), `-o
+  <directory>` (the name of the package without one), `-I <directory>` and `-D
+  <macro>[=<value>]` as the C compiler takes them, `--target <system>` (see below),
+  `--include-all` and `--check` (both below).
+- It writes `raw.hkl` every time: the raw layer, what the header declares, written as
+  hkl declares it and called in `unsafe`. Its head says that it is generated and not
+  to be changed, the command that made it, the version of clang and the target.
+- `lib.hkl`, the main file of the package, is the safe layer: it gives the
+  declarations of C types and functions that keep what C asks for, who owns what, how
+  long a pointer is good, which number is a failure. None of that is in a header, so
+  it is written by hand. The command writes `lib.hkl` only where there is none, as a
+  start that imports `raw` (`import raw;`, a module of the same package), and never
+  changes it after that. `hkl.toml` is written the same way, once: the name of the
+  package and `[link] libraries` from `--link`. Running the command again makes
+  `raw.hkl` anew and nothing else.
+- The header is read by clang, the C compiler that builds every program (or what
+  `HKL_CC` names), three times: `clang -E -dD` for the macros and for which file is a
+  header of the system, `-Xclang -ast-dump=json` for the declarations, and once more
+  for a small C file that includes the header and asks clang what the header does not
+  say in words: the size, the alignment and the place of every field of every struct,
+  how large each enum is and whether it has a sign, and the value of every macro,
+  also of one that is a number made a pointer, as the number (`(uintptr_t)(MACRO)`).
+- What is bound is what the header and the headers that are not the system's declare:
+  those that clang finds through the directory of the header or `-I`, not through the
+  directories of the C library or the SDK (`-isystem` makes another directory one of
+  them). A library's headers are its own, so `sqlite3.h` gives sqlite3 and not
+  `stdio.h`. A declaration of a header of the system is written too where a bound one
+  needs it: a struct used as a value in full, one only pointed at as a type without
+  fields, and a typedef such as `size_t` as what it stands for. `--include-all` binds
+  every declaration of every header, for a header that is the system's, like
+  `windows.h`.
+
+How C becomes hkl:
+
+| C | hkl |
+|---|---|
+| `signed char`, `short`, `int`, `long long` | `int8`, `int16`, `int32`, `int64` |
+| `unsigned char`, `unsigned short`, `unsigned int`, `unsigned long long` | `uint8`, `uint16`, `uint32`, `uint64` |
+| `char` | `int8` where it has a sign (x64, and arm64 on Windows and macOS), else `uint8` |
+| `char *`, `const char *`, `char **` | `ptr<uint8>`, `ptr<ptr<uint8>>`: a pointer to `char` is text |
+| `long`, `unsigned long` | `int32`, `uint32` on Windows; `int64`, `uint64` elsewhere |
+| `size_t`, `int32_t`, `intptr_t`, ... | what the typedef of the C library stands for: `uint64`, `int32`, `int64`, ... |
+| `float`, `double`, `_Float16` | `float32`, `float64`, `float16` |
+| `long double` | `float64` where it has 8 bytes (Windows, macOS on arm64); elsewhere hkl has no such number |
+| `bool`, `_Bool` | `bool` |
+| `T *`, `const T *` | `ptr<T>`: `const` is left out everywhere |
+| `void *` | `ptr<uint8>` |
+| `T (*)(A, B)` | `extern function<T(copy A, copy B)>` |
+| `T[4]`, `T[]` at the end of a struct | `T[4]`, `T[0]` |
+| `struct S { ... }` | `public type S { ... }` with public fields and `extend S with Zero { }` |
+| `#pragma pack(2)`, `__declspec(align(16))` on a struct | `public type S pack 2 { ... }`, `public type S align 16 { ... }` |
+| `struct S;`, whose fields C does not show | `public type S { }`, used through `ptr<S>` |
+| `union U { ... }` | `public type U { public uint64[2] bits; }` with `as_x()` and `U::of_x(value)` |
+| `enum E { A, B = 4 }` | `public type E = int32;` and `public const E a = 0;`, `b = 4` |
+| `typedef T Name;` | `public type Name = T;` |
+| a function, also with `...` | a declaration in `public extern "C" { }` |
+| `extern int counter;`, `extern const char version[];` | `int32 counter;`, `int8[0] version;` in `public extern "C" { }` |
+| `#define LIMIT 64`, `#define NAME "text"` | `public const int32 limit = 64;`, `public const str name = "text";` |
+| `#define SQLITE_TRANSIENT ((sqlite3_destructor_type)-1)` | `public const Sqlite3_destructor_type sqlite_transient = -1 as Sqlite3_destructor_type;` |
+
+- Names stay those of C where hkl can write them. A type starts with an uppercase
+  letter in hkl: `sqlite3` is `Sqlite3`, `_iobuf` is `C_iobuf`. A struct named by a
+  typedef has the typedef's name (`typedef struct z_stream_s { ... } z_stream;` is
+  `Z_stream`). A value, a function or a field starts with a small letter: one without
+  small letters is made small as a whole (`SQLITE_OK` is `sqlite_ok`), another up to
+  the word that starts in uppercase (`SDL_Init` is `sdl_Init`, `CreateFileA` is
+  `createFileA`). A word of the language gets `_` at its end (`type_`, `move_`), and so
+  does a name that another already has, like a macro `MAPPING_NAME` next to a
+  function `mapping_name`. A function whose name changed keeps its name in C with `as
+  "SDL_Init"`; a comment says the name in C of every other value whose name changed.
+  A parameter keeps the name C gives it, also one that a constant has, which it then
+  hides (see "Variables and mutability"); two parameters of one function with the
+  same name, or one named by a word of the language, get `_` too.
+- An enum of C is open: C may give a value that none of its names has, and flags are
+  combined with `|`. So it is an alias of its type of number, which clang gives (an
+  `enum` of C is `int` on Windows, and `unsigned int` elsewhere when no value is
+  negative), and a constant for each name. Two names for one number are two
+  constants. An enum with numbers of hkl would hold an unknown value safely too, but
+  hkl could not make a combination of flags or a value that only a newer library
+  knows, and the names would be written `E::Name` instead of C's `NAME`. The safe
+  layer can make one where the values are known.
+- A macro without parameters whose value clang works out to a whole number, a number
+  with a fraction or a text is a constant, of the type C gives the value. So is one
+  whose value is a whole number made a pointer or a pointer to a function, like
+  `SQLITE_TRANSIENT` or `INVALID_HANDLE_VALUE` (`((HANDLE)(LONG_PTR)-1)`): a constant of
+  the type of the macro, the number with `as` (see "Constants and type aliases"). The
+  others, and the macros with parameters, are listed at the end of `raw.hkl`.
+- A pointer to C's `char` is a `ptr<uint8>`, also through a typedef of `char`
+  (`LPCSTR`): it is text, and text in hkl is bytes, what `str_start` gives, so a
+  text goes to C without `as`. The bytes are the same whether `char` has a sign or
+  not, so the layout is that of C. `char` as a value, a field or the element of an
+  array keeps its sign (`int8` on x64), which is what C computes with.
+- A variable of C (`extern int counter;`) is declared in `public extern "C" { }` after
+  the functions (see "Variables of C"): `as "name"` where its name changed, `dynamic`
+  where the header declares it `__declspec(dllimport)`, a comment where C declares it
+  `const`, and length 0 for an array whose length C does not give.
+- A struct is laid out by hkl as C lays it out: every field in its order, aligned as C
+  aligns it. The command compares the place of every field and the size and alignment
+  of the struct with what clang says. Where C packs a struct (`#pragma pack`,
+  `__attribute__((packed))`) or aligns it more than its fields (`_Alignas`,
+  `__declspec(align(16))`), it is written with the `pack` and `align` that lay it out
+  as C does (see "How a type is laid out"), as in
+  `public type IMAGE_DOS_HEADER pack 2 { ... }` and `public type M128A align 16 { ... }`.
+  The command tries `align` alone, then `pack` 1, 2, 4 and 8, then each with `align`,
+  and takes the first that puts every field where C has it.
+- A struct that none of these lay out as C does is kept as its bytes
+  (`public uint8[5] bits;`), with a comment that says why and lists its fields of C:
+  one with a field that C aligns more than its type (`_Alignas` on a field), or a
+  packed one with a field that asks with `align` for more than the packing (MSVC and
+  GCC do not agree where that goes, so hkl has no such type). A struct that C aligns
+  to more than 16 bytes is kept as bytes aligned to 16, and the comment says so. A
+  field of a type hkl cannot write (a `long double` of 16 bytes, a vector) is kept as
+  its bytes the same way, in a struct that keeps its other fields.
+- Bit-fields one after another are one field of numbers of their size (`bits`), from
+  the end of the field before them to where the next one starts; a comment names
+  them, in their order. Where each one lies is up to the C compiler of the target.
+- A struct or a union without a name in a struct is a type of its own, named after
+  the struct and its field (`Shape_color`), or, as an anonymous member whose fields C
+  reaches directly, a field `anonymous` of the type `Shape_anonymous`.
+- A union is a struct of numbers as large and as aligned as the union, with
+  `align 16` for one that is aligned to 16, and with `as_x(ref self)` to read it as
+  its member `x` and `U::of_x(value)` to make one with `x` set. As a value it goes to
+  C as that struct, which is how C passes a union of whole numbers and pointers.
+  Reading a member that holds a `bool` is `unsafe`: the bytes may be another number
+  than 0 or 1.
+- A pointer to something hkl cannot write (a C function that takes `...`, a vector
+  type) is a `ptr<uint8>`, and a comment says what it points at.
+- A function that takes or gives a struct or a union as a value is declared with it
+  (see "Structs as values"), unless hkl would not pass it as C does: a struct that is
+  kept as its bytes, a union with a number with a fraction in it anywhere inside (C
+  passes that in the registers for such numbers, and hkl keeps a union as whole
+  numbers), and a `_Float16` or an array without a length in it. A function with such
+  a value is left out.
+- Left out, and listed at the end of `raw.hkl` with the reason: a function that takes
+  or gives as a value what hkl would not pass as C does (above), one that takes a
+  `va_list`, one whose body is in the header (`static inline`: the library has no
+  such function), a variable of each thread (`_Thread_local`, which hkl has no
+  declaration for) or of the header itself (`static`), a typedef of a type hkl cannot
+  write (a function type itself, not a pointer to one), and a function or a variable
+  that needs one.
+
+The target:
+
+- `raw.hkl` is made for one target: the size of `long`, whether `char` has a sign, the
+  type of an enum and the layout of structs differ between systems, and a header may
+  declare other things for another one. It is made for the system the command runs
+  on, or for what `--target` names, as `hklc build --target` does: `hklc bind
+  --target x86_64-linux-gnu zlib.h`. A package for several systems has a `raw.hkl`
+  made on or for each.
+
+`--check`:
+
+- `hklc bind --check` also builds two programs and compares what they print: one of
+  hkl that prints the size and the alignment of every struct of `raw.hkl` and where
+  each of its fields is, and one of C, compiled with the header, that prints the same
+  with `sizeof`, `_Alignof` and `offsetof`. Every difference is an error that names
+  the struct and the field ("struct `Shape`: the field `depth` is 40 in C and 44 in
+  hkl"), and the command then fails. The programs are run, so `--check` checks for the
+  system the command runs on, without `--target`.
 
 ## Code generation
 
@@ -4006,8 +4654,9 @@ The compiler generates LLVM IR and has clang turn it into a program:
   the system is enough: `hklc ir --target linux file.hkl`; that code has no C names
   for one processor.
 - The generated code is the same for every processor of a system, except the C names
-  given for one processor (`as "stat" macos x64 "stat$INODE64"`). A Linux program for
-  x64 and one for arm64 come from the same IR.
+  given for one processor (`as "stat" macos x64 "stat$INODE64"`) and how a struct
+  goes to C as a value (see "Structs as values"). A Linux program for x64 and one for
+  arm64 that pass no struct to C as a value come from the same IR.
 - On Windows a program carries its own copy of the C library, so it runs on any
   machine; that copy is about 108 KB, also for a program that does nothing. What the
   hkl code itself adds is small: about 1 KB for a program that prints one line, since
@@ -4223,13 +4872,27 @@ How values are represented:
   pointers. `T?` is a flag and a value, `T!` a flag, a value and an error. A slice and
   a `str` are a pointer and a length. A function value is a pointer to what it
   captured and a pointer to its code.
+- A `type` with `pack` or `align` is an LLVM struct of a part of no size that gives
+  it its alignment and a packed struct of its fields, with the room between them that
+  C has: `type Header pack 1 align 4 { uint8 tag; uint32 size; }` is
+  `{ [0 x i32], <{ i8, i32, [3 x i8] }> }`. A field that may be where its type cannot
+  be is loaded and stored with the alignment its place is known to have
+  (`load i32, ptr %p, align 1`), and copied into a slot of its own where a pointer to
+  it is needed, as by `==` or `format`.
+- Memory from `malloc`, which `List`, `heap` and the runtime take, is aligned to 16
+  bytes, and so is every other place a value is kept: an enum whose variants carry
+  something aligned to 16 keeps it in room aligned to 16, and a task that is waited
+  for by its handle keeps its result 16 bytes after the start of its block.
 - hkl functions pass and return all of these by value.
-- Across `extern "C"` only numbers, pointers, enums with numbers and
-  `extern function<...>` values go by value; such an enum goes as its number. Any
-  other argument is handed to the C function as a pointer to a copy, and a result
-  that is not one of these is written through a pointer passed in front of the other
-  arguments: the
-  hkl declaration `str name_of(copy int id)` is the C function
+- Across `extern "C"` numbers, `bool`, pointers, enums with numbers and
+  `extern function<...>` values go by value; such an enum goes as its number. A struct
+  of C goes as the calling convention of C says (see "Structs as values"): its bytes
+  are read as the numbers of LLVM that clang uses for such a struct (`<2 x float>`,
+  `{ i64, i32 }`, `[4 x float]`, `[2 x i64]`), or it goes as `byval` or as a pointer to
+  a copy, and comes back in registers or through `sret`. Any other argument is handed
+  to the C function as a pointer to a copy, and a result that is not one of these is
+  written through a pointer passed in front of the other arguments: the hkl
+  declaration `str name_of(copy int id)` is the C function
   `void name_of(hkl_str* out, int64_t id)`. A `ref T` parameter is a `T*` in C.
 - An `extern function<...>` is a struct with one pointer in it, the address of the
   code; LLVM passes such a struct as the pointer, so it goes to and from C as it is.
@@ -4239,7 +4902,11 @@ How values are represented:
 - A function declared `extern "C"` is compiled like any other function: a function of
   hkl that takes and gives numbers and pointers is already one that C can call. Its
   result, if it is a whole number smaller than 32 bits, is widened as C expects. With
-  `as "name"` it gets a second name, an LLVM `alias`.
+  `as "name"` it gets a second name, an LLVM `alias`. One that takes or gives a struct
+  of C gets another function beside it, `name.from_c`, which takes the structs as C
+  passes them, calls it, and gives its result as C expects it: the export of a
+  library, the name `as` gives, and the function as an `extern function<...>` are
+  that one.
 - A parameter of an `extern "C"` function may also be a plain function:
   `void walk(copy function<int(copy int, copy ptr<int>)> visit)`. It is a plain C
   function pointer. The argument has to be a function named right there, whose
@@ -4260,11 +4927,14 @@ How values are represented:
   is then a compare and a jump to a call at the end of the function, out of the way
   of the work, so the code that checks stays small enough to be put in line where it
   is used.
-- A `Vector<T, N>` is the LLVM vector `<N x T>` inside a packed struct, `<{ <N x T> }>`,
-  which gives it alignment 1: memory from `malloc` is only aligned for 16 bytes. A
-  `bool` lane is an `i8` that is 0 or 1. A whole-number lane is checked by working out
-  whether it fits, not with LLVM's overflow operations on vectors, which LLVM 12 cannot
-  always compile; a mask is tested by reading its lanes as the bits of one number.
+- A `Vector<T, N>` is the LLVM vector `<N x T>` inside a packed struct, behind a part
+  of no size that aligns it as one lane: `{ [0 x i32], <{ <4 x float> }> }`. So it is
+  not aligned as the whole vector, which memory from `malloc`, aligned for 16 bytes,
+  and an element of a slice would not always be, and outside a packed type a lane is
+  where its type needs it. A `bool` lane is an `i8` that is 0 or 1. A whole-number
+  lane is checked by working out whether it fits, not with LLVM's overflow operations
+  on vectors, which LLVM 12 cannot always compile; a mask is tested by reading its
+  lanes as the bits of one number.
 - `hklc build --debug` adds debug information to the IR: every function, the line of
   every statement, and every variable with its type.
 
@@ -4319,7 +4989,7 @@ built and tested is described in `CONTRIBUTING.md`.
   the program use other functions of it.
 - **The cache.** The object file of a unit is kept in a cache under a key made from
   the unit's IR, the options that change what clang makes of it (`--release`, the
-  target, the form of pointers, the command that starts clang) and what
+  target, the form of pointers, the sanitizer, the command that starts clang) and what
   `clang --version` says. The same IR always gives the same object, so nothing else
   has to be tracked, and an object of the cache is never out of date. Only the units
   that the cache does not have are compiled, as many at a time as the machine has
@@ -4337,7 +5007,35 @@ built and tested is described in `CONTRIBUTING.md`.
   beside clang, or by `zig rc` when `HKL_CC` is zig) and kept in the cache under a key
   made from the icon's bytes, so the remembered linker command changes exactly when
   the icon does.
-  Nothing is ever removed from the cache by itself: `hklc cache clear` empties it.
+  The packages taken with git are kept in `git` in the cache: `git/repos` has a bare
+  repository for each address, with its tags, and `git/checkouts/<commit>/<name>` each
+  version that was taken, named after the repository. A version is checked out under
+  a name of its own and then renamed, as an object is.
+  The cache also keeps what the type checker and the borrow checker found out about
+  each file (`<key>.checked`), so that what did not change is not checked again. Its
+  key is made from the compiler itself (the digest of its own program file), the
+  target, the file's place among the files of the program and the outline of the
+  whole program: every file without the bodies of its functions and methods, with
+  every declaration, import, type, interface (with its bodies, which `auto` copies),
+  module-level variable and constant, what the files embed, and the packages they
+  belong to. In it, every function, `extend` block and interface is kept with the
+  digest of its own text, so that a change in the body of one function checks only
+  that one again, and a change of a declaration anywhere checks everything again.
+  The passes over the whole program run on every build, over what is kept and what
+  is checked anew: which generic functions copy their parameters, what routines and
+  the bodies of `invoke for` get to, and what every call may change. The borrows of a
+  function also depend on other bodies: what a call may change (a `drop` or an
+  operator of a type of the program may change a module-level variable) and which
+  generic parameters a callee makes `heap` values of an interface of. Every such answer
+  is kept with the function, which is checked again when an answer is different now.
+  The types of the expressions are not kept: the code generator checks a body again
+  when it generates it. With `HKL_CACHE_VERIFY` set to anything but `0`, every program
+  is checked anew and also with the cache in three ways (as the cache has it, with the
+  main file checked anew, and with only the main file from the cache), and a message
+  or generated code that differs is an error.
+  Nothing is ever removed from the cache by itself: `hklc cache clear` empties it of
+  compiled units and checked files, and leaves the packages taken with git, so that a
+  program with a lock still builds without the network.
 - **Libraries.** For a package that `hkl.toml` makes a library, `build [-o library]`
   makes the library (see "Libraries"), and `--header` writes its C header beside it.
   A library is compiled as one text, without the cache of units, as a `--release`
@@ -4347,17 +5045,22 @@ built and tested is described in `CONTRIBUTING.md`.
   system's `ar`. When a program is linked, its objects come before the libraries
   that `[link]` names.
 - **Commands.** `check`, `emit-llvm`, `build [-o exe]`, `run`, with `--release`,
-  `--debug`, `--shared-libc`, `--keep-llvm` and `--target <system>`. `--no-cache` compiles every unit and
-  leaves the cache alone, and so does the environment variable `HKL_NO_CACHE` set to
-  anything but `0`; `--verbose` says of every unit whether it was compiled or came
-  from the cache, and how long the steps took. Every message of the compiler is an
+  `--debug`, `--shared-libc`, `--keep-llvm`, `--sanitize address` or `thread` (see
+  "The sanitizer" below) and `--target <system>`. `--no-cache` checks and compiles
+  every unit and leaves the cache alone, and so does the environment variable
+  `HKL_NO_CACHE` set to anything but `0`; `--verbose` says of every unit whether it
+  was compiled or came from the cache, how many declarations were checked and how many came from the
+  cache, and how long the steps took, and names the packages that have a
+  version: the main package, and each package taken with git with its address and
+  commit. `hklc update [name]` takes newer versions of the packages taken with git
+  (see "Modules and packages"). Every message of the compiler is an
   error, a warning or an info. An error stops `check` and a build; a warning says that
   something is likely not meant, and an info says what the compiler did where the
   program left it open, like a value that is not given and is zero. Neither stops
   anything. All three are printed the same way, `file:line:column: info: ...` with the
   line of the source below. `--no-info` leaves the infos out. `hklc cache` says where
-  the cache is, how many compiled units it holds and how big they are;
-  `hklc cache clear` empties it. A `--debug` build compiles the whole program as one
+  the cache is, how many compiled units and checked files it holds and how big they
+  are; `hklc cache clear` empties it. A `--debug` build compiles the whole program as one
   text, as its debug information belongs to the whole program, and does not use the
   cache. A `--release`
   build is made of units, as a plain build is, and compiled with `-O2`; where the
@@ -4379,6 +5082,35 @@ built and tested is described in `CONTRIBUTING.md`.
   `.ll` file per unit, the way a build compiles them.
 - `hklc test [file or directory]` finds the files of tests, builds them and runs every
   test as a program of its own; see "Tests".
+- **The sanitizer.** `build`, `run` and `test` take `--sanitize address`: the program
+  is built with AddressSanitizer of clang, which stops it with a report where it
+  reads or writes memory that was freed, memory outside what was allocated, or the
+  stack of a function that returned. `--sanitize thread` builds it with
+  ThreadSanitizer instead, which reports two tasks that use the same memory at the
+  same time, one of them writing, on Linux and macOS (clang has no ThreadSanitizer
+  for Windows, and there it is refused). Safe hkl never does either: the sanitizer
+  finds out where the compiler, its runtime or `unsafe` code does. Every function the
+  compiler generates is marked for the sanitizer, and clang is told `-fsanitize=` with
+  its name for every unit and for linking; the cache keeps such objects apart from
+  the others.
+  - With `--release`, each unit is optimised on its own, without ThinLTO: the checks
+    go in where a unit is compiled. `--debug` gives the line of every place in a
+    report, and puts nothing in line, so a reference to the stack of a function that
+    returned is found also where the function would have been put in line.
+  - For AddressSanitizer, the leak check of LeakSanitizer is off, since the
+    program's own (`HKL_LEAK_CHECK`) counts what hkl allocates on every system, and a
+    program that stops with `panic` leaves what it holds on purpose; a reference to
+    the stack of a function that returned is looked for. `ASAN_OPTIONS` changes both.
+    The program asks for these settings itself; on Windows, where the runtime does
+    not ask it, `run` and `test` put them into `ASAN_OPTIONS` if that says nothing.
+  - On Windows the runtime is a DLL of clang's (`clang_rt.asan_dynamic-x86_64.dll`),
+    which the build puts beside the program, so that it runs from where it is.
+  - A library is built with the sanitizer too; the program that uses it must then be
+    built with it as well.
+  - With `--target`, or with zig as the C compiler (`HKL_CC`), it is refused: the
+    runtime comes with clang, for the system clang runs on, and zig has none.
+  - One sanitizer at a time: the word after `--sanitize` names it, so that others
+    can follow.
 - `hklc doc std -o <directory>` writes the reference of the standard library, and
   `hklc doc <file or directory> -o <directory>` that of a file or of every file below
   a directory: a Markdown page for each module and an `index.md`. A page has the
@@ -4388,6 +5120,9 @@ built and tested is described in `CONTRIBUTING.md`.
   declaration is written once, in the source. Without `-o` the pages go to `doc`.
   The text is read line by line: it finds the declarations of a file that is
   written the usual way, one declaration a line with `public` first.
+- `hklc bind <header.h>` makes a package of hkl from the header of a C library: the
+  raw layer `raw.hkl`, made anew on every run, and a start of the safe layer
+  `lib.hkl` that is written by hand. See "Binding a C library".
 - **The standard library** is part of the compiler (`embed`); if `HKL_STD` names a
   directory, it is read from there instead.
 - **The language server** for editors is written in hkl too, on top of the

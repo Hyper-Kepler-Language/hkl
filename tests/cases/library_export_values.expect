@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/library_export_values/main.hkl:23:19: error: the export `hidden` takes or gives a `Hidden` as a value, so C needs its fields: make every field `public`, each a value that C has
+    |
+ 23 | public extern "C" Hidden hidden(copy float64 x) {
+    |                   ^^^^^^
+
+tests/cases/library_export_values/main.hkl:27:39: error: the export `first_of` takes or gives a `Pair` as a value, which the header cannot declare for C: it has generic arguments or is not of the library's own packages. Pass a `ptr` to it instead
+    |
+ 27 | public extern "C" int32 first_of(copy Pair<int32> pair) {
+    |                                       ^^^^^^^^^^^
+
+2 errors

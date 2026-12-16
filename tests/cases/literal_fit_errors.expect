@@ -1,0 +1,253 @@
+check: 1
+--- messages
+tests/cases/literal_fit_errors.hkl:28:30: error: `High` is 256, which does not fit in a `uint8`: write the type of number after the name of the enum, as in `enum Level: int64`
+    |
+ 28 | enum Level: uint8 { Low = 1, High = 256 }
+    |                              ^^^^^^^^^^
+
+tests/cases/literal_fit_errors.hkl:30:22: error: 300 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 30 | uint8 module_level = 300;
+    |                      ^^^
+
+tests/cases/literal_fit_errors.hkl:33:12: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 33 |     return 256;
+    |            ^^^
+
+tests/cases/literal_fit_errors.hkl:37:12: error: 999 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 37 |     return 999;
+    |            ^^^
+
+tests/cases/literal_fit_errors.hkl:51:22: error: 300 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 51 |     uint8 declared = 300;
+    |                      ^^^
+
+tests/cases/literal_fit_errors.hkl:52:16: error: -129 does not fit in an `int8`, which holds -128 to 127
+    |
+ 52 |     int8 low = -129;
+    |                ^^^^
+
+tests/cases/literal_fit_errors.hkl:53:17: error: 128 does not fit in an `int8`, which holds -128 to 127
+    |
+ 53 |     int8 high = 128;
+    |                 ^^^
+
+tests/cases/literal_fit_errors.hkl:54:32: error: -1 does not fit in a `uint32`, which holds 0 to 4294967295
+    |
+ 54 |     uint32 unsigned_negative = -1;
+    |                                ^^
+
+tests/cases/literal_fit_errors.hkl:55:28: error: -1 does not fit in a `uint64`, which holds 0 to 18446744073709551615
+    |
+ 55 |     uint64 also_negative = -1;
+    |                            ^^
+
+tests/cases/literal_fit_errors.hkl:56:16: error: 255 does not fit in an `int8`, which holds -128 to 127
+    |
+ 56 |     int8 hex = 0xFF;
+    |                ^^^^
+
+tests/cases/literal_fit_errors.hkl:57:21: error: 65536 does not fit in a `uint16`, which holds 0 to 65535
+    |
+ 57 |     uint16 binary = 0b1_0000_0000_0000_0000;
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/literal_fit_errors.hkl:58:27: error: 18446744073709551615 does not fit in an `int`, which holds -9223372036854775808 to 9223372036854775807
+    |
+ 58 |     int64 too_large_hex = 0xFFFFFFFFFFFFFFFF;
+    |                           ^^^^^^^^^^^^^^^^^^
+
+tests/cases/literal_fit_errors.hkl:59:19: error: 2147483648 does not fit in an `int32`, which holds -2147483648 to 2147483647
+    |
+ 59 |     int32 large = 2147483648;
+    |                   ^^^^^^^^^^
+
+tests/cases/literal_fit_errors.hkl:61:16: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 61 |     assigned = 256;
+    |                ^^^
+
+tests/cases/literal_fit_errors.hkl:62:17: error: 300 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 62 |     assigned += 300;
+    |                 ^^^
+
+tests/cases/literal_fit_errors.hkl:63:17: error: -1 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 63 |     assigned -= -1;
+    |                 ^^
+
+tests/cases/literal_fit_errors.hkl:64:10: error: 65536 does not fit in a `uint16`, which holds 0 to 65535
+    |
+ 64 |     take(65536);
+    |          ^^^^^
+
+tests/cases/literal_fit_errors.hkl:65:29: error: 300 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 65 |     uint8[3] array = [1, 2, 300];
+    |                             ^^^
+
+tests/cases/literal_fit_errors.hkl:66:39: error: 400 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 66 |     uint8[2][2] nested = [[1, 2], [3, 400]];
+    |                                       ^^^
+
+tests/cases/literal_fit_errors.hkl:67:42: error: -200 does not fit in an `int8`, which holds -128 to 127
+    |
+ 67 |     (uint8, (int8, uint16)) tuple = (1, (-200, 70000));
+    |                                          ^^^^
+
+tests/cases/literal_fit_errors.hkl:67:48: error: 70000 does not fit in a `uint16`, which holds 0 to 65535
+    |
+ 67 |     (uint8, (int8, uint16)) tuple = (1, (-200, 70000));
+    |                                                ^^^^^
+
+tests/cases/literal_fit_errors.hkl:68:26: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 68 |     uint8[4] repeated = [256; 4];
+    |                          ^^^
+
+tests/cases/literal_fit_errors.hkl:69:42: error: 500 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 69 |     List<uint8> listed = List::of([1, 2, 500]);
+    |                                          ^^^
+
+tests/cases/literal_fit_errors.hkl:70:43: error: 501 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 70 |     List<(uint8, int)> pairs = List::of([(501, 1)]);
+    |                                           ^^^
+
+tests/cases/literal_fit_errors.hkl:72:26: error: 502 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 72 |     (borrow pushed).push(502);
+    |                          ^^^
+
+tests/cases/literal_fit_errors.hkl:74:28: error: 503 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 74 |     (borrow counts).insert(503, 1);
+    |                            ^^^
+
+tests/cases/literal_fit_errors.hkl:75:32: error: 504 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 75 |     int counted = (ref counts)[504];
+    |                                ^^^
+
+tests/cases/literal_fit_errors.hkl:76:44: error: 505 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 76 |     Box<uint8> boxed_value = Box { value = 505; };
+    |                                            ^^^
+
+tests/cases/literal_fit_errors.hkl:77:42: error: 506 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 77 |     Box<uint8> made_box = new Box<uint8>(506);
+    |                                          ^^^
+
+tests/cases/literal_fit_errors.hkl:78:40: error: 507 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 78 |     Maybe<uint8> carried = Maybe::Just(507);
+    |                                        ^^^
+
+tests/cases/literal_fit_errors.hkl:79:26: error: 600 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 79 |     uint8 settled = same(600);
+    |                          ^^^
+
+tests/cases/literal_fit_errors.hkl:80:29: error: 700 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 80 |     uint8 compared = larger(700, copy declared);
+    |                             ^^^
+
+tests/cases/literal_fit_errors.hkl:81:30: error: 300 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 81 |     bool equal = declared == 300;
+    |                              ^^^
+
+tests/cases/literal_fit_errors.hkl:82:17: error: -1 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 82 |     bool less = -1 < declared;
+    |                 ^^
+
+tests/cases/literal_fit_errors.hkl:83:30: error: 1000 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 83 |     uint8 added = declared + 1000;
+    |                              ^^^^
+
+tests/cases/literal_fit_errors.hkl:84:31: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 84 |     uint8 branch = if equal { 256; } else { 0; };
+    |                               ^^^
+
+tests/cases/literal_fit_errors.hkl:87:9: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 87 |         256 => 3,
+    |         ^^^
+
+tests/cases/literal_fit_errors.hkl:88:20: error: 1024 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 88 |         default => 1024,
+    |                    ^^^^
+
+tests/cases/literal_fit_errors.hkl:90:33: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 90 |     Pixel built = Pixel { red = 256; shade = -128; };
+    |                                 ^^^
+
+tests/cases/literal_fit_errors.hkl:91:37: error: 128 does not fit in an `int8`, which holds -128 to 127
+    |
+ 91 |     mut Pixel made = new Pixel(255, 128);
+    |                                     ^^^
+
+tests/cases/literal_fit_errors.hkl:92:24: error: 2000 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 92 |     (borrow made).tint(2000);
+    |                        ^^^^
+
+tests/cases/literal_fit_errors.hkl:93:30: error: 300 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 93 |     heap<uint8> boxed = heap 300;
+    |                              ^^^
+
+tests/cases/literal_fit_errors.hkl:94:23: error: 301 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 94 |     uint8? optional = 301;
+    |                       ^^^
+
+tests/cases/literal_fit_errors.hkl:95:23: error: 3.5e+38 does not fit in a `float32`, which holds -3.4028235e38 to 3.4028235e38
+    |
+ 95 |     float32 decimal = 3.5e38;
+    |                       ^^^^^^
+
+tests/cases/literal_fit_errors.hkl:96:32: error: -1e+39 does not fit in a `float32`, which holds -3.4028235e38 to 3.4028235e38
+    |
+ 96 |     float32 negative_decimal = -1e39;
+    |                                ^^^^^
+
+tests/cases/literal_fit_errors.hkl:97:20: error: 65520 does not fit in a `float16`, which holds -65504 to 65504
+    |
+ 97 |     float16 half = 65520.0;
+    |                    ^^^^^^^
+
+tests/cases/literal_fit_errors.hkl:98:26: error: 70000 does not fit in a `float16`, which holds -65504 to 65504
+    |
+ 98 |     float16 whole_half = 70000;
+    |                          ^^^^^
+
+tests/cases/literal_fit_errors.hkl:99:24: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 99 |     for (uint8 b in 0..256) {}
+    |                        ^^^
+
+tests/cases/literal_fit_errors.hkl:100:28: error: 257 does not fit in a `uint8`, which holds 0 to 255
+     |
+ 100 |     for (uint8 b in [1, 2, 257]) {}
+     |                            ^^^
+
+tests/cases/literal_fit_errors.hkl:101:40: error: 258 does not fit in a `uint8`, which holds 0 to 255
+     |
+ 101 |     Vector<uint8, 4> lanes = [1, 2, 3, 258] as Vector<uint8, 4>;
+     |                                        ^^^
+
+50 errors

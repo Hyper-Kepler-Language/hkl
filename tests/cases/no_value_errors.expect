@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/no_value_errors.hkl:8:5: error: `return` needs a value here: the function hands back a `int`
+   |
+ 8 |     return;
+   |     ^^^^^^
+
+tests/cases/no_value_errors.hkl:12:13: error: this gives no value, and a `int` is wanted here
+    |
+ 12 |     int x = nothing();
+    |             ^^^^^^^^^
+
+tests/cases/no_value_errors.hkl:17:35: error: this gives no value, and a `int` is wanted here
+    |
+ 17 |     int x = if flag { 1; } else { println("no"); };
+    |                                   ^^^^^^^^^^^^^
+
+3 errors

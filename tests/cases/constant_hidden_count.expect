@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/constant_hidden_count.hkl:6:24: error: a constant must be known when the program is compiled: only literals, other constants, arithmetic and comparisons are allowed here
+   |
+ 6 |     int[4] cells = [0; size];
+   |                        ^^^^
+

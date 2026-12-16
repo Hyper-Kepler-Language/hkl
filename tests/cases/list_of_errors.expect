@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/list_of_errors.hkl:6:22: error: a `String` cannot be taken out of a reference, because it owns a resource: use `deep`, or pass the reference on
+   |
+ 6 |     return List::of([text]);
+   |                      ^^^^
+
+tests/cases/list_of_errors.hkl:11:36: error: a `String` owns a resource, so putting it here moves it: write `move` in front of it, or `deep` for a copy
+    |
+ 11 |     List<String> texts = List::of([text]);
+    |                                    ^^^^
+
+tests/cases/list_of_errors.hkl:12:36: error: every element must have the same type: expected `whole number`, found `bool`
+    |
+ 12 |     List<int> mixed = List::of([1, true]);
+    |                                    ^^^^
+
+tests/cases/list_of_errors.hkl:13:23: error: expected `List<int>`, found `List<str>`
+    |
+ 13 |     List<int> wrong = List::of(["a", "b"]);
+    |                       ^^^^^^^^^^^^^^^^^^^^
+
+4 errors

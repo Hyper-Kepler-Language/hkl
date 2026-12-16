@@ -1,0 +1,12 @@
+// A generic argument that nothing decides is said once, at the call, and not again
+// for its arguments or inside the function it calls.
+int pick<T>(ref T? value) {
+    switch by value {
+        some v => { return 1; }
+        none => { return 0; }
+    }
+}
+
+int main() {
+    return pick(ref none);
+}

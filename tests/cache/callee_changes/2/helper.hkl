@@ -1,0 +1,8 @@
+// What `helper` does decides whether `sum_first` in another file is right.
+import std::list;
+import state;
+
+public int helper() {
+    (borrow numbers).push(2);
+    return 7;
+}

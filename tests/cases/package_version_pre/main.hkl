@@ -1,0 +1,5 @@
+// A version with a pre-release is a version.
+
+int main() {
+    return 0;
+}

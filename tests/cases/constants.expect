@@ -1,21 +1,21 @@
 check: 1
 --- messages
-tests/cases/constants/main.hkl:4:24: error: -129 does not fit in a `int8`
+tests/cases/constants/main.hkl:4:24: error: -129 does not fit in an `int8`, which holds -128 to 127
    |
  4 | const int8 too_small = -129;
    |                        ^^^^
 
-tests/cases/constants/main.hkl:6:23: error: 256 does not fit in a `uint8`
+tests/cases/constants/main.hkl:6:23: error: 256 does not fit in a `uint8`, which holds 0 to 255
    |
  6 | const uint8 too_big = 256;
    |                       ^^^
 
-tests/cases/constants/main.hkl:8:21: error: 18446744073709551616 does not fit in a `uint64`
+tests/cases/constants/main.hkl:8:21: error: 18446744073709551616 does not fit in a `uint64`, which holds 0 to 18446744073709551615
    |
  8 | const uint64 more = 0xFFFFFFFFFFFFFFFF + 1;
    |                     ^^^^^^^^^^^^^^^^^^^^^^
 
-tests/cases/constants/main.hkl:9:19: error: 36893488147419103230 does not fit in a `int`
+tests/cases/constants/main.hkl:9:19: error: 36893488147419103230 does not fit in an `int`, which holds -9223372036854775808 to 9223372036854775807
    |
  9 | const int twice = 0xFFFFFFFFFFFFFFFF * 2;
    |                   ^^^^^^^^^^^^^^^^^^^^^^
@@ -25,12 +25,12 @@ tests/cases/constants/main.hkl:10:18: error: a constant must be known when the p
  10 | const int huge = 0xFFFFFFFFFFFFFFFF * 0xFFFFFFFFFFFFFFFF * 0xFFFFFFFFFFFFFFFF;
     |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-tests/cases/constants/main.hkl:12:19: error: -9223372036854775809 does not fit in a `int`
+tests/cases/constants/main.hkl:12:19: error: -9223372036854775809 does not fit in an `int`, which holds -9223372036854775808 to 9223372036854775807
     |
  12 | const int below = -9223372036854775807 - 2;
     |                   ^^^^^^^^^^^^^^^^^^^^^^^^
 
-tests/cases/constants/main.hkl:14:25: error: 1267650600228229401496703205376 does not fit in a `int`
+tests/cases/constants/main.hkl:14:25: error: 1267650600228229401496703205376 does not fit in an `int`, which holds -9223372036854775808 to 9223372036854775807
     |
  14 | const int shifted_far = 1 << 100;
     |                         ^^^^^^^^
@@ -120,7 +120,7 @@ tests/cases/constants/main.hkl:51:25: error: a constant must be known when the p
  51 | const (int, int) pair = (1, 2);
     |                         ^^^^^^
 
-tests/cases/constants/main.hkl:53:7: error: a constant is a number, a `bool`, a `char` or a `str`
+tests/cases/constants/main.hkl:53:7: error: a constant is a number, a `bool`, a `char`, a `str`, a `ptr<T>` or an `extern function<...>`
     |
  53 | const void nothing = 1;
     |       ^^^^

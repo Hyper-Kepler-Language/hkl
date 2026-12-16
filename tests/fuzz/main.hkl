@@ -1,0 +1,417 @@
+// The fuzzer of the borrow checker.
+//
+//   build/hklc build tests/fuzz/main.hkl -o build/fuzz        (from the root of the repository)
+//   build/fuzz <hklc> [--count N] [--seed S] [--jobs N] [--out DIR] [--sanitize NAME] [--mutate FILE...]
+//   build/fuzz <hklc> --show SEED                           the program of one seed
+//
+// It writes many small programs that try to get past the borrow checker (see
+// `generate.hkl` and `families.hkl`), or, with `--mutate`, changes the programs in
+// the files and directories named after it a little at a time (see `mutate.hkl`).
+// Each program gets `hklc check`. The oracle:
+//
+// - a program that is accepted is built with `--sanitize address --debug` and run.
+//   A report of AddressSanitizer, or a crash, is a hole in the checks: safe hkl must
+//   never do that. (A program with `unsafe` in it is left out; the generator writes
+//   none.) With `--sanitize thread` (Linux and macOS) it is ThreadSanitizer instead,
+//   which finds tasks that use the same memory at once, one of them writing.
+// - `hklc check` that crashes, or a program that is accepted and does not build, is
+//   a mistake of the compiler.
+//
+// Every finding is written into the directory of `--out` (`build/fuzz` without it):
+// the program and what was said about it. The program of seed S is the same
+// everywhere, so `--show S` writes it again. At the end it says how many programs
+// were made, accepted and refused, and what was found; the exit code is 1 if
+// anything was found.
+//
+// The seeds of a run are S, S+1, ... S+N-1: `--seed 1 --count 500` and `--seed 501
+// --count 500` make other programs.
+
+import std::env;
+import std::fs;
+import std::io;
+import std::list;
+import std::map;
+import std::process;
+import std::random;
+import std::string;
+import std::sync;
+import std::text;
+import std::time;
+import families;
+import generate;
+import mutate;
+
+// What became of one program.
+type Outcome {
+    uint64 seed;
+    String family;
+    // 0 refused, 1 accepted and ran well, 2 a hole, 3 the compiler crashed, 4 it was
+    // accepted and does not build, 5 it was accepted and crashed while it ran, 6 it
+    // was accepted and did not end in time (no finding: a changed loop may not end).
+    int kind;
+    String detail;
+}
+
+String temp_dir() {
+    if on_windows() {
+        switch by env_var("TEMP") {
+            some found => { return found; }
+            none => {}
+        }
+        return new String(".");
+    }
+    switch by env_var("TMPDIR") {
+        some found => {
+            if (ref found).len() > 0 {
+                return found;
+            }
+        }
+        none => {}
+    }
+    return new String("/tmp");
+}
+
+// Runs a line the way a shell would and gives the exit code.
+int shell(ref str line) {
+    if on_windows() {
+        return run(ref format "\"{line}\"");
+    }
+    return run(ref line);
+}
+
+String content(ref str path) {
+    switch by read_file(ref path) {
+        ok found => { return found; }
+        error problem => {}
+    }
+    return new String("");
+}
+
+// The first line that says what a sanitizer found, or an empty text.
+String sanitizer_report(ref str said) {
+    List<str> lines = split(ref said, 10);
+    for (int i in 0..(ref lines).len()) {
+        str line = copy lines[i];
+        if contains(ref line, "ERROR: AddressSanitizer") || contains(ref line, "ERROR: LeakSanitizer") || contains(ref line, "WARNING: ThreadSanitizer") {
+            return new String(ref trim(ref line));
+        }
+    }
+    return new String("");
+}
+
+// Whether an exit code says that the program crashed: a signal elsewhere, an
+// exception on Windows.
+bool crashed(copy int code) {
+    if on_windows() {
+        return code < 0 || code > 255;
+    }
+    return code >= 128;
+}
+
+// The settings of AddressSanitizer that `hklc run` gives a program (see
+// `sanitizer_defaults` in the compiler).
+str sanitizer_settings() {
+    return "detect_leaks=0:detect_stack_use_after_return=1";
+}
+
+// What the fuzzer is asked to do.
+type Setup {
+    String hklc;
+    String out_dir;
+    String tag;
+    // The files whose programs are changed, with `--mutate`.
+    List<String> sources;
+    // The sanitizer the accepted programs are built with: `address` or `thread`.
+    String sanitizer;
+}
+
+// Checks one program, and builds and runs it if it is accepted.
+Outcome try_program(ref Setup setup, copy uint64 seed, ref str family, ref str text, copy int worker) {
+    String dir = temp_dir();
+    str slash = if on_windows() { "\\"; } else { "/"; };
+    ref String tag = ref setup.tag;
+    String base = format "{dir}{slash}{tag}-{worker}";
+    String source = format "{base}.hkl";
+    String out_file = format "{base}.out";
+    String err_file = format "{base}.err";
+    str ending = if on_windows() { ".exe"; } else { ""; };
+    String exe = format "{base}{ending}";
+    ref String hklc = ref setup.hklc;
+    switch by write_file(ref source, ref text) {
+        ok => {}
+        error problem => {
+            return new Outcome(copy seed, new String(ref family), 3, format "cannot write {source}");
+        }
+    }
+    int checked = shell(ref format "\"{hklc}\" check --no-info \"{source}\" > \"{out_file}\" 2> \"{err_file}\"");
+    if checked == 1 {
+        return new Outcome(copy seed, new String(ref family), 0, new String(""));
+    }
+    if checked != 0 {
+        String said = content(ref err_file);
+        return new Outcome(copy seed, new String(ref family), 3, format "`hklc check` ended with {checked}:\n{said}");
+    }
+    ref String sanitizer = ref setup.sanitizer;
+    int built = shell(ref format "\"{hklc}\" build \"{source}\" -o \"{exe}\" --sanitize {sanitizer} --debug > \"{out_file}\" 2> \"{err_file}\"");
+    if built != 0 {
+        String said = content(ref err_file);
+        return new Outcome(copy seed, new String(ref family), 4, format "accepted, and `hklc build` ended with {built}:\n{said}");
+    }
+    String settings = if (ref sanitizer).equals("address") { format "ASAN_OPTIONS={sanitizer_settings()}"; } else { new String("TSAN_OPTIONS=halt_on_error=1"); };
+    // A changed program may not end: where `timeout` is there, it ends it.
+    str limit = if !on_windows() && file_exists("/usr/bin/timeout") { "/usr/bin/timeout 60 "; } else { ""; };
+    String line = if on_windows() {
+        format "set {settings}&& \"{exe}\" < NUL > \"{out_file}\" 2> \"{err_file}\"";
+    } else {
+        format "{settings} {limit}\"{exe}\" < /dev/null > \"{out_file}\" 2> \"{err_file}\"";
+    };
+    int code = shell(ref line);
+    if (ref limit).len() > 0 && code == 124 {
+        remove_file(ref exe);
+        return new Outcome(copy seed, new String(ref family), 6, new String("it did not end within a minute"));
+    }
+    remove_file(ref exe);
+    if on_windows() {
+        remove_file(ref format "{base}.pdb");
+        remove_file(ref format "{base}.ilk");
+    }
+    String said = content(ref err_file);
+    bool is_unsafe = contains(ref text, "unsafe");
+    String report = sanitizer_report(ref said);
+    if (ref report).len() > 0 && !is_unsafe {
+        return new Outcome(copy seed, new String(ref family), 2, format "accepted, and the sanitizer says: {report}\n{said}");
+    }
+    if crashed(copy code) && !is_unsafe {
+        return new Outcome(copy seed, new String(ref family), 5, format "accepted, and it crashed with {code}:\n{said}");
+    }
+    return new Outcome(copy seed, new String(ref family), 1, new String(""));
+}
+
+// The program of a seed, and its family.
+type Made {
+    String family;
+    String text;
+}
+
+Made make_program(ref Setup setup, copy uint64 seed) {
+    if (ref setup.sources).len() > 0 {
+        Mutated m = mutated(ref setup.sources, copy seed);
+        return new Made(new String(ref m.family), new String(ref m.text));
+    }
+    Program p = generate(copy seed);
+    return new Made(new String(ref p.family), program_text(ref p, copy seed));
+}
+
+routine void work(move Receiver<uint64> seeds, move Sender<Outcome> done, ref Setup setup, copy int worker) {
+    mut Receiver<uint64> mine = move seeds;
+    for (uint64 seed in borrow mine) {
+        Made made = make_program(ref setup, copy seed);
+        Outcome outcome = try_program(ref setup, copy seed, ref made.family, ref made.text, copy worker);
+        if outcome.kind >= 2 && outcome.kind <= 5 {
+            // The finding is kept with the program.
+            ref String dir = ref setup.out_dir;
+            str what = switch by outcome.kind {
+                2 => "hole",
+                3 => "compiler-crash",
+                4 => "does-not-build",
+                default => "run-crash",
+            };
+            String name = format "{dir}/{what}-{seed}";
+            switch by write_file(ref format "{name}.hkl", ref made.text) { ok => {} error problem => {} }
+            switch by write_file(ref format "{name}.txt", ref outcome.detail) { ok => {} error problem => {} }
+        }
+        switch by (ref done).send(move outcome) {
+            ok => {}
+            error problem => { return; }
+        }
+    }
+}
+
+void usage() {
+    eprintln("usage: fuzz <hklc> [--count N] [--seed S] [--jobs N] [--out DIR] [--sanitize address|thread] [--mutate FILE_OR_DIR...]");
+    eprintln("       fuzz <hklc> --show SEED [--mutate FILE_OR_DIR...]");
+}
+
+// A count in a table, padded on the left.
+String padded(copy int n, copy int width) {
+    String text = format "{n}";
+    return pad_left(ref text, copy width, ' ');
+}
+
+int main(copy str[] args) {
+    mut String hklc = new String("");
+    mut int count = 200;
+    mut uint64 first_seed = 1;
+    mut int jobs = 8;
+    mut String out_dir = new String("build/fuzz");
+    mut int show = -1;
+    mut bool mutating = false;
+    mut String sanitizer = new String("address");
+    mut List<String> sources = new List<String>();
+    mut int i = 1;
+    while i < (ref args).len() {
+        str word = copy args[i];
+        bool has_next = i + 1 < (ref args).len();
+        if word == "--count" && has_next {
+            count = (parse_int(ref args[i + 1])).or(-1);
+            i += 2;
+        } else if word == "--seed" && has_next {
+            first_seed = (parse_int(ref args[i + 1])).or(1) as uint64;
+            i += 2;
+        } else if word == "--jobs" && has_next {
+            jobs = (parse_int(ref args[i + 1])).or(8);
+            i += 2;
+        } else if word == "--out" && has_next {
+            out_dir = new String(ref args[i + 1]);
+            i += 2;
+        } else if word == "--sanitize" && has_next {
+            sanitizer = new String(ref args[i + 1]);
+            i += 2;
+        } else if word == "--show" && has_next {
+            show = (parse_int(ref args[i + 1])).or(-1);
+            i += 2;
+        } else if word == "--mutate" {
+            mutating = true;
+            i += 1;
+        } else if mutating {
+            (borrow sources).push(new String(ref word));
+            i += 1;
+        } else if (ref hklc).len() == 0 {
+            hklc = new String(ref word);
+            i += 1;
+        } else {
+            usage();
+            return 2;
+        }
+    }
+    if mutating {
+        sources = mutation_sources(ref sources);
+        if (ref sources).len() == 0 {
+            eprintln("--mutate found no programs with a `main` in what it names");
+            return 2;
+        }
+    }
+    if show >= 0 {
+        Setup setup = new Setup(new String(ref hklc), new String(ref out_dir), new String(""), move sources, move sanitizer);
+        Made made = make_program(ref setup, show as uint64);
+        print(ref made.text);
+        return 0;
+    }
+    if (ref hklc).len() == 0 || count < 0 || jobs < 1 {
+        usage();
+        return 2;
+    }
+    switch by create_dir_all(ref out_dir) { ok => {} error problem => {} }
+    uint64 bits = switch by system_seed() {
+        ok found => found,
+        error problem => now_ms() as uint64,
+    };
+    if !(ref sanitizer).equals("address") && !(ref sanitizer).equals("thread") {
+        usage();
+        return 2;
+    }
+    Setup setup = new Setup(new String(ref hklc), new String(ref out_dir), format "hkl-fuzz-{bits}", move sources, move sanitizer);
+    int started = now_ms();
+
+    group tasks;
+    int queued = if count > 0 { copy count; } else { 1; };
+    Channel<uint64> todo = new Channel<uint64>(copy queued);
+    Channel<Outcome> finished = new Channel<Outcome>(copy queued);
+    mut Receiver<Outcome> outcomes = (ref finished).receiver();
+    {
+        Sender<uint64> feed = (ref todo).sender();
+        for (int n in 0..count) {
+            switch by (ref feed).send(first_seed + n as uint64) { ok => {} error problem => {} }
+        }
+    }
+    for (int w in 0..jobs) {
+        invoke work((ref todo).receiver(), (ref finished).sender(), ref setup, copy w) in tasks;
+    }
+
+    // By kind, and accepted and refused by family.
+    mut List<int> kinds = new List<int>();
+    for (int k in 0..7) {
+        (borrow kinds).push(0);
+    }
+    mut Map<String, int> accepted_by = new Map<String, int>();
+    mut Map<String, int> refused_by = new Map<String, int>();
+    mut List<String> findings = new List<String>();
+    mut int done = 0;
+    for (Outcome outcome in borrow outcomes) {
+        kinds[outcome.kind] += 1;
+        done += 1;
+        // The family without its last part, which says which variant it is; the
+        // changed programs all as one.
+        str whole = (ref outcome.family).as_str();
+        mut int cut = (ref whole).len();
+        switch by find_last(ref whole, "/") {
+            some at => { cut = copy at; }
+            none => {}
+        }
+        if starts_with(ref whole, "mutate/") {
+            cut = 6;
+        }
+        String family = new String(ref whole[0..cut]);
+        if outcome.kind == 0 {
+            int before = (ref refused_by).get(ref family).or(0);
+            (borrow refused_by).insert(new String(ref family), before + 1);
+        } else {
+            int before = (ref accepted_by).get(ref family).or(0);
+            (borrow accepted_by).insert(new String(ref family), before + 1);
+        }
+        if outcome.kind >= 2 && outcome.kind <= 5 {
+            str what = switch by outcome.kind {
+                2 => "HOLE",
+                3 => "COMPILER CRASH",
+                4 => "DOES NOT BUILD",
+                default => "CRASH",
+            };
+            ref String name = ref outcome.family;
+            uint64 seed = copy outcome.seed;
+            String line = format "{what}: seed {seed} ({name}), see {out_dir}";
+            println(ref line);
+            (borrow findings).push(move line);
+        }
+        if done % 100 == 0 {
+            int took = (now_ms() - started) / 1000;
+            eprintln(ref format "{done} of {count} programs, {took} s");
+        }
+    }
+    wait tasks;
+
+    // The families, sorted by name.
+    mut List<String> names = new List<String>();
+    for (int k in 0..(ref accepted_by).len()) {
+        (borrow names).push(new String((ref accepted_by).key_at(copy k)));
+    }
+    for (int k in 0..(ref refused_by).len()) {
+        String name = new String((ref refused_by).key_at(copy k));
+        if !(ref accepted_by).contains(ref name) {
+            (borrow names).push(move name);
+        }
+    }
+    (borrow names).sort();
+    println("family                          accepted  refused");
+    for (int k in 0..(ref names).len()) {
+        ref String name = ref names[k];
+        int a = (ref accepted_by).get(ref name).or(0);
+        int r = (ref refused_by).get(ref name).or(0);
+        String shown = pad_right(ref name, 30, ' ');
+        String a_text = padded(copy a, 10);
+        String r_text = padded(copy r, 9);
+        println(ref format "{shown}{a_text}{r_text}");
+    }
+    int accepted = count - kinds[0] - kinds[3];
+    int took = (now_ms() - started) / 1000;
+    int refused = copy kinds[0];
+    int holes = copy kinds[2];
+    int compiler = copy kinds[3];
+    int unbuilt = copy kinds[4];
+    int crashes = copy kinds[5];
+    int slow = copy kinds[6];
+    println(ref format "{count} programs in {took} s: {accepted} accepted, {refused} refused; {holes} holes, {crashes} crashes, {compiler} compiler crashes, {unbuilt} accepted that do not build; {slow} did not end in time");
+    if (ref findings).len() > 0 {
+        return 1;
+    }
+    return 0;
+}

@@ -1,0 +1,8 @@
+[package]
+name = "app"
+
+[dependencies]
+mapping = "../../../../build/bind/mapping"
+
+[link]
+sources = ["../mapping.c"]

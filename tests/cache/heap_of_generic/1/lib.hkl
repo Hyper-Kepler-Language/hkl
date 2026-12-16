@@ -1,0 +1,11 @@
+// Whether `boxed` makes a `heap` value of an interface of its `T` is seen where it
+// is called, in another file: then `T` must refer to nothing.
+import std::io;
+
+public interface Named {
+    int size(ref self);
+}
+
+public int boxed<T: Named>(move T value) {
+    return (ref value).size();
+}

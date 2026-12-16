@@ -1,0 +1,15 @@
+// The array of `List::of` takes its values as any array does.
+import std::list;
+import std::string;
+
+List<String> of_reference(ref String text) {
+    return List::of([text]);
+}
+
+int main() {
+    String text = new String("x");
+    List<String> texts = List::of([text]);
+    List<int> mixed = List::of([1, true]);
+    List<int> wrong = List::of(["a", "b"]);
+    return 0;
+}

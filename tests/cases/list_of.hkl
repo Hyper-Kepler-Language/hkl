@@ -1,0 +1,48 @@
+// `List::of([...])` makes a list of the values written out in an array, as
+// `new String("...")` makes a text of a text written out: the word says that memory
+// is taken. The array is moved in, so a variable that owns something is written with
+// `move`.
+import std::io;
+import std::list;
+import std::string;
+
+type Loud {
+    String name;
+}
+
+extend Loud with Drop {
+    void drop(borrow self) {
+        println(ref format "{self.name} goes");
+    }
+}
+
+int total(ref List<int> numbers) {
+    mut int sum = 0;
+    for (int n in ref numbers) {
+        sum += n;
+    }
+    return sum;
+}
+
+int main() {
+    List<int> numbers = List::of([1, 2, 3]);
+    List<uint8> bytes = List::of([7, 8, 255]);
+    List<float32> ratios = List<float32>::of([0.5, 1.5]);
+    println(ref format "{numbers} {bytes} {ratios}");
+    println(ref format "total {total(ref List::of([4, 5, 6]))}");
+
+    String first = new String("first");
+    String second = new String("second");
+    mut List<String> texts = List::of([move first, move second, new String("third")]);
+    (borrow texts).push(new String("fourth"));
+    println(ref format "{texts}, {(ref texts).len()} of them");
+
+    // Each value is released once, with the list.
+    {
+        List<Loud> louds = List::of([new Loud(new String("a")), new Loud(new String("b"))]);
+        println(ref format "{(ref louds).len()} loud values");
+    }
+    List<(int, str)> pairs = List::of([(1, "one"), (2, "two")]);
+    println(ref format "{pairs}");
+    return 0;
+}

@@ -1,0 +1,12 @@
+// A variable that hides a constant is no constant: it is not the number of places of
+// an array.
+const int size = 4;
+
+int repeat(copy int size) {
+    int[4] cells = [0; size];
+    return cells[0];
+}
+
+int main() {
+    return 0;
+}

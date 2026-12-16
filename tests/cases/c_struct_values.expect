@@ -1,0 +1,6 @@
+check: 0
+tests/cases/c_struct_values/main.hkl: ok, 585 declarations
+--- messages
+--- run: 0
+done 0 failures, 34 shapes
+--- messages

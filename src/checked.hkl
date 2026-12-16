@@ -1,0 +1,912 @@
+// The cache of checked units: what the type checker and the borrow checker found out
+// about each file of a program, kept so that what did not change is not checked
+// again.
+//
+// What is kept, and when it is used:
+//
+// - The cache keeps one entry for every file of a program, under a key made of the
+//   compiler itself (the digest of its own program file), the system the program is
+//   for, the place of the file among the files of the program, and the outline of the
+//   whole program. The outline is every file of the program without the bodies of its
+//   functions and methods: every declaration, import, type, interface (with the
+//   bodies of its methods, which `auto` copies), module-level variable and constant,
+//   what the files embed, and the packages the files belong to. The checks of a body
+//   see the rest of the program only through the outline, so a body is checked the
+//   same way as long as its own text and the outline are the same.
+// - In the entry, every item of the file that has functions (a function, an `extend`
+//   block, an interface) is kept with the digest of its own text. An item whose text
+//   is the same is taken from the cache; one that changed is checked again. So a
+//   change in the body of one function checks that function's item again, and a
+//   change to a declaration anywhere checks everything again.
+// - For an item, the type checker keeps its messages and what the passes over the
+//   whole program need of it: the calls of generic functions, which generic
+//   parameters it copies, the module-level variables and functions it gets to, the
+//   routines it has. Those passes run on every build, over what is kept and what is
+//   checked anew, in the same order as when everything is checked.
+// - The borrow checker keeps the messages of every function, the variables that are
+//   zero because they are used before they are given a value, and what the passes
+//   over the whole program need (what each function names and calls). A function's
+//   borrows also depend on other functions' bodies: what a call may change (a `drop`
+//   or an operator of a type of the program may change module-level variables) and
+//   which generic parameters a callee makes `heap` values of an interface of. Every
+//   such answer a function asked for is kept as well, and the kept result is only
+//   used if each answer is the same now; otherwise the item is checked again.
+// - The types of the expressions are not kept: the code generator has the bodies it
+//   generates checked again when it gets to them.
+// - A position inside the item is kept as the place in the item. A position outside
+//   it (code that `auto` writes points into the interface) is kept as the place in
+//   its file, and only used if that file's text is the same.
+//
+// `HKL_CACHE_VERIFY=1` checks every program also without the cache, and with parts of
+// it taken from the cache, and says so if anything differs.
+
+import std::env;
+import std::fs;
+import std::list;
+import std::string;
+import ast;
+import digest;
+import load;
+import target;
+import token;
+import types;
+
+// ----- writing -----
+
+// A whole number, and a space after it.
+public void put_int(borrow String out, copy int value) {
+    (borrow out).push_int(copy value);
+    (borrow out).push_byte(' ');
+}
+
+public void put_bool(borrow String out, copy bool value) {
+    int number = if value { 1; } else { 0; };
+    put_int(borrow out, copy number);
+}
+
+// A text: how many bytes it has, a `:`, and the bytes.
+public void put_text(borrow String out, ref str text) {
+    (borrow out).push_int((ref text).len());
+    (borrow out).push_byte(':');
+    (borrow out).push_str(ref text);
+}
+
+// The file a position is in: the last one that starts at or before it.
+public int file_at(ref List<int> starts, copy int position) {
+    mut int low = 0;
+    mut int high = (ref starts).len() - 1;
+    if high < 0 {
+        return 0;
+    }
+    while low < high {
+        int middle = (low + high + 1) / 2;
+        if starts[middle] <= position {
+            low = copy middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    return low;
+}
+
+// The item that kept text is about: its file, and where it starts and ends.
+public type Anchor {
+    public int file;
+    public int start;
+    public int end;
+}
+
+public Anchor anchor_of(ref Module module, copy int item) {
+    Span span = copy module.items[item].span;
+    return new Anchor(file_at(ref module.file_starts, copy span.start), copy span.start, copy span.end);
+}
+
+// A position, and how long it is: inside the item, where in the item it starts;
+// elsewhere, the file it is in, which is marked in `touched`, and where in the file.
+public void put_span(borrow String out, copy Span span, ref List<int> starts, ref Anchor anchor, borrow List<bool> touched) {
+    if span.start >= anchor.start && span.start < anchor.end {
+        put_int(borrow out, 0);
+        put_int(borrow out, span.start - anchor.start);
+        put_int(borrow out, span.end - span.start);
+        return;
+    }
+    int file = file_at(ref starts, copy span.start);
+    mut int base = 0;
+    if file < (ref starts).len() {
+        base = copy starts[file];
+    }
+    put_int(borrow out, 1);
+    put_int(borrow out, copy file);
+    put_int(borrow out, span.start - base);
+    put_int(borrow out, span.end - span.start);
+    if file < (ref touched).len() {
+        touched[file] = true;
+    }
+}
+
+// The files a piece of kept text points into, at its start, so that the cache can
+// tell what else it depends on.
+public void put_touched(borrow String out, ref List<bool> touched) {
+    mut int count = 0;
+    for (int i in 0..(ref touched).len()) {
+        if touched[i] {
+            count += 1;
+        }
+    }
+    put_int(borrow out, copy count);
+    for (int i in 0..(ref touched).len()) {
+        if touched[i] {
+            put_int(borrow out, copy i);
+        }
+    }
+}
+
+public List<bool> no_touched(copy int files) {
+    mut List<bool> out = new List<bool>();
+    for (int i in 0..files) {
+        (borrow out).push(false);
+    }
+    return out;
+}
+
+private int prim_number(copy Prim prim) {
+    return switch by prim {
+        Prim::Int => 0,
+        Prim::Int8 => 1,
+        Prim::Int16 => 2,
+        Prim::Int32 => 3,
+        Prim::Int64 => 4,
+        Prim::Uint8 => 5,
+        Prim::Uint16 => 6,
+        Prim::Uint32 => 7,
+        Prim::Uint64 => 8,
+        Prim::Float => 9,
+        Prim::Float16 => 10,
+        Prim::Float32 => 11,
+        Prim::Float64 => 12,
+        Prim::Float128 => 13,
+        Prim::Float256 => 14,
+        Prim::Bool => 15,
+        Prim::Char => 16,
+        Prim::Void => 17,
+        Prim::Str => 18,
+    };
+}
+
+private Prim? prim_of(copy int number) {
+    mut Prim? out = none;
+    switch by number {
+        0 => { out = Prim::Int; }
+        1 => { out = Prim::Int8; }
+        2 => { out = Prim::Int16; }
+        3 => { out = Prim::Int32; }
+        4 => { out = Prim::Int64; }
+        5 => { out = Prim::Uint8; }
+        6 => { out = Prim::Uint16; }
+        7 => { out = Prim::Uint32; }
+        8 => { out = Prim::Uint64; }
+        9 => { out = Prim::Float; }
+        10 => { out = Prim::Float16; }
+        11 => { out = Prim::Float32; }
+        12 => { out = Prim::Float64; }
+        13 => { out = Prim::Float128; }
+        14 => { out = Prim::Float256; }
+        15 => { out = Prim::Bool; }
+        16 => { out = Prim::Char; }
+        17 => { out = Prim::Void; }
+        18 => { out = Prim::Str; }
+        default => {}
+    }
+    return out;
+}
+
+private void put_tys(borrow String out, ref List<Ty> tys) {
+    put_int(borrow out, (ref tys).len());
+    for (int i in 0..(ref tys).len()) {
+        put_ty(borrow out, ref tys[i]);
+    }
+}
+
+// A type, as a number for its kind and then its parts.
+public void put_ty(borrow String out, ref Ty ty) {
+    switch by ty {
+        Ty::Primitive prim => {
+            put_int(borrow out, 0);
+            put_int(borrow out, prim_number(copy prim));
+        }
+        Ty::Named (name, args) => {
+            put_int(borrow out, 1);
+            put_text(borrow out, ref name);
+            put_tys(borrow out, ref args);
+        }
+        Ty::Variant (owner, name) => {
+            put_int(borrow out, 2);
+            put_text(borrow out, ref owner);
+            put_text(borrow out, ref name);
+        }
+        Ty::Param name => {
+            put_int(borrow out, 3);
+            put_text(borrow out, ref name);
+        }
+        Ty::Failable inner => {
+            put_int(borrow out, 4);
+            put_ty(borrow out, ref inner);
+        }
+        Ty::Errorable (value, wrong) => {
+            put_int(borrow out, 5);
+            put_ty(borrow out, ref value);
+            put_ty(borrow out, ref wrong);
+        }
+        Ty::Heap inner => {
+            put_int(borrow out, 6);
+            put_ty(borrow out, ref inner);
+        }
+        Ty::Ptr inner => {
+            put_int(borrow out, 7);
+            put_ty(borrow out, ref inner);
+        }
+        Ty::Dynamic parts => {
+            put_int(borrow out, 8);
+            put_tys(borrow out, ref parts);
+        }
+        Ty::Tuple parts => {
+            put_int(borrow out, 9);
+            put_tys(borrow out, ref parts);
+        }
+        Ty::Array (inner, length) => {
+            put_int(borrow out, 10);
+            put_ty(borrow out, ref inner);
+            put_int(borrow out, length as int);
+        }
+        Ty::ArrayOf (inner, length) => {
+            put_int(borrow out, 11);
+            put_ty(borrow out, ref inner);
+            put_text(borrow out, ref length);
+        }
+        Ty::Slice inner => {
+            put_int(borrow out, 12);
+            put_ty(borrow out, ref inner);
+        }
+        Ty::Ref inner => {
+            put_int(borrow out, 13);
+            put_ty(borrow out, ref inner);
+        }
+        Ty::Borrow inner => {
+            put_int(borrow out, 14);
+            put_ty(borrow out, ref inner);
+        }
+        Ty::Range inner => {
+            put_int(borrow out, 15);
+            put_ty(borrow out, ref inner);
+        }
+        Ty::Function (params, result) => {
+            put_int(borrow out, 16);
+            put_tys(borrow out, ref params);
+            put_ty(borrow out, ref result);
+        }
+        Ty::IntLit => { put_int(borrow out, 17); }
+        Ty::FloatLit => { put_int(borrow out, 18); }
+        Ty::NoneLit => { put_int(borrow out, 19); }
+        Ty::Never => { put_int(borrow out, 20); }
+        Ty::Number value => {
+            put_int(borrow out, 21);
+            put_int(borrow out, value as int);
+        }
+        Ty::Unknown => { put_int(borrow out, 22); }
+    }
+}
+
+// ----- reading -----
+
+// Kept text being read back. `bad` is set as soon as something is not as it was
+// written; what is read after that is not to be trusted.
+public type KeptText {
+    public String text;
+    public int at;
+    public bool bad;
+}
+
+public KeptText reader_of(move String text) {
+    return new KeptText(move text, 0, false);
+}
+
+// Whether everything was read, and read well.
+public bool fully_read(ref KeptText r) {
+    return !r.bad && r.at == (ref r.text).len();
+}
+
+public int get_int(borrow KeptText r) {
+    mut int at = copy r.at;
+    int size = (ref r.text).len();
+    mut bool negative = false;
+    if at < size && (ref r.text).as_str().byte(copy at) == '-' {
+        negative = true;
+        at += 1;
+    }
+    mut int value = 0;
+    mut int digits = 0;
+    while at < size {
+        uint8 b = (ref r.text).as_str().byte(copy at);
+        if b < '0' || b > '9' {
+            break;
+        }
+        value = value * 10 + (b as int - '0');
+        digits += 1;
+        at += 1;
+    }
+    if digits == 0 || digits > 19 || at >= size || (ref r.text).as_str().byte(copy at) != ' ' {
+        r.bad = true;
+        r.at = copy size;
+        return 0;
+    }
+    r.at = at + 1;
+    if negative {
+        return 0 - value;
+    }
+    return value;
+}
+
+public bool get_bool(borrow KeptText r) {
+    int value = get_int(borrow r);
+    if value != 0 && value != 1 {
+        r.bad = true;
+    }
+    return value == 1;
+}
+
+// A count of things that follow: one that cannot be right makes the text bad.
+public int get_count(borrow KeptText r) {
+    int value = get_int(borrow r);
+    if value < 0 || value > (ref r.text).len() {
+        r.bad = true;
+        return 0;
+    }
+    return value;
+}
+
+public String get_text(borrow KeptText r) {
+    int size = (ref r.text).len();
+    mut int at = copy r.at;
+    mut int length = 0;
+    mut int digits = 0;
+    while at < size {
+        uint8 b = (ref r.text).as_str().byte(copy at);
+        if b < '0' || b > '9' {
+            break;
+        }
+        length = length * 10 + (b as int - '0');
+        digits += 1;
+        at += 1;
+    }
+    if digits == 0 || digits > 12 || at >= size || (ref r.text).as_str().byte(copy at) != ':' || at + 1 + length > size {
+        r.bad = true;
+        r.at = copy size;
+        return new String("");
+    }
+    String out = new String((ref r.text).as_str()[(at + 1)..(at + 1 + length)]);
+    r.at = at + 1 + length;
+    return out;
+}
+
+// Leaves out the files a kept text points into, written first.
+public void skip_touched(borrow KeptText r) {
+    int count = get_count(borrow r);
+    for (int i in 0..count) {
+        get_int(borrow r);
+    }
+}
+
+public Span get_span(borrow KeptText r, ref List<int> starts, ref Anchor anchor) {
+    int inside = get_int(borrow r);
+    if inside == 0 {
+        int offset = get_int(borrow r);
+        int length = get_int(borrow r);
+        if offset < 0 || length < 0 || anchor.start + offset >= anchor.end {
+            r.bad = true;
+            return new Span(0, 0);
+        }
+        return new Span(anchor.start + offset, anchor.start + offset + length);
+    }
+    int file = get_int(borrow r);
+    int offset = get_int(borrow r);
+    int length = get_int(borrow r);
+    if inside != 1 || file < 0 || file >= (ref starts).len() || offset < 0 || length < 0 {
+        r.bad = true;
+        return new Span(0, 0);
+    }
+    int start = starts[file] + offset;
+    return new Span(copy start, start + length);
+}
+
+private List<Ty> get_tys(borrow KeptText r) {
+    int count = get_count(borrow r);
+    mut List<Ty> out = new List<Ty>();
+    for (int i in 0..count) {
+        (borrow out).push(get_ty(borrow r));
+    }
+    return out;
+}
+
+public Ty get_ty(borrow KeptText r) {
+    int kind = get_int(borrow r);
+    if r.bad {
+        return Ty::Unknown;
+    }
+    switch by kind {
+        0 => {
+            switch by prim_of(get_int(borrow r)) {
+                some prim => { return Ty::Primitive(copy prim); }
+                none => {}
+            }
+        }
+        1 => {
+            String name = get_text(borrow r);
+            return Ty::Named(move name, get_tys(borrow r));
+        }
+        2 => {
+            String owner = get_text(borrow r);
+            return Ty::Variant(move owner, get_text(borrow r));
+        }
+        3 => { return Ty::Param(get_text(borrow r)); }
+        4 => { return Ty::Failable(heap get_ty(borrow r)); }
+        5 => {
+            Ty value = get_ty(borrow r);
+            return Ty::Errorable(heap move value, heap get_ty(borrow r));
+        }
+        6 => { return Ty::Heap(heap get_ty(borrow r)); }
+        7 => { return Ty::Ptr(heap get_ty(borrow r)); }
+        8 => { return Ty::Dynamic(get_tys(borrow r)); }
+        9 => { return Ty::Tuple(get_tys(borrow r)); }
+        10 => {
+            Ty inner = get_ty(borrow r);
+            return Ty::Array(heap move inner, get_int(borrow r) as uint64);
+        }
+        11 => {
+            Ty inner = get_ty(borrow r);
+            return Ty::ArrayOf(heap move inner, get_text(borrow r));
+        }
+        12 => { return Ty::Slice(heap get_ty(borrow r)); }
+        13 => { return Ty::Ref(heap get_ty(borrow r)); }
+        14 => { return Ty::Borrow(heap get_ty(borrow r)); }
+        15 => { return Ty::Range(heap get_ty(borrow r)); }
+        16 => {
+            List<Ty> params = get_tys(borrow r);
+            return Ty::Function(move params, heap get_ty(borrow r));
+        }
+        17 => { return Ty::IntLit; }
+        18 => { return Ty::FloatLit; }
+        19 => { return Ty::NoneLit; }
+        20 => { return Ty::Never; }
+        21 => { return Ty::Number(get_int(borrow r) as uint64); }
+        22 => { return Ty::Unknown; }
+        default => {}
+    }
+    r.bad = true;
+    return Ty::Unknown;
+}
+
+// ----- the keys -----
+
+// What the cache knows of a program: for each item what is kept of it.
+public type Recall {
+    // Whether the cache is used.
+    public bool on;
+    // Where it is.
+    public String dir;
+    // For every file: the key of its entry, and the digest of its text and of what it
+    // embeds.
+    public List<String> keys;
+    public List<String> texts;
+    // For every item of the module: the digest of its text, and what the type checker
+    // and the borrow checker kept of it, or empty texts if it is checked now.
+    public List<String> item_keys;
+    public List<String> typed;
+    public List<String> borrowed;
+    // Whether all the items of each file come from the cache.
+    public List<bool> found;
+}
+
+public Recall no_recall() {
+    return new Recall(false, new String(""), new List<String>(), new List<String>(), new List<String>(), new List<String>(), new List<String>(), new List<bool>());
+}
+
+// Whether the bytes before `at` end a word, so that `embed` at `at` is the keyword.
+private bool word_edge(ref str text, copy int at) {
+    if at <= 0 || at > (ref text).len() {
+        return true;
+    }
+    uint8 b = (ref text).byte(at - 1);
+    return !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_');
+}
+
+// The digests of the files a text embeds, in order, each after `|`. False if a file
+// is named in a way this cannot follow, or cannot be read: then the program is not
+// kept in the cache.
+private bool embedded_digests(ref str text, ref str dir, copy bool has_dir, borrow String out) {
+    int size = (ref text).len();
+    str word = "embed";
+    mut int at = 0;
+    while at + 5 <= size {
+        if text[at..(at + 5)] != word || !word_edge(ref text, copy at) {
+            at += 1;
+            continue;
+        }
+        mut int next = at + 5;
+        if next < size && !word_edge(ref text, next + 1) {
+            at += 1;
+            continue;
+        }
+        while next < size && ((ref text).byte(copy next) == ' ' || (ref text).byte(copy next) == '\t' || (ref text).byte(copy next) == '\r' || (ref text).byte(copy next) == '\n') {
+            next += 1;
+        }
+        at = copy next;
+        if next >= size || (ref text).byte(copy next) != '"' {
+            // `embed` in a comment or a name, or followed by a comment: only what is
+            // certainly not an embedded file is let through.
+            if next < size && (ref text).byte(copy next) == '/' {
+                return false;
+            }
+            continue;
+        }
+        mut int end = next + 1;
+        while end < size && (ref text).byte(copy end) != '"' {
+            if (ref text).byte(copy end) == '\\' || (ref text).byte(copy end) == '\n' {
+                return false;
+            }
+            end += 1;
+        }
+        if end >= size {
+            return false;
+        }
+        str name = text[(next + 1)..end];
+        at = end + 1;
+        if !has_dir {
+            continue;
+        }
+        mut String path = new String(ref dir);
+        if (ref path).len() > 0 {
+            (borrow path).push_str("/");
+        }
+        (borrow path).push_str(ref name);
+        if !file_exists(ref path) {
+            // Not a file the lexer could have read: the program did not load then.
+            (borrow out).push_str("|missing ");
+            (borrow out).push_str(ref name);
+            continue;
+        }
+        switch by read_file(ref path) {
+            ok found => {
+                (borrow out).push_str("|");
+                (borrow out).push_str(ref digest(ref found));
+            }
+            error why => { return false; }
+        }
+    }
+    return true;
+}
+
+// The ranges of the bodies of the functions and methods of a module, in order: what
+// the outline leaves out. Asked before constants and `auto` are put in.
+private void body_ranges(ref Module module, borrow List<int> starts, borrow List<int> ends) {
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Fn decl => {
+                switch by decl.body {
+                    some body => {
+                        (borrow starts).push(copy body.span.start);
+                        (borrow ends).push(copy body.span.end);
+                    }
+                    none => {}
+                }
+            }
+            ItemKind::Extend decl => {
+                for (int k in 0..(ref decl.methods).len()) {
+                    switch by decl.methods[k].body {
+                        some body => {
+                            (borrow starts).push(copy body.span.start);
+                            (borrow ends).push(copy body.span.end);
+                        }
+                        none => {}
+                    }
+                }
+            }
+            default => {}
+        }
+    }
+}
+
+// The digest of the compiler's own program file, or an empty text if it cannot be
+// read: then nothing is kept, as nothing would tell this compiler from another one.
+private String own_digest() {
+    switch by program_path() {
+        ok path => {
+            switch by read_file(ref path) {
+                ok bytes => { return digest(ref bytes); }
+                error why => {}
+            }
+        }
+        error why => {}
+    }
+    return new String("");
+}
+
+// The outline and the keys of a loaded program, and what the cache has for each file.
+// Asked before constants and `auto` are put in. `dirs` are the directories the files
+// are read from, as `embed` sees them, with an empty text for a file that has none.
+// `fresh` lists the files that are checked now whatever the cache has (to verify it).
+public Recall recall_program(ref Loaded loaded, ref str dir, ref List<bool> fresh) {
+    mut Recall recall = no_recall();
+    String compiler = own_digest();
+    int files = (ref loaded.files).len();
+    if (ref compiler).len() == 0 || files == 0 || files != (ref loaded.module.file_starts).len() {
+        return recall;
+    }
+    mut List<int> starts = new List<int>();
+    mut List<int> ends = new List<int>();
+    body_ranges(ref loaded.module, borrow starts, borrow ends);
+    mut String outline = new String("hkl-outline 1\n");
+    mut int next_body = 0;
+    for (int f in 0..files) {
+        ref SourceFile file = ref loaded.files[f];
+        str text = (ref file.text).as_str();
+        mut String embeds = new String("");
+        if !embedded_digests(ref text, ref file.dir, copy file.has_dir, borrow embeds) {
+            return recall;
+        }
+        (borrow recall.texts).push(digest(ref format "{text}\n{embeds}"));
+        put_text(borrow outline, ref file.name);
+        mut int package = -1;
+        if f < (ref loaded.module.file_packages).len() {
+            package = copy loaded.module.file_packages[f];
+        }
+        put_int(borrow outline, copy package);
+        if f < (ref loaded.module.file_imports).len() {
+            ref List<FileImport> imports = ref loaded.module.file_imports[f];
+            put_int(borrow outline, (ref imports).len());
+            for (int k in 0..(ref imports).len()) {
+                put_int(borrow outline, copy imports[k].file);
+                switch by imports[k].names {
+                    some names => {
+                        put_int(borrow outline, (ref names).len());
+                        for (int n in 0..(ref names).len()) {
+                            put_text(borrow outline, ref names[n]);
+                        }
+                    }
+                    none => { put_int(borrow outline, -1); }
+                }
+            }
+        }
+        put_text(borrow outline, ref embeds);
+        // The text without the bodies, each left as `{}`.
+        int base = copy file.start;
+        int size = (ref text).len();
+        mut int at = 0;
+        mut String kept = new String("");
+        while next_body < (ref starts).len() && starts[next_body] < base + size + 1 {
+            int from = starts[next_body] - base;
+            int to = ends[next_body] - base;
+            next_body += 1;
+            if from < at || to > size || from > to {
+                // Bodies out of order: nothing is kept for this program.
+                return no_recall();
+            }
+            (borrow kept).push_str(ref text[at..from]);
+            (borrow kept).push_str("{}");
+            at = copy to;
+        }
+        (borrow kept).push_str(ref text[at..size]);
+        put_text(borrow outline, ref kept);
+    }
+    if next_body != (ref starts).len() {
+        return no_recall();
+    }
+    String shape = digest(ref outline);
+    str system = target_system();
+    str processor = target_processor();
+    String triple = target_triple();
+    for (int f in 0..files) {
+        (borrow recall.keys).push(digest(ref format "hkl-checked 2\n{compiler}\n{system}\n{processor}\n{triple}\n{shape}\n{f}"));
+    }
+    recall.on = true;
+    recall.dir = new String(ref dir);
+    return recall;
+}
+
+// The file in the cache that keeps what was found out about a file of a program.
+private String entry_path(ref Recall recall, copy int file) {
+    ref String dir = ref recall.dir;
+    ref String key = ref recall.keys[file];
+    str between = if on_windows() { "\\"; } else { "/"; };
+    return format "{dir}{between}{key}.checked";
+}
+
+// Reads what the cache has for the files of a program, after constants and `auto`
+// are put in: for each item with functions whose text is what the cache has, what
+// is kept of it, if everything kept of it can be read and every other file it points
+// into has the same text as then.
+public void read_entries(borrow Recall recall, ref Loaded loaded, ref List<bool> fresh) {
+    ref Module module = ref loaded.module;
+    int files = (ref recall.keys).len();
+    for (int i in 0..(ref module.items).len()) {
+        (borrow recall.typed).push(new String(""));
+        (borrow recall.borrowed).push(new String(""));
+        (borrow recall.item_keys).push(new String(""));
+    }
+    for (int f in 0..files) {
+        (borrow recall.found).push(false);
+    }
+    if !recall.on {
+        return;
+    }
+    // The text of every item with functions, by its digest.
+    mut List<int> wanted = new List<int>();
+    for (int f in 0..files) {
+        (borrow wanted).push(0);
+    }
+    for (int i in 0..(ref module.items).len()) {
+        if !keeps_facts(ref module.items[i]) {
+            continue;
+        }
+        Anchor at = anchor_of(ref module, copy i);
+        if at.file >= files {
+            continue;
+        }
+        int base = copy loaded.files[at.file].start;
+        str text = (ref loaded.files[at.file].text).as_str();
+        int from = at.start - base;
+        int to = at.end - base;
+        if from < 0 || to > (ref text).len() || from > to {
+            continue;
+        }
+        recall.item_keys[i] = digest(ref text[from..to]);
+        wanted[at.file] = wanted[at.file] + 1;
+    }
+    for (int f in 0..files) {
+        if f < (ref fresh).len() && fresh[f] {
+            continue;
+        }
+        String path = entry_path(ref recall, copy f);
+        if !file_exists(ref path) {
+            continue;
+        }
+        mut String text = new String("");
+        switch by read_file(ref path) {
+            ok found => { text = move found; }
+            error why => { continue; }
+        }
+        mut KeptText r = reader_of(move text);
+        String head = get_text(borrow r);
+        String key = get_text(borrow r);
+        if r.bad || !(ref head).equals("hkl-checked 2") || !(ref key).equals(ref recall.keys[f]) {
+            continue;
+        }
+        int count = get_count(borrow r);
+        mut List<int> items = new List<int>();
+        mut List<String> typed = new List<String>();
+        mut List<String> borrowed = new List<String>();
+        for (int k in 0..count) {
+            int item = get_int(borrow r);
+            String item_key = get_text(borrow r);
+            // The other files it points into, with the digests of their texts.
+            mut bool same = true;
+            int deps = get_count(borrow r);
+            for (int d in 0..deps) {
+                int other = get_int(borrow r);
+                String other_text = get_text(borrow r);
+                if other < 0 || other >= files || !(ref other_text).equals(ref recall.texts[other]) {
+                    same = false;
+                }
+            }
+            String typed_text = get_text(borrow r);
+            String borrowed_text = get_text(borrow r);
+            if item < 0 || item >= (ref module.items).len() || !keeps_facts(ref module.items[item]) || file_at(ref module.file_starts, copy module.items[item].span.start) != f {
+                same = false;
+            } else if !(ref item_key).equals(ref recall.item_keys[item]) || (ref item_key).len() == 0 {
+                same = false;
+            }
+            if same {
+                (borrow items).push(copy item);
+                (borrow typed).push(move typed_text);
+                (borrow borrowed).push(move borrowed_text);
+            }
+        }
+        String end = get_text(borrow r);
+        if !(ref end).equals("end") || !fully_read(ref r) {
+            continue;
+        }
+        for (int k in 0..(ref items).len()) {
+            int item = copy items[k];
+            recall.typed[item] = replace(borrow typed[k], new String(""));
+            recall.borrowed[item] = replace(borrow borrowed[k], new String(""));
+        }
+        recall.found[f] = (ref items).len() == wanted[f];
+    }
+}
+
+// Whether the checks keep what they found out about an item: one with functions.
+public bool keeps_facts(ref Item item) {
+    return switch by item.kind {
+        ItemKind::Fn decl => true,
+        ItemKind::Extend decl => true,
+        ItemKind::Interface decl => true,
+        default => false,
+    };
+}
+
+// The files a kept text points into, from its start.
+private void touched_of(ref str text, borrow List<bool> files) {
+    mut KeptText r = reader_of(new String(ref text));
+    int count = get_count(borrow r);
+    for (int i in 0..count) {
+        int file = get_int(borrow r);
+        if file >= 0 && file < (ref files).len() {
+            files[file] = true;
+        }
+    }
+}
+
+// Writes what was found out about the files some item of which was checked now:
+// `typed` and `borrowed` for every item, empty for an item that is not kept. A file is
+// written under a name of its own and then renamed, so that a compiler that runs at
+// the same time never reads half of it.
+public void write_entries(ref Recall recall, ref Module module, ref List<String> typed, ref List<String> borrowed, ref List<bool> checked, ref str run) {
+    if !recall.on {
+        return;
+    }
+    int files = (ref recall.keys).len();
+    for (int f in 0..files) {
+        if !checked[f] {
+            continue;
+        }
+        mut List<int> items = new List<int>();
+        for (int i in 0..(ref module.items).len()) {
+            if !keeps_facts(ref module.items[i]) || file_at(ref module.file_starts, copy module.items[i].span.start) != f {
+                continue;
+            }
+            if i < (ref typed).len() && i < (ref borrowed).len() && (ref typed[i]).len() > 0 && (ref borrowed[i]).len() > 0 && (ref recall.item_keys[i]).len() > 0 {
+                (borrow items).push(copy i);
+            }
+        }
+        mut String out = new String("");
+        put_text(borrow out, "hkl-checked 2");
+        put_text(borrow out, ref recall.keys[f]);
+        put_int(borrow out, (ref items).len());
+        for (int k in 0..(ref items).len()) {
+            int item = copy items[k];
+            put_int(borrow out, copy item);
+            put_text(borrow out, ref recall.item_keys[item]);
+            mut List<bool> touched = no_touched(copy files);
+            touched_of(ref typed[item], borrow touched);
+            touched_of(ref borrowed[item], borrow touched);
+            mut int deps = 0;
+            for (int d in 0..files) {
+                if touched[d] {
+                    deps += 1;
+                }
+            }
+            put_int(borrow out, copy deps);
+            for (int d in 0..files) {
+                if touched[d] {
+                    put_int(borrow out, copy d);
+                    put_text(borrow out, ref recall.texts[d]);
+                }
+            }
+            put_text(borrow out, ref typed[item]);
+            put_text(borrow out, ref borrowed[item]);
+        }
+        put_text(borrow out, "end");
+        String path = entry_path(ref recall, copy f);
+        String made = format "{path}.{run}.tmp";
+        switch by write_file(ref made, ref out) {
+            ok => {
+                // Another compiler may have put one there since: this one is as good.
+                remove_file(ref path);
+                switch by rename(ref made, ref path) {
+                    ok => {}
+                    error why => { remove_file(ref made); }
+                }
+            }
+            error why => { remove_file(ref made); }
+        }
+    }
+}

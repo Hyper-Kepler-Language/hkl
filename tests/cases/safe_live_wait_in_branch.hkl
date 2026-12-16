@@ -1,0 +1,40 @@
+// A `live` that a task showed its value in can be named again once that task's group
+// was waited for on every path, and each round of a loop names its own element.
+import std::env;
+import std::io;
+import std::string;
+
+routine<int progress = 0> int work(copy int n) {
+    mut int total = 0;
+    for (int k in 0..1000) {
+        total += k % 7;
+        progress = copy k;
+    }
+    return total + n;
+}
+
+bool seldom() { return (ref args()).len() > 1000; }
+
+int main() {
+    live<int> slot;
+    group tasks;
+    invoke<slot> work(1) in tasks;
+    if seldom() {
+        wait tasks;
+    } else {
+        wait tasks;
+    }
+    invoke<slot> work(2) in tasks;
+    wait tasks;
+    invoke<slot> work(3) in tasks;
+    wait tasks;
+    println(ref format "{slot}");
+
+    live<int>[3] each;
+    for (int i in 0..3) {
+        invoke<each[i]> work(copy i) in tasks;
+    }
+    wait tasks;
+    println(ref format "{each[0]} {each[1]} {each[2]}");
+    return 0;
+}

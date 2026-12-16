@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/method_receiver_mode_errors.hkl:6:13: error: a variable must be passed with a mode: write `(ref text).len()` or `(borrow text).len()`
+   |
+ 6 |     int n = text.len();
+   |             ^^^^
+

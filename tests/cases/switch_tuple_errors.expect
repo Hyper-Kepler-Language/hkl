@@ -1,0 +1,33 @@
+check: 1
+--- messages
+tests/cases/switch_tuple_errors.hkl:7:12: error: not every case is handled: missing `(some _, none)`; add it or a `default` arm
+   |
+ 7 |     return switch by (a, b) {
+   |            ^^^^^^^^^^^^^^^^^^
+
+tests/cases/switch_tuple_errors.hkl:14:12: error: not every case is handled: missing `(true, false)`; add it or a `default` arm
+    |
+ 14 |     return switch by (a, b) {
+    |            ^^^^^^^^^^^^^^^^^^
+
+tests/cases/switch_tuple_errors.hkl:23:9: error: the parts of a tuple written after `switch by` are matched where they are, so no one name takes them all: give each part a pattern, as in `(x, y)`, or write `default`
+    |
+ 23 |         pair => 0,
+    |         ^^^^
+
+tests/cases/switch_tuple_errors.hkl:29:9: error: a `(int?, int?)` has 2 parts, but the pattern has 3
+    |
+ 29 |         (some x, some y, some z) => x,
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/switch_tuple_errors.hkl:36:9: error: a pattern in parentheses matches the parts of a tuple, but the value is a `int`
+    |
+ 36 |         (a, b) => a,
+    |         ^^^^^^
+
+tests/cases/switch_tuple_errors.hkl:46:34: error: a `String` cannot be taken out of a reference, because it owns a resource: use `deep`, or pass the reference on
+    |
+ 46 |         (some text, _) => { take(move text); }
+    |                                  ^^^^^^^^^
+
+6 errors

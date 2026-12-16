@@ -1,0 +1,7 @@
+public type Square {
+    public int side;
+}
+
+public int area(ref Square square) {
+    return square.side * square.side;
+}

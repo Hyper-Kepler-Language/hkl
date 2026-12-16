@@ -1,0 +1,5 @@
+// Dependencies that are written wrong: each is one error, and nothing is fetched.
+
+int main() {
+    return 0;
+}

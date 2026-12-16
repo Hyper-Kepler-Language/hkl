@@ -101,6 +101,12 @@ public List<Diag> library_problems(ref Module module, ref str name) {
                     (borrow taken).push(move c_name);
                 }
             }
+            ItemKind::Global decl => {
+                switch by decl.c_name {
+                    some c_name => { (borrow taken).push(new String(ref c_name)); }
+                    none => {}
+                }
+            }
             default => {}
         }
     }
@@ -132,6 +138,32 @@ public List<Diag> library_problems(ref Module module, ref str name) {
             default => {}
         }
     }
+    // A struct that an export takes or gives as a value is written into the header
+    // with its fields, or C could not make one or read one.
+    mut HeaderTypes types = new HeaderTypes(new Map<String, int>(), new List<int>(), false);
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Type decl => { (borrow types.declared).insert(new String(ref decl.name), copy i); }
+            ItemKind::Enum decl => { (borrow types.declared).insert(new String(ref decl.name), copy i); }
+            default => {}
+        }
+    }
+    for (int i in 0..(ref exports).len()) {
+        switch by module.items[exports[i].item].kind {
+            ItemKind::Fn decl => {
+                for (int k in 0..(ref decl.params).len()) {
+                    switch by decl.params[k].kind {
+                        ParamKind::Named (ty, param_name) => {
+                            hidden_struct(ref module, ref types, ref ty, ref exports[i].c_name, borrow out);
+                        }
+                        default => {}
+                    }
+                }
+                hidden_struct(ref module, ref types, ref decl.ret.ty, ref exports[i].c_name, borrow out);
+            }
+            default => {}
+        }
+    }
     for (int i in 0..(ref exports).len()) {
         ref Export one = ref exports[i];
         ref String c_name = ref one.c_name;
@@ -152,6 +184,38 @@ public List<Diag> library_problems(ref Module module, ref str name) {
         }
     }
     return out;
+}
+
+// Adds a problem to `out` when `ty`, a parameter or the result of the export `c_name`,
+// is a `type` that goes as a value but that the header cannot write with its fields:
+// one with generic arguments, or one whose fields are not all `public` values of C.
+private void hidden_struct(ref Module module, ref HeaderTypes types, ref Type ty, ref str c_name, borrow List<Diag> out) {
+    switch by ty.kind {
+        TypeKind::Path path => {
+            if is_extern_path(ref ty) || (ref path.segments).len() == 0 {
+                return;
+            }
+            ref String last = ref path.segments[(ref path.segments).len() - 1];
+            if !(ref types.declared).contains(ref last) {
+                return;
+            }
+            int item = copy (ref types.declared).at(ref last);
+            bool is_type = switch by module.items[item].kind {
+                ItemKind::Type decl => true,
+                default => false,
+            };
+            if !is_type {
+                return;
+            }
+            String shown = shown_name(ref last);
+            if own_declaration(ref module, ref types, ref ty) < 0 {
+                (borrow out).push(problem(ref format "the export `{c_name}` takes or gives a `{shown}` as a value, which the header cannot declare for C: it has generic arguments or is not of the library's own packages. Pass a `ptr` to it instead", copy ty.span));
+            } else if !open_struct(ref module, ref types, copy item) {
+                (borrow out).push(problem(ref format "the export `{c_name}` takes or gives a `{shown}` as a value, so C needs its fields: make every field `public`, each a value that C has", copy ty.span));
+            }
+        }
+        default => {}
+    }
 }
 
 // ----- the header -----
@@ -231,6 +295,15 @@ private bool open_struct(ref Module module, ref HeaderTypes types, copy int item
         default => {}
     }
     return false;
+}
+
+// `pack` and `align` of a `type`: 0 where it has none.
+private (int, int) layout_words(ref Module module, copy int item) {
+    switch by module.items[item].kind {
+        ItemKind::Type decl => { return (copy decl.pack, copy decl.align); }
+        default => {}
+    }
+    return (0, 0);
 }
 
 // Whether C has a value of this type, so that it can be a field of a struct C sees.
@@ -423,12 +496,26 @@ public String library_header(ref Module module, ref str name) {
             (borrow guard).push_byte('_');
         }
     }
+    // The name of the library in capitals: `MATHLIB_H`, `MATHLIB_ALIGNED`.
+    String upper = deep guard;
     (borrow guard).push_str("_H");
     mut String out = format "/* The exports of the library `{name}`, written by hklc. */\n\n#ifndef {guard}\n#define {guard}\n\n";
     if types.uses_bool {
         (borrow out).push_str("#include <stdbool.h>\n");
     }
     (borrow out).push_str("#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
+    // A type with `align` is aligned so by an attribute of the struct, which MSVC and
+    // the others write differently.
+    mut bool any_aligned = false;
+    for (int i in 0..(ref types.order).len()) {
+        int item = copy types.order[i];
+        if open_struct(ref module, ref types, copy item) && layout_words(ref module, copy item).1 > 0 {
+            any_aligned = true;
+        }
+    }
+    if any_aligned {
+        (borrow out).push_str(ref format "#if defined(_MSC_VER)\n#define {upper}_ALIGNED(bytes) __declspec(align(bytes))\n#else\n#define {upper}_ALIGNED(bytes) __attribute__((aligned(bytes)))\n#endif\n\n");
+    }
     // Enums with numbers: their type of number, and a name for every number.
     for (int i in 0..(ref types.order).len()) {
         int item = copy types.order[i];
@@ -477,12 +564,25 @@ public String library_header(ref Module module, ref str name) {
         switch by module.items[item].kind {
             ItemKind::Type decl => {
                 String type_name = shown_name(ref decl.name);
-                (borrow out).push_str(ref format "struct {type_name} {{\n");
+                // `pack` is C's `#pragma pack`, which every C compiler reads; `align` is
+                // the attribute of the struct.
+                if decl.pack > 0 {
+                    (borrow out).push_str(ref format "#pragma pack(push, {decl.pack})\n");
+                }
+                mut String aligned = new String("");
+                if decl.align > 0 {
+                    aligned = format "{upper}_ALIGNED({decl.align}) ";
+                }
+                (borrow out).push_str(ref format "struct {aligned}{type_name} {{\n");
                 for (int k in 0..(ref decl.fields).len()) {
                     String field = c_declaration(ref module, ref types, ref decl.fields[k].ty, ref decl.fields[k].name);
                     (borrow out).push_str(ref format "    {field};\n");
                 }
-                (borrow out).push_str("};\n\n");
+                (borrow out).push_str("};\n");
+                if decl.pack > 0 {
+                    (borrow out).push_str("#pragma pack(pop)\n");
+                }
+                (borrow out).push_str("\n");
             }
             default => {}
         }

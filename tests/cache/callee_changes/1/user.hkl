@@ -1,0 +1,10 @@
+// Keeps a reference into the list across a call of `helper`.
+import std::list;
+import helper;
+import state;
+
+public int sum_first() {
+    ref int first = ref numbers[0];
+    int more = helper();
+    return first + more;
+}

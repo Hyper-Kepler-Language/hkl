@@ -1,0 +1,42 @@
+// Variables of C: what is refused. Using one needs `unsafe`, its type is one that C
+// has, and C gives it its value.
+import std::io;
+import std::string;
+import std::list;
+
+type Holder {
+    List<int> items;
+}
+
+type Plain {
+    int32 x;
+    ptr<uint8> next;
+}
+
+extern "C" {
+    int32 counter;
+    Plain plain;
+    str text;
+    String owned;
+    List<int> numbers;
+    Holder holder;
+    int32? maybe;
+    char letter;
+    (int32, int32) pair;
+    function<int(copy int)> closure;
+    int32[] view;
+}
+
+routine int count_up() {
+    // A routine may use one in `unsafe`: C's variable is one for all tasks.
+    return unsafe { counter; } as int;
+}
+
+int main() {
+    int32 read = copy counter;
+    counter = 5;
+    ptr<int32> at = (ref counter) as ptr<int32>;
+    int32 x = copy plain.x;
+    int32 fine = unsafe { counter; };
+    return 0;
+}

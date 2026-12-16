@@ -1,0 +1,1668 @@
+// The packages of a program: their versions, the packages taken with git, and
+// `hkl.lock`.
+//
+// A dependency in `hkl.toml` is a directory (`mathlib = "../mathlib"`) or a package
+// taken with git at a version (`vulkan = { git = "https://...", version = "0.2" }`).
+// Before the modules of a program are read, the `hkl.toml` of every package it
+// reaches are read, and each package taken with git gets one version for the whole
+// program: the one `hkl.lock` names while it still fits, else the newest that every
+// package asking for it takes. A version is a tag `vMAJOR.MINOR.PATCH` of the
+// repository. git fetches the repository into the cache, and the tag's commit is
+// checked out there, once. `hkl.lock` keeps the version and the commit of each, so a
+// build with a lock and a filled cache starts no git and needs no network.
+
+import std::env;
+import std::fs;
+import std::io;
+import std::list;
+import std::process;
+import std::random;
+import std::string;
+import std::text;
+import digest;
+import load;
+
+// The name of the file that keeps the versions of the packages taken with git.
+private const str lock_name = "hkl.lock";
+
+// ----- versions -----
+
+// A version of a package: MAJOR.MINOR.PATCH, and for a pre-release what follows a
+// `-`, as in `1.0.0-rc.1`; an empty text for a release.
+public type Version {
+    public int major;
+    public int minor;
+    public int patch;
+    public String pre;
+}
+
+// One number of a version: digits, without a 0 in front of others. -1 if the text is
+// not one.
+private int version_number(ref str text) {
+    int size = (ref text).len();
+    if size == 0 || size > 9 || (size > 1 && (ref text).byte(0) == '0') {
+        return -1;
+    }
+    mut int value = 0;
+    for (int i in 0..size) {
+        uint8 b = (ref text).byte(copy i);
+        if b < '0' || b > '9' {
+            return -1;
+        }
+        value = value * 10 + ((b as int) - 48);
+    }
+    return value;
+}
+
+private bool all_digits(ref str text) {
+    for (int i in 0..(ref text).len()) {
+        uint8 b = (ref text).byte(copy i);
+        if b < '0' || b > '9' {
+            return false;
+        }
+    }
+    return (ref text).len() > 0;
+}
+
+// Whether a text is what follows the `-` of a pre-release: parts between dots, each
+// of letters, digits and `-`, and a part of digits without a 0 in front of others.
+private bool pre_release_fits(ref str text) {
+    if (ref text).len() == 0 {
+        return false;
+    }
+    List<str> parts = split(ref text, '.');
+    for (int i in 0..(ref parts).len()) {
+        str part = copy parts[i];
+        if (ref part).len() == 0 {
+            return false;
+        }
+        for (int k in 0..(ref part).len()) {
+            uint8 b = (ref part).byte(copy k);
+            bool fits = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-';
+            if !fits {
+                return false;
+            }
+        }
+        if all_digits(ref part) && (ref part).len() > 1 && (ref part).byte(0) == '0' {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Reads `MAJOR.MINOR.PATCH`, with a pre-release after a `-` if it is one. None if
+// the text is no version.
+public Version? parse_version(ref str text) {
+    mut str numbers = copy text;
+    mut str pre = "";
+    switch by find(ref text, "-") {
+        some at => {
+            numbers = text[0..at];
+            pre = text[(at + 1)..(ref text).len()];
+            if !pre_release_fits(ref pre) {
+                return none;
+            }
+        }
+        none => {}
+    }
+    List<str> parts = split(ref numbers, '.');
+    if (ref parts).len() != 3 {
+        return none;
+    }
+    int major = version_number(ref parts[0]);
+    int minor = version_number(ref parts[1]);
+    int patch = version_number(ref parts[2]);
+    if major < 0 || minor < 0 || patch < 0 {
+        return none;
+    }
+    return new Version(copy major, copy minor, copy patch, new String(ref pre));
+}
+
+// A version as it is written.
+public String version_text(ref Version version) {
+    int major = copy version.major;
+    int minor = copy version.minor;
+    int patch = copy version.patch;
+    if (ref version.pre).len() == 0 {
+        return format "{major}.{minor}.{patch}";
+    }
+    ref String pre = ref version.pre;
+    return format "{major}.{minor}.{patch}-{pre}";
+}
+
+private Version copy_version(ref Version version) {
+    return new Version(copy version.major, copy version.minor, copy version.patch, new String(ref version.pre));
+}
+
+private int compare_numbers(copy int a, copy int b) {
+    if a < b {
+        return -1;
+    }
+    if a > b {
+        return 1;
+    }
+    return 0;
+}
+
+// Two parts of pre-releases: numbers by their value, and before words; words byte by
+// byte.
+private int compare_pre_parts(ref str a, ref str b) {
+    bool a_number = all_digits(ref a);
+    bool b_number = all_digits(ref b);
+    if a_number && b_number {
+        // Without a 0 in front, the longer number is the larger one.
+        int by_length = compare_numbers((ref a).len(), (ref b).len());
+        if by_length != 0 {
+            return by_length;
+        }
+    } else if a_number {
+        return -1;
+    } else if b_number {
+        return 1;
+    }
+    int shorter = if (ref a).len() < (ref b).len() { (ref a).len(); } else { (ref b).len(); };
+    for (int i in 0..shorter) {
+        int by_byte = compare_numbers((ref a).byte(copy i) as int, (ref b).byte(copy i) as int);
+        if by_byte != 0 {
+            return by_byte;
+        }
+    }
+    return compare_numbers((ref a).len(), (ref b).len());
+}
+
+// -1, 0 or 1 as `a` comes before `b`, is the same, or comes after it. A pre-release
+// comes before the release with the same numbers; two pre-releases compare part by
+// part, and where all parts agree the one with fewer parts comes first.
+public int compare_versions(ref Version a, ref Version b) {
+    mut int by_number = compare_numbers(copy a.major, copy b.major);
+    if by_number == 0 {
+        by_number = compare_numbers(copy a.minor, copy b.minor);
+    }
+    if by_number == 0 {
+        by_number = compare_numbers(copy a.patch, copy b.patch);
+    }
+    if by_number != 0 {
+        return by_number;
+    }
+    bool a_pre = (ref a.pre).len() > 0;
+    bool b_pre = (ref b.pre).len() > 0;
+    if !a_pre || !b_pre {
+        if a_pre {
+            return -1;
+        }
+        if b_pre {
+            return 1;
+        }
+        return 0;
+    }
+    List<str> a_parts = split(ref a.pre, '.');
+    List<str> b_parts = split(ref b.pre, '.');
+    int shorter = if (ref a_parts).len() < (ref b_parts).len() { (ref a_parts).len(); } else { (ref b_parts).len(); };
+    for (int i in 0..shorter) {
+        int by_part = compare_pre_parts(ref a_parts[i], ref b_parts[i]);
+        if by_part != 0 {
+            return by_part;
+        }
+    }
+    return compare_numbers((ref a_parts).len(), (ref b_parts).len());
+}
+
+// What a dependency asks of the version of a package, as `version = "0.2"` writes it:
+// the versions from the one written on, up to the next one that changes its first
+// number that is not 0. "1.2" takes 1.2.0 up to 2.0.0, without 2.0.0; "0.2" takes
+// 0.2.0 up to 0.3.0; "0.0.3" takes only 0.0.3; "1" takes 1.0.0 up to 2.0.0.
+public type Requirement {
+    // The first version it takes.
+    public Version lowest;
+    // The first version above it that it no longer takes.
+    public Version below;
+}
+
+// Reads a version requirement: MAJOR, MAJOR.MINOR or MAJOR.MINOR.PATCH, the last
+// also with a pre-release. None if the text is no requirement.
+public Requirement? parse_requirement(ref str text) {
+    mut str numbers = copy text;
+    mut str pre = "";
+    switch by find(ref text, "-") {
+        some at => {
+            numbers = text[0..at];
+            pre = text[(at + 1)..(ref text).len()];
+            if !pre_release_fits(ref pre) {
+                return none;
+            }
+        }
+        none => {}
+    }
+    List<str> parts = split(ref numbers, '.');
+    int count = (ref parts).len();
+    if count < 1 || count > 3 || ((ref pre).len() > 0 && count != 3) {
+        return none;
+    }
+    mut List<int> values = new List<int>();
+    for (int i in 0..count) {
+        int value = version_number(ref parts[i]);
+        if value < 0 {
+            return none;
+        }
+        (borrow values).push(copy value);
+    }
+    while (ref values).len() < 3 {
+        (borrow values).push(0);
+    }
+    int major = copy values[0];
+    int minor = copy values[1];
+    int patch = copy values[2];
+    Version lowest = new Version(copy major, copy minor, copy patch, new String(ref pre));
+    mut Version below = new Version(major + 1, 0, 0, new String(""));
+    if major == 0 && count >= 2 {
+        if minor > 0 || count == 2 {
+            below = new Version(0, minor + 1, 0, new String(""));
+        } else {
+            below = new Version(0, 0, patch + 1, new String(""));
+        }
+    }
+    return new Requirement(move lowest, move below);
+}
+
+// Whether a requirement takes a version. A pre-release is taken only by a
+// requirement that names a pre-release of the same MAJOR.MINOR.PATCH.
+public bool requirement_takes(ref Requirement requirement, ref Version version) {
+    if compare_versions(ref version, ref requirement.lowest) < 0 || compare_versions(ref version, ref requirement.below) >= 0 {
+        return false;
+    }
+    if (ref version.pre).len() == 0 {
+        return true;
+    }
+    ref Version lowest = ref requirement.lowest;
+    return (ref lowest.pre).len() > 0 && lowest.major == version.major && lowest.minor == version.minor && lowest.patch == version.patch;
+}
+
+// ----- hkl.toml -----
+
+// What `hkl.toml` says about a package's name, its version and its dependencies.
+public type Manifest {
+    // Whether the package has an `hkl.toml`.
+    public bool found;
+    // What `name = "..."` says, or an empty text.
+    public String name;
+    // What `version = "..."` says, or an empty text.
+    public String version;
+    public List<DependencySpec> dependencies;
+    // What is wrong in it, each a whole message.
+    public List<String> errors;
+}
+
+// A dependency as `hkl.toml` writes it: a directory, or a package taken with git.
+public type DependencySpec {
+    public String name;
+    // The directory as written, or an empty text.
+    public String path;
+    // The repository, or an empty text.
+    public String git;
+    // With `git`: the version requirement as written.
+    public String version;
+}
+
+// A line without its comment: what follows a `#` outside quotes.
+private str without_comment(ref str line) {
+    mut bool quoted = false;
+    for (int i in 0..(ref line).len()) {
+        uint8 b = (ref line).byte(copy i);
+        if b == '"' {
+            quoted = !quoted;
+        } else if b == '#' && !quoted {
+            return line[0..i];
+        }
+    }
+    return line;
+}
+
+private int skip_blanks(ref str text, copy int at) {
+    mut int i = copy at;
+    while i < (ref text).len() && ((ref text).byte(copy i) == ' ' || (ref text).byte(copy i) == '\t') {
+        i += 1;
+    }
+    return i;
+}
+
+// Reads the text in quotes whose opening quote is at `at` into `out`, as it is
+// written. Gives the place after the closing quote, or -1 if there is none.
+private int read_quoted(ref str text, copy int at, borrow String out) {
+    mut int i = at + 1;
+    while i < (ref text).len() {
+        uint8 b = (ref text).byte(copy i);
+        if b == '"' {
+            return i + 1;
+        }
+        (borrow out).push_byte(copy b);
+        i += 1;
+    }
+    return -1;
+}
+
+// The text of a value that is one text in quotes, `"..."`, and nothing else.
+private String? quoted_value(ref str value) {
+    if (ref value).len() == 0 || (ref value).byte(0) != '"' {
+        return none;
+    }
+    mut String out = new String("");
+    int after = read_quoted(ref value, 0, borrow out);
+    if after != (ref value).len() {
+        return none;
+    }
+    return out;
+}
+
+// One `key = "text"` of a table written on one line.
+private type Pair {
+    String key;
+    String text;
+}
+
+// The pairs of `{ key = "text", key = "text" }`, or none if the value is written
+// otherwise.
+private List<Pair>? inline_table(ref str value) {
+    int size = (ref value).len();
+    if size < 2 || (ref value).byte(0) != '{' || (ref value).byte(size - 1) != '}' {
+        return none;
+    }
+    str inside = value[1..(size - 1)];
+    int end = (ref inside).len();
+    mut List<Pair> out = new List<Pair>();
+    mut int i = skip_blanks(ref inside, 0);
+    while i < end {
+        int key_start = copy i;
+        while i < end {
+            uint8 b = (ref inside).byte(copy i);
+            if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-') {
+                break;
+            }
+            i += 1;
+        }
+        if i == key_start {
+            return none;
+        }
+        str key = inside[key_start..i];
+        i = skip_blanks(ref inside, copy i);
+        if i >= end || (ref inside).byte(copy i) != '=' {
+            return none;
+        }
+        i = skip_blanks(ref inside, i + 1);
+        if i >= end || (ref inside).byte(copy i) != '"' {
+            return none;
+        }
+        mut String text = new String("");
+        int after = read_quoted(ref inside, copy i, borrow text);
+        if after < 0 {
+            return none;
+        }
+        (borrow out).push(new Pair(new String(ref key), move text));
+        i = skip_blanks(ref inside, copy after);
+        if i < end {
+            if (ref inside).byte(copy i) != ',' {
+                return none;
+            }
+            i = skip_blanks(ref inside, i + 1);
+            if i >= end {
+                return none;
+            }
+        }
+    }
+    return out;
+}
+
+// Reads what `hkl.toml` in a directory says about the package's name, version and
+// dependencies, and checks how they are written. A directory without `hkl.toml` has
+// none of them.
+public Manifest read_manifest(ref str root) {
+    String toml = join_path(ref root, "hkl.toml");
+    mut Manifest out = new Manifest(false, new String(""), new String(""), new List<DependencySpec>(), new List<String>());
+    mut String text = new String("");
+    if !read_into(ref toml, borrow text) {
+        return out;
+    }
+    out.found = true;
+    mut String section = new String("");
+    List<str> lines = split(ref text, '\n');
+    for (int i in 0..(ref lines).len()) {
+        str line = trim(ref without_comment(ref lines[i]));
+        if (ref line).len() > 0 && (ref line).byte(0) == '[' && !contains(ref line, "=") {
+            section = new String(ref line);
+            continue;
+        }
+        mut int equals = -1;
+        switch by find(ref line, "=") {
+            some at => { equals = copy at; }
+            none => {}
+        }
+        if equals < 0 {
+            continue;
+        }
+        str key = trim(line[0..equals]);
+        str value = trim(line[(equals + 1)..(ref line).len()]);
+        // `name` and `version`, at the top or under `[package]`.
+        bool package_part = (ref section).len() == 0 || (ref section).equals("[package]");
+        if package_part && key == "name" {
+            switch by quoted_value(ref value) {
+                some found => { out.name = move found; }
+                none => {}
+            }
+            continue;
+        }
+        if package_part && key == "version" {
+            switch by quoted_value(ref value) {
+                some found => {
+                    switch by parse_version(ref found) {
+                        some version => { out.version = move found; }
+                        none => {
+                            (borrow out.errors).push(format "`version = \"{found}\"` in `{toml}` is no version: it is MAJOR.MINOR.PATCH, as in \"1.2.0\", and a pre-release has more after a `-`, as in \"1.2.0-rc.1\"");
+                        }
+                    }
+                }
+                none => {
+                    (borrow out.errors).push(format "`version` in `{toml}` is a text in quotes, as in `version = \"1.2.0\"`, not `{value}`");
+                }
+            }
+            continue;
+        }
+        if (ref section).equals("[dependencies]") {
+            read_dependency(ref key, ref value, ref toml, borrow out);
+        }
+    }
+    return out;
+}
+
+// What a dependency looks like, for the messages about one that is written otherwise.
+private const str dependency_forms = "a dependency is a directory, `name = \"../name\"` or `name = { path = \"../name\" }`, or a package taken with git, `name = { git = \"https://...\", version = \"1.0\" }`";
+
+// Reads one line under `[dependencies]` into the manifest.
+private void read_dependency(ref str name, ref str value, ref str toml, borrow Manifest out) {
+    mut String path = new String("");
+    mut String git = new String("");
+    mut String version = new String("");
+    mut bool has_path = false;
+    mut bool has_git = false;
+    mut bool has_version = false;
+    switch by quoted_value(ref value) {
+        some found => {
+            path = move found;
+            has_path = true;
+        }
+        none => {
+            switch by inline_table(ref value) {
+                some pairs => {
+                    for (int i in 0..(ref pairs).len()) {
+                        ref Pair pair = ref pairs[i];
+                        ref String key = ref pair.key;
+                        mut bool twice = false;
+                        if (ref key).equals("path") {
+                            twice = copy has_path;
+                            has_path = true;
+                            path = new String(ref pair.text);
+                        } else if (ref key).equals("git") {
+                            twice = copy has_git;
+                            has_git = true;
+                            git = new String(ref pair.text);
+                        } else if (ref key).equals("version") {
+                            twice = copy has_version;
+                            has_version = true;
+                            version = new String(ref pair.text);
+                        } else {
+                            (borrow out.errors).push(format "`{key}` in the dependency `{name}` of `{toml}` is no key of a dependency: {dependency_forms}");
+                            return;
+                        }
+                        if twice {
+                            (borrow out.errors).push(format "the dependency `{name}` of `{toml}` has `{key}` twice");
+                            return;
+                        }
+                    }
+                }
+                none => {
+                    (borrow out.errors).push(format "the dependency `{name}` of `{toml}` is written `{value}`: {dependency_forms}");
+                    return;
+                }
+            }
+        }
+    }
+    if has_path && (has_git || has_version) {
+        (borrow out.errors).push(format "the dependency `{name}` of `{toml}` has `path` with `git` or `version`: {dependency_forms}");
+        return;
+    }
+    if has_version && !has_git {
+        (borrow out.errors).push(format "the dependency `{name}` of `{toml}` has `version` without `git`: a version is a tag of a repository, and a directory is used as it is");
+        return;
+    }
+    if has_git && !has_version {
+        (borrow out.errors).push(format "the dependency `{name}` of `{toml}` is taken with git and has no `version`: add the versions it works with, as in `version = \"1.0\"`; each is a tag `v1.0.0`, `v1.0.1`, ... of the repository");
+        return;
+    }
+    if !has_path && !has_git {
+        (borrow out.errors).push(format "the dependency `{name}` of `{toml}` names nothing: {dependency_forms}");
+        return;
+    }
+    if has_git {
+        String wrong = address_problem(ref git);
+        if (ref wrong).len() > 0 {
+            (borrow out.errors).push(format "`git = \"{git}\"` of the dependency `{name}` in `{toml}` {wrong}");
+            return;
+        }
+        switch by parse_requirement(ref version) {
+            some found => {}
+            none => {
+                (borrow out.errors).push(format "`version = \"{version}\"` of the dependency `{name}` in `{toml}` is no version requirement: it is MAJOR, MAJOR.MINOR or MAJOR.MINOR.PATCH, as in \"0.2\", which takes 0.2.0 and the later versions before 0.3.0, and a pre-release is named in full, as in \"1.2.0-rc.1\"");
+                return;
+            }
+        }
+    }
+    // A later entry with the same name replaces an earlier one.
+    mut int existing = -1;
+    for (int k in 0..(ref out.dependencies).len()) {
+        if (ref out.dependencies[k].name).equals(ref name) {
+            existing = copy k;
+        }
+    }
+    if existing >= 0 {
+        (borrow out.dependencies).remove(copy existing);
+    }
+    (borrow out.dependencies).push(new DependencySpec(new String(ref name), move path, move git, move version));
+}
+
+// What is wrong with the address of a repository, or an empty text. git is asked
+// over `https://` or `ssh://` only, and `file://` for a repository on this machine:
+// these are the ways that authenticate the other end or need none. `http://` and
+// `git://` do not, and others, like `ext::`, start programs.
+private String address_problem(ref str url) {
+    for (int i in 0..(ref url).len()) {
+        uint8 b = (ref url).byte(copy i);
+        if b <= ' ' || b == '"' || b == '\\' {
+            return new String("has a sign that an address does not have");
+        }
+    }
+    if starts_with(ref url, "https://") || starts_with(ref url, "ssh://") || starts_with(ref url, "file://") {
+        int scheme = switch by find(ref url, "://") {
+            some at => at + 3,
+            none => 0,
+        };
+        if (ref url).len() > scheme {
+            return new String("");
+        }
+        return new String("names no repository");
+    }
+    if contains(ref url, "@") && contains(ref url, ":") && !contains(ref url, "://") {
+        return new String("is written the way of scp: write it with `ssh://`, as in `ssh://git@github.com/owner/repository`");
+    }
+    return new String("is no address git is asked here: it starts with `https://` or `ssh://`, or `file://` for a repository on this machine");
+}
+
+// The address of a repository as the packages of a program are told apart by: without
+// a `/` or `.git` at its end.
+private String plain_address(ref str url) {
+    mut str out = copy url;
+    while ends_with(ref out, "/") {
+        out = out[0..((ref out).len() - 1)];
+    }
+    if ends_with(ref out, ".git") {
+        out = out[0..((ref out).len() - 4)];
+    }
+    return new String(ref out);
+}
+
+// The last part of the address of a repository, with only the signs a name of a
+// file may have: what its directory in the cache is called.
+private String address_name(ref str url) {
+    String plain = plain_address(ref url);
+    str whole = (ref plain).as_str();
+    mut int from = 0;
+    for (int i in 0..(ref whole).len()) {
+        uint8 b = (ref whole).byte(copy i);
+        if b == '/' || b == ':' {
+            from = i + 1;
+        }
+    }
+    mut String out = new String("");
+    for (int i in from..(ref whole).len()) {
+        uint8 b = (ref whole).byte(copy i);
+        bool fits = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '.';
+        if fits {
+            (borrow out).push_byte(copy b);
+        } else {
+            (borrow out).push_byte('_');
+        }
+    }
+    if (ref out).len() == 0 || (ref out).as_str().byte(0) == '.' {
+        return format "package{out}";
+    }
+    return out;
+}
+
+// ----- the cache -----
+
+// Where temporary files go, for a cache that has no other place.
+private String temp_place() {
+    if on_windows() {
+        switch by env_var("TEMP") {
+            some found => { return found; }
+            none => {}
+        }
+        switch by env_var("TMP") {
+            some found => { return found; }
+            none => {}
+        }
+        return new String(".");
+    }
+    switch by env_var("TMPDIR") {
+        some found => {
+            if (ref found).len() > 0 {
+                return found;
+            }
+        }
+        none => {}
+    }
+    return new String("/tmp");
+}
+
+// Where compiled units are kept: what `HKL_CACHE` names, else a directory of the
+// user's, `%LOCALAPPDATA%\hkl\cache` on Windows and `$XDG_CACHE_HOME/hkl` or
+// `~/.cache/hkl` elsewhere. It is shared by every program, so the units of the
+// standard library are compiled once on a machine. The packages taken with git are
+// kept in it too, in `git`.
+public String cache_dir() {
+    switch by env_var("HKL_CACHE") {
+        some found => {
+            if (ref found).len() > 0 {
+                return found;
+            }
+        }
+        none => {}
+    }
+    if on_windows() {
+        switch by env_var("LOCALAPPDATA") {
+            some found => {
+                if (ref found).len() > 0 {
+                    return format "{found}\\hkl\\cache";
+                }
+            }
+            none => {}
+        }
+        String temp = temp_place();
+        return format "{temp}\\hkl-cache";
+    }
+    switch by env_var("XDG_CACHE_HOME") {
+        some found => {
+            if (ref found).len() > 0 {
+                return format "{found}/hkl";
+            }
+        }
+        none => {}
+    }
+    switch by env_var("HOME") {
+        some found => {
+            if (ref found).len() > 0 {
+                return format "{found}/.cache/hkl";
+            }
+        }
+        none => {}
+    }
+    return new String("/tmp/hkl-cache");
+}
+
+// Where the packages taken with git are kept: `git` in the cache.
+private String git_dir() {
+    return join_path(ref slashes(ref cache_dir()), "git");
+}
+
+// The repository in the cache into which git fetches the tags of a package: a bare
+// one, one for every address.
+private String repository_dir(ref str url) {
+    String plain = plain_address(ref url);
+    String name = address_name(ref url);
+    String key = short_digest(ref plain);
+    return join_path(ref git_dir(), ref format "repos/{name}-{key}");
+}
+
+// The directory in the cache that holds a package at a commit. Its last part is the
+// name of the repository, which the package is known by if its `hkl.toml` gives it
+// no name.
+private String checkout_dir(ref str url, ref str commit) {
+    String name = address_name(ref url);
+    return join_path(ref git_dir(), ref format "checkouts/{commit}/{name}");
+}
+
+// ----- git -----
+
+// What a run of git came to.
+private type GitRun {
+    // False if git could not be started.
+    bool started;
+    int code;
+    String output;
+    // What it wrote to its error output.
+    String said;
+}
+
+private GitRun! git_finished(ref Command command) {
+    mut Process process = (ref command).start()?;
+    mut ProcessOutput from = (borrow process).take_output()?;
+    String output = (borrow from).read_text()?;
+    mut ProcessOutput errors = (borrow process).take_error()?;
+    String said = (borrow errors).read_text()?;
+    int code = (borrow process).join()?;
+    return new GitRun(true, copy code, move output, move said);
+}
+
+// Runs git with these arguments and waits for it. `index` is the file git keeps its
+// index in, if one is needed.
+private GitRun run_git(ref List<String> arguments, ref str index) {
+    mut Command command = new Command("git");
+    for (int i in 0..(ref arguments).len()) {
+        (borrow command).argument(ref arguments[i]);
+    }
+    // git asks nobody for a name or a password: a repository it cannot reach is an
+    // error.
+    (borrow command).variable("GIT_TERMINAL_PROMPT", "0");
+    if (ref index).len() > 0 {
+        (borrow command).variable("GIT_INDEX_FILE", ref index);
+    }
+    (borrow command).input(Stream::Discard);
+    (borrow command).output(Stream::Pipe);
+    (borrow command).error(Stream::Pipe);
+    switch by git_finished(ref command) {
+        ok finished => { return finished; }
+        error problem => {}
+    }
+    return new GitRun(false, -1, new String(""), new String(""));
+}
+
+// The words of a text with blanks between them.
+private List<String> words(ref str spaced) {
+    mut List<String> out = new List<String>();
+    List<str> parts = split(ref spaced, ' ');
+    for (int i in 0..(ref parts).len()) {
+        if (ref parts[i]).len() > 0 {
+            (borrow out).push(new String(ref parts[i]));
+        }
+    }
+    return out;
+}
+
+// The arguments of git for the repository of an address in the cache, followed by
+// the words of `spaced`.
+private List<String> in_repository(ref str url, ref str spaced) {
+    String repository = repository_dir(ref url);
+    mut List<String> out = new List<String>();
+    (borrow out).push(format "--git-dir={repository}");
+    List<String> more = words(ref spaced);
+    for (int i in 0..(ref more).len()) {
+        (borrow out).push(new String(ref more[i]));
+    }
+    return out;
+}
+
+// What git wrote to its error output about why it stopped: its first line that
+// starts with `fatal:` or `error:`, without that word, else its last line that
+// says something.
+private String last_said(ref str said) {
+    mut String out = new String("");
+    List<str> lines = split(ref said, '\n');
+    for (int i in 0..(ref lines).len()) {
+        str line = trim(ref lines[i]);
+        if starts_with(ref line, "fatal:") || starts_with(ref line, "error:") {
+            // Both words with their colon have six letters.
+            return new String(ref trim(line[6..(ref line).len()]));
+        }
+        if (ref line).len() > 0 {
+            out = new String(ref line);
+        }
+    }
+    return out;
+}
+
+private const str git_missing = "packages are taken with the program `git`, and it cannot be started: install git, or put it on `PATH`";
+
+// What went wrong in a run of git, as a message, or an empty text.
+private String git_problem(ref GitRun run, ref str doing) {
+    if !run.started {
+        return new String(git_missing);
+    }
+    if run.code == 0 {
+        return new String("");
+    }
+    String said = last_said(ref run.said);
+    if (ref said).len() == 0 {
+        int code = copy run.code;
+        return format "{doing} failed: git ended with exit code {code}";
+    }
+    return format "{doing} failed: {said}";
+}
+
+// A tag of a repository that is a version: `v1.2.3`.
+private type Tagged {
+    Version version;
+    String commit;
+}
+
+// What is known of the repositories during one resolution.
+private type Resolver {
+    Fetching fetching;
+    // With `Fetching::Newest`: the dependencies that are to take their newest
+    // versions; none for all.
+    List<String> names;
+    // What `hkl.lock` says.
+    List<Locked> lock;
+    // The repositories whose tags were fetched by this resolution.
+    List<String> fetched;
+    // The repositories whose entry in the lock is not used, by `hklc update`.
+    List<String> unlocked;
+    List<String> errors;
+}
+
+// Fetches every tag of a repository into the cache, once in a resolution. Gives
+// what went wrong, or an empty text.
+private String fetch_tags(ref str url, borrow Resolver resolver) {
+    String plain = plain_address(ref url);
+    if (ref resolver.fetched).contains(ref plain) {
+        return new String("");
+    }
+    String repository = repository_dir(ref url);
+    if !file_exists(ref join_path(ref repository, "HEAD")) {
+        switch by create_dir_all(ref repository) {
+            ok => {}
+            error problem => {}
+        }
+        mut List<String> init = words("init --bare -q");
+        (borrow init).push(new String(ref repository));
+        GitRun made = run_git(ref init, "");
+        String wrong = git_problem(ref made, ref format "making a repository in the cache at `{repository}`");
+        if (ref wrong).len() > 0 {
+            return wrong;
+        }
+    }
+    mut List<String> fetching = in_repository(ref url, "fetch -q --force --prune");
+    (borrow fetching).push(new String(ref url));
+    (borrow fetching).push(new String("+refs/tags/*:refs/tags/*"));
+    GitRun fetched = run_git(ref fetching, "");
+    String wrong = git_problem(ref fetched, ref format "fetching `{url}`");
+    if (ref wrong).len() > 0 {
+        return wrong;
+    }
+    (borrow resolver.fetched).push(move plain);
+    return new String("");
+}
+
+// The tags of a repository in the cache that are versions, from the oldest version
+// to the newest.
+private List<Tagged> version_tags(ref str url, borrow String problem) {
+    mut List<Tagged> out = new List<Tagged>();
+    mut List<String> listing = in_repository(ref url, "for-each-ref");
+    (borrow listing).push(new String("--format=%(refname) %(objectname) %(*objectname)"));
+    (borrow listing).push(new String("refs/tags"));
+    GitRun listed = run_git(ref listing, "");
+    String wrong = git_problem(ref listed, ref format "reading the tags of `{url}`");
+    if (ref wrong).len() > 0 {
+        (borrow problem).push_str(ref wrong);
+        return out;
+    }
+    List<str> lines = split(ref listed.output, '\n');
+    for (int i in 0..(ref lines).len()) {
+        List<str> fields = split(ref trim(ref lines[i]), ' ');
+        if (ref fields).len() < 2 || !starts_with(ref fields[0], "refs/tags/v") {
+            continue;
+        }
+        str name = fields[0][11..(ref fields[0]).len()];
+        switch by parse_version(ref name) {
+            some version => {
+                // An annotated tag points at a tag object; the commit is behind it.
+                mut str commit = copy fields[1];
+                if (ref fields).len() >= 3 && (ref fields[2]).len() > 0 {
+                    commit = copy fields[2];
+                }
+                // In order, from the oldest version on.
+                mut int at = (ref out).len();
+                while at > 0 && compare_versions(ref out[at - 1].version, ref version) > 0 {
+                    at -= 1;
+                }
+                (borrow out).insert(copy at, new Tagged(move version, new String(ref commit)));
+            }
+            none => {}
+        }
+    }
+    return out;
+}
+
+// Whether the repository in the cache has a commit.
+private bool has_commit(ref str url, ref str commit) {
+    String repository = repository_dir(ref url);
+    if !file_exists(ref join_path(ref repository, "HEAD")) {
+        return false;
+    }
+    String object = format "{commit}^{{commit}}";
+    mut List<String> asked = in_repository(ref url, "cat-file -e");
+    (borrow asked).push(move object);
+    GitRun found = run_git(ref asked, "");
+    return found.started && found.code == 0;
+}
+
+// A text that no other run of the compiler makes.
+private String run_mark() {
+    uint64 bits = switch by system_seed() {
+        ok found => found,
+        error problem => 0,
+    };
+    return format "{bits}";
+}
+
+// The directory of a package at a commit, checked out into the cache if it is not
+// there yet. Gives an empty text and says why in `problem` if that cannot be done.
+// `version` and `name` are for the messages.
+private String check_out(ref str url, ref str commit, ref str version, ref str name, borrow Resolver resolver, borrow String problem) {
+    String dir = checkout_dir(ref url, ref commit);
+    if is_dir(ref dir) {
+        return dir;
+    }
+    if resolver.fetching == Fetching::Offline {
+        (borrow problem).push_str(ref format "`{name}` {version} from `{url}` is not in the cache yet: `hklc check` fetches it");
+        return new String("");
+    }
+    if !has_commit(ref url, ref commit) {
+        String wrong = fetch_tags(ref url, borrow resolver);
+        if (ref wrong).len() > 0 {
+            (borrow problem).push_str(ref wrong);
+            return new String("");
+        }
+    }
+    if !has_commit(ref url, ref commit) {
+        // A commit that no tag points at any more, but that the repository may still
+        // have.
+        mut List<String> one = in_repository(ref url, "fetch -q");
+        (borrow one).push(new String(ref url));
+        (borrow one).push(new String(ref commit));
+        run_git(ref one, "");
+    }
+    if !has_commit(ref url, ref commit) {
+        (borrow problem).push_str(ref format "`hkl.lock` takes `{name}` {version} from `{url}` at the commit {commit}, which the repository does not have: `hklc update {name}` takes a version it has");
+        return new String("");
+    }
+    // Checked out beside the place it is meant for, and then given its name, so that
+    // compilers that run at the same time never see half of it.
+    String mark = run_mark();
+    String part = format "{dir}.part-{mark}";
+    String index = format "{part}.index";
+    switch by create_dir_all(ref part) {
+        ok => {}
+        error failed => {
+            (borrow problem).push_str(ref format "cannot make the directory `{part}` in the cache");
+            return new String("");
+        }
+    }
+    String work = format "--work-tree={part}";
+    // The files are taken as the repository has them, the same on every system.
+    mut List<String> checkout = in_repository(ref url, "-c core.autocrlf=false checkout -q -f");
+    (borrow checkout).insert(1, new String(ref work));
+    (borrow checkout).push(new String(ref commit));
+    (borrow checkout).push(new String("--"));
+    (borrow checkout).push(new String("."));
+    GitRun made = run_git(ref checkout, ref index);
+    remove_file(ref index);
+    String wrong = git_problem(ref made, ref format "checking out `{url}` at {commit}");
+    if (ref wrong).len() > 0 {
+        switch by remove_dir_all(ref part) {
+            ok => {}
+            error failed => {}
+        }
+        (borrow problem).push_str(ref wrong);
+        return new String("");
+    }
+    switch by rename(ref part, ref dir) {
+        ok => {}
+        error failed => {
+            // Another compiler was quicker.
+            switch by remove_dir_all(ref part) {
+                ok => {}
+                error gone => {}
+            }
+        }
+    }
+    if !is_dir(ref dir) {
+        (borrow problem).push_str(ref format "cannot put `{url}` at {commit} into the cache at `{dir}`");
+        return new String("");
+    }
+    return dir;
+}
+
+// ----- hkl.lock -----
+
+// What `hkl.lock` says about one package taken with git.
+private type Locked {
+    String url;
+    String version;
+    String commit;
+}
+
+private bool is_commit(ref str text) {
+    if (ref text).len() != 40 && (ref text).len() != 64 {
+        return false;
+    }
+    for (int i in 0..(ref text).len()) {
+        uint8 b = (ref text).byte(copy i);
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Reads `hkl.lock`. A lock that is not there has no entries.
+private List<Locked> read_lock(ref str path, borrow List<String> errors) {
+    mut List<Locked> out = new List<Locked>();
+    mut String text = new String("");
+    if !read_into(ref path, borrow text) {
+        return out;
+    }
+    String damaged = format "`{path}` is damaged: `hklc update` writes it anew";
+    List<str> lines = split(ref text, '\n');
+    for (int i in 0..(ref lines).len()) {
+        str line = trim(ref without_comment(ref lines[i]));
+        if (ref line).len() == 0 {
+            continue;
+        }
+        if line == "[[package]]" {
+            (borrow out).push(new Locked(new String(""), new String(""), new String("")));
+            continue;
+        }
+        mut int equals = -1;
+        switch by find(ref line, "=") {
+            some at => { equals = copy at; }
+            none => {}
+        }
+        int count = (ref out).len();
+        if equals < 0 || count == 0 {
+            (borrow errors).push(new String(ref damaged));
+            return out;
+        }
+        str key = trim(line[0..equals]);
+        mut String value = new String("");
+        switch by quoted_value(ref trim(line[(equals + 1)..(ref line).len()])) {
+            some found => { value = move found; }
+            none => {
+                (borrow errors).push(new String(ref damaged));
+                return out;
+            }
+        }
+        if key == "git" {
+            out[count - 1].url = move value;
+        } else if key == "version" {
+            out[count - 1].version = move value;
+        } else if key == "commit" {
+            out[count - 1].commit = move value;
+        } else {
+            (borrow errors).push(new String(ref damaged));
+            return out;
+        }
+    }
+    mut bool whole = true;
+    for (int i in 0..(ref out).len()) {
+        ref Locked entry = ref out[i];
+        bool version_fits = switch by parse_version(ref entry.version) {
+            some found => true,
+            none => false,
+        };
+        if (ref entry.url).len() == 0 || !version_fits || !is_commit(ref entry.commit) {
+            whole = false;
+        }
+    }
+    if !whole {
+        (borrow errors).push(new String(ref damaged));
+    }
+    return out;
+}
+
+// The text of `hkl.lock` for these packages, in the order of their addresses.
+private String lock_text(ref List<Chosen> chosen) {
+    mut List<int> order = new List<int>();
+    for (int i in 0..(ref chosen).len()) {
+        mut int at = (ref order).len();
+        while at > 0 && text_after(ref chosen[order[at - 1]].url, ref chosen[i].url) {
+            at -= 1;
+        }
+        (borrow order).insert(copy at, copy i);
+    }
+    mut String out = new String("# The version and the commit of every package of this program that is taken\n# with git. hklc writes this file; `hklc update` takes the newest versions that fit.\n");
+    for (int k in 0..(ref order).len()) {
+        ref Chosen entry = ref chosen[order[k]];
+        ref String url = ref entry.url;
+        String version = version_text(ref entry.version);
+        ref String commit = ref entry.commit;
+        (borrow out).push_str(ref format "\n[[package]]\ngit = \"{url}\"\nversion = \"{version}\"\ncommit = \"{commit}\"\n");
+    }
+    return out;
+}
+
+// Whether `a` comes after `b`, byte by byte.
+private bool text_after(ref str a, ref str b) {
+    int shorter = if (ref a).len() < (ref b).len() { (ref a).len(); } else { (ref b).len(); };
+    for (int i in 0..shorter) {
+        uint8 x = (ref a).byte(copy i);
+        uint8 y = (ref b).byte(copy i);
+        if x != y {
+            return x > y;
+        }
+    }
+    return (ref a).len() > (ref b).len();
+}
+
+// ----- the graph of packages -----
+
+// How the packages taken with git are found.
+public enum Fetching {
+    // With what `hkl.lock` and the cache have: git is not started and nothing is
+    // written. The language server reads packages this way.
+    Offline,
+    // What is missing is fetched, and `hkl.lock` is written when it changes: what
+    // `check` and a build do.
+    Missing,
+    // The newest versions that fit are taken anew, for all packages or for those
+    // named: `hklc update`.
+    Newest,
+}
+
+// The packages of a program, each with the directories of its dependencies.
+public type PackageGraph {
+    public List<PackageNode> nodes;
+    public List<String> errors;
+    // The packages that have a version, as `--verbose` shows them.
+    public List<String> versions;
+    // What changed in `hkl.lock`, one line each.
+    public List<String> changes;
+    // The names that the packages import their packages taken with git with.
+    public List<String> git_names;
+}
+
+public type PackageNode {
+    // The directory of the package.
+    public String root;
+    public List<DependencyRoot> dependencies;
+}
+
+// A dependency of a package, by the name the package imports it with, and its
+// directory. The directory of a package taken with git is in the cache.
+public type DependencyRoot {
+    public String name;
+    public String root;
+}
+
+// A package taken with git, as some package asks for it.
+private type Asked {
+    // The address, as the packages are told apart by.
+    String url;
+    // The address as written.
+    String written;
+    // The name the package that asks imports it with.
+    String name;
+    String requirement;
+    // Who asks, for the messages: "`app`", "`render` 1.0.0".
+    String asker;
+}
+
+// The version a package taken with git has in the program.
+private type Chosen {
+    String url;
+    // The address as written, which git is given.
+    String written;
+    Version version;
+    String commit;
+    // Where it is checked out.
+    String root;
+}
+
+private Chosen copy_chosen(ref Chosen chosen) {
+    return new Chosen(new String(ref chosen.url), new String(ref chosen.written), copy_version(ref chosen.version), new String(ref chosen.commit), new String(ref chosen.root));
+}
+
+private int chosen_index(ref List<Chosen> chosen, ref str url) {
+    for (int i in 0..(ref chosen).len()) {
+        if chosen[i].url == url {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// The packages reached from the main package with the versions chosen so far, and
+// what they ask for.
+private type Walk {
+    List<PackageNode> nodes;
+    List<Asked> asked;
+    List<String> versions;
+}
+
+// Whether a path lies inside a directory, or is it.
+private bool inside(ref str path, ref str dir) {
+    String plain_path_text = plain_path(ref slashes(ref path));
+    String plain_dir = plain_path(ref slashes(ref dir));
+    if plain_path_text == plain_dir {
+        return true;
+    }
+    return starts_with(ref plain_path_text, ref format "{plain_dir}/");
+}
+
+// Reads the `hkl.toml` of every package that is reached from the main package: those
+// of directories, and of the packages taken with git at the versions chosen so far.
+private Walk walk(ref str main_root, ref List<Chosen> chosen, borrow Resolver resolver) {
+    mut Walk out = new Walk(new List<PackageNode>(), new List<Asked>(), new List<String>());
+    mut List<String> roots = new List<String>();
+    // For each package: the address it is taken from with git, or an empty text.
+    mut List<String> urls = new List<String>();
+    mut List<String> seen = new List<String>();
+    (borrow roots).push(new String(ref main_root));
+    (borrow urls).push(new String(""));
+    (borrow seen).push(plain_path(ref slashes(ref main_root)));
+    mut int next = 0;
+    while next < (ref roots).len() {
+        String root = new String(ref roots[next]);
+        String url = new String(ref urls[next]);
+        next += 1;
+        Manifest manifest = read_manifest(ref root);
+        String toml = join_path(ref root, "hkl.toml");
+        for (int i in 0..(ref manifest.errors).len()) {
+            (borrow resolver.errors).push(new String(ref manifest.errors[i]));
+        }
+        mut String asker = format "`{toml}`";
+        if (ref manifest.name).len() > 0 {
+            ref String name = ref manifest.name;
+            asker = format "`{name}`";
+            if (ref manifest.version).len() > 0 {
+                ref String version = ref manifest.version;
+                asker = format "`{name}` {version}";
+            }
+        }
+        if (ref url).len() > 0 {
+            ref Chosen taken = ref chosen[chosen_index(ref chosen, ref url)];
+            String version = version_text(ref taken.version);
+            ref String written = ref taken.written;
+            if !manifest.found {
+                (borrow resolver.errors).push(format "the tag v{version} of `{written}` has no `hkl.toml`: a package taken with git has one at the top of its repository, with `version = \"{version}\"`");
+            } else if (ref manifest.version).len() == 0 {
+                (borrow resolver.errors).push(format "the tag v{version} of `{written}` is for version {version}, and its `hkl.toml` names no version: it says `version = \"{version}\"` under `[package]`");
+            } else {
+                switch by parse_version(ref manifest.version) {
+                    some declared => {
+                        if compare_versions(ref declared, ref taken.version) != 0 {
+                            ref String said = ref manifest.version;
+                            (borrow resolver.errors).push(format "the tag v{version} of `{written}` is for version {version}, and its `hkl.toml` says `version = \"{said}\"`");
+                        }
+                    }
+                    none => {}
+                }
+            }
+            String short = new String(taken.commit[0..12]);
+            mut String shown = new String(ref manifest.name);
+            if (ref shown).len() == 0 {
+                shown = address_name(ref url);
+            }
+            (borrow out.versions).push(format "{shown} {version} from {written} at {short}");
+        } else if next == 1 && (ref manifest.version).len() > 0 {
+            mut String shown = new String(ref manifest.name);
+            if (ref shown).len() == 0 {
+                shown = new String("the main package");
+            }
+            ref String version = ref manifest.version;
+            (borrow out.versions).push(format "{shown} {version}");
+        }
+        mut PackageNode node = new PackageNode(new String(ref root), new List<DependencyRoot>());
+        for (int i in 0..(ref manifest.dependencies).len()) {
+            ref DependencySpec spec = ref manifest.dependencies[i];
+            mut String dependency_root = new String("");
+            mut String dependency_url = new String("");
+            if (ref spec.git).len() == 0 {
+                dependency_root = join_path(ref root, ref spec.path);
+                if (ref url).len() > 0 && !inside(ref dependency_root, ref root) {
+                    ref String name = ref spec.name;
+                    (borrow resolver.errors).push(format "the dependency `{name}` of `{toml}` is a directory outside its package, which is taken with git from `{url}`: the dependencies of such a package are taken with git too, or lie inside it");
+                    continue;
+                }
+            } else {
+                dependency_url = plain_address(ref spec.git);
+                (borrow out.asked).push(new Asked(new String(ref dependency_url), new String(ref spec.git), new String(ref spec.name), new String(ref spec.version), new String(ref asker)));
+                if resolver.fetching == Fetching::Newest && ((ref resolver.names).len() == 0 || (ref resolver.names).contains(ref spec.name)) && !(ref resolver.unlocked).contains(ref dependency_url) {
+                    (borrow resolver.unlocked).push(new String(ref dependency_url));
+                }
+                int at = chosen_index(ref chosen, ref dependency_url);
+                if at >= 0 {
+                    dependency_root = new String(ref chosen[at].root);
+                }
+            }
+            (borrow node.dependencies).push(new DependencyRoot(new String(ref spec.name), new String(ref dependency_root)));
+            if (ref dependency_root).len() == 0 {
+                continue;
+            }
+            String key = plain_path(ref slashes(ref dependency_root));
+            if !(ref seen).contains(ref key) {
+                (borrow seen).push(move key);
+                (borrow roots).push(move dependency_root);
+                (borrow urls).push(move dependency_url);
+            }
+        }
+        (borrow out.nodes).push(move node);
+    }
+    return out;
+}
+
+// The versions in a list of tags, for the messages: "v0.1.0, v0.2.0".
+private String tag_list(ref List<Tagged> tags) {
+    if (ref tags).len() == 0 {
+        return new String("it has no tag `vMAJOR.MINOR.PATCH`");
+    }
+    mut String out = new String("its tags are ");
+    for (int i in 0..(ref tags).len()) {
+        if i > 0 {
+            (borrow out).push_str(", ");
+        }
+        String version = version_text(ref tags[i].version);
+        (borrow out).push_str(ref format "v{version}");
+    }
+    return out;
+}
+
+// Whether every package that asks for a repository takes a version.
+private bool all_take(ref List<Asked> asked, ref List<int> asking, ref Version version) {
+    for (int i in 0..(ref asking).len()) {
+        ref Asked one = ref asked[asking[i]];
+        switch by parse_requirement(ref one.requirement) {
+            some requirement => {
+                if !requirement_takes(ref requirement, ref version) {
+                    return false;
+                }
+            }
+            none => { return false; }
+        }
+    }
+    return true;
+}
+
+// Chooses the version of one repository that the packages in `asking` ask for:
+// the one chosen before while it fits, else the one `hkl.lock` names while it fits,
+// else the newest tag that fits. Gives false after an error.
+private bool choose(ref List<Asked> asked, ref List<int> asking, ref List<Chosen> chosen, borrow Resolver resolver, borrow List<Chosen> into, borrow bool changed) {
+    ref Asked first = ref asked[asking[0]];
+    ref String url = ref first.url;
+    ref String written = ref first.written;
+    ref String name = ref first.name;
+    int before = chosen_index(ref chosen, ref url);
+    if before >= 0 && all_take(ref asked, ref asking, ref chosen[before].version) {
+        (borrow into).push(copy_chosen(ref chosen[before]));
+        return true;
+    }
+    mut String problem = new String("");
+    // The version in the lock, while all who ask for the package take it.
+    mut String locked_version = new String("");
+    mut String locked_commit = new String("");
+    if !(ref resolver.unlocked).contains(ref url) {
+        for (int i in 0..(ref resolver.lock).len()) {
+            ref Locked entry = ref resolver.lock[i];
+            if plain_address(ref entry.url) == url {
+                locked_version = new String(ref entry.version);
+                locked_commit = new String(ref entry.commit);
+            }
+        }
+    }
+    if (ref locked_commit).len() > 0 {
+        switch by parse_version(ref locked_version) {
+            some version => {
+                if all_take(ref asked, ref asking, ref version) {
+                    String root = check_out(ref written, ref locked_commit, ref locked_version, ref name, borrow resolver, borrow problem);
+                    if (ref problem).len() > 0 {
+                        (borrow resolver.errors).push(move problem);
+                        return false;
+                    }
+                    (borrow into).push(new Chosen(new String(ref url), new String(ref written), move version, move locked_commit, move root));
+                    changed = true;
+                    return true;
+                }
+            }
+            none => {}
+        }
+    }
+    if resolver.fetching == Fetching::Offline {
+        (borrow resolver.errors).push(format "`hkl.lock` has no version of `{name}` from `{written}` that fits `hkl.toml`: `hklc check` takes one");
+        return false;
+    }
+    String wrong = fetch_tags(ref written, borrow resolver);
+    if (ref wrong).len() > 0 {
+        (borrow resolver.errors).push(move wrong);
+        return false;
+    }
+    List<Tagged> tags = version_tags(ref written, borrow problem);
+    if (ref problem).len() > 0 {
+        (borrow resolver.errors).push(move problem);
+        return false;
+    }
+    mut int best = -1;
+    for (int i in 0..(ref tags).len()) {
+        if all_take(ref asked, ref asking, ref tags[i].version) {
+            best = copy i;
+        }
+    }
+    if best < 0 {
+        String listed = tag_list(ref tags);
+        if (ref asking).len() == 1 {
+            ref String requirement = ref first.requirement;
+            ref String asker = ref first.asker;
+            (borrow resolver.errors).push(format "no tag of `{written}` is a version that {asker} takes for `{name}` with `version = \"{requirement}\"`: {listed}");
+        } else {
+            mut String who = new String("");
+            for (int i in 0..(ref asking).len()) {
+                ref Asked one = ref asked[asking[i]];
+                ref String asker = ref one.asker;
+                ref String requirement = ref one.requirement;
+                ref String one_name = ref one.name;
+                if i > 0 {
+                    (borrow who).push_str(", ");
+                }
+                (borrow who).push_str(ref format "{asker} asks for `{one_name}` \"{requirement}\"");
+            }
+            (borrow resolver.errors).push(format "no version of `{written}` fits all that ask for it: {who}; {listed}");
+        }
+        return false;
+    }
+    ref Tagged tag = ref tags[best];
+    String version = version_text(ref tag.version);
+    String root = check_out(ref written, ref tag.commit, ref version, ref name, borrow resolver, borrow problem);
+    if (ref problem).len() > 0 {
+        (borrow resolver.errors).push(move problem);
+        return false;
+    }
+    (borrow into).push(new Chosen(new String(ref url), new String(ref written), copy_version(ref tag.version), new String(ref tag.commit), move root));
+    changed = true;
+    return true;
+}
+
+// The packages of the program whose main package is in `main_root`, with the
+// directory of every dependency: those of directories as they are, those taken with
+// git checked out in the cache at the version the program takes. With
+// `Fetching::Missing` and `Fetching::Newest`, `hkl.lock` is written when it changes.
+public PackageGraph package_graph(ref str main_root, copy Fetching fetching, ref List<String> names) {
+    mut List<String> unlock_names = new List<String>();
+    for (int i in 0..(ref names).len()) {
+        (borrow unlock_names).push(new String(ref names[i]));
+    }
+    mut Resolver resolver = new Resolver(copy fetching, move unlock_names, new List<Locked>(), new List<String>(), new List<String>(), new List<String>());
+    String lock_path = join_path(ref main_root, lock_name);
+    mut List<String> lock_errors = new List<String>();
+    resolver.lock = read_lock(ref lock_path, borrow lock_errors);
+    mut PackageGraph out = new PackageGraph(new List<PackageNode>(), new List<String>(), new List<String>(), new List<String>(), new List<String>());
+    // `hklc update` writes a damaged lock anew.
+    if (ref lock_errors).len() > 0 && !(fetching == Fetching::Newest && (ref names).len() == 0) {
+        out.errors = move lock_errors;
+        return out;
+    }
+    mut List<Chosen> chosen = new List<Chosen>();
+    mut int rounds = 0;
+    while true {
+        mut Walk found = walk(ref main_root, ref chosen, borrow resolver);
+        out.nodes = replace(borrow found.nodes, new List<PackageNode>());
+        out.versions = replace(borrow found.versions, new List<String>());
+        out.git_names = new List<String>();
+        for (int i in 0..(ref found.asked).len()) {
+            if !(ref out.git_names).contains(ref found.asked[i].name) {
+                (borrow out.git_names).push(new String(ref found.asked[i].name));
+            }
+        }
+        if (ref resolver.errors).len() > 0 {
+            break;
+        }
+        // Every repository that is asked for, in the order it is first asked for.
+        mut List<Chosen> next = new List<Chosen>();
+        mut bool changed = false;
+        mut List<String> done = new List<String>();
+        for (int i in 0..(ref found.asked).len()) {
+            ref String url = ref found.asked[i].url;
+            if (ref done).contains(ref url) {
+                continue;
+            }
+            (borrow done).push(new String(ref url));
+            mut List<int> asking = new List<int>();
+            for (int k in i..(ref found.asked).len()) {
+                if found.asked[k].url == url {
+                    (borrow asking).push(copy k);
+                }
+            }
+            if !choose(ref found.asked, ref asking, ref chosen, borrow resolver, borrow next, borrow changed) {
+                break;
+            }
+        }
+        if (ref resolver.errors).len() > 0 {
+            break;
+        }
+        if !changed && (ref next).len() == (ref chosen).len() {
+            break;
+        }
+        chosen = move next;
+        rounds += 1;
+        // Each round only moves a package to a version that all who ask for it now
+        // take; a program whose packages keep asking for others is stopped.
+        if rounds > 50 {
+            (borrow resolver.errors).push(new String("the versions of the packages taken with git do not settle: each version that is chosen makes another package ask for something else"));
+            break;
+        }
+    }
+    if (ref resolver.errors).len() > 0 {
+        out.errors = replace(borrow resolver.errors, new List<String>());
+        return out;
+    }
+    if fetching == Fetching::Offline {
+        return out;
+    }
+    // What changed against the lock.
+    for (int i in 0..(ref chosen).len()) {
+        ref Chosen now = ref chosen[i];
+        String version = version_text(ref now.version);
+        ref String written = ref now.written;
+        mut bool known = false;
+        for (int k in 0..(ref resolver.lock).len()) {
+            ref Locked old = ref resolver.lock[k];
+            if plain_address(ref old.url) == now.url {
+                known = true;
+                if old.commit != now.commit {
+                    ref String old_version = ref old.version;
+                    (borrow out.changes).push(format "{written}: {old_version} -> {version}");
+                }
+            }
+        }
+        if !known {
+            (borrow out.changes).push(format "{written}: {version}");
+        }
+    }
+    for (int k in 0..(ref resolver.lock).len()) {
+        ref Locked old = ref resolver.lock[k];
+        if chosen_index(ref chosen, ref plain_address(ref old.url)) < 0 {
+            ref String old_url = ref old.url;
+            ref String old_version = ref old.version;
+            (borrow out.changes).push(format "{old_url}: {old_version} is no longer used");
+        }
+    }
+    // `hkl.lock` is written when the program takes packages with git, or had a lock.
+    mut String before = new String("");
+    bool had_lock = read_into(ref lock_path, borrow before);
+    if (ref chosen).len() > 0 || had_lock {
+        String text = lock_text(ref chosen);
+        if !(ref before).equals(ref text) {
+            switch by write_file(ref lock_path, ref text) {
+                ok => {}
+                error problem => {
+                    (borrow out.errors).push(format "cannot write `{lock_path}`");
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// The dependencies of a package of the graph, with their directories. A package that
+// the graph does not have, as after an error, has those of its `hkl.toml` that are
+// directories.
+public List<DependencyRoot> dependencies_of(ref PackageGraph graph, ref str root) {
+    mut List<DependencyRoot> out = new List<DependencyRoot>();
+    String key = plain_path(ref slashes(ref root));
+    for (int i in 0..(ref graph.nodes).len()) {
+        ref PackageNode node = ref graph.nodes[i];
+        if plain_path(ref slashes(ref node.root)) == key {
+            for (int k in 0..(ref node.dependencies).len()) {
+                ref DependencyRoot dependency = ref node.dependencies[k];
+                if (ref dependency.root).len() > 0 {
+                    (borrow out).push(new DependencyRoot(new String(ref dependency.name), new String(ref dependency.root)));
+                }
+            }
+            return out;
+        }
+    }
+    Manifest manifest = read_manifest(ref root);
+    for (int i in 0..(ref manifest.dependencies).len()) {
+        ref DependencySpec spec = ref manifest.dependencies[i];
+        if (ref spec.git).len() == 0 {
+            (borrow out).push(new DependencyRoot(new String(ref spec.name), join_path(ref root, ref spec.path)));
+        }
+    }
+    return out;
+}
+
+// `update`: takes the newest versions that fit for the packages taken with git, for
+// all of them or for the dependencies called `name`, and writes them to `hkl.lock`.
+// It works on the package of the current directory: the nearest one, going up, with
+// an `hkl.toml`.
+public int update_command(ref str name) {
+    mut String here = new String(".");
+    switch by current_dir() {
+        ok found => { here = slashes(ref found); }
+        error problem => {}
+    }
+    String root = package_root(ref here);
+    if !file_exists(ref join_path(ref root, "hkl.toml")) {
+        eprintln("error: `hklc update` works on the package of the current directory, and there is no `hkl.toml` here or above");
+        return 1;
+    }
+    mut List<String> names = new List<String>();
+    if (ref name).len() > 0 {
+        (borrow names).push(new String(ref name));
+    }
+    PackageGraph graph = package_graph(ref root, Fetching::Newest, ref names);
+    for (int i in 0..(ref graph.errors).len()) {
+        ref String message = ref graph.errors[i];
+        eprintln(ref format "error: {message}");
+    }
+    if (ref graph.errors).len() > 0 {
+        return 1;
+    }
+    if (ref name).len() > 0 && !(ref graph.git_names).contains(ref new String(ref name)) {
+        eprintln(ref format "error: no package of the program imports a package taken with git as `{name}`");
+        return 1;
+    }
+    String lock = join_path(ref root, lock_name);
+    if (ref graph.changes).len() == 0 {
+        println(ref format "`{lock}` is up to date");
+        return 0;
+    }
+    for (int i in 0..(ref graph.changes).len()) {
+        println(ref graph.changes[i]);
+    }
+    return 0;
+}

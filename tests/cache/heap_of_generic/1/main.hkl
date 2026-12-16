@@ -1,0 +1,18 @@
+import std::io;
+import lib;
+
+type View {
+    str text;
+}
+
+extend View with Named {
+    int size(ref self) {
+        return (ref self.text).len();
+    }
+}
+
+int main() {
+    print_int(boxed(new View("four")));
+    println("");
+    return 0;
+}

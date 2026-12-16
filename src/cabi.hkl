@@ -1,0 +1,575 @@
+// How a struct goes to a function of C and comes back from one: the calling
+// convention of C on each system and processor that hkl builds for.
+//
+// A number or a pointer goes the same way in C and in hkl, and LLVM places it. A
+// struct does not: each convention says whether it goes in registers, and in which,
+// or in memory. LLVM leaves that to the compiler of the language, so this file does
+// what clang does for C, and says it in the types of LLVM that clang uses:
+//
+// - x64 Linux and macOS (System V): a struct of up to 16 bytes is taken as one or two
+//   pieces of 8 bytes. A piece with only numbers with a fraction in it goes in a
+//   register for those (`double`, `float`, `<2 x float>`), any other in a register
+//   for whole numbers (`i64`, `ptr`, or a smaller whole number at the end). A larger
+//   struct, one with a field that is not where its alignment puts it, and one for
+//   which the registers have run out go on the stack (`byval`). A result that does
+//   not go in registers is written where a pointer passed first says (`sret`).
+// - x64 Windows: a struct of 1, 2, 4 or 8 bytes goes as a whole number of that size;
+//   any other as a pointer to a copy that the caller makes, and as a result through
+//   `sret`.
+// - arm64 (Linux, macOS, Windows): a struct of one to four numbers with a fraction of
+//   one type and nothing else goes in registers for those (`[4 x float]`). Another of
+//   up to 16 bytes goes in one or two registers for whole numbers; a larger one as a
+//   pointer to a copy that the caller makes, and as a result through `sret`. Linux
+//   aligns such a struct on the stack to 8 bytes at least (`alignstack`) and looks at
+//   the alignment of a struct without what the struct itself asks for; macOS and
+//   Windows use the alignment as it is.
+
+import std::list;
+import std::string;
+
+// What a number or a pointer in a struct is, for the convention.
+public const int leaf_whole = 0;
+public const int leaf_pointer = 1;
+public const int leaf_fraction = 2;
+
+// One number or pointer in a struct, where it is in the struct.
+public type CLeaf {
+    public int offset;
+    public int size;
+    public int kind;
+}
+
+// A struct as the convention sees it: the numbers and pointers in it, in the order of
+// their places, how large it is and how it is aligned. `natural_align` is the
+// alignment its fields give it, without what the struct itself asks for.
+public type CShape {
+    public List<CLeaf> leaves;
+    public int size;
+    public int align;
+    public int natural_align;
+}
+
+// The conventions.
+public const int convention_none = 0;
+// x64 Linux and macOS.
+public const int convention_system_v = 1;
+// x64 Windows.
+public const int convention_windows_x64 = 2;
+// arm64 Linux.
+public const int convention_arm64 = 3;
+// arm64 macOS.
+public const int convention_apple_arm64 = 4;
+// arm64 Windows.
+public const int convention_windows_arm64 = 5;
+
+// How a parameter goes to C.
+// As it is: a number or a pointer.
+public const int pass_plain = 0;
+// In registers: the parts, each read from its place in the struct.
+public const int pass_parts = 1;
+// A pointer to a copy that the caller makes.
+public const int pass_copy = 2;
+// A copy on the stack (`byval`).
+public const int pass_stack = 3;
+
+public type CPass {
+    public int how;
+    // `pass_parts`: the type of LLVM of each part, and where it starts in the struct.
+    public List<String> parts;
+    public List<int> offsets;
+    // `pass_parts`: what is written after the type of each part (`alignstack(8)`).
+    public String attribute;
+    // `pass_stack`: how the copy on the stack is aligned.
+    public int align;
+}
+
+// How a result comes back from C.
+// As it is: a number, a pointer, or nothing.
+public const int give_plain = 0;
+// In registers: `ll`, read as a whole from the start of the struct.
+public const int give_parts = 1;
+// Written where a pointer passed in front of the other parameters says (`sret`).
+public const int give_memory = 2;
+
+public type CGive {
+    public int how;
+    public String ll;
+    // `give_memory`: how the place is aligned.
+    public int align;
+}
+
+// A parameter or the result, as the convention needs to know it: a struct with its
+// shape, or something else, which counts as one register for whole numbers or, with
+// `fraction`, for numbers with a fraction.
+public type CValue {
+    public bool is_struct;
+    public CShape shape;
+    public bool fraction;
+}
+
+// How a whole function is called.
+public type CPlan {
+    public CGive result;
+    public List<CPass> params;
+    // Empty, or why the convention cannot pass one of these.
+    public String problem;
+}
+
+extend CLeaf with Deepcopy auto;
+extend CShape with Deepcopy auto;
+extend CPass with Deepcopy auto;
+extend CGive with Deepcopy auto;
+extend CValue with Deepcopy auto;
+
+// A value that is not a struct.
+public CValue c_plain(copy bool fraction) {
+    return new CValue(false, new CShape(new List<CLeaf>(), 0, 1, 1), copy fraction);
+}
+
+public CValue c_struct(move CShape shape) {
+    return new CValue(true, move shape, false);
+}
+
+private CPass plain_pass() {
+    return new CPass(pass_plain, new List<String>(), new List<int>(), new String(""), 0);
+}
+
+private CPass one_part(ref str part, ref str attribute) {
+    mut List<String> parts = new List<String>();
+    (borrow parts).push(new String(ref part));
+    mut List<int> offsets = new List<int>();
+    (borrow offsets).push(0);
+    return new CPass(pass_parts, move parts, move offsets, new String(ref attribute), 0);
+}
+
+private CPass copy_pass() {
+    return new CPass(pass_copy, new List<String>(), new List<int>(), new String(""), 0);
+}
+
+private CPass stack_pass(copy int align) {
+    return new CPass(pass_stack, new List<String>(), new List<int>(), new String(""), copy align);
+}
+
+private CGive give(copy int how, ref str ll, copy int align) {
+    return new CGive(copy how, new String(ref ll), copy align);
+}
+
+private int round_to(copy int size, copy int align) {
+    return (size + align - 1) / align * align;
+}
+
+// The convention, by the system and the processor: "windows", "linux" or "macos", and
+// "x64" or "arm64". None for a processor that is not known.
+public int c_convention(ref str system, ref str processor) {
+    if processor == "x64" {
+        return if system == "windows" { convention_windows_x64; } else { convention_system_v; };
+    }
+    if processor == "arm64" {
+        if system == "windows" {
+            return convention_windows_arm64;
+        }
+        return if system == "macos" { convention_apple_arm64; } else { convention_arm64; };
+    }
+    return convention_none;
+}
+
+// How C passes the parameters and the result of a function, in a convention. `pointer`
+// is how a pointer is written in the LLVM of the program (`ptr` or `i8*`).
+public CPlan c_plan(copy int convention, ref CValue result, ref List<CValue> params, ref str pointer) {
+    mut List<CPass> passes = new List<CPass>();
+    for (int i in 0..(ref params).len()) {
+        (borrow passes).push(plain_pass());
+    }
+    mut CPlan plan = new CPlan(give(give_plain, "", 0), move passes, new String(""));
+    if convention == convention_none {
+        plan.problem = new String("the processor is not known");
+        return plan;
+    }
+    for (int i in 0..(ref params).len()) {
+        if params[i].is_struct {
+            String wrong = shape_problem(ref params[i].shape);
+            if (ref wrong).len() > 0 {
+                plan.problem = move wrong;
+                return plan;
+            }
+        }
+    }
+    if result.is_struct {
+        String wrong = shape_problem(ref result.shape);
+        if (ref wrong).len() > 0 {
+            plan.problem = move wrong;
+            return plan;
+        }
+    }
+    if convention == convention_system_v {
+        return system_v_plan(ref result, ref params, ref pointer);
+    }
+    if convention == convention_windows_x64 {
+        if result.is_struct {
+            plan.result = windows_x64_give(ref result.shape);
+        }
+        for (int i in 0..(ref params).len()) {
+            if params[i].is_struct {
+                plan.params[i] = windows_x64_pass(ref params[i].shape);
+            }
+        }
+        return plan;
+    }
+    if result.is_struct {
+        plan.result = arm64_give(ref result.shape);
+    }
+    for (int i in 0..(ref params).len()) {
+        if params[i].is_struct {
+            plan.params[i] = arm64_pass(copy convention, ref params[i].shape);
+        }
+    }
+    return plan;
+}
+
+// What no convention here takes: a struct without anything in it.
+private String shape_problem(ref CShape shape) {
+    if shape.size == 0 || (ref shape.leaves).len() == 0 {
+        return new String("a struct without fields");
+    }
+    return new String("");
+}
+
+// ----- x64 Windows -----
+
+private bool register_sized(copy int size) {
+    return size == 1 || size == 2 || size == 4 || size == 8;
+}
+
+private CPass windows_x64_pass(ref CShape shape) {
+    if register_sized(copy shape.size) {
+        int bits = shape.size * 8;
+        return one_part(ref format "i{bits}", "");
+    }
+    return copy_pass();
+}
+
+private CGive windows_x64_give(ref CShape shape) {
+    if register_sized(copy shape.size) {
+        int bits = shape.size * 8;
+        return give(give_parts, ref format "i{bits}", 0);
+    }
+    return give(give_memory, "", copy shape.align);
+}
+
+// ----- arm64 -----
+
+// The number of numbers with a fraction of a homogeneous aggregate, and their size (4
+// or 8): one to four of one type, side by side, and nothing else. (0, 0) for any other
+// struct.
+private (int, int) homogeneous(ref CShape shape) {
+    int count = (ref shape.leaves).len();
+    if count == 0 || count > 4 {
+        return (0, 0);
+    }
+    int each = copy shape.leaves[0].size;
+    if each != 4 && each != 8 {
+        return (0, 0);
+    }
+    for (int i in 0..count) {
+        ref CLeaf leaf = ref shape.leaves[i];
+        if leaf.kind != leaf_fraction || leaf.size != each || leaf.offset != i * each {
+            return (0, 0);
+        }
+    }
+    if count * each != shape.size {
+        return (0, 0);
+    }
+    return (copy count, copy each);
+}
+
+private str fraction_ll(copy int size) {
+    return if size == 4 { "float"; } else { "double"; };
+}
+
+private CPass arm64_pass(copy int convention, ref CShape shape) {
+    (int, int) found = homogeneous(ref shape);
+    if found.0 > 0 {
+        int count = copy found.0;
+        str each = fraction_ll(copy found.1);
+        // Linux aligns it on the stack to 8 bytes at least, or 16.
+        mut String attribute = new String("");
+        if convention == convention_arm64 {
+            int least = if shape.natural_align >= 16 { 16; } else { 8; };
+            attribute = format "alignstack({least})";
+        }
+        return one_part(ref format "[{count} x {each}]", ref attribute);
+    }
+    if shape.size > 16 {
+        return copy_pass();
+    }
+    // Linux looks at the alignment that the fields give; the others at all of it.
+    int align = if convention == convention_arm64 { copy shape.natural_align; } else { copy shape.align; };
+    int unit = if align >= 16 { 16; } else { 8; };
+    int rounded = round_to(copy shape.size, copy unit);
+    int bits = unit * 8;
+    if rounded == unit {
+        return one_part(ref format "i{bits}", "");
+    }
+    int count = rounded / unit;
+    return one_part(ref format "[{count} x i{bits}]", "");
+}
+
+private CGive arm64_give(ref CShape shape) {
+    (int, int) found = homogeneous(ref shape);
+    if found.0 > 0 {
+        str each = fraction_ll(copy found.1);
+        mut String ll = new String("{ ");
+        for (int i in 0..found.0) {
+            if i > 0 {
+                (borrow ll).push_str(", ");
+            }
+            (borrow ll).push_str(ref each);
+        }
+        (borrow ll).push_str(" }");
+        return give(give_parts, ref ll, 0);
+    }
+    if shape.size > 16 {
+        return give(give_memory, "", copy shape.align);
+    }
+    if shape.size <= 8 {
+        int bits = shape.size * 8;
+        return give(give_parts, ref format "i{bits}", 0);
+    }
+    if shape.align < 16 {
+        return give(give_parts, "[2 x i64]", 0);
+    }
+    return give(give_parts, "i128", 0);
+}
+
+// ----- x64 Linux and macOS -----
+
+private const int class_none = 0;
+private const int class_integer = 1;
+private const int class_sse = 2;
+private const int class_memory = 3;
+
+// The class of each of the two pieces of 8 bytes of a struct.
+private (int, int) classes(ref CShape shape) {
+    if shape.size > 16 {
+        return (class_memory, class_memory);
+    }
+    mut int low = class_none;
+    mut int high = class_none;
+    for (int i in 0..(ref shape.leaves).len()) {
+        ref CLeaf leaf = ref shape.leaves[i];
+        // A field that is not where its alignment would put it (a packed struct).
+        if leaf.offset % leaf.size != 0 {
+            return (class_memory, class_memory);
+        }
+        int kind = if leaf.kind == leaf_fraction { class_sse; } else { class_integer; };
+        if leaf.offset < 8 {
+            low = merged(copy low, copy kind);
+        } else {
+            high = merged(copy high, copy kind);
+        }
+    }
+    return (copy low, copy high);
+}
+
+private int merged(copy int a, copy int b) {
+    if a == class_none {
+        return b;
+    }
+    if a == class_integer || b == class_integer {
+        return class_integer;
+    }
+    return class_sse;
+}
+
+// Whether a number or a pointer of the struct has a byte in `from` up to `to`.
+private bool has_data(ref CShape shape, copy int from, copy int to) {
+    for (int i in 0..(ref shape.leaves).len()) {
+        ref CLeaf leaf = ref shape.leaves[i];
+        if leaf.offset < to && leaf.offset + leaf.size > from {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The leaf that starts at `offset`, or -1.
+private int leaf_at(ref CShape shape, copy int offset) {
+    for (int i in 0..(ref shape.leaves).len()) {
+        if shape.leaves[i].offset == offset {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// The register for whole numbers that the piece at `offset` goes in, as clang writes
+// it: the pointer or the number that fills it, a smaller number with nothing after it
+// in the piece, or a whole number as large as what is left of the struct.
+private String integer_part(ref CShape shape, copy int offset, ref str pointer) {
+    int at = leaf_at(ref shape, copy offset);
+    if at >= 0 {
+        ref CLeaf leaf = ref shape.leaves[at];
+        if leaf.kind == leaf_pointer {
+            return new String(ref pointer);
+        }
+        if leaf.kind == leaf_whole {
+            int bits = leaf.size * 8;
+            if leaf.size == 8 || !has_data(ref shape, offset + leaf.size, offset + 8) {
+                return format "i{bits}";
+            }
+        }
+    }
+    mut int left = shape.size - offset;
+    if left > 8 {
+        left = 8;
+    }
+    int bits = left * 8;
+    return format "i{bits}";
+}
+
+// The register for numbers with a fraction that the piece at `offset` goes in:
+// `double`, `float`, or two `float`s.
+private String sse_part(ref CShape shape, copy int offset) {
+    mut int left = shape.size - offset;
+    if left > 8 {
+        left = 8;
+    }
+    int at = leaf_at(ref shape, copy offset);
+    if at < 0 || shape.leaves[at].kind != leaf_fraction || shape.leaves[at].size != 4 {
+        return new String("double");
+    }
+    if left > 4 {
+        int next = leaf_at(ref shape, offset + 4);
+        if next >= 0 && shape.leaves[next].kind == leaf_fraction && shape.leaves[next].size == 4 {
+            return new String("<2 x float>");
+        }
+    }
+    return new String("float");
+}
+
+private String part_of(ref CShape shape, copy int class, copy int offset, ref str pointer) {
+    if class == class_sse {
+        return sse_part(ref shape, copy offset);
+    }
+    return integer_part(ref shape, copy offset, ref pointer);
+}
+
+// The size and alignment of a type of LLVM that a part is written as.
+private (int, int) part_layout(ref str part, ref str pointer) {
+    if part == pointer || part == "double" || part == "<2 x float>" || part == "i64" {
+        return (8, 8);
+    }
+    if part == "float" || part == "i32" {
+        return (4, 4);
+    }
+    if part == "i16" {
+        return (2, 2);
+    }
+    if part == "i8" {
+        return (1, 1);
+    }
+    if part == "i24" {
+        return (3, 4);
+    }
+    // i40, i48, i56
+    return (8, 8);
+}
+
+// The two parts of a struct in two registers: the second has to start 8 bytes after
+// the first, so a first part that is smaller becomes `double` or `i64`.
+private String widened_low(ref str low, ref str high, ref str pointer) {
+    (int, int) low_layout = part_layout(ref low, ref pointer);
+    (int, int) high_layout = part_layout(ref high, ref pointer);
+    if round_to(copy low_layout.0, copy high_layout.1) == 8 {
+        return new String(ref low);
+    }
+    if low == "float" {
+        return new String("double");
+    }
+    return new String("i64");
+}
+
+private CPlan system_v_plan(ref CValue result, ref List<CValue> params, ref str pointer) {
+    mut List<CPass> passes = new List<CPass>();
+    mut CGive given = give(give_plain, "", 0);
+    mut int free_integer = 6;
+    mut int free_sse = 8;
+    if result.is_struct {
+        (int, int) found = classes(ref result.shape);
+        if found.0 == class_memory {
+            given = give(give_memory, "", copy result.shape.align);
+            free_integer -= 1;
+        } else if found.0 == class_none {
+            return new CPlan(move given, move passes, new String("a struct whose first 8 bytes are only padding"));
+        } else {
+            String low = part_of(ref result.shape, copy found.0, 0, ref pointer);
+            if found.1 == class_none {
+                given = give(give_parts, ref low, 0);
+            } else {
+                String high = part_of(ref result.shape, copy found.1, 8, ref pointer);
+                String first = widened_low(ref low, ref high, ref pointer);
+                given = give(give_parts, ref format "{{ {first}, {high} }}", 0);
+            }
+        }
+    }
+    for (int i in 0..(ref params).len()) {
+        ref CValue value = ref params[i];
+        if !value.is_struct {
+            if value.fraction {
+                if free_sse > 0 {
+                    free_sse -= 1;
+                }
+            } else if free_integer > 0 {
+                free_integer -= 1;
+            }
+            (borrow passes).push(plain_pass());
+            continue;
+        }
+        ref CShape shape = ref value.shape;
+        (int, int) found = classes(ref shape);
+        if found.0 == class_memory {
+            (borrow passes).push(on_stack(ref shape, copy free_integer));
+            continue;
+        }
+        if found.0 == class_none {
+            return new CPlan(move given, move passes, new String("a struct whose first 8 bytes are only padding"));
+        }
+        mut int need_integer = 0;
+        mut int need_sse = 0;
+        if found.0 == class_integer { need_integer += 1; } else { need_sse += 1; }
+        if found.1 == class_integer { need_integer += 1; } else if found.1 == class_sse { need_sse += 1; }
+        if free_integer < need_integer || free_sse < need_sse {
+            (borrow passes).push(on_stack(ref shape, copy free_integer));
+            continue;
+        }
+        free_integer -= need_integer;
+        free_sse -= need_sse;
+        String low = part_of(ref shape, copy found.0, 0, ref pointer);
+        mut List<String> parts = new List<String>();
+        mut List<int> offsets = new List<int>();
+        if found.1 == class_none {
+            (borrow parts).push(move low);
+            (borrow offsets).push(0);
+        } else {
+            String high = part_of(ref shape, copy found.1, 8, ref pointer);
+            (borrow parts).push(widened_low(ref low, ref high, ref pointer));
+            (borrow offsets).push(0);
+            (borrow parts).push(move high);
+            (borrow offsets).push(8);
+        }
+        (borrow passes).push(new CPass(pass_parts, move parts, move offsets, new String(""), 0));
+    }
+    return new CPlan(move given, move passes, new String(""));
+}
+
+// A struct that goes on the stack: as `byval`, or, when no register for whole numbers
+// is left and it fits in 8 bytes, as a whole number, which LLVM puts on the stack in
+// the same place.
+private CPass on_stack(ref CShape shape, copy int free_integer) {
+    int align = if shape.align > 8 { copy shape.align; } else { 8; };
+    if free_integer == 0 && align == 8 && shape.size <= 8 {
+        int bits = shape.size * 8;
+        return one_part(ref format "i{bits}", "");
+    }
+    return stack_pass(copy align);
+}

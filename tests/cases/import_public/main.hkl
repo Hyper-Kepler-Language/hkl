@@ -1,0 +1,20 @@
+// `public import more;` in a module gives every file that imports it what `more`
+// declares, as if that file imported `more` itself; through a chain of them as
+// well. A name passed on is written plainly, or with the name of its own module in
+// front, the one the `public import` gives it.
+import std::io;
+import std::string;
+import pkg;
+import names;
+
+int main() {
+    Top top = new Top(1);
+    Other other = new Other(7);
+    more::Other again = new more::Other(8);
+    Square square = new geo::Square(3);
+    Picked picked = new Picked(4);
+    println(ref format "top {top.t}, other {other.m} {again.m}, deep {deep_value()} {deeper::deep_value()}");
+    println(ref format "square {geo::area(ref square)}, picked {picked.p} {picked_value()}");
+    println(ref format "top value {top_value()}, listed {listed_total()}");
+    return 0;
+}

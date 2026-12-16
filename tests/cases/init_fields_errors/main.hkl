@@ -1,0 +1,47 @@
+// A value built field by field outside its type names only fields this file may
+// use, leaves out only fields that have a zero, and is not made around a
+// constructor of its own. `ref` and `borrow` fields are checked as in `new`.
+import std::string;
+import shapes;
+import helper;
+
+type Viewer {
+    ref String text;
+}
+
+type Boxed {
+    heap<int> value;
+    int other;
+}
+
+type Holder<T> {
+    T value;
+}
+
+Viewer dangling() {
+    String text = new String("gone");
+    return Viewer { text = ref text; };
+}
+
+int main() {
+    // A field of another package that is not `public`.
+    Rect a = Rect { w = 1; h = 2; };
+    // Left out, it cannot be zero either.
+    Rect b = Rect { w = 1; };
+    Secret c = Secret { shown = 1; };
+    Secret d = Secret { shown = 1; hidden = 2; };
+    // A private field of another file of this package.
+    Inner e = Inner { open = 1; };
+    Inner f = Inner { open = 1; closed = 2; };
+    // The constructor is the way in.
+    Sorted g = Sorted { low = 9; high = 1; };
+    // A field without a zero.
+    Boxed h = Boxed { other = 1; };
+    String text = new String("x");
+    Viewer i = Viewer { };
+    Viewer j = Viewer { text = copy text; };
+    Holder<int> k = Holder { value = "text"; };
+    // What the values do not decide is written out.
+    Holder<int> n = Holder { };
+    return 0;
+}

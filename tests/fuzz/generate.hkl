@@ -1,0 +1,682 @@
+// Writes small programs that try to get past the borrow checker: a reference that
+// outlives what it refers to, a value used after it moved, a collection changed
+// while something looks into it, a task that reaches what its starter frees.
+//
+// Each program is made from a seed alone, so the same seed always gives the same
+// program. A program is put together from parts, each picked at random:
+//
+// - an owner of memory on the heap (a `String`, a `List<int>`, a `List<String>`, a
+//   `heap<String>`, a type with such fields, a `String?`);
+// - a view of it (a `str`, a slice, a `ref` of it or of an element);
+// - a holder of the view (a variable, a field, a `ref` field, a list, a `T?`, a tuple,
+//   a generic type, a generic function, a closure, a `heap` closure, a value of an
+//   interface, a `Cell`, a function that hands the view back or keeps it);
+// - something that frees or moves what the view refers to (a new value, a push that
+//   grows the buffer, a `move`, `replace`, `remove`, `clear`, the end of a block);
+// - an order: the view is used before or after that, in the same block or not, in a
+//   branch, in a loop, in a function of its own.
+//
+// Besides these there are families of their own: loops over a collection that
+// changes, `switch by` over a value that changes, `drop` that reads what is gone,
+// tasks and `invoke for`, `deep` and `copy`, `Cell` and `Shared`, module-level
+// variables, closures that leave their function, lifetimes on functions, and
+// generic code that becomes a view where it is used.
+//
+// Most such programs must be refused. Those that are accepted must run without a
+// report of AddressSanitizer: `main.hkl` checks that.
+
+import std::list;
+import std::random;
+import std::string;
+import std::text;
+
+// A program as it is being written.
+public type Program {
+    // Which family of programs it is from, for the counts.
+    public String family;
+    // The declarations above `main`, each once.
+    List<String> decls;
+    // The statements of `main`.
+    String body;
+    // The statements of `main` that come before the others, such as a `group`.
+    String head;
+}
+
+Program start(ref str family) {
+    return new Program(new String(ref family), new List<String>(), new String(""), new String(""));
+}
+
+// A declaration the program needs, once.
+void need(borrow Program p, ref str decl) {
+    for (int i in 0..(ref p.decls).len()) {
+        if (ref p.decls[i]).equals(ref decl) {
+            return;
+        }
+    }
+    (borrow p.decls).push(new String(ref decl));
+}
+
+// A statement of `main`.
+void say(borrow Program p, ref str statement) {
+    (borrow p.body).push_str("    ");
+    (borrow p.body).push_str(ref statement);
+    (borrow p.body).push_str("\n");
+}
+
+// The text of the whole program.
+public String program_text(ref Program p, copy uint64 seed) {
+    mut String out = new String("");
+    ref String family = ref p.family;
+    (borrow out).push_str(ref format "// A program of the fuzzer: the family {family}, seed {seed}.\n");
+    (borrow out).push_str("import std::env;\nimport std::io;\nimport std::list;\nimport std::memory;\nimport std::string;\nimport std::sync;\n\n");
+    for (int i in 0..(ref p.decls).len()) {
+        (borrow out).push_str(ref p.decls[i]);
+        (borrow out).push_str("\n\n");
+    }
+    (borrow out).push_str("int main() {\n");
+    (borrow out).push_str(ref p.head);
+    (borrow out).push_str(ref p.body);
+    (borrow out).push_str("    println(\"end\");\n    return 0;\n}\n");
+    return out;
+}
+
+// `text` with every `$O` made `owner`, `$H` made `holder` and `$V` made `view`.
+String fill(ref str text, ref str owner, ref str holder, ref str view) {
+    String a = replace_all(ref text, "$V", ref view);
+    String b = replace_all(ref a, "$O", ref owner);
+    return replace_all(ref b, "$H", ref holder);
+}
+
+int pick_number(borrow Random r, copy int count) {
+    return (borrow r).next_index(copy count);
+}
+
+bool coin(borrow Random r) {
+    return (borrow r).next_bool();
+}
+
+// ----- the parts -----
+
+// A view of an owner: its type, how it is made from the owner `$O`, and whether it is
+// a `ref` (which only a variable, a `ref` field or a parameter can hold).
+type View {
+    String ty;
+    String make;
+    bool is_ref;
+}
+
+// An owner of memory on the heap.
+type Owner {
+    String ty;
+    // The statements that declare `$O`, `mut`, and give it its value.
+    List<String> make;
+    // Statements that free or move what views of `$O` look at.
+    List<String> spoil;
+    List<View> views;
+    // An `int` worked out from `$O`, for closures and tasks that use it.
+    String measure;
+}
+
+void view_of(borrow Owner o, ref str ty, ref str make, copy bool is_ref) {
+    (borrow o.views).push(new View(new String(ref ty), new String(ref make), copy is_ref));
+}
+
+// The helpers that the owners' statements call.
+void need_helpers(borrow Program p) {
+    need(borrow p, "void consume_string(move String s) {}");
+    need(borrow p, "void consume_ints(move List<int> xs) {}");
+    need(borrow p, "void consume_strings(move List<String> xs) {}");
+    need(borrow p, "void consume_boxed(move heap<String> b) {}");
+    need(borrow p, "void spoil_string(borrow String s) { (borrow s).push_str(\"................................................................................................\"); }");
+    need(borrow p, "void spoil_ints(borrow List<int> xs) { for (int k in 0..100) { (borrow xs).push(copy k); } }");
+    need(borrow p, "void show_str(ref str text) { println(ref text); }");
+    need(borrow p, "void show_string(ref String text) { println(ref text); }");
+    need(borrow p, "void show_ints(ref int[] xs) { println(ref format \"{xs[0]} {xs[1]}\"); }");
+    need(borrow p, "void show_int(ref int x) { println(ref format \"{x}\"); }");
+    need(borrow p, "void show_strings(ref String[] xs) { println(ref xs[0]); }");
+    need(borrow p, "type Doc { String text; List<int> numbers; }");
+    // A condition that holds while the program runs, which the checker cannot know.
+    need(borrow p, "bool runtime_true() { return (ref args()).len() > 0; }");
+    need(borrow p, "void consume_doc(move Doc d) {}");
+}
+
+Owner owner_kind(copy int which) {
+    mut Owner o = new Owner(new String(""), new List<String>(), new List<String>(), new List<View>(), new String(""));
+    switch by which {
+        0 => {
+            o.ty = new String("String");
+            (borrow o.make).push(new String("mut String $O = new String(\"the text of the owner, long enough to live on the heap\");"));
+            (borrow o.spoil).push(new String("$O = new String(\"a new text that takes the place of the old one\");"));
+            (borrow o.spoil).push(new String("(borrow $O).push_str(\"................................................................................................\");"));
+            (borrow o.spoil).push(new String("spoil_string(borrow $O);"));
+            (borrow o.spoil).push(new String("consume_string(move $O);"));
+            (borrow o.spoil).push(new String("{ String old = replace(borrow $O, new String(\"a text that replaces the owner's\")); }"));
+            view_of(borrow o, "str", "(ref $O).as_str()", false);
+            view_of(borrow o, "ref String", "ref $O", true);
+            o.measure = new String("(ref $O).len()");
+        }
+        1 => {
+            o.ty = new String("List<int>");
+            (borrow o.make).push(new String("mut List<int> $O = new List<int>();"));
+            (borrow o.make).push(new String("(borrow $O).push(10);"));
+            (borrow o.make).push(new String("(borrow $O).push(20);"));
+            (borrow o.spoil).push(new String("for (int k in 0..100) { (borrow $O).push(copy k); }"));
+            (borrow o.spoil).push(new String("$O = new List<int>();"));
+            (borrow o.spoil).push(new String("spoil_ints(borrow $O);"));
+            (borrow o.spoil).push(new String("consume_ints(move $O);"));
+            (borrow o.spoil).push(new String("{ List<int> old = replace(borrow $O, new List<int>()); }"));
+            view_of(borrow o, "int[]", "(ref $O).as_slice()", false);
+            view_of(borrow o, "int[]", "(ref $O)[0..2]", false);
+            view_of(borrow o, "ref int", "ref $O[0]", true);
+            o.measure = new String("(ref $O).len()");
+        }
+        2 => {
+            o.ty = new String("List<String>");
+            (borrow o.make).push(new String("mut List<String> $O = new List<String>();"));
+            (borrow o.make).push(new String("(borrow $O).push(new String(\"the first element, long enough to live on the heap\"));"));
+            (borrow o.make).push(new String("(borrow $O).push(new String(\"the second element, long enough to live on the heap\"));"));
+            (borrow o.spoil).push(new String("for (int k in 0..100) { (borrow $O).push(new String(\"more\")); }"));
+            (borrow o.spoil).push(new String("$O = new List<String>();"));
+            (borrow o.spoil).push(new String("consume_strings(move $O);"));
+            (borrow o.spoil).push(new String("{ String gone = (borrow $O).remove(0); }"));
+            (borrow o.spoil).push(new String("(borrow $O).clear();"));
+            (borrow o.spoil).push(new String("$O[0] = new String(\"an element that takes the place of the first\");"));
+            view_of(borrow o, "str", "(ref $O[0]).as_str()", false);
+            view_of(borrow o, "ref String", "ref $O[0]", true);
+            view_of(borrow o, "String[]", "(ref $O).as_slice()", false);
+            o.measure = new String("(ref $O[0]).len()");
+        }
+        3 => {
+            o.ty = new String("heap<String>");
+            (borrow o.make).push(new String("mut heap<String> $O = heap new String(\"the text in the box, long enough to live on the heap\");"));
+            (borrow o.spoil).push(new String("$O = heap new String(\"another box\");"));
+            (borrow o.spoil).push(new String("consume_boxed(move $O);"));
+            (borrow o.spoil).push(new String("(borrow *$O).push_str(\"................................................................................................\");"));
+            (borrow o.spoil).push(new String("*$O = new String(\"a new text in the old box\");"));
+            view_of(borrow o, "str", "(ref *$O).as_str()", false);
+            view_of(borrow o, "ref String", "ref *$O", true);
+            o.measure = new String("(ref *$O).len()");
+        }
+        default => {
+            o.ty = new String("Doc");
+            (borrow o.make).push(new String("mut Doc $O = new Doc(new String(\"the text of the document, long enough to live on the heap\"), new List<int>());"));
+            (borrow o.make).push(new String("(borrow $O.numbers).push(3);"));
+            (borrow o.make).push(new String("(borrow $O.numbers).push(4);"));
+            (borrow o.spoil).push(new String("$O.text = new String(\"a new text of the document\");"));
+            (borrow o.spoil).push(new String("$O = new Doc(new String(\"another document\"), new List<int>());"));
+            (borrow o.spoil).push(new String("consume_doc(move $O);"));
+            (borrow o.spoil).push(new String("for (int k in 0..100) { (borrow $O.numbers).push(copy k); }"));
+            (borrow o.spoil).push(new String("spoil_string(borrow $O.text);"));
+            // Changes the other field: what a view of `text` sees stays.
+            (borrow o.spoil).push(new String("(borrow $O.numbers).push(5);"));
+            view_of(borrow o, "str", "(ref $O.text).as_str()", false);
+            view_of(borrow o, "ref String", "ref $O.text", true);
+            view_of(borrow o, "int[]", "(ref $O.numbers).as_slice()", false);
+            o.measure = new String("(ref $O.text).len()");
+        }
+    }
+    return o;
+}
+
+int owner_kinds() {
+    return 5;
+}
+
+// A statement that uses a view of type `ty` that `path` reaches.
+String use_view(ref str ty, ref str path) {
+    if ty == "str" {
+        return format "show_str(ref {path});";
+    }
+    if ty == "ref String" {
+        return format "show_string(ref {path});";
+    }
+    if ty == "int[]" {
+        return format "show_ints(ref {path});";
+    }
+    if ty == "ref int" {
+        return format "show_int(ref {path});";
+    }
+    return format "show_strings(ref {path});";
+}
+
+// The plain type of a view: what a field declared `ref` holds.
+str plain_type(ref str ty) {
+    if ty == "ref String" {
+        return "String";
+    }
+    if ty == "ref int" {
+        return "int";
+    }
+    return copy ty;
+}
+
+// A name for a type made from the type of a view.
+str type_word(ref str ty) {
+    if ty == "str" {
+        return "Str";
+    }
+    if ty == "ref String" {
+        return "RefString";
+    }
+    if ty == "int[]" {
+        return "Ints";
+    }
+    if ty == "ref int" {
+        return "RefInt";
+    }
+    return "Strings";
+}
+
+// A holder made of a view: the statements that make `$H` from the view `$V`, and the
+// path that reaches the view in it. Some holders cannot hold a `ref`.
+type Holding {
+    List<String> make;
+    String path;
+    // How the holder is used besides the view in it, if it has another way: a call
+    // of a closure, a method of an interface. Empty: the view is used through `path`.
+    String call;
+    // A holder whose `drop` uses the view: it is used at the end of its block.
+    bool drops;
+}
+
+Holding holding(borrow Program p, borrow Random r, ref View view, ref Owner o) {
+    ref String ty = ref view.ty;
+    str word = type_word(ref ty);
+    str plain = plain_type(ref ty);
+    mut Holding h = new Holding(new List<String>(), new String("$H"), new String(""), false);
+    int forms = if view.is_ref { 6; } else { 14; };
+    int form = pick_number(borrow r, copy forms);
+    switch by form {
+        0 => {
+            (borrow h.make).push(format "{ty} $H = $V;");
+        }
+        1 => {
+            // A field of the type of the view, or a `ref` field.
+            if view.is_ref {
+                need(borrow p, ref format "type Hold{word} {{ ref {plain} item; }}");
+            } else {
+                need(borrow p, ref format "type Hold{word} {{ {ty} item; }}");
+            }
+            (borrow h.make).push(format "Hold{word} $H = new Hold{word}($V);");
+            h.path = new String("$H.item");
+        }
+        2 => {
+            // A closure that reads the owner.
+            ref String measure = ref o.measure;
+            (borrow h.make).push(format "function<int()> $H = function int() with (ref $O) {{ return {measure}; }};");
+            h.call = new String("{ int got = $H(); }");
+        }
+        3 => {
+            // A `heap` closure that reads the owner.
+            ref String measure = ref o.measure;
+            (borrow h.make).push(format "heap<function<int()>> $H = heap function int() with (ref $O) {{ return {measure}; }};");
+            h.call = new String("{ int got = $H(); }");
+        }
+        4 => {
+            // A type with a `drop` that reads what it refers to.
+            if view.is_ref {
+                need(borrow p, ref format "type Guard{word} {{ ref {plain} item; }}");
+            } else {
+                need(borrow p, ref format "type Guard{word} {{ {ty} item; }}");
+            }
+            String used = use_view(ref ty, "self.item");
+            need(borrow p, ref format "extend Guard{word} with Drop {{ void drop(borrow self) {{ {used} }} }}");
+            (borrow h.make).push(format "Guard{word} $H = new Guard{word}($V);");
+            h.path = new String("$H.item");
+            h.drops = true;
+        }
+        5 => {
+            // A function that hands the view back: it refers to what it is given.
+            if view.is_ref {
+                need(borrow p, ref format "{ty} pass_{word}({ty} item) {{ return item; }}");
+            } else {
+                need(borrow p, ref format "{ty} pass_{word}(copy {ty} item) {{ return item; }}");
+            }
+            if view.is_ref {
+                (borrow h.make).push(format "{ty} $H = pass_{word}($V);");
+            } else {
+                (borrow h.make).push(format "{ty} $H = pass_{word}(copy $V);");
+            }
+        }
+        6 => {
+            (borrow h.make).push(format "mut List<{ty}> $H = new List<{ty}>();");
+            (borrow h.make).push(new String("(borrow $H).push($V);"));
+            h.path = new String("$H[0]");
+        }
+        7 => {
+            (borrow h.make).push(format "{ty}? $H = $V;");
+            String used = use_view(ref ty, "item");
+            h.call = format "switch by $H {{ some item => {{ {used} }} none => {{}} }}";
+        }
+        8 => {
+            (borrow h.make).push(format "({ty}, int) $H = ($V, 1);");
+            h.path = new String("$H.0");
+        }
+        9 => {
+            need(borrow p, "type Box<T> { T value; }");
+            (borrow h.make).push(format "Box<{ty}> $H = new Box<{ty}>($V);");
+            h.path = new String("$H.value");
+        }
+        10 => {
+            need(borrow p, "T same<T>(move T x) { return x; }");
+            (borrow h.make).push(format "{ty} $H = same($V);");
+        }
+        11 => {
+            // A value of an interface: the type behind it holds the view.
+            need(borrow p, "interface Speaker { void speak(ref self); }");
+            need(borrow p, ref format "type Talker{word} {{ {ty} item; }}");
+            String used = use_view(ref ty, "self.item");
+            need(borrow p, ref format "extend Talker{word} with Speaker {{ void speak(ref self) {{ {used} }} }}");
+            if coin(borrow r) {
+                (borrow h.make).push(format "heap<Speaker> $H = heap new Talker{word}($V);");
+            } else {
+                need(borrow p, "heap<Speaker> boxed<T: Speaker>(move T value) { return heap move value; }");
+                (borrow h.make).push(format "heap<Speaker> $H = boxed(new Talker{word}($V));");
+            }
+            h.call = new String("(ref $H).speak();");
+        }
+        12 => {
+            // A cell, which holds only what refers to nothing.
+            (borrow h.make).push(format "Cell<{ty}> $H = new Cell<{ty}>($V);");
+            String used = use_view(ref ty, "seen");
+            h.call = format "{{ {ty} seen = (ref $H).get(); {used} }}";
+        }
+        default => {
+            // A closure that holds a copy of the view.
+            (borrow h.make).push(format "{ty} kept = $V;");
+            String used = use_view(ref ty, "kept");
+            (borrow h.make).push(format "function<void()> $H = function void() with (copy kept) {{ {used} }};");
+            h.call = new String("$H();");
+        }
+    }
+    return h;
+}
+
+// The statement that uses what a holder holds.
+String use_holding(ref Holding h, ref View view) {
+    if (ref h.call).len() > 0 {
+        return new String(ref h.call);
+    }
+    return use_view(ref view.ty, ref h.path);
+}
+
+// Puts a statement in a block, a branch or a loop, at random, or leaves it as it is.
+String wrapped(borrow Random r, ref str statement) {
+    switch by pick_number(borrow r, 8) {
+        0 => { return format "{{ {statement} }}"; }
+        1 => { return format "if runtime_true() {{ {statement} }}"; }
+        2 => { return format "for (int round in 0..1) {{ {statement} }}"; }
+        3 => { return format "mut int turns = 0; while turns < 1 {{ turns += 1; {statement} }}"; }
+        default => {}
+    }
+    return new String(ref statement);
+}
+
+// ----- the families -----
+
+// An owner, a view in a holder, something that spoils the view, and uses of it, in
+// an order and in blocks picked at random.
+Program composed(borrow Random r) {
+    mut Program p = start("composed");
+    need_helpers(borrow p);
+    Owner o = owner_kind(pick_number(borrow r, owner_kinds()));
+    ref View view = ref o.views[pick_number(borrow r, (ref o.views).len())];
+    Holding h = holding(borrow p, borrow r, ref view, ref o);
+    ref String spoil = ref o.spoil[pick_number(borrow r, (ref o.spoil).len())];
+    String use = use_holding(ref h, ref view);
+    str owner = "owner";
+    str holder = "held";
+    ref String made_view = ref view.make;
+    String view_text = fill(ref made_view, ref owner, ref holder, "");
+    String spoiling = fill(ref spoil, ref owner, ref holder, ref view_text);
+    String using = fill(ref use, ref owner, ref holder, ref view_text);
+    p.family = format "composed/{o.ty}/{view.ty}";
+    int order = pick_number(borrow r, 6);
+    if order == 0 {
+        // The owner, the holder and its use in a block of their own.
+        for (int i in 0..(ref o.make).len()) {
+            if i == 0 {
+                say(borrow p, "{");
+            }
+            say(borrow p, ref fill(ref o.make[i], ref owner, ref holder, ref view_text));
+        }
+        for (int i in 0..(ref h.make).len()) {
+            say(borrow p, ref fill(ref h.make[i], ref owner, ref holder, ref view_text));
+        }
+        say(borrow p, ref using);
+        say(borrow p, "}");
+        return p;
+    }
+    for (int i in 0..(ref o.make).len()) {
+        say(borrow p, ref fill(ref o.make[i], ref owner, ref holder, ref view_text));
+    }
+    if order == 1 {
+        // The holder in a block, used there; spoiled after.
+        say(borrow p, "{");
+        for (int i in 0..(ref h.make).len()) {
+            say(borrow p, ref fill(ref h.make[i], ref owner, ref holder, ref view_text));
+        }
+        say(borrow p, ref using);
+        say(borrow p, "}");
+        say(borrow p, ref wrapped(borrow r, ref spoiling));
+        return p;
+    }
+    for (int i in 0..(ref h.make).len()) {
+        say(borrow p, ref fill(ref h.make[i], ref owner, ref holder, ref view_text));
+    }
+    if order == 2 {
+        say(borrow p, ref using);
+        say(borrow p, ref wrapped(borrow r, ref spoiling));
+        return p;
+    }
+    if order == 3 {
+        say(borrow p, ref using);
+        say(borrow p, ref wrapped(borrow r, ref spoiling));
+        say(borrow p, ref wrapped(borrow r, ref using));
+        return p;
+    }
+    // Spoiled first, then used, or spoiled with nothing after it but the end of the
+    // block, which a holder with a `drop` uses.
+    say(borrow p, ref wrapped(borrow r, ref spoiling));
+    if order == 4 || !h.drops {
+        say(borrow p, ref wrapped(borrow r, ref using));
+    }
+    return p;
+}
+
+// The holder is declared before the owner, which lives in a block, and is given the
+// view there: after the block it refers to what is gone.
+Program outlived(borrow Random r) {
+    mut Program p = start("outlived");
+    need_helpers(borrow p);
+    int which = pick_number(borrow r, owner_kinds());
+    Owner o = owner_kind(copy which);
+    // Only the views that are values: a `ref` variable gets its place when declared.
+    mut List<int> values = new List<int>();
+    for (int i in 0..(ref o.views).len()) {
+        if !o.views[i].is_ref && !(ref o.views[i].ty).equals("String[]") {
+            (borrow values).push(copy i);
+        }
+    }
+    ref View view = ref o.views[values[pick_number(borrow r, (ref values).len())]];
+    ref String ty = ref view.ty;
+    str word = type_word(ref ty);
+    str owner = "owner";
+    str holder = "held";
+    String view_text = fill(ref view.make, ref owner, ref holder, "");
+    p.family = format "outlived/{o.ty}/{ty}";
+    // What the holder is before, a value that refers to nothing, and how it gets the
+    // view.
+    String empty = if ty == "str" { new String("\"\""); } else { new String("(ref no_ints)[0..0]"); };
+    if ty == "int[]" {
+        say(borrow p, "int[2] no_ints = [0, 0];");
+    }
+    int form = pick_number(borrow r, 5);
+    mut String path = new String("held");
+    mut String assign = new String("");
+    switch by form {
+        0 => {
+            say(borrow p, ref format "mut {ty} held = {empty};");
+            assign = format "held = {view_text};";
+        }
+        1 => {
+            say(borrow p, ref format "mut List<{ty}> held = new List<{ty}>();");
+            assign = format "(borrow held).push({view_text});";
+            path = new String("held[0]");
+        }
+        2 => {
+            need(borrow p, ref format "type Slot{word} {{ {ty} item; }}");
+            say(borrow p, ref format "mut Slot{word} held = new Slot{word}({empty});");
+            assign = format "held.item = {view_text};";
+            path = new String("held.item");
+        }
+        3 => {
+            // Through a function that may keep what it is given, as its lifetimes say.
+            need(borrow p, ref format "void keep_{word}<a>(borrow<a> List<{ty}> into, ref<a> {ty} item) {{ (borrow into).push(copy item); }}");
+            say(borrow p, ref format "mut List<{ty}> held = new List<{ty}>();");
+            assign = format "{{ {ty} item = {view_text}; keep_{word}(borrow held, ref item); }}";
+            path = new String("held[0]");
+        }
+        default => {
+            // Through a `borrow` variable.
+            say(borrow p, ref format "mut List<{ty}> held = new List<{ty}>();");
+            assign = format "{{ borrow List<{ty}> into = borrow held; (borrow into).push({view_text}); }}";
+            path = new String("held[0]");
+        }
+    }
+    say(borrow p, "{");
+    for (int i in 0..(ref o.make).len()) {
+        say(borrow p, ref fill(ref o.make[i], ref owner, ref holder, ref view_text));
+    }
+    say(borrow p, ref assign);
+    if coin(borrow r) {
+        // Used where the owner still is: fine.
+        say(borrow p, ref use_view(ref ty, ref path));
+    }
+    say(borrow p, "}");
+    if pick_number(borrow r, 4) > 0 {
+        say(borrow p, ref use_view(ref ty, ref path));
+    }
+    return p;
+}
+
+// A function makes a view and hands it back, of a parameter or of its own.
+Program returned(borrow Random r) {
+    mut Program p = start("returned");
+    need_helpers(borrow p);
+    int which = pick_number(borrow r, owner_kinds());
+    Owner o = owner_kind(copy which);
+    mut List<int> values = new List<int>();
+    for (int i in 0..(ref o.views).len()) {
+        if !o.views[i].is_ref {
+            (borrow values).push(copy i);
+        }
+    }
+    ref View view = ref o.views[values[pick_number(borrow r, (ref values).len())]];
+    ref String ty = ref view.ty;
+    ref String owner_ty = ref o.ty;
+    str holder = "held";
+    p.family = format "returned/{o.ty}/{ty}";
+    String inside = fill(ref view.make, "given", ref holder, "");
+    String local_view = fill(ref view.make, "mine", ref holder, "");
+    // How the function gets its owner, and what it hands back; the call gives the
+    // owner the same way.
+    int how = pick_number(borrow r, 7);
+    str passing = switch by how {
+        1 => "copy",
+        2 => "move",
+        3 => "borrow",
+        default => "ref",
+    };
+    switch by how {
+        0 => { need(borrow p, ref format "{ty} make_view(ref {owner_ty} given) {{ return {inside}; }}"); }
+        1 => { need(borrow p, ref format "{ty} make_view(copy {owner_ty} given) {{ return {inside}; }}"); }
+        2 => { need(borrow p, ref format "{ty} make_view(move {owner_ty} given) {{ return {inside}; }}"); }
+        3 => { need(borrow p, ref format "{ty} make_view(borrow {owner_ty} given) {{ return {inside}; }}"); }
+        4 => {
+            mut String made = new String("");
+            for (int i in 0..(ref o.make).len()) {
+                (borrow made).push_str(ref fill(ref o.make[i], "mine", ref holder, ""));
+                (borrow made).push_str(" ");
+            }
+            need(borrow p, ref format "{ty} make_view(ref {owner_ty} given) {{ {made}return {local_view}; }}");
+        }
+        5 => { need(borrow p, ref format "{ty} make_view<a>(ref<a> {owner_ty} given) {{ return {inside}; }}"); }
+        default => {
+            need(borrow p, ref format "{ty} make_view(ref {owner_ty} given) {{ {ty} found = {inside}; {ty} other = found; return other; }}");
+        }
+    }
+    for (int i in 0..(ref o.make).len()) {
+        say(borrow p, ref fill(ref o.make[i], "owner", ref holder, ""));
+    }
+    say(borrow p, ref format "{ty} held = make_view({passing} owner);");
+    switch by pick_number(borrow r, 3) {
+        0 => {
+            say(borrow p, ref use_view(ref ty, "held"));
+        }
+        1 => {
+            ref String spoil = ref o.spoil[pick_number(borrow r, (ref o.spoil).len())];
+            say(borrow p, ref fill(ref spoil, "owner", ref holder, ""));
+            say(borrow p, ref use_view(ref ty, "held"));
+        }
+        default => {
+            // A temporary owner: the view refers to what is gone after the statement.
+            String fresh = if (ref owner_ty).equals("String") { new String("new String(\"a temporary text, long enough to live on the heap\")"); } else if (ref owner_ty).equals("heap<String>") { new String("heap new String(\"a temporary text in a box\")"); } else { new String(""); };
+            if (ref fresh).len() > 0 {
+                say(borrow p, ref format "{ty} other = make_view({fresh});");
+                say(borrow p, ref use_view(ref ty, "other"));
+            } else {
+                say(borrow p, ref use_view(ref ty, "held"));
+            }
+        }
+    }
+    return p;
+}
+
+// A loop over a collection that changes it, or keeps an element past a change.
+Program iterated(borrow Random r) {
+    mut Program p = start("iterated");
+    need_helpers(borrow p);
+    bool strings = coin(borrow r);
+    if strings {
+        say(borrow p, "mut List<String> items = new List<String>();");
+        say(borrow p, "(borrow items).push(new String(\"the first element, long enough to live on the heap\"));");
+        say(borrow p, "(borrow items).push(new String(\"the second element, long enough to live on the heap\"));");
+    } else {
+        say(borrow p, "mut List<int> items = new List<int>();");
+        say(borrow p, "(borrow items).push(1);");
+        say(borrow p, "(borrow items).push(2);");
+    }
+    str element = if strings { "String"; } else { "int"; };
+    str grow = if strings { "for (int k in 0..100) { (borrow items).push(new String(\"more\")); }"; } else { "for (int k in 0..100) { (borrow items).push(copy k); }"; };
+    str shrink = if strings { "(borrow items).clear();"; } else { "(borrow items).clear();"; };
+    str change = if pick_number(borrow r, 3) == 0 { shrink; } else { grow; };
+    str shown = if strings { "show_string(ref item);"; } else { "show_int(ref item);"; };
+    p.family = format "iterated/{element}";
+    switch by pick_number(borrow r, 8) {
+        0 => { say(borrow p, ref format "for ({element} item in ref items) {{ {change} {shown} }}"); }
+        1 => { say(borrow p, ref format "for (ref {element} item in ref items) {{ {change} {shown} }}"); }
+        2 => { say(borrow p, ref format "for (borrow {element} item in borrow items) {{ {change} {shown} }}"); }
+        3 => { say(borrow p, ref format "for ({element} item in (ref items).each()) {{ {change} {shown} }}"); }
+        4 => {
+            say(borrow p, ref format "ref {element} item = ref items[0];");
+            say(borrow p, ref change);
+            say(borrow p, ref shown);
+        }
+        5 => {
+            say(borrow p, ref format "{element}[] all = (ref items).as_slice();");
+            say(borrow p, ref change);
+            str all_shown = if strings { "show_strings(ref all);"; } else { "show_ints(ref all);"; };
+            say(borrow p, ref all_shown);
+        }
+        6 => {
+            // A closure that changes the list, called inside the loop.
+            say(borrow p, ref format "function<void()> change = function void() with (borrow items) {{ {change} }};");
+            say(borrow p, ref format "for ({element} item in ref items) {{ change(); {shown} }}");
+        }
+        default => {
+            say(borrow p, ref format "for (int i in 0..(ref items).len()) {{ ref {element} item = ref items[i]; {change} {shown} }}");
+        }
+    }
+    return p;
+}

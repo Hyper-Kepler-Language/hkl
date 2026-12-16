@@ -1,16 +1,33 @@
-// An hkl program linked with a static library (`first`) and a dynamic one
-// (`mathlib`), both built by hklc, and calling them through `extern "C"`. The
-// program has its own runtime beside the one inside `first`.
+// An hkl program linked with a static library (`first`) and two dynamic ones
+// (`mathlib`, built by hklc, and `c_counter`, written in C), calling them through
+// `extern "C"` and using a variable of `c_counter`, `dynamic`: Windows reaches it only
+// through `__imp_c_counter`. A struct goes to `mathlib` and comes back as a value, as
+// C passes it. The program has its own runtime beside the one inside `first`.
 
 import std::io;
 import std::list;
 import std::string;
 
+type Point {
+    float64 x;
+    float64 y;
+}
+
+type Size {
+    float32 width;
+    float32 height;
+}
+
 extern "C" {
     int first_work(copy int value);
+    Point midpoint(copy Point a, copy Point b);
+    Size mathlib_scaled(copy Size size, copy float32 factor);
+    bool is_even(copy int value);
     int32 triple(copy int32 value);
     int mathlib_add_base(copy int value);
     int sum_of_squares(copy int count);
+    dynamic int32 c_counter;
+    int32 c_next();
 }
 
 mut List<String> seen = new List<String>();
@@ -25,5 +42,12 @@ int main() {
     int c = unsafe { mathlib_add_base(1); };
     int d = unsafe { sum_of_squares(4); };
     println(ref format "results: {a} {b} {c} {d}");
+    Point middle = unsafe { midpoint(new Point(3.0, 4.0), new Point(5.0, -2.0)); };
+    Size size = unsafe { mathlib_scaled(new Size(1.5, 2.0), 4.0); };
+    bool even = unsafe { is_even(6); };
+    println(ref format "midpoint {middle.x} {middle.y}, scaled {size.width} {size.height}, even {even}");
+    unsafe { c_counter = 100; }
+    int32 next = unsafe { c_next(); };
+    println(ref format "c_counter: {next} {unsafe { c_counter; }}");
     return 0;
 }

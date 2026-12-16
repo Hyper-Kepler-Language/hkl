@@ -26,6 +26,8 @@ import std::list;
 import std::map;
 import std::string;
 import ast;
+import checked;
+import digest;
 import resolve;
 import token;
 import typeck;
@@ -212,6 +214,21 @@ private type Borrows {
     // out once when a routine or an `invoke for` is first met.
     TaskUses task_uses;
     TaskGraph tasks;
+    // With the cache of checked units (see `checked`): what each function names and
+    // calls, for every function of the program in order, as `build_reach` and
+    // `build_tasks` would find them, if `scans_given`.
+    bool scans_given;
+    List<ReachScan> given_scans;
+    // The generic parameters that the functions whose checks came from the cache make
+    // `heap` values of an interface of, by "item index": their bodies have no types.
+    Map<String, List<String>> kept_must_own;
+    // What the function being checked asked about others, if `asking`: the functions
+    // whose flow it looked at (and so what calls of them may change), and whether it
+    // asked what every `drop` and every operator may change.
+    bool asking;
+    List<String> asked;
+    bool asked_drops;
+    bool asked_operators;
 }
 
 // What a function may do with the references it is given, as its declaration says.
@@ -285,14 +302,16 @@ private Borrows start_borrows(ref Module module, ref TypeInfo info, ref List<Blo
         new Map<String, bool>(), new Map<String, int>(), new Map<String, int>(), new List<Flow>(), new Map<String, int>(),
         no_flow(), new String(""), new List<String>(), new Span(0, 0), new List<Loan>(), false, new Map<String, int>(), new List<List<String>>(), new List<Loan>(),
         new List<String>(), new List<String>(), new Cell<Map<String, bool>>(new Map<String, bool>()),
-        move task_uses, no_tasks());
+        move task_uses, no_tasks(), false, new List<ReachScan>(), new Map<String, List<String>>(), false, new List<String>(), false, false);
     for (int i in 0..(ref module.items).len()) {
         switch by module.items[i].kind {
             ItemKind::Type decl => { (borrow c.structs).insert(new String(ref decl.name), copy i); }
             ItemKind::Enum decl => { (borrow c.enums).insert(new String(ref decl.name), copy i); }
             ItemKind::Fn decl => { (borrow c.fn_items).insert(new String(ref decl.name), copy i); }
             ItemKind::Interface decl => { (borrow c.interface_items).insert(new String(ref decl.name), copy i); }
-            ItemKind::Global decl => { (borrow c.globals).insert(new String(ref decl.name), copy decl.mutable); }
+            // A variable of C can be changed, so a reference into it is followed as into a
+            // `mut` one.
+            ItemKind::Global decl => { (borrow c.globals).insert(new String(ref decl.name), decl.mutable || is_c_variable(ref decl)); }
             ItemKind::Extend decl => {
                 if is_drop_impl(ref decl) {
                     switch by decl.target.kind {
@@ -311,54 +330,487 @@ private Borrows start_borrows(ref Module module, ref TypeInfo info, ref List<Blo
 // only the variables that are used before they are given a value: those are zero
 // from their declaration on.
 public List<Diag> check_borrows(ref Module module, borrow TypeInfo info, ref List<BlockMode> block_modes) {
+    mut BorrowKept kept = no_borrow_kept();
+    mut Later later = no_later();
+    return check_borrows_known(ref module, borrow info, ref block_modes, ref new List<String>(), false, borrow later, borrow kept);
+}
+
+// What the borrow checker found out with the cache of checked units (see `checked`).
+public type BorrowKept {
+    // For every item whose borrows were checked now, what the cache is to keep of it;
+    // an empty text for the others.
+    public List<String> facts;
+    // Whether the borrows of each item were checked now.
+    public List<bool> checked;
+    // What every function names and calls, for `check_tasks_known`.
+    List<ReachScan> scans;
+}
+
+public BorrowKept no_borrow_kept() {
+    return new BorrowKept(new List<String>(), new List<bool>(), new List<ReachScan>());
+}
+
+// What the cache kept of the borrows of one item.
+private type KeptBorrows {
+    // The messages of the checks of its declarations, and of its bodies.
+    List<Diag> head_diags;
+    List<Diag> body_diags;
+    // For each of its functions: what it names and calls, and the generic parameters
+    // it makes `heap` values of an interface of.
+    List<ReachScan> scans;
+    List<List<String>> must_own;
+    // The variables of its functions that are zero, with what that zero is called.
+    List<Span> zeroed;
+    List<String> zeroes;
+    // What its functions asked about others, and the digest of the answers.
+    List<String> asked;
+    bool asked_drops;
+    bool asked_operators;
+    String answers;
+}
+
+// How many functions an item has, as the borrow checker counts them.
+private int fn_count(ref Item item) {
+    return switch by item.kind {
+        ItemKind::Fn decl => 1,
+        ItemKind::Extend block => (ref block.methods).len(),
+        ItemKind::Interface block => (ref block.methods).len(),
+        default => 0,
+    };
+}
+
+private ReachScan copy_scan(ref ReachScan scan) {
+    mut List<TaskBody> parallels = new List<TaskBody>();
+    for (int i in 0..(ref scan.parallels).len()) {
+        ref TaskBody part = ref scan.parallels[i];
+        (borrow parallels).push(new TaskBody(copy part.span, deep part.calls, deep part.implicit, deep part.by_name, copy part.any));
+    }
+    return new ReachScan(deep scan.globals, deep scan.changed, deep scan.calls, deep scan.implicit, copy scan.any, copy scan.closure, deep scan.by_name, move parallels);
+}
+
+private void put_texts(borrow String out, ref List<String> texts) {
+    put_int(borrow out, (ref texts).len());
+    for (int i in 0..(ref texts).len()) {
+        put_text(borrow out, ref texts[i]);
+    }
+}
+
+private List<String> get_texts(borrow KeptText r) {
+    mut List<String> out = new List<String>();
+    int count = get_count(borrow r);
+    for (int i in 0..count) {
+        (borrow out).push(get_text(borrow r));
+    }
+    return out;
+}
+
+private void put_diags(borrow String out, ref List<Diag> diags, copy int from, copy int to, ref List<int> starts, ref Anchor anchor, borrow List<bool> touched) {
+    put_int(borrow out, to - from);
+    for (int i in from..to) {
+        put_bool(borrow out, copy diags[i].is_warning);
+        put_bool(borrow out, copy diags[i].is_info);
+        put_text(borrow out, ref diags[i].message);
+        put_span(borrow out, copy diags[i].span, ref starts, ref anchor, borrow touched);
+    }
+}
+
+private List<Diag> get_diags(borrow KeptText r, ref List<int> starts, ref Anchor anchor) {
+    mut List<Diag> out = new List<Diag>();
+    int count = get_count(borrow r);
+    for (int i in 0..count) {
+        bool is_warning = get_bool(borrow r);
+        bool is_info = get_bool(borrow r);
+        String message = get_text(borrow r);
+        Span span = get_span(borrow r, ref starts, ref anchor);
+        (borrow out).push(new Diag(move message, copy span, copy is_warning, copy is_info));
+    }
+    return out;
+}
+
+private void put_scan(borrow String out, ref ReachScan scan, ref List<int> starts, ref Anchor anchor, borrow List<bool> touched) {
+    put_texts(borrow out, ref scan.changed);
+    put_texts(borrow out, ref scan.calls);
+    put_texts(borrow out, ref scan.implicit);
+    put_bool(borrow out, copy scan.any);
+    put_bool(borrow out, copy scan.closure);
+    put_texts(borrow out, ref scan.by_name);
+    put_int(borrow out, (ref scan.parallels).len());
+    for (int i in 0..(ref scan.parallels).len()) {
+        ref TaskBody part = ref scan.parallels[i];
+        put_span(borrow out, copy part.span, ref starts, ref anchor, borrow touched);
+        put_texts(borrow out, ref part.calls);
+        put_texts(borrow out, ref part.implicit);
+        put_texts(borrow out, ref part.by_name);
+        put_bool(borrow out, copy part.any);
+    }
+}
+
+private ReachScan get_scan(borrow KeptText r, ref List<int> starts, ref Anchor anchor) {
+    mut ReachScan scan = no_scan();
+    scan.changed = get_texts(borrow r);
+    scan.calls = get_texts(borrow r);
+    scan.implicit = get_texts(borrow r);
+    scan.any = get_bool(borrow r);
+    scan.closure = get_bool(borrow r);
+    scan.by_name = get_texts(borrow r);
+    int count = get_count(borrow r);
+    for (int i in 0..count) {
+        Span span = get_span(borrow r, ref starts, ref anchor);
+        List<String> calls = get_texts(borrow r);
+        List<String> implicit = get_texts(borrow r);
+        List<String> by_name = get_texts(borrow r);
+        bool any = get_bool(borrow r);
+        (borrow scan.parallels).push(new TaskBody(copy span, move calls, move implicit, move by_name, copy any));
+    }
+    return scan;
+}
+
+// Reads what the cache kept of an item's borrows; nothing if it cannot be read.
+private KeptBorrows? read_kept(ref str text, ref List<int> starts, ref Anchor anchor) {
+    mut KeptText r = reader_of(new String(ref text));
+    skip_touched(borrow r);
+    List<Diag> head_diags = get_diags(borrow r, ref starts, ref anchor);
+    List<Diag> body_diags = get_diags(borrow r, ref starts, ref anchor);
+    mut List<ReachScan> scans = new List<ReachScan>();
+    mut List<List<String>> must_own = new List<List<String>>();
+    int count = get_count(borrow r);
+    for (int i in 0..count) {
+        (borrow scans).push(get_scan(borrow r, ref starts, ref anchor));
+        (borrow must_own).push(get_texts(borrow r));
+    }
+    mut List<Span> zeroed = new List<Span>();
+    mut List<String> zeroes = new List<String>();
+    int zero_count = get_count(borrow r);
+    for (int i in 0..zero_count) {
+        (borrow zeroed).push(get_span(borrow r, ref starts, ref anchor));
+        (borrow zeroes).push(get_text(borrow r));
+    }
+    List<String> asked = get_texts(borrow r);
+    bool asked_drops = get_bool(borrow r);
+    bool asked_operators = get_bool(borrow r);
+    String answers = get_text(borrow r);
+    if !fully_read(ref r) {
+        return none;
+    }
+    return new KeptBorrows(move head_diags, move body_diags, move scans, move must_own, move zeroed, move zeroes, move asked, copy asked_drops, copy asked_operators, move answers);
+}
+
+// The generic parameters the function at `item`, `index` makes `heap` values of an
+// interface of: as the cache kept them, or found in its body.
+private List<String> must_own_of(ref Borrows c, ref Module module, ref TypeInfo info, copy int item, copy int index) {
+    String key = fn_key(copy item, copy index);
+    if (ref c.kept_must_own).contains(ref key) {
+        return deep (ref c.kept_must_own).at(ref key);
+    }
+    mut List<String> out = new List<String>();
+    switch by fn_at(ref module, copy item, copy index).body {
+        some body => { boxed_params_block(ref info, ref body, borrow out); }
+        none => {}
+    }
+    return out;
+}
+
+// A list of texts in their order by bytes, joined by `,`.
+private String sorted_joined(ref List<String> texts) {
+    mut List<String> sorted = deep texts;
+    (borrow sorted).sort();
+    mut String out = new String("");
+    for (int i in 0..(ref sorted).len()) {
+        (borrow out).push_str(ref sorted[i]);
+        (borrow out).push_str(",");
+    }
+    return out;
+}
+
+// The digest of the answers to what a function asked about others, as they are now:
+// for each function it looked at, what calls of it may change and which generic
+// parameters it makes `heap` values of an interface of; and what every `drop` and
+// every operator may change, if it asked.
+private String answers_of(borrow Borrows c, ref Module module, ref TypeInfo info, ref List<String> asked, copy bool drops, copy bool operators) {
+    build_reach(borrow c, ref module, ref info);
+    mut List<String> keys = deep asked;
+    (borrow keys).sort();
+    mut String out = new String("");
+    for (int i in 0..(ref keys).len()) {
+        ref String key = ref keys[i];
+        str text = (ref key).as_str();
+        int space = space_at(ref text, 0);
+        if space < 0 {
+            (borrow out).push_str("?");
+            continue;
+        }
+        int item = number_in(ref text[0..space]);
+        int index = number_in(ref text[(space + 1)..(ref text).len()]);
+        (borrow out).push_str(ref key);
+        (borrow out).push_str(":");
+        if item >= 0 && item < (ref module.items).len() && index >= 0 && index < fn_count(ref module.items[item]) {
+            (borrow out).push_str(ref sorted_joined(ref must_own_of(ref c, ref module, ref info, copy item, copy index)));
+        }
+        (borrow out).push_str("|");
+        int reach_at = table_index(ref c.reach_keys, ref key);
+        if reach_at >= 0 {
+            (borrow out).push_str(ref sorted_joined(ref c.reach_sets[reach_at]));
+        } else {
+            (borrow out).push_str("-");
+        }
+        (borrow out).push_str(";");
+    }
+    if drops {
+        (borrow out).push_str("drops:");
+        (borrow out).push_str(ref sorted_joined(ref c.drop_reach));
+    }
+    if operators {
+        (borrow out).push_str("operators:");
+        (borrow out).push_str(ref sorted_joined(ref c.operator_reach));
+    }
+    return digest(ref out);
+}
+
+// A whole number written in digits, or -1.
+private int number_in(ref str text) {
+    if (ref text).len() == 0 {
+        return -1;
+    }
+    mut int value = 0;
+    for (int i in 0..(ref text).len()) {
+        uint8 b = (ref text).byte(copy i);
+        if b < '0' || b > '9' {
+            return -1;
+        }
+        value = value * 10 + (b as int - '0');
+    }
+    return value;
+}
+
+// Checks the borrows of the declarations of an item: the lifetimes it names.
+private void check_heads(borrow Borrows c, ref Module module, copy int i) {
+    switch by module.items[i].kind {
+        ItemKind::Type decl => {
+            for (int k in 0..(ref decl.fields).len()) {
+                mut List<String> found = new List<String>();
+                lifetimes_in(ref decl.fields[k].ty, borrow found);
+                if (ref found).len() > 0 {
+                    String name = new String(ref found[0]);
+                    String type_name = new String(ref decl.name);
+                    fail(borrow c, ref format "a field has the lifetimes of the type it is in: leave `{name}` out here, and name it where `{type_name}` is used, like `{type_name}<{name}>`", copy decl.fields[k].ty.span);
+                }
+            }
+        }
+        ItemKind::Fn decl => { lifetimes_once(borrow c, ref decl); }
+        ItemKind::Extern block => {
+            for (int k in 0..(ref block.fns).len()) {
+                lifetimes_once(borrow c, ref block.fns[k]);
+            }
+        }
+        ItemKind::Extend decl => {
+            for (int k in 0..(ref decl.methods).len()) {
+                lifetimes_once(borrow c, ref decl.methods[k]);
+            }
+        }
+        ItemKind::Interface decl => {
+            for (int k in 0..(ref decl.methods).len()) {
+                lifetimes_once(borrow c, ref decl.methods[k]);
+            }
+        }
+        default => {}
+    }
+}
+
+// Checks the borrows of the bodies of an item's functions.
+private void check_bodies(borrow Borrows c, ref Module module, ref TypeInfo info, copy int i) {
+    switch by module.items[i].kind {
+        ItemKind::Fn decl => { check_function(borrow c, ref module, ref info, copy i, 0, ref decl); }
+        ItemKind::Extend decl => {
+            for (int k in 0..(ref decl.methods).len()) {
+                check_function(borrow c, ref module, ref info, copy i, copy k, ref decl.methods[k]);
+            }
+        }
+        ItemKind::Interface decl => {
+            for (int k in 0..(ref decl.methods).len()) {
+                check_function(borrow c, ref module, ref info, copy i, copy k, ref decl.methods[k]);
+            }
+        }
+        default => {}
+    }
+}
+
+// The same as `check_borrows` with the cache of checked units: `known` has for every
+// item what the cache kept of its borrows, or an empty text. What is kept is used only
+// if every answer to what its functions asked about others is the same now; an item
+// whose kept borrows cannot be used is checked again, its types worked out by `later`.
+// With `keep`, `kept.facts` has what is to be kept of each item checked now, and
+// `kept.scans` is what `check_tasks_known` needs.
+public List<Diag> check_borrows_known(ref Module module, borrow TypeInfo info, ref List<BlockMode> block_modes, ref List<String> known, copy bool keep, borrow Later later, borrow BorrowKept kept) {
     mut Borrows c = start_borrows(ref module, ref info, ref block_modes, no_task_uses());
-    for (int i in 0..(ref module.items).len()) {
-        switch by module.items[i].kind {
-            ItemKind::Type decl => {
-                for (int k in 0..(ref decl.fields).len()) {
-                    mut List<String> found = new List<String>();
-                    lifetimes_in(ref decl.fields[k].ty, borrow found);
-                    if (ref found).len() > 0 {
-                        String name = new String(ref found[0]);
-                        String type_name = new String(ref decl.name);
-                        fail(borrow c, ref format "a field has the lifetimes of the type it is in: leave `{name}` out here, and name it where `{type_name}` is used, like `{type_name}<{name}>`", copy decl.fields[k].ty.span);
+    ref List<int> starts = ref module.file_starts;
+    int items = (ref module.items).len();
+    // What the cache kept, for the items it has.
+    mut List<KeptBorrows?> recalled = new List<KeptBorrows?>();
+    mut bool filled = false;
+    for (int i in 0..items) {
+        mut KeptBorrows? found = none;
+        if i < (ref known).len() && (ref known[i]).len() > 0 {
+            switch by read_kept(ref known[i], ref starts, ref anchor_of(ref module, copy i)) {
+                some one => {
+                    if (ref one.scans).len() == fn_count(ref module.items[i]) {
+                        for (int k in 0..(ref one.must_own).len()) {
+                            (borrow c.kept_must_own).insert(fn_key(copy i, copy k), deep one.must_own[k]);
+                        }
+                        found = move one;
+                    }
+                }
+                none => {}
+            }
+        }
+        bool is_known = switch by found { some one => true, none => false, };
+        if !is_known && types_missing(ref later, copy i) {
+            fill_types(borrow later, ref module, copy i, borrow info, true);
+            filled = true;
+        }
+        (borrow recalled).push(move found);
+    }
+    // What every function names and calls: kept, or found in its body.
+    mut List<ReachScan> scans = new List<ReachScan>();
+    for (int i in 0..items) {
+        int count = fn_count(ref module.items[i]);
+        for (int k in 0..count) {
+            mut ReachScan scan = no_scan();
+            switch by recalled[i] {
+                some one => { scan = copy_scan(ref one.scans[k]); }
+                none => {
+                    switch by fn_at(ref module, copy i, copy k).body {
+                        some body => { reach_scan_block(ref c, ref info, ref body, borrow scan); }
+                        none => {}
                     }
                 }
             }
-            ItemKind::Fn decl => { lifetimes_once(borrow c, ref decl); }
-            ItemKind::Extern block => {
-                for (int k in 0..(ref block.fns).len()) {
-                    lifetimes_once(borrow c, ref block.fns[k]);
-                }
-            }
-            ItemKind::Extend decl => {
-                for (int k in 0..(ref decl.methods).len()) {
-                    lifetimes_once(borrow c, ref decl.methods[k]);
-                }
-            }
-            ItemKind::Interface decl => {
-                for (int k in 0..(ref decl.methods).len()) {
-                    lifetimes_once(borrow c, ref decl.methods[k]);
-                }
-            }
-            default => {}
+            (borrow scans).push(move scan);
         }
     }
-    for (int i in 0..(ref module.items).len()) {
-        switch by module.items[i].kind {
-            ItemKind::Fn decl => { check_function(borrow c, ref module, ref info, copy i, 0, ref decl); }
-            ItemKind::Extend decl => {
-                for (int k in 0..(ref decl.methods).len()) {
-                    check_function(borrow c, ref module, ref info, copy i, copy k, ref decl.methods[k]);
-                }
+    for (int i in 0..(ref scans).len()) {
+        (borrow c.given_scans).push(copy_scan(ref scans[i]));
+    }
+    c.scans_given = true;
+    // A kept item whose functions would get other answers now is checked again.
+    for (int i in 0..items) {
+        mut bool same = true;
+        switch by recalled[i] {
+            some one => {
+                String now = answers_of(borrow c, ref module, ref info, ref one.asked, copy one.asked_drops, copy one.asked_operators);
+                same = (ref now).equals(ref one.answers);
             }
-            ItemKind::Interface decl => {
-                for (int k in 0..(ref decl.methods).len()) {
-                    check_function(borrow c, ref module, ref info, copy i, copy k, ref decl.methods[k]);
-                }
-            }
-            default => {}
+            none => {}
         }
+        if !same {
+            recalled[i] = none;
+            fill_types(borrow later, ref module, copy i, borrow info, true);
+            filled = true;
+        }
+    }
+    if filled {
+        c.zero_lets = texts_by_span(ref info.zero_lets);
+        c.no_zero_lets = texts_by_span(ref info.no_zero_lets);
+    }
+    // The declarations, then the bodies; what the cache has is added in its place.
+    mut List<int> head_from = new List<int>();
+    mut List<int> head_to = new List<int>();
+    mut List<Diag> head_diags = new List<Diag>();
+    for (int i in 0..items) {
+        c.reported = new Map<String, bool>();
+        bool is_known = switch by recalled[i] { some one => true, none => false, };
+        (borrow head_from).push((ref head_diags).len());
+        if is_known {
+            switch by recalled[i] {
+                some one => { add_kept_diags(borrow c.diags, ref one.head_diags); }
+                none => {}
+            }
+        } else {
+            int before = (ref c.diags).len();
+            check_heads(borrow c, ref module, copy i);
+            for (int k in before..(ref c.diags).len()) {
+                (borrow head_diags).push(new Diag(new String(ref c.diags[k].message), copy c.diags[k].span, copy c.diags[k].is_warning, copy c.diags[k].is_info));
+            }
+        }
+        (borrow head_to).push((ref head_diags).len());
+    }
+    mut Map<Span, String> kept_zeroed = new Map<Span, String>();
+    mut List<String> facts = new List<String>();
+    mut List<bool> checked = new List<bool>();
+    mut int scan_at = 0;
+    for (int i in 0..items) {
+        c.reported = new Map<String, bool>();
+        int count = fn_count(ref module.items[i]);
+        bool is_known = switch by recalled[i] { some one => true, none => false, };
+        if is_known {
+            switch by recalled[i] {
+                some one => {
+                    add_kept_diags(borrow c.diags, ref one.body_diags);
+                    for (int k in 0..(ref one.zeroed).len()) {
+                        (borrow kept_zeroed).insert(copy one.zeroed[k], new String(ref one.zeroes[k]));
+                    }
+                }
+                none => {}
+            }
+            (borrow facts).push(new String(""));
+            (borrow checked).push(false);
+            scan_at += count;
+            continue;
+        }
+        (borrow checked).push(true);
+        if !keep || !keeps_facts(ref module.items[i]) {
+            check_bodies(borrow c, ref module, ref info, copy i);
+            (borrow facts).push(new String(""));
+            scan_at += count;
+            continue;
+        }
+        int before = (ref c.diags).len();
+        Map<Span, bool> zeroed = replace(borrow c.zeroed, new Map<Span, bool>());
+        c.asking = true;
+        c.asked = new List<String>();
+        c.asked_drops = false;
+        c.asked_operators = false;
+        check_bodies(borrow c, ref module, ref info, copy i);
+        c.asking = false;
+        Map<Span, bool> own_zeroed = replace(borrow c.zeroed, move zeroed);
+        for (int k in 0..(ref own_zeroed).len()) {
+            (borrow c.zeroed).insert(copy (ref own_zeroed).key_at(copy k), true);
+        }
+        // What the cache keeps of the item.
+        Anchor anchor = anchor_of(ref module, copy i);
+        mut List<bool> touched = no_touched((ref starts).len());
+        mut String out = new String("");
+        put_diags(borrow out, ref head_diags, copy head_from[i], copy head_to[i], ref starts, ref anchor, borrow touched);
+        put_diags(borrow out, ref c.diags, copy before, (ref c.diags).len(), ref starts, ref anchor, borrow touched);
+        put_int(borrow out, copy count);
+        for (int k in 0..count) {
+            put_scan(borrow out, ref scans[scan_at + k], ref starts, ref anchor, borrow touched);
+            put_texts(borrow out, ref must_own_of(ref c, ref module, ref info, copy i, copy k));
+        }
+        mut int zero_count = 0;
+        for (int k in 0..(ref own_zeroed).len()) {
+            if (ref c.zero_lets).contains((ref own_zeroed).key_at(copy k)) {
+                zero_count += 1;
+            }
+        }
+        put_int(borrow out, copy zero_count);
+        for (int k in 0..(ref own_zeroed).len()) {
+            ref Span at = ref (ref own_zeroed).key_at(copy k);
+            if (ref c.zero_lets).contains(ref at) {
+                put_span(borrow out, copy at, ref starts, ref anchor, borrow touched);
+                put_text(borrow out, (ref c.zero_lets).at(ref at));
+            }
+        }
+        List<String> asked = replace(borrow c.asked, new List<String>());
+        put_texts(borrow out, ref asked);
+        put_bool(borrow out, copy c.asked_drops);
+        put_bool(borrow out, copy c.asked_operators);
+        String answers = answers_of(borrow c, ref module, ref info, ref asked, copy c.asked_drops, copy c.asked_operators);
+        put_text(borrow out, ref answers);
+        mut String whole = new String("");
+        put_touched(borrow whole, ref touched);
+        (borrow whole).push_str(ref out);
+        (borrow facts).push(move whole);
+        scan_at += count;
     }
     // By where they are; messages at the same place stay in the order they were found.
     for (int i in 1..(ref c.diags).len()) {
@@ -375,8 +827,23 @@ public List<Diag> check_borrows(ref Module module, borrow TypeInfo info, ref Lis
             (borrow zeroed).insert(copy at, new String((ref c.zero_lets).value_at(copy i)));
         }
     }
+    for (int i in 0..(ref kept_zeroed).len()) {
+        ref Span at = ref (ref kept_zeroed).key_at(copy i);
+        if !(ref zeroed).contains(ref at) {
+            (borrow zeroed).insert(copy at, new String((ref kept_zeroed).value_at(copy i)));
+        }
+    }
     info.zero_lets = move zeroed;
+    kept.facts = move facts;
+    kept.checked = move checked;
+    kept.scans = move scans;
     return replace(borrow c.diags, new List<Diag>());
+}
+
+private void add_kept_diags(borrow List<Diag> into, ref List<Diag> from) {
+    for (int i in 0..(ref from).len()) {
+        (borrow into).push(new Diag(new String(ref from[i].message), copy from[i].span, copy from[i].is_warning, copy from[i].is_info));
+    }
 }
 
 // Whether an `extend` block implements `Drop`.
@@ -410,6 +877,11 @@ private void pattern_names(ref Pattern pattern, borrow List<String> out) {
             switch by held {
                 some inner => { pattern_names(ref inner, borrow out); }
                 none => {}
+            }
+        }
+        PatternKind::Tuple parts => {
+            for (int i in 0..(ref parts).len()) {
+                pattern_names(ref parts[i], borrow out);
             }
         }
         default => {}
@@ -785,6 +1257,10 @@ private bool ty_drop_reads(ref Borrows c, ref Module module, ref Ty ty) {
         Ty::ArrayOf (inner, length) => { return ty_drop_reads(ref c, ref module, ref inner); }
         Ty::Errorable (value, wrong) => { return ty_drop_reads(ref c, ref module, ref value) || ty_drop_reads(ref c, ref module, ref wrong); }
         Ty::Tuple items => { return any_drop_reads(ref c, ref module, ref items); }
+        // A value of a generic parameter is taken to be a view, and its type may be one
+        // whose `drop` reads what it refers to: where the code is used, `T` may be such
+        // a type, and the generic code is checked once for all of them.
+        Ty::Param name => { return true; }
         default => {}
     }
     return false;
@@ -827,6 +1303,11 @@ private bool named_drop_reads(ref Borrows c, ref Module module, ref str name, bo
 private bool syntax_drop_reads(ref Borrows c, ref Module module, ref Type ty, borrow List<String> seen) {
     switch by ty.kind {
         TypeKind::Path path => {
+            // A generic parameter of the function being checked (not of a type whose
+            // fields are looked at, which `seen` names): see `ty_drop_reads`.
+            if (ref seen).len() == 0 && (ref path.segments).len() == 1 && (ref path.generics).len() == 0 && is_type_param(ref c, ref path.segments[0]) {
+                return true;
+            }
             for (int i in 0..(ref path.generics).len()) {
                 if syntax_drop_reads(ref c, ref module, ref path.generics[i], borrow seen) {
                     return true;
@@ -872,6 +1353,16 @@ private bool syntax_drop_reads(ref Borrows c, ref Module module, ref Type ty, bo
             return false;
         }
         default => {}
+    }
+    return false;
+}
+
+// Whether a name is one of the generic parameters the function being checked sees.
+private bool is_type_param(ref Borrows c, ref str name) {
+    for (int i in 0..(ref c.type_params).len()) {
+        if (ref c.type_params[i]).equals(ref name) {
+            return true;
+        }
     }
     return false;
 }
@@ -1291,15 +1782,15 @@ private bool unnamed_view(ref Borrows c, ref Module module, ref Generics generic
 // What the function declared at `item`, `index` may keep and hand back.
 private Flow flow_of(borrow Borrows c, ref Module module, ref TypeInfo info, copy int item, copy int index) {
     String key = format "{item} {index}";
+    if c.asking && !(ref c.asked).contains(ref key) {
+        (borrow c.asked).push(new String(ref key));
+    }
     int known = table_index(ref c.flow_keys, ref key);
     if known >= 0 {
         return deep c.flows[known];
     }
     mut Flow made = make_flow(ref c, ref module, copy item, fn_at(ref module, copy item, copy index));
-    switch by fn_at(ref module, copy item, copy index).body {
-        some body => { boxed_params_block(ref info, ref body, borrow made.must_own); }
-        none => {}
-    }
+    made.must_own = must_own_of(ref c, ref module, ref info, copy item, copy index);
     // A method of an `extend ... with` block is also called through its interface,
     // and a call through the interface trusts what the interface says: the method
     // keeps and hands back what the interface's method does, whatever it writes.
@@ -2156,37 +2647,31 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
     c.reach_done = true;
     mut List<String> keys = new List<String>();
     mut List<ReachScan> scans = new List<ReachScan>();
-    // Every function may run every `drop`: those are found once, not for each one.
+    // For each function of an interface: the interface and the method, else empty.
+    mut List<String> interface_names = new List<String>();
+    mut List<String> method_names = new List<String>();
     ImplIndex index = impl_index(ref module);
-    mut List<String> drop_keys = new List<String>();
-    indexed_impl_keys(ref index, "Drop", "", borrow drop_keys);
     for (int i in 0..(ref module.items).len()) {
-        mut int count = 0;
-        switch by module.items[i].kind {
-            ItemKind::Fn decl => { count = 1; }
-            ItemKind::Extend block => { count = (ref block.methods).len(); }
-            ItemKind::Interface block => { count = (ref block.methods).len(); }
-            default => {}
-        }
+        int count = fn_count(ref module.items[i]);
         for (int k in 0..count) {
             mut ReachScan scan = no_scan();
-            switch by fn_at(ref module, copy i, copy k).body {
-                some body => { reach_scan_block(ref c, ref info, ref body, borrow scan); }
-                none => {}
+            if c.scans_given {
+                scan = copy_scan(ref c.given_scans[(ref scans).len()]);
+            } else {
+                switch by fn_at(ref module, copy i, copy k).body {
+                    some body => { reach_scan_block(ref c, ref info, ref body, borrow scan); }
+                    none => {}
+                }
             }
-            // A method of an interface stands for every implementation of it.
             switch by module.items[i].kind {
                 ItemKind::Interface block => {
-                    indexed_impl_keys(ref index, ref block.name, ref block.methods[k].name, borrow scan.calls);
+                    (borrow interface_names).push(new String(ref block.name));
+                    (borrow method_names).push(new String(ref block.methods[k].name));
                 }
-                default => {}
-            }
-            for (int n in 0..(ref scan.implicit).len()) {
-                indexed_impl_keys(ref index, ref scan.implicit[n], "", borrow scan.calls);
-            }
-            // Any function may release a value, and so run a `drop`.
-            for (int n in 0..(ref drop_keys).len()) {
-                add_name(borrow scan.calls, ref drop_keys[n]);
+                default => {
+                    (borrow interface_names).push(new String(""));
+                    (borrow method_names).push(new String(""));
+                }
             }
             (borrow keys).push(fn_key(copy i, copy k));
             (borrow scans).push(move scan);
@@ -2222,16 +2707,51 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
         }
         (borrow c.reach_sets).push(move set);
     }
-    // What the callees reach, until nothing changes.
+    // Every function may run every `drop`: those are found once, not for each one;
+    // and so are the implementations of each interface that code uses without naming
+    // its methods.
+    mut List<String> drop_keys = new List<String>();
+    indexed_impl_keys(ref index, "Drop", "", borrow drop_keys);
+    List<int> drops_at = indices_of(ref key_at, ref drop_keys);
+    mut Map<String, int> implicit_at = new Map<String, int>();
+    mut List<List<int>> implicit_lists = new List<List<int>>();
+    // What each function calls: by name, every implementation of an interface method
+    // it is, of the interfaces it uses without naming them, and every `drop`. Each
+    // once, and not itself.
     mut bool changed = true;
     mut List<List<int>> callees = new List<List<int>>();
+    mut List<int> seen_by = new List<int>();
+    for (int i in 0..(ref keys).len()) {
+        (borrow seen_by).push(-1);
+    }
     for (int i in 0..(ref keys).len()) {
         mut List<int> found = new List<int>();
         for (int k in 0..(ref scans[i].calls).len()) {
-            int callee = table_index(ref c.reach_keys, ref scans[i].calls[k]);
-            if callee >= 0 && callee != i {
-                (borrow found).push(copy callee);
+            add_callee(borrow found, borrow seen_by, copy i, table_index(ref key_at, ref scans[i].calls[k]));
+        }
+        if (ref interface_names[i]).len() > 0 {
+            mut List<String> methods = new List<String>();
+            indexed_impl_keys(ref index, ref interface_names[i], ref method_names[i], borrow methods);
+            for (int k in 0..(ref methods).len()) {
+                add_callee(borrow found, borrow seen_by, copy i, table_index(ref key_at, ref methods[k]));
             }
+        }
+        for (int n in 0..(ref scans[i].implicit).len()) {
+            ref String interface_name = ref scans[i].implicit[n];
+            mut int list = table_index(ref implicit_at, ref interface_name);
+            if list < 0 {
+                mut List<String> methods = new List<String>();
+                indexed_impl_keys(ref index, ref interface_name, "", borrow methods);
+                list = (ref implicit_lists).len();
+                (borrow implicit_lists).push(indices_of(ref key_at, ref methods));
+                (borrow implicit_at).insert(new String(ref interface_name), copy list);
+            }
+            for (int k in 0..(ref implicit_lists[list]).len()) {
+                add_callee(borrow found, borrow seen_by, copy i, copy implicit_lists[list][k]);
+            }
+        }
+        for (int k in 0..(ref drops_at).len()) {
+            add_callee(borrow found, borrow seen_by, copy i, copy drops_at[k]);
         }
         (borrow callees).push(move found);
     }
@@ -2254,6 +2774,27 @@ private void build_reach(borrow Borrows c, ref Module module, ref TypeInfo info)
     c.drop_reach = move drops;
     List<String> operators = reach_of_impls(ref c, ref module, false);
     c.operator_reach = move operators;
+}
+
+// Where each key is in a table, for those that are there.
+private List<int> indices_of(ref Map<String, int> table, ref List<String> keys) {
+    mut List<int> out = new List<int>();
+    for (int i in 0..(ref keys).len()) {
+        int at = table_index(ref table, ref keys[i]);
+        if at >= 0 {
+            (borrow out).push(copy at);
+        }
+    }
+    return out;
+}
+
+// Adds a callee of the function `caller` to what it calls, once, and not itself.
+private void add_callee(borrow List<int> found, borrow List<int> seen_by, copy int caller, copy int callee) {
+    if callee < 0 || callee == caller || seen_by[callee] == caller {
+        return;
+    }
+    seen_by[callee] = copy caller;
+    (borrow found).push(copy callee);
 }
 
 // ----- what a task may get to -----
@@ -2405,9 +2946,13 @@ private void build_tasks(borrow Borrows c, ref Module module, ref TypeInfo info)
         }
         for (int k in 0..count) {
             mut ReachScan scan = no_scan();
-            switch by fn_at(ref module, copy i, copy k).body {
-                some body => { reach_scan_block(ref c, ref info, ref body, borrow scan); }
-                none => {}
+            if c.scans_given {
+                scan = copy_scan(ref c.given_scans[(ref scans).len()]);
+            } else {
+                switch by fn_at(ref module, copy i, copy k).body {
+                    some body => { reach_scan_block(ref c, ref info, ref body, borrow scan); }
+                    none => {}
+                }
             }
             mut String interface_name = new String("");
             switch by module.items[i].kind {
@@ -2503,7 +3048,19 @@ private void build_tasks(borrow Borrows c, ref Module module, ref TypeInfo info)
 // be shared between tasks through what the type checker does not follow: every
 // routine, and the body of every `invoke for`.
 public List<Diag> check_tasks(ref Module module, ref TypeInfo info, ref List<BlockMode> block_modes, borrow TaskUses task_uses) {
+    return check_tasks_known(ref module, ref info, ref block_modes, borrow task_uses, ref no_borrow_kept());
+}
+
+// The same with what `check_borrows_known` found out: every function's scan, also of
+// those whose checks came from the cache and whose bodies have no types.
+public List<Diag> check_tasks_known(ref Module module, ref TypeInfo info, ref List<BlockMode> block_modes, borrow TaskUses task_uses, ref BorrowKept kept) {
     mut Borrows c = start_borrows(ref module, ref info, ref block_modes, replace(borrow task_uses, no_task_uses()));
+    if (ref kept.scans).len() > 0 {
+        for (int i in 0..(ref kept.scans).len()) {
+            (borrow c.given_scans).push(copy_scan(ref kept.scans[i]));
+        }
+        c.scans_given = true;
+    }
     mut bool any_routine = false;
     for (int i in 0..(ref module.items).len()) {
         mut int count = 0;
@@ -2616,6 +3173,13 @@ private void task_reach(borrow Borrows c, copy int start, ref str who, copy Span
 // What the methods of the operators may change, or with `drops`, every `drop`.
 private List<String> implicit_reach(borrow Borrows c, ref Module module, ref TypeInfo info, copy bool drops) {
     build_reach(borrow c, ref module, ref info);
+    if c.asking {
+        if drops {
+            c.asked_drops = true;
+        } else {
+            c.asked_operators = true;
+        }
+    }
     if drops {
         return deep c.drop_reach;
     }
@@ -4965,12 +5529,13 @@ private List<Loan> check_expr_inner(borrow Borrows c, ref Module module, ref Typ
             }
             if is_group {
                 check_expr(borrow c, ref module, ref info, ref inner, false);
-                // The tasks are done: what they borrowed is free again.
+                // The tasks are done: what they borrowed is free again, on this path.
+                // How long the group keeps its loans alive stays as it is: that is no
+                // part of what a branch saves and joins, so a `wait` in one branch only
+                // must not end the loans that the group holds on the other path.
                 int id = root(ref c, ref info, peel(ref inner));
                 if id >= 0 && !c.vars[id].from_caller {
                     c.vars[id].holds = new List<Loan>();
-                    c.vars[id].alive_until = 0;
-                    forget_live_sites(borrow c, copy id);
                 }
                 return new List<Loan>();
             }
@@ -5497,9 +6062,14 @@ private List<Loan> check_invoke(borrow Borrows c, ref Module module, ref TypeInf
         int part = copy shown_lives[i].part;
         int site = copy expr.span.start;
         String key = format "{holder} {id} {part} {site}";
+        // Taken by an `invoke` before, of this group or another, whose task may still
+        // run: its group still holds the place on this path. A `wait` clears what a
+        // group holds on the path it is on, and the paths are joined, so a `wait` in
+        // one branch only frees the place on that branch.
         mut bool taken = false;
         for (int k in 0..(ref c.live_sites).len()) {
-            if site_number((ref c.live_sites).key_at(copy k), 0) == holder && site_number((ref c.live_sites).key_at(copy k), 1) == id && overlap(ref c, site_number((ref c.live_sites).key_at(copy k), 2), copy part) {
+            int other = site_number((ref c.live_sites).key_at(copy k), 0);
+            if site_number((ref c.live_sites).key_at(copy k), 1) == id && overlap(ref c, site_number((ref c.live_sites).key_at(copy k), 2), copy part) && holds_place(ref c, copy other, copy id, copy part) {
                 taken = true;
             }
         }
@@ -5566,17 +6136,17 @@ private int site_number(ref String key, copy int index) {
     return value;
 }
 
-// After `wait` on the group `id`: its tasks show nothing any more.
-private void forget_live_sites(borrow Borrows c, copy int id) {
-    mut List<String> gone = new List<String>();
-    for (int k in 0..(ref c.live_sites).len()) {
-        if site_number((ref c.live_sites).key_at(copy k), 0) == id {
-            (borrow gone).push(new String((ref c.live_sites).key_at(copy k)));
+// Whether the variable `holder` (a group) holds a loan on the part `part` of `id`.
+private bool holds_place(ref Borrows c, copy int holder, copy int id, copy int part) {
+    if holder < 0 || holder >= (ref c.vars).len() {
+        return false;
+    }
+    for (int n in 0..(ref c.vars[holder].holds).len()) {
+        if c.vars[holder].holds[n].on == id && overlap(ref c, copy c.vars[holder].holds[n].part, copy part) {
+            return true;
         }
     }
-    for (int k in 0..(ref gone).len()) {
-        (borrow c.live_sites).remove(ref gone[k]);
-    }
+    return false;
 }
 
 // Whether a place is an element whose index is the variable of a `for` loop over a
@@ -5792,14 +6362,17 @@ private List<Loan> not_itself(borrow Borrows c, copy int id, move List<Loan> loa
     return out;
 }
 
-private List<Loan> check_switch(borrow Borrows c, ref Module module, ref TypeInfo info, ref Expr subject, ref List<Arm> arms, copy bool discard) {
-    // The names in an arm are views into the value being switched over; under
-    // `switch by borrow` what they name can be changed through them. Where the value
-    // is handed over to the `switch by`, the names own what they name.
-    mut Naming naming = Naming::View;
+// How the names of a `switch by` over `subject` have what they name.
+private Naming subject_naming(ref TypeInfo info, ref Expr subject) {
     if (ref info.switches).contains(ref subject.span) {
-        naming = naming_at(ref info, copy subject.span);
+        return naming_at(ref info, copy subject.span);
     }
+    return Naming::View;
+}
+
+// Checks the value of a `switch by` and gives what the names in its arms refer to:
+// what the value refers to, and, where they are views into a variable, the variable.
+private List<Loan> switch_views(borrow Borrows c, ref Module module, ref TypeInfo info, ref Expr subject, copy Naming naming) {
     ref Expr place = peel(ref subject);
     mut List<Loan> views = check_expr(borrow c, ref module, ref info, ref subject, false);
     if naming != Naming::Own && has_root(ref place) && !through_ptr(ref info, ref place) {
@@ -5818,11 +6391,78 @@ private List<Loan> check_switch(borrow Borrows c, ref Module module, ref TypeInf
             add_loans(borrow views, ref direct);
         }
     }
+    return views;
+}
 
-    // Names that own what they name release it at the end of the arm.
-    mut bool owned_drop_reads = false;
+// The variable that the names of a `switch by` look into, or -1.
+private int switch_through(ref Borrows c, ref TypeInfo info, ref Expr subject, copy Naming naming) {
+    ref Expr place = peel(ref subject);
+    if naming != Naming::Own && has_root(ref place) && !through_ptr(ref info, ref place) {
+        return root(ref c, ref info, ref place);
+    }
+    return -1;
+}
+
+// Whether names that own what they name have a `drop` that reads what they refer to.
+private bool switch_drop_reads(ref Borrows c, ref Module module, ref TypeInfo info, ref Expr subject, copy Naming naming) {
     if naming == Naming::Own && (ref info.types).contains(ref subject.span) {
-        owned_drop_reads = ty_drop_reads(ref c, ref module, strip((ref info.types).at(ref subject.span)));
+        return ty_drop_reads(ref c, ref module, strip((ref info.types).at(ref subject.span)));
+    }
+    return false;
+}
+
+// Declares the names a pattern gives, as the names of a `switch by` whose value is
+// had as `naming` says.
+private void declare_switch_names(borrow Borrows c, ref Pattern pattern, copy Naming naming, ref List<Loan> views, copy int through, copy bool drop_reads) {
+    mut List<String> names = new List<String>();
+    pattern_names(ref pattern, borrow names);
+    for (int k in 0..(ref names).len()) {
+        mut Kind kind = Kind::Shared;
+        if naming == Naming::Change {
+            kind = Kind::Mut;
+        } else if naming == Naming::Own {
+            kind = Kind::Value;
+        }
+        int id = declare(borrow c, ref names[k], State::Set, copy kind, deep views);
+        c.vars[id].view = naming != Naming::Own;
+        if c.vars[id].view && through >= 0 {
+            c.vars[id].through = copy through;
+        }
+        c.vars[id].drop_reads = copy drop_reads;
+    }
+}
+
+// `switch by (a, borrow b)`: each part is matched where it is, as the value of a
+// `switch by` of its own. The parts are given together, as the arguments of a call:
+// one of them may not change what another one looks at.
+private List<Loan> check_switch_parts(borrow Borrows c, ref Module module, ref TypeInfo info, ref List<Expr> items, ref List<Arm> arms, copy bool discard) {
+    mut List<Naming> namings = new List<Naming>();
+    mut List<List<Loan>> part_views = new List<List<Loan>>();
+    mut List<int> throughs = new List<int>();
+    mut List<bool> drop_reads = new List<bool>();
+    for (int i in 0..(ref items).len()) {
+        Naming naming = subject_naming(ref info, ref items[i]);
+        List<Loan> views = switch_views(borrow c, ref module, ref info, ref items[i], copy naming);
+        for (int j in 0..(ref part_views).len()) {
+            mut int clash = -1;
+            for (int a in 0..(ref part_views[j]).len()) {
+                for (int b in 0..(ref views).len()) {
+                    Loan first = copy part_views[j][a];
+                    Loan second = copy views[b];
+                    if clash < 0 && first.on == second.on && overlap(ref c, copy first.part, copy second.part) && (first.mutable || second.mutable) {
+                        clash = copy first.on;
+                    }
+                }
+            }
+            if clash >= 0 {
+                String name = new String(ref c.vars[clash].name);
+                fail(borrow c, ref format "`{name}` is matched twice in one `switch by`, and one of the parts changes it", copy items[i].span);
+            }
+        }
+        (borrow throughs).push(switch_through(ref c, ref info, ref items[i], copy naming));
+        (borrow drop_reads).push(switch_drop_reads(ref c, ref module, ref info, ref items[i], copy naming));
+        (borrow namings).push(copy naming);
+        (borrow part_views).push(move views);
     }
     List<Snap> before = snapshot(ref c);
     mut List<List<Snap>> paths = new List<List<Snap>>();
@@ -5831,22 +6471,63 @@ private List<Loan> check_switch(borrow Borrows c, ref Module module, ref TypeInf
         restore(borrow c, ref before);
         c.diverged = false;
         open_scope(borrow c);
-        mut List<String> names = new List<String>();
-        pattern_names(ref arms[i].pattern, borrow names);
-        for (int k in 0..(ref names).len()) {
-            mut Kind kind = Kind::Shared;
-            if naming == Naming::Change {
-                kind = Kind::Mut;
-            } else if naming == Naming::Own {
-                kind = Kind::Value;
+        switch by arms[i].pattern.kind {
+            PatternKind::Tuple parts => {
+                if (ref parts).len() == (ref items).len() {
+                    for (int k in 0..(ref parts).len()) {
+                        declare_switch_names(borrow c, ref parts[k], copy namings[k], ref part_views[k], copy throughs[k], copy drop_reads[k]);
+                    }
+                }
             }
-            int id = declare(borrow c, ref names[k], State::Set, copy kind, deep views);
-            c.vars[id].view = naming != Naming::Own;
-            if c.vars[id].view && has_root(ref place) && !through_ptr(ref info, ref place) {
-                c.vars[id].through = root(ref c, ref info, ref place);
-            }
-            c.vars[id].drop_reads = copy owned_drop_reads;
+            default => {}
         }
+        int first_new = (ref c.vars).len();
+        c.discard = copy discard;
+        mut List<Loan> arm_loans = new List<Loan>();
+        if discard {
+            arm_loans = check_expr(borrow c, ref module, ref info, ref arms[i].body, false);
+        } else {
+            arm_loans = tail(borrow c, ref module, ref info, ref arms[i].body);
+        }
+        leaving(borrow c, ref arm_loans, copy first_new, copy arms[i].body.span);
+        int last = (ref c.scopes).len() - 1;
+        for (int k in 0..(ref arm_loans).len()) {
+            Loan loan = copy arm_loans[k];
+            if !(ref c.scopes[last]).contains(ref loan.on) && !(loan.on >= first_new && c.vars[loan.on].temp) {
+                (borrow loans).push(copy loan);
+            }
+        }
+        close_scope(borrow c);
+        if !c.diverged {
+            (borrow paths).push(snapshot(ref c));
+        }
+    }
+    c.diverged = (ref arms).len() > 0 && (ref paths).len() == 0;
+    join(borrow c, ref paths);
+    return loans;
+}
+
+private List<Loan> check_switch(borrow Borrows c, ref Module module, ref TypeInfo info, ref Expr subject, ref List<Arm> arms, copy bool discard) {
+    switch by subject.kind {
+        ExprKind::Tuple items => { return check_switch_parts(borrow c, ref module, ref info, ref items, ref arms, copy discard); }
+        default => {}
+    }
+    // The names in an arm are views into the value being switched over; under
+    // `switch by borrow` what they name can be changed through them. Where the value
+    // is handed over to the `switch by`, the names own what they name.
+    Naming naming = subject_naming(ref info, ref subject);
+    List<Loan> views = switch_views(borrow c, ref module, ref info, ref subject, copy naming);
+    int through = switch_through(ref c, ref info, ref subject, copy naming);
+    // Names that own what they name release it at the end of the arm.
+    bool owned_drop_reads = switch_drop_reads(ref c, ref module, ref info, ref subject, copy naming);
+    List<Snap> before = snapshot(ref c);
+    mut List<List<Snap>> paths = new List<List<Snap>>();
+    mut List<Loan> loans = new List<Loan>();
+    for (int i in 0..(ref arms).len()) {
+        restore(borrow c, ref before);
+        c.diverged = false;
+        open_scope(borrow c);
+        declare_switch_names(borrow c, ref arms[i].pattern, copy naming, ref views, copy through, copy owned_drop_reads);
         int first_new = (ref c.vars).len();
         c.discard = copy discard;
         mut List<Loan> arm_loans = new List<Loan>();

@@ -1,0 +1,11 @@
+// Keeps a reference into the list while it is in use: fine as long as no `drop` of
+// the program changes the list.
+import std::io;
+import std::list;
+import std::string;
+import state;
+
+public void peek() {
+    ref String first = ref items[0];
+    println(ref first);
+}

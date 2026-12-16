@@ -1,0 +1,4 @@
+name = "extern_variable_c"
+
+[link]
+sources = ["variables.c"]

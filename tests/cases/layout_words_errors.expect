@@ -1,0 +1,43 @@
+check: 1
+--- messages
+tests/cases/layout_words_errors.hkl:4:23: error: `align 32`: hkl aligns a type to at most 16 bytes, which is what memory from `malloc` is aligned to
+   |
+ 4 | type TooAligned align 32 {
+   |                       ^^
+
+tests/cases/layout_words_errors.hkl:8:15: error: `pack 3`: the number of bytes is 1, 2, 4, 8 or 16
+   |
+ 8 | type Odd pack 3 {
+   |               ^
+
+tests/cases/layout_words_errors.hkl:12:21: error: expected the number of bytes after `align`, like `align 4`, found `{`
+    |
+ 12 | type NoNumber align {
+    |                     ^
+
+tests/cases/layout_words_errors.hkl:16:16: error: `pack` comes before `align`: `type Name pack 1 align 16 { ... }`
+    |
+ 16 | type Backwards align 8 pack 1 {
+    |                ^^^^^
+
+tests/cases/layout_words_errors.hkl:20:13: error: `pack` is for a type without generic parameters: what its fields are, and so how it is laid out, would depend on them
+    |
+ 20 | type Box<T> pack 1 {
+    |             ^^^^
+
+tests/cases/layout_words_errors.hkl:24:11: error: `align` is for a type with fields: an alias is laid out as the type it names
+    |
+ 24 | type Name align 8 = int32;
+    |           ^^^^^
+
+tests/cases/layout_words_errors.hkl:26:12: error: `pack` is for a type with fields: this one has none to lay out
+    |
+ 26 | type Empty pack 1 {
+    |            ^^^^
+
+tests/cases/layout_words_errors.hkl:29:11: error: `align` is for a `type` with fields, as C lays out a struct: an enum is laid out as its number, or as a tag and room for its variants
+    |
+ 29 | enum Mode align 4 { Off, On }
+    |           ^^^^^
+
+8 errors

@@ -1,0 +1,9 @@
+// `float128` and `float256` are reserved names: a program that uses them is rejected.
+float128 big() {
+    return 0.0;
+}
+
+int main() {
+    float256 bigger = 1.0;
+    return 0;
+}

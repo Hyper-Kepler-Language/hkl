@@ -1,0 +1,4 @@
+// Imported by `lib.hkl` without `public`: not passed on.
+public int hidden_value() {
+    return 1;
+}

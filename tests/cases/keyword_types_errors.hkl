@@ -1,0 +1,22 @@
+// The types of the built-in file underneath `extern function<...>`, `routine
+// function<...>`, `live<T>` and `group` are written with their keywords only.
+type Callback = function<int32(copy int32)>;
+type Work = function<int(copy int)>;
+
+bool loaded<F>(copy ExternFunction<F> command) {
+    return true;
+}
+
+routine int work(copy int n) {
+    return n;
+}
+
+void tasks(ref Group g) {}
+
+int main() {
+    ExternFunction<Callback> callback = unsafe { null<uint8> as extern function<int32(copy int32)>; };
+    RoutineFunction<Work, ()> worker = work;
+    Live<int> slot;
+    Group all = new Group();
+    return 0;
+}

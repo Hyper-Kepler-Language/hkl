@@ -1,0 +1,14 @@
+// What `import pkg;` gives: the declarations of this file, and those of the
+// modules it imports with `public import`.
+public import more;
+public import shapes as geo;
+public import listed::{Picked, picked_value};
+import hidden;
+
+public type Top {
+    public int t;
+}
+
+public int top_value() {
+    return hidden_value() + 1;
+}

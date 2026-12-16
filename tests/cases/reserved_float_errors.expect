@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/reserved_float_errors.hkl:2:1: error: `float128` is a reserved name, not a type a program can use
+   |
+ 2 | float128 big() {
+   | ^^^^^^^^
+
+tests/cases/reserved_float_errors.hkl:3:5: error: `float128` is a reserved name, not a type a program can use
+   |
+ 3 |     return 0.0;
+   |     ^^^^^^^^^^
+
+tests/cases/reserved_float_errors.hkl:7:5: error: `float256` is a reserved name, not a type a program can use
+   |
+ 7 |     float256 bigger = 1.0;
+   |     ^^^^^^^^
+
+3 errors

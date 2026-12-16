@@ -1,0 +1,53 @@
+// The arms over a tuple must take every combination of its parts, a pattern of
+// parts matches a tuple of as many parts, and the parts of a tuple written after
+// `switch by` have no one name for all of them.
+import std::string;
+
+int both(copy int? a, copy int? b) {
+    return switch by (a, b) {
+        (some x, some y) => x + y,
+        (none, none) => 0,
+    };
+}
+
+int flags(copy bool a, copy bool b) {
+    return switch by (a, b) {
+        (true, true) => 1,
+        (false, _) => 2,
+    };
+}
+
+int whole(copy int? a, copy int? b) {
+    return switch by (a, b) {
+        (some x, some y) => x + y,
+        pair => 0,
+    };
+}
+
+int counted(copy int? a, copy int? b) {
+    return switch by (a, b) {
+        (some x, some y, some z) => x,
+        default => 0,
+    };
+}
+
+int not_tuple(copy int n) {
+    return switch by n {
+        (a, b) => a,
+        default => 0,
+    };
+}
+
+void take(move String text) {}
+
+// A name of a part that is looked at is a view: nothing is taken out of it.
+void taken(ref String? name) {
+    switch by (name, 1) {
+        (some text, _) => { take(move text); }
+        default => {}
+    }
+}
+
+int main() {
+    return 0;
+}

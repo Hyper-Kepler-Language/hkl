@@ -1,0 +1,22 @@
+// The body of a `drop` in this file decides whether `peek` in another file is right.
+import std::list;
+import std::string;
+import state;
+import user;
+
+type Res {
+    int n;
+}
+
+extend Res with Drop {
+    void drop(borrow self) {
+        self.n = 0;
+    }
+}
+
+int main() {
+    (borrow items).push(new String("first"));
+    Res r = new Res(1);
+    peek();
+    return 0;
+}

@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/switch_tuple_borrow_errors.hkl:11:29: error: `name` is matched twice in one `switch by`, and one of the parts changes it
+    |
+ 11 |     switch by (borrow name, name) {
+    |                             ^^^^
+
+tests/cases/switch_tuple_borrow_errors.hkl:19:13: error: `name` cannot be changed here: `text` still refers to it
+    |
+ 19 |             name = none;
+    |             ^^^^
+
+tests/cases/switch_tuple_borrow_errors.hkl:29:21: error: `name` was moved away and cannot be used any more
+    |
+ 29 |     String? again = move name;
+    |                     ^^^^^^^^^
+
+3 errors

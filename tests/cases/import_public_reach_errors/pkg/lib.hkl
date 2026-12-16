@@ -1,0 +1,6 @@
+// `public import` passes on only what it names, and only what a file may use.
+public import more;
+public import listed::{Picked};
+public import left;
+public import right;
+import hidden;

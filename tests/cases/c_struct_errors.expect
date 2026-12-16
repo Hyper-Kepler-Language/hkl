@@ -1,0 +1,43 @@
+check: 1
+--- messages
+tests/cases/c_struct_errors.hkl:35:5: error: `make_named` is a function of C, which gives a struct of C, but C has no struct for `Named`: `Named` owns a resource, which C would not release
+    |
+ 35 |     Named make_named(copy int32 id);
+    |     ^^^^^
+
+tests/cases/c_struct_errors.hkl:36:20: error: `show_half` is a function of C, which takes `half` as a struct of C, but C has no struct for `Half`: it holds a `float16`, which hkl does not pass to C inside a struct. Pass a `ptr<Half>` instead
+    |
+ 36 |     void show_half(copy Half half);
+    |                    ^^^^^^^^^^^^^^
+
+tests/cases/c_struct_errors.hkl:37:5: error: `empty` is a function of C, which gives a struct of C, but C has no struct for `Empty`: `Empty` has no fields, and C has no struct without fields
+    |
+ 37 |     Empty empty();
+    |     ^^^^^
+
+tests/cases/c_struct_errors.hkl:38:16: error: `count` is a function of C, which takes `flexible` as a struct of C, but C has no struct for `Flexible`: it holds an array without elements, which C does not pass. Pass a `ptr<Flexible>` instead
+    |
+ 38 |     void count(copy Flexible flexible);
+    |                ^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/c_struct_errors.hkl:39:46: error: `print_fine` takes more arguments with `...`, and such a function of C takes no struct as a value: `fine` is a `Fine`; pass a `ptr<Fine>`
+    |
+ 39 |     void print_fine(copy ptr<uint8> pattern, copy Fine fine, ...);
+    |                                              ^^^^^^^^^^^^^^
+
+tests/cases/c_struct_errors.hkl:40:5: error: `fine_with` takes more arguments with `...`, and such a function of C gives no struct as a value: its result is a `Fine`
+    |
+ 40 |     Fine fine_with(copy ptr<uint8> pattern, ...);
+    |     ^^^^
+
+tests/cases/c_struct_errors.hkl:45:5: error: the parameters of a C function are values that C has, passed with `copy`: numbers, `bool`, pointers, enums with numbers, C functions and structs of C; `Text` is not one
+    |
+ 45 |     extern function<void(copy Text)> takes_text;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/c_struct_errors.hkl:49:25: error: `from_c` is called by C, which passes `text` as a struct of C, but C has no struct for `Text`: it holds a `str`, which C has no type for
+    |
+ 49 | extern "C" int32 from_c(copy Text text) {
+    |                         ^^^^^^^^^^^^^^
+
+8 errors

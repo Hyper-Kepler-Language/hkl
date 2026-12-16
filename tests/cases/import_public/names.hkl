@@ -1,0 +1,8 @@
+// An import that lists names may list the names a module passes on.
+import pkg::{Top, Other, deep_value};
+
+public int listed_total() {
+    Top top = new Top(1);
+    Other other = new Other(2);
+    return top.t + other.m + deep_value();
+}

@@ -1,0 +1,73 @@
+// Numbers written out at the edges of their types fit them, written in any base;
+// `as` keeps what it does with the bits of a number that does not fit.
+import std::io;
+import std::list;
+import std::string;
+
+enum Code: uint8 { Lowest = 0, Highest = 255 }
+
+const uint8 top = 255;
+const int64 lowest = -9223372036854775808;
+const uint64 largest = 0xFFFFFFFFFFFFFFFF;
+
+int main() {
+    uint8 byte_low = 0;
+    uint8 byte_high = 255;
+    int8 small_low = -128;
+    int8 small_high = 127;
+    int16 short_low = -32768;
+    uint16 short_high = 65535;
+    int32 word_low = -2147483648;
+    uint32 word_high = 4294967295;
+    int64 long_low = -9223372036854775808;
+    int64 long_high = 9223372036854775807;
+    int plain_low = -9223372036854775808;
+    uint64 long_unsigned = 18446744073709551615;
+    uint8 negative_zero = -0;
+    println(ref format "{byte_low} {byte_high} {small_low} {small_high} {short_low} {short_high}");
+    println(ref format "{word_low} {word_high} {long_low} {long_high} {plain_low} {long_unsigned} {negative_zero}");
+
+    uint8 hex_byte = 0xFF;
+    int8 hex_small = 0x7F;
+    int8 hex_small_low = -0x80;
+    uint32 hex_word = 0xFFFF_FFFF;
+    int64 hex_long = 0x7FFFFFFFFFFFFFFF;
+    int64 hex_long_low = -0x8000000000000000;
+    uint64 hex_unsigned = 0xFFFFFFFFFFFFFFFF;
+    uint8 bits = 0b1111_1111;
+    println(ref format "{hex_byte} {hex_small} {hex_small_low} {hex_word} {hex_long} {hex_long_low} {hex_unsigned} {bits}");
+
+    // `as` says what becomes of a number that does not fit.
+    uint8 wrapped = 300 as uint8;
+    int8 turned = 0xFF as int8;
+    uint32 all_ones = -1 as uint32;
+    int64 minus_one = 0xFFFFFFFFFFFFFFFF as int64;
+    println(ref format "{wrapped} {turned} {all_ones} {minus_one}");
+
+    float32 large = 3.4028234e38;
+    float32 negative_large = -3.4028234e38;
+    float16 half = 65504.0;
+    float16 whole_half = 65504;
+    float32 from_whole = 18446744073709551615;
+    println(ref format "{large} {negative_large} {half} {whole_half} {from_whole}");
+
+    uint8[2] array = [0, 255];
+    (int8, uint16) tuple = (-128, 65535);
+    List<uint8> listed = List::of([1, 255]);
+    mut uint8 added = 0;
+    added += 255;
+    bool equal = byte_high == 255;
+    uint8 picked = switch by byte_high {
+        255 => 255,
+        default => 0,
+    };
+    mut int count = 0;
+    for (uint8 b in 250..255) {
+        count += 1;
+    }
+    Code code = Code::Highest;
+    int8 shown_code = (code as uint8) as int8;
+    println(ref format "{array[1]} {tuple.0} {tuple.1} {listed[1]} {added} {equal} {picked} {count} {shown_code}");
+    println(ref format "{top} {lowest} {largest}");
+    return 0;
+}

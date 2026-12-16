@@ -1,5 +1,5 @@
-// What an export takes and gives: numbers, pointers, enums with numbers and C
-// functions as values. A text, a `bool` and a struct by value are not among them.
+// What an export takes and gives: numbers, `bool`, pointers, enums with numbers, C
+// functions as values, and structs of C. A text is not among them.
 
 public type Point {
     public float64 x;

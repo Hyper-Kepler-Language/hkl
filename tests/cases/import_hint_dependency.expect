@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/import_hint_dependency/main.hkl:7:13: error: `area` is declared in a module this file does not import: add `import geometry::shapes;`
+   |
+ 7 |     int a = area(3);
+   |             ^^^^
+

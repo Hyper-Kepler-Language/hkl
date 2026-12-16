@@ -1,0 +1,17 @@
+[package]
+name = "dependency_written_wrong"
+
+[dependencies]
+plain = "../plain"
+no_version = { git = "https://example.invalid/owner/no_version" }
+http = { git = "http://example.invalid/owner/http", version = "1" }
+scp = { git = "git@example.invalid:owner/scp", version = "1" }
+both = { path = "../both", git = "https://example.invalid/owner/both", version = "1" }
+tag = { git = "https://example.invalid/owner/tag", tag = "v1.0.0" }
+alone = { version = "1.0" }
+range = { git = "https://example.invalid/owner/range", version = ">=1.0" }
+four = { git = "https://example.invalid/owner/four", version = "1.2.3.4" }
+zero = { git = "https://example.invalid/owner/zero", version = "01.2" }
+pre = { git = "https://example.invalid/owner/pre", version = "1.2-rc.1" }
+open = { git = "https://example.invalid/owner/open", version = "1"
+number = 3

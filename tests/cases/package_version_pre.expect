@@ -1,0 +1,5 @@
+check: 0
+tests/cases/package_version_pre/main.hkl: ok, 1 declarations
+--- messages
+--- run: 0
+--- messages

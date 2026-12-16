@@ -92,6 +92,11 @@ private void walk_pattern<V: ExprVisitor>(borrow V visitor, borrow Pattern patte
             }
         }
         PatternKind::Literal literal => { walk_expr(borrow visitor, borrow literal); }
+        PatternKind::Tuple parts => {
+            for (int i in 0..(ref parts).len()) {
+                walk_pattern(borrow visitor, borrow parts[i]);
+            }
+        }
         PatternKind::Default => {}
         PatternKind::Binding name => {}
     }

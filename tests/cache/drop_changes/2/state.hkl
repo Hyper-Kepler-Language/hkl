@@ -1,0 +1,5 @@
+// What every file of the program sees: a list that a `drop` may change.
+import std::list;
+import std::string;
+
+public mut List<String> items = new List<String>();

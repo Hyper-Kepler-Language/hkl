@@ -1,0 +1,26 @@
+// Two functions in one file: when `grow` changes, `first_plus` is kept, and must
+// still see what `grow` may change now. `counted`, after them, moves when `grow`
+// gets longer.
+import std::list;
+
+public mut List<int> numbers = new List<int>();
+
+public int grow() {
+    // It grows the list now, and so it is longer.
+    (borrow numbers).push(2);
+    return 2;
+}
+
+public int first_plus() {
+    ref int first = ref numbers[0];
+    int more = grow();
+    return first + more;
+}
+
+public int counted(copy bool flag) {
+    int count;
+    if flag {
+        count = 5;
+    }
+    return count + 1;
+}

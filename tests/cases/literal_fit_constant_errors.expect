@@ -1,0 +1,48 @@
+check: 1
+--- messages
+tests/cases/literal_fit_constant_errors.hkl:5:19: error: 300 does not fit in a `uint8`, which holds 0 to 255
+   |
+ 5 | const uint8 sum = 200 + 100;
+   |                   ^^^^^^^^^
+
+tests/cases/literal_fit_constant_errors.hkl:6:25: error: 256 does not fit in a `uint8`, which holds 0 to 255
+   |
+ 6 | const Small too_large = 256;
+   |                         ^^^
+
+tests/cases/literal_fit_constant_errors.hkl:7:22: error: -129 does not fit in an `int8`, which holds -128 to 127
+   |
+ 7 | const int8 too_low = -129;
+   |                      ^^^^
+
+tests/cases/literal_fit_constant_errors.hkl:8:25: error: -1 does not fit in a `uint32`, which holds 0 to 4294967295
+   |
+ 8 | const uint32 negative = -1;
+   |                         ^^
+
+tests/cases/literal_fit_constant_errors.hkl:9:24: error: 65536 does not fit in a `uint16`, which holds 0 to 65535
+   |
+ 9 | const uint16 shifted = 1 << 16;
+   |                        ^^^^^^^
+
+tests/cases/literal_fit_constant_errors.hkl:10:18: error: 128 does not fit in an `int8`, which holds -128 to 127
+    |
+ 10 | const int8 hex = 0x80;
+    |                  ^^^^
+
+tests/cases/literal_fit_constant_errors.hkl:11:22: error: 1e+40 does not fit in a `float32`, which holds -3.4028235e38 to 3.4028235e38
+    |
+ 11 | const float32 huge = 1e40;
+    |                      ^^^^
+
+tests/cases/literal_fit_constant_errors.hkl:12:22: error: 70000 does not fit in a `float16`, which holds -65504 to 65504
+    |
+ 12 | const float16 half = 70000;
+    |                      ^^^^^
+
+tests/cases/literal_fit_constant_errors.hkl:13:25: error: 1e+40 does not fit in a `float32`, which holds -3.4028235e38 to 3.4028235e38
+    |
+ 13 | const float32 product = 1e20 * 1e20;
+    |                         ^^^^^^^^^^^
+
+9 errors

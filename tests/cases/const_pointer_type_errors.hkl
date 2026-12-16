@@ -1,0 +1,13 @@
+// What the type checker says about constants that are pointers: the type after `as`
+// is the type of the constant, a pointer becomes a C function only in `unsafe`, and
+// calling one needs `unsafe` too.
+type Destructor = extern function<void(copy ptr<uint8>)>;
+
+const Destructor transient = -1 as Destructor;
+const Destructor from_null = null<uint8> as Destructor;
+const ptr<int> other = -1 as ptr<uint8>;
+
+int main() {
+    transient(null<uint8>);
+    return 0;
+}

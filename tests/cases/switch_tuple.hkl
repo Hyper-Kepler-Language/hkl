@@ -1,0 +1,103 @@
+// A `switch by` over several values at once: a tuple written after `switch by` is
+// not made, each part is matched where it is, and the names follow how each part is
+// given. Patterns of tuples nest, and the arms together must take every case.
+import std::io;
+import std::string;
+
+enum Shape {
+    float Circle,
+    (float, float) Rect,
+    Empty,
+}
+
+enum Pair {
+    (int, int) Both,
+    int One,
+}
+
+String describe(copy int? a, copy int? b) {
+    return switch by (a, b) {
+        (some x, some y) => format "both {x} and {y}",
+        (some x, none) => format "only the first, {x}",
+        (none, some 0) => new String("only the second, zero"),
+        (none, some y) => format "only the second, {y}",
+        (none, none) => new String("neither"),
+    };
+}
+
+bool same_kind(ref Shape first, ref Shape second) {
+    return switch by (first, second) {
+        (Shape::Circle a, Shape::Circle b) => true,
+        (Shape::Rect (w, h), Shape::Rect (v, k)) => true,
+        (Shape::Empty, Shape::Empty) => true,
+        default => false,
+    };
+}
+
+int main() {
+    println(ref describe(1, 2));
+    println(ref describe(1, none));
+    println(ref describe(none, 0));
+    println(ref describe(none, 9));
+    println(ref describe(none, none));
+
+    Shape circle = Shape::Circle(1.0);
+    Shape rect = Shape::Rect(2.0, 3.0);
+    println(ref format "{same_kind(ref circle, ref circle)} {same_kind(ref circle, ref rect)} {same_kind(ref rect, ref rect)}");
+
+    // A value of a tuple type, and tuples inside other patterns.
+    (int, bool) pair = (3, true);
+    switch by pair {
+        (0, _) => { println("zero"); }
+        (n, true) => { println(ref format "{n} and true"); }
+        (n, false) => { println(ref format "{n} and false"); }
+    }
+    (int, int)? maybe = (4, 5);
+    switch by maybe {
+        some (a, b) => { println(ref format "some ({a}, {b})"); }
+        none => { println("none"); }
+    }
+    Pair both = Pair::Both(6, 7);
+    switch by both {
+        Pair::Both (a, b) => { println(ref format "both {a} {b}"); }
+        Pair::One a => { println(ref format "one {a}"); }
+    }
+    ((int, int), bool) nested = ((8, 9), false);
+    switch by nested {
+        ((a, b), true) => { println(ref format "{a} {b} true"); }
+        ((a, b), false) => { println(ref format "{a} {b} false"); }
+    }
+
+    // `borrow` of a part: its names change it where it is. The other part is looked
+    // at.
+    mut String? name = new String("ann");
+    int? age = 30;
+    switch by (borrow name, age) {
+        (some text, some years) => { (borrow text).push_str(ref format " is {years}"); }
+        default => {}
+    }
+    println(ref format "{name}");
+
+    // `move` of a part: its names own what they name, and what no name takes is
+    // released.
+    String? first = new String("first");
+    String? second = new String("second");
+    switch by (move first, move second) {
+        (some a, some b) => { println(ref format "took {a} and {b}"); }
+        (some a, none) => { println(ref format "took {a}"); }
+        default => {}
+    }
+    String? third = new String("third");
+    String? fourth = none;
+    switch by (move third, move fourth) {
+        (some a, some b) => { println(ref format "took {a} and {b}"); }
+        default => { println("took neither"); }
+    }
+
+    // Values made right there are handed over as well.
+    switch by (new String("made"), 1) {
+        (text, 1) => { println(ref format "{text} one"); }
+        default => {}
+    }
+    return 0;
+}

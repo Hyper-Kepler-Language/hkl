@@ -1,0 +1,4 @@
+// A list that every file of the program sees.
+import std::list;
+
+public mut List<int> numbers = new List<int>();

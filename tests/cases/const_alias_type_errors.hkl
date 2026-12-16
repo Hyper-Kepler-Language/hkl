@@ -1,5 +1,5 @@
-// The alias of a constant's type must stand for a number, a `bool`, a `char` or a
-// `str`, and the value must fit what it stands for.
+// The alias of a constant's type must stand for a number, a `bool`, a `char`, a `str`,
+// a `ptr<T>` or an `extern function<...>`, and the value must fit what it stands for.
 type Point {
     int x;
     int y;

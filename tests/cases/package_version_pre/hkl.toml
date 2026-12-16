@@ -1,0 +1,4 @@
+[package]
+name = "package_version_pre"
+# A pre-release.
+version = "1.0.0-rc.1"

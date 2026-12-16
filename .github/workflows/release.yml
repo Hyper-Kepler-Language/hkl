@@ -85,6 +85,11 @@ jobs:
       - name: Tests
         run: sh test.sh
 
+      # Every case again, each checked anew and with the cache of checked units in three
+      # ways: anything that differs fails the case.
+      - name: Tests with the cache verified
+        run: HKL_CACHE_VERIFY=1 sh test.sh
+
       - name: Archives
         run: |
           set -eu
@@ -237,6 +242,102 @@ jobs:
         shell: powershell
         run: .\test.ps1
 
+  # Memory safety, checked while programs run. The test cases are run again with every
+  # program built with AddressSanitizer (`--sanitize address`), and on Linux with
+  # ThreadSanitizer (`--sanitize thread`): a report fails the case. Then the fuzzer of
+  # the borrow checker (tests/fuzz) runs a fixed number of programs from a fixed seed:
+  # each that `hklc check` accepts is built with AddressSanitizer and run, and a report
+  # is a hole in the checks. The release waits for this: safe hkl must never use
+  # memory wrongly, and a report here means the compiler, its runtime or its checks
+  # let a program do so. The programs are the same on every run, they pass as they
+  # are, and all of it takes a few minutes.
+  sanitize:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux-x64, runner: ubuntu-24.04 }
+          - { system: windows-x64, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      # The files as they are in the repository: Windows would otherwise get each line
+      # ending with "\r\n", which changes what the tests read and embed.
+      - name: Line endings as they are
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      # The runtime of the sanitizer comes with clang: on Ubuntu in the package
+      # libclang-rt-dev, which is installed apart from clang; in the LLVM of Windows
+      # beside the rest.
+      - name: clang on Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang lld libclang-rt-dev
+
+      - name: clang on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            choco install llvm -y --no-progress
+            "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          }
+
+      - name: Unpack (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -eu
+          mkdir -p build
+          tar -xzf dist/hkl-${{ matrix.system }}.tar.gz -C dist
+          cp dist/hkl-${{ matrix.system }}/hklc build/hklc
+
+      - name: Unpack (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          Expand-Archive dist/hkl-${{ matrix.system }}.zip dist -Force
+          Copy-Item dist/hkl-${{ matrix.system }}/hklc.exe build/hklc.exe
+
+      - name: Tests with AddressSanitizer (Linux)
+        if: runner.os == 'Linux'
+        run: sh test.sh --sanitize address
+
+      - name: Tests with AddressSanitizer (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\test.ps1 -Sanitize address
+
+      # clang has no ThreadSanitizer for Windows.
+      - name: Tests with ThreadSanitizer (Linux)
+        if: runner.os == 'Linux'
+        run: sh test.sh --sanitize thread
+
+      - name: Fuzzing the borrow checker (Linux)
+        if: runner.os == 'Linux'
+        run: sh tests/fuzz.sh --count 400 --seed 1
+
+      - name: Fuzzing the borrow checker (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\tests\fuzz.ps1 --count 400 --seed 1
+
+      # What the fuzzer found: each program, and what was said about it.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fuzz-${{ matrix.system }}
+          path: build/fuzz/
+          if-no-files-found: ignore
+
   # The VS Code extension, one package per system, each with that system's compiler
   # and language server from the archives. They go into the release, which shows
   # that they can be made. Publishing them to the Marketplace is the work of
@@ -298,7 +399,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [build, test, vscode]
+    needs: [build, test, sanitize, vscode]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     steps:

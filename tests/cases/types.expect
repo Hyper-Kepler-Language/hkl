@@ -135,7 +135,7 @@ tests/cases/types/main.hkl:11:165: error: `From` takes 1 generic argument, but 2
  11 | type F { dynamic<A, E, E::One, I, int, Missing> d; function<ref I(ref I, copy I, borrow A)> f; ref<q> int r; Error e; Error::NotFound en; Error::A::B eab; Drop dr; From<int, int> fr; From fr2; Al<int> al; Al al2; Al::X al3; Al::X::Y al4; A::B ab; G<Missing> gm; }
     |                                                                                                                                                                     ^^^^^^^^^^^^^^
 
-tests/cases/types/main.hkl:11:165: error: `From` is an interface: a value of it is written `heap<From>`, `ref From` or `borrow From`; or use a generic parameter, like `<T: From>`
+tests/cases/types/main.hkl:11:165: error: `From<int, int>` is a generic interface, which is not the type of a value: use a generic parameter with it as its bound, like `<T: From<int, int>>`
     |
  11 | type F { dynamic<A, E, E::One, I, int, Missing> d; function<ref I(ref I, copy I, borrow A)> f; ref<q> int r; Error e; Error::NotFound en; Error::A::B eab; Drop dr; From<int, int> fr; From fr2; Al<int> al; Al al2; Al::X al3; Al::X::Y al4; A::B ab; G<Missing> gm; }
     |                                                                                                                                                                     ^^^^^^^^^^^^^^

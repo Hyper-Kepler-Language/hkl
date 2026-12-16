@@ -1,0 +1,3 @@
+public int area(copy int side) {
+    return side * side;
+}

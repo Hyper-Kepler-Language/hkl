@@ -1,0 +1,15 @@
+import std::io;
+import lib;
+
+routine int work() {
+    return step();
+}
+
+int main() {
+    group tasks;
+    int got = invoke work() in tasks;
+    wait tasks;
+    print_int(copy got);
+    println("");
+    return 0;
+}

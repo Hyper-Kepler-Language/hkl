@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/const_pointer_type_errors.hkl:7:30: error: turning `ptr<uint8>` into `extern function<void(ptr<uint8>)>` needs an `unsafe` block: nothing is known about the code the pointer leads to
+   |
+ 7 | const Destructor from_null = null<uint8> as Destructor;
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/const_pointer_type_errors.hkl:8:24: error: expected `ptr<int>`, found `ptr<uint8>`
+   |
+ 8 | const ptr<int> other = -1 as ptr<uint8>;
+   |                        ^^^^^^^^^^^^^^^^
+
+tests/cases/const_pointer_type_errors.hkl:11:5: error: this calls a C function through its address, which may lead anywhere: it needs an `unsafe` block
+    |
+ 11 |     transient(null<uint8>);
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+
+3 errors

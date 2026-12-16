@@ -1,0 +1,11 @@
+// The package that `app` names `geometry`, in the directory `libs/geom`. It uses
+// `shapes` itself, without handing it on.
+import shapes;
+
+public int unit() {
+    return 1;
+}
+
+public int square_area(copy int side) {
+    return area(copy side);
+}

@@ -1,14 +1,18 @@
 # Runs the tests of the compiler.
 #
-#   .\test.ps1                 all cases in tests\cases, the examples and the libraries
+#   .\test.ps1                 all cases in tests\cases, the examples, the libraries, bind,
+#                              the packages taken with git and the cache of checked units
 #   .\test.ps1 -Accept         write what the compiler does now to the .expect files
 #   .\test.ps1 -Only switch    only the cases whose name contains "switch"
+#   .\test.ps1 -Sanitize address   only the cases, every program built with --sanitize address:
+#                                  a report of the sanitizer fails the case
 #
 # It builds the compiler first if build\hklc.exe is not there (see bootstrap.ps1).
 # After changing the compiler: .\bootstrap.ps1, then .\test.ps1.
 
 param(
     [switch]$Accept,
+    [string]$Sanitize = '',
     [string]$Only = ''
 )
 
@@ -27,10 +31,11 @@ try {
 
     $arguments = @($hklc)
     if ($Accept) { $arguments += '--accept' }
+    if ($Sanitize) { $arguments += @('--sanitize', $Sanitize) }
     if ($Only) { $arguments += $Only }
     & $runner @arguments
     $failed = $LASTEXITCODE -ne 0
-    if ($Only -or $Accept) {
+    if ($Only -or $Accept -or $Sanitize) {
         if ($failed) { exit 1 }
         return
     }
@@ -50,11 +55,30 @@ try {
     }
     Write-Host "$($examples.Count - $bad) of $($examples.Count) examples are accepted"
 
+    # The fuzzer of the borrow checker (tests\fuzz.ps1 runs it) is a program too.
+    & $hklc check tests\fuzz\main.hkl *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "FAILED tests/fuzz/main.hkl is not accepted"
+        $bad += 1
+    }
+
     # Libraries built by the compiler, used from C and from hkl (tests\libraries.ps1).
     & (Join-Path $root 'tests\libraries.ps1') -Hklc $hklc
     $libraries = $LASTEXITCODE -ne 0
 
-    if ($failed -or $bad -gt 0 -or $libraries) { exit 1 }
+    # A package made from a C header with `hklc bind` (tests\bind.ps1).
+    & (Join-Path $root 'tests\bind.ps1') -Hklc $hklc
+    $bind = $LASTEXITCODE -ne 0
+
+    # Packages taken with git, from repositories made for the test (tests\packages.ps1).
+    & (Join-Path $root 'tests\packages.ps1') -Hklc $hklc
+    $packages = $LASTEXITCODE -ne 0
+
+    # The cache of checked units, with programs that change between checks (tests\cache.ps1).
+    & (Join-Path $root 'tests\cache.ps1') -Hklc $hklc
+    $cache = $LASTEXITCODE -ne 0
+
+    if ($failed -or $bad -gt 0 -or $libraries -or $bind -or $packages -or $cache) { exit 1 }
 } finally {
     Pop-Location
 }

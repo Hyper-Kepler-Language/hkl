@@ -1,0 +1,10 @@
+// Whether `step` gets to a value that cannot be shared between tasks is seen at the
+// routine in another file that calls it.
+import std::list;
+import std::sync;
+
+public Cell<int> counter = new Cell<int>(0);
+
+public int step() {
+    return 1;
+}

@@ -1,0 +1,11 @@
+// Passed on by `lib.hkl`, and passes `deeper` on in turn.
+public import deeper;
+
+public type Other {
+    public int m;
+}
+
+// Only the files of this package may use it, wherever it is passed on to.
+int package_only() {
+    return 5;
+}

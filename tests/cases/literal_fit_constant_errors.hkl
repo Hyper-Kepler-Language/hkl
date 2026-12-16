@@ -1,0 +1,17 @@
+// The value of a constant is worked out when the program is compiled, and must fit
+// its type: also arithmetic on numbers written out, and through an alias.
+type Small = uint8;
+
+const uint8 sum = 200 + 100;
+const Small too_large = 256;
+const int8 too_low = -129;
+const uint32 negative = -1;
+const uint16 shifted = 1 << 16;
+const int8 hex = 0x80;
+const float32 huge = 1e40;
+const float16 half = 70000;
+const float32 product = 1e20 * 1e20;
+
+int main() {
+    return 0;
+}

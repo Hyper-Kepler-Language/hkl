@@ -1,0 +1,10 @@
+// What a module imports without `public`, what a list leaves out, and what belongs
+// to another package stay out of reach.
+import pkg;
+
+int main() {
+    int a = hidden_value();
+    int b = not_picked();
+    int c = package_only();
+    return 0;
+}

@@ -1,0 +1,28 @@
+check: 0
+tests/cases/layout_pack_align.hkl: ok, 25 declarations
+--- messages
+tests/cases/layout_pack_align.hkl:146:18: info: these fields are not given, so they are zero: `flags` (0), `size` (0), `inner` (every field is zero) and `pair` (every element is zero)
+     |
+ 146 |     Entry zero = new Entry();
+     |                  ^^^^^^^^^^^
+
+--- run: 0
+Entry 27 1
+Mixed 16 8
+Wide 16 16
+HoldsWide 32 16
+Carry 32 16
+Record 7 1
+places 1 3 11 15 19
+mixed 1 2.5 3 at 2 10
+Entry { flags: 1 kind: Kind::Folder size: 4096 inner: Inner { p: 5 q: 6 } pair: [1.5, 2.5] }
+2 4200 50 7 2.5 9.5 8400
+folder
+copied 4200 7
+total 54 7
+boxed 4200 7
+zero 0 false true
+hashed true
+aligned to 16 everywhere: true, holds 2 3
+bytes 7 1 117 17 3
+--- messages

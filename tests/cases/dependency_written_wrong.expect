@@ -1,0 +1,27 @@
+check: 1
+--- messages
+error: the dependency `no_version` of `tests/cases/dependency_written_wrong/hkl.toml` is taken with git and has no `version`: add the versions it works with, as in `version = "1.0"`; each is a tag `v1.0.0`, `v1.0.1`, ... of the repository
+
+error: `git = "http://example.invalid/owner/http"` of the dependency `http` in `tests/cases/dependency_written_wrong/hkl.toml` is no address git is asked here: it starts with `https://` or `ssh://`, or `file://` for a repository on this machine
+
+error: `git = "git@example.invalid:owner/scp"` of the dependency `scp` in `tests/cases/dependency_written_wrong/hkl.toml` is written the way of scp: write it with `ssh://`, as in `ssh://git@github.com/owner/repository`
+
+error: the dependency `both` of `tests/cases/dependency_written_wrong/hkl.toml` has `path` with `git` or `version`: a dependency is a directory, `name = "../name"` or `name = { path = "../name" }`, or a package taken with git, `name = { git = "https://...", version = "1.0" }`
+
+error: `tag` in the dependency `tag` of `tests/cases/dependency_written_wrong/hkl.toml` is no key of a dependency: a dependency is a directory, `name = "../name"` or `name = { path = "../name" }`, or a package taken with git, `name = { git = "https://...", version = "1.0" }`
+
+error: the dependency `alone` of `tests/cases/dependency_written_wrong/hkl.toml` has `version` without `git`: a version is a tag of a repository, and a directory is used as it is
+
+error: `version = ">=1.0"` of the dependency `range` in `tests/cases/dependency_written_wrong/hkl.toml` is no version requirement: it is MAJOR, MAJOR.MINOR or MAJOR.MINOR.PATCH, as in "0.2", which takes 0.2.0 and the later versions before 0.3.0, and a pre-release is named in full, as in "1.2.0-rc.1"
+
+error: `version = "1.2.3.4"` of the dependency `four` in `tests/cases/dependency_written_wrong/hkl.toml` is no version requirement: it is MAJOR, MAJOR.MINOR or MAJOR.MINOR.PATCH, as in "0.2", which takes 0.2.0 and the later versions before 0.3.0, and a pre-release is named in full, as in "1.2.0-rc.1"
+
+error: `version = "01.2"` of the dependency `zero` in `tests/cases/dependency_written_wrong/hkl.toml` is no version requirement: it is MAJOR, MAJOR.MINOR or MAJOR.MINOR.PATCH, as in "0.2", which takes 0.2.0 and the later versions before 0.3.0, and a pre-release is named in full, as in "1.2.0-rc.1"
+
+error: `version = "1.2-rc.1"` of the dependency `pre` in `tests/cases/dependency_written_wrong/hkl.toml` is no version requirement: it is MAJOR, MAJOR.MINOR or MAJOR.MINOR.PATCH, as in "0.2", which takes 0.2.0 and the later versions before 0.3.0, and a pre-release is named in full, as in "1.2.0-rc.1"
+
+error: the dependency `open` of `tests/cases/dependency_written_wrong/hkl.toml` is written `{ git = "https://example.invalid/owner/open", version = "1"`: a dependency is a directory, `name = "../name"` or `name = { path = "../name" }`, or a package taken with git, `name = { git = "https://...", version = "1.0" }`
+
+error: the dependency `number` of `tests/cases/dependency_written_wrong/hkl.toml` is written `3`: a dependency is a directory, `name = "../name"` or `name = { path = "../name" }`, or a package taken with git, `name = { git = "https://...", version = "1.0" }`
+
+12 errors

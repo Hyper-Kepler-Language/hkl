@@ -1,0 +1,19 @@
+check: 0
+tests/cases/switch_tuple.hkl: ok, 5 declarations
+--- messages
+--- run: 0
+both 1 and 2
+only the first, 1
+only the second, zero
+only the second, 9
+neither
+true false true
+3 and true
+some (4, 5)
+both 6 7
+8 9 false
+ann is 30
+took first and second
+took neither
+made one
+--- messages

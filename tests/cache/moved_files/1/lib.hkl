@@ -1,0 +1,9 @@
+// A variable that is used before it is given a value is zero. This file comes after
+// the main file, so it moves when the main file grows.
+public int counted(copy bool flag) {
+    int count;
+    if flag {
+        count = 5;
+    }
+    return count + 1;
+}

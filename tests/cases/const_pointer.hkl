@@ -1,0 +1,42 @@
+// Constants that are a `ptr<T>` or an `extern function<...>`: a whole number made one
+// with `as`, like C's `SQLITE_TRANSIENT` and `INVALID_HANDLE_VALUE`. Making one needs
+// no `unsafe`; following or calling it does.
+import std::io;
+import std::string;
+
+type Destructor = extern function<void(copy ptr<uint8>)>;
+type Handle = ptr<uint8>;
+
+const Destructor transient = -1 as Destructor;
+const Destructor static_ = 0 as extern function<void(copy ptr<uint8>)>;
+const Handle invalid_handle = -1 as Handle;
+const ptr<uint8> nothing = null<uint8>;
+const ptr<int32> high = 0xFFFFFFFFFFFFFFF0 as ptr<int32>;
+const int64 minus_two = -2;
+const Handle from_constant = minus_two as Handle;
+const ptr<uint8> sixteen = 16 as ptr<uint8>;
+
+// What a C function would do with the marker it is given.
+str kind(copy Destructor how) {
+    if how == transient {
+        return "copied";
+    }
+    if how == static_ {
+        return "kept";
+    }
+    return "freed";
+}
+
+int main() {
+    ptr<uint8> address = unsafe { transient as ptr<uint8>; };
+    println(ref format "{address as uint64} {invalid_handle as int64} {nothing as uint64} {high as uint64} {from_constant as int64}");
+    // Outside a constant a whole number becomes one the same way.
+    Destructor marker = -1 as Destructor;
+    println(ref format "{kind(transient)} {kind(static_)} {kind(copy marker)} {marker == transient}");
+    ptr<uint8> found = 16 as ptr<uint8>;
+    switch by found {
+        sixteen => { println("sixteen"); }
+        default => { println("another"); }
+    }
+    return 0;
+}

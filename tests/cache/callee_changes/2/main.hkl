@@ -1,0 +1,11 @@
+import std::io;
+import std::list;
+import state;
+import user;
+
+int main() {
+    (borrow numbers).push(1);
+    print_int(sum_first());
+    println("");
+    return 0;
+}

@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/init_fields_borrow_errors.hkl:20:12: error: this returns a reference to `text`, which is gone when the function returns
+    |
+ 20 |     return Viewer { text = ref text; at = 1; };
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/init_fields_borrow_errors.hkl:26:6: error: `text` cannot be borrowed for changing: `seen` still refers to it
+    |
+ 26 |     (borrow text).push_str("y");
+    |      ^^^^^^^^^^^
+
+tests/cases/init_fields_borrow_errors.hkl:30:39: error: `text` cannot be borrowed for changing: `first` still refers to it
+    |
+ 30 |     Changer second = Changer { text = borrow text; };
+    |                                       ^^^^^^^^^^^
+
+tests/cases/init_fields_borrow_errors.hkl:35:34: error: `name` was moved away and cannot be used any more
+    |
+ 35 |     Owner again = Owner { name = move name; };
+    |                                  ^^^^^^^^^
+
+4 errors
