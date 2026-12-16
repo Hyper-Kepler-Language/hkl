@@ -1,0 +1,30 @@
+// What arithmetic on numbers written out and constants comes to is worked out when
+// the program is compiled: one with a constant in it has the type of the constant
+// and must fit it, a division by zero is an error, and so is a number that does not
+// fit in 64 bits, whatever type it would take.
+const uint8 top = 255;
+const int8 low = -128;
+
+uint8 above_top() {
+    return top + 1;
+}
+
+int8 negated_low() {
+    return -low;
+}
+
+int halved() {
+    return 1 / (2 - 2);
+}
+
+int rest() {
+    return 7 % 0;
+}
+
+int far() {
+    return (1 << 62) * (1 << 62) * (1 << 62);
+}
+
+uint64 just_beyond() {
+    return 0xFFFFFFFFFFFFFFFF + 1;
+}

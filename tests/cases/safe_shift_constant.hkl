@@ -3,7 +3,7 @@
 const int32 too_many = 40;
 
 int main() {
-    int fine = 1 << 63;
+    uint64 fine = 1 << 63;
     int big = 1 << 70;
     int32 small = 1;
     int32 wide = small << 32;

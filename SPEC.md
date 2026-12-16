@@ -104,15 +104,45 @@ float32 far = 1e40;              // error: 1e+40 does not fit in a `float32`, ..
 - Only the value counts, however it is written: `0xFF` is 255 as `255` is, so `int8
   bits = 0xFF;` is an error, and `0xFF as int8` says that the bits are meant.
   `0xFFFFFFFFFFFFFFFF` fits a `uint64` and not an `int`.
+- A number written out that nothing gives a type is an `int`, and must fit one like
+  any other: in `(ref List::of([0xFFFFFFFFFFFFFFFF])).len()`, as the argument of a
+  generic function whose parameter nothing settles, or as `{0x8000000000000000}` in
+  a `format`, it is an error ("18446744073709551615 does not fit in an `int`, ...").
+- Arithmetic made only of whole numbers written out and whole-number constants is
+  worked out when the program is compiled, as the value of a constant is, and is the
+  number it comes to: the operators are `+ - * / % << >> & | ^`, `~` and `-` in
+  front, with parentheses. What it comes to must fit the type it takes, as a single
+  number must, and is reported where the arithmetic is written: `uint8 sum = 200 +
+  100;` is an error ("300 does not fit in a `uint8`, which holds 0 to 255"), as are
+  `uint8 none_left = 1 - 2;`, `uint8 bits = ~0;` (-1) and `int top = 1 << 63;`.
+  Only the result counts, not what the arithmetic passes through: `int64 half =
+  (9223372036854775807 + 1) / 2;` is 4611686018427387904.
+- `~` and `&`, `|`, `^` work on such numbers as on their bits with as many ones in
+  front as a negative number needs: `~0` is -1, `-1 & 0xFF` is 255, so `uint8 low =
+  ~0 & 0xFF;` fits. `>>` keeps the sign: `-16 >> 2` is -4. `/` cuts off towards
+  zero, and `%` has the sign of the number divided: `-17 / 5` is -3, `-17 % 5` is -2.
+- With a constant in it, the arithmetic has the type of the constant, and what it
+  comes to must fit that type: with `const uint8 top = 255;`, `top - 1` is a
+  `uint8`, and `top + 1` is an error. Constants of two types do not make such
+  arithmetic; there the types must agree, as for any values. For `<<` and `>>` the
+  type is that of the number shifted.
+- A division by zero in such arithmetic is the error "this divides by zero", and a
+  number that does not fit in 64 bits, whatever type it would take, is an error too
+  ("18446744073709551616 does not fit in 64 bits"). A shift by a negative number of
+  places or by 64 or more is the error of any shift by too many places.
+- Arithmetic with anything else in it, as a variable, a character written out, a
+  decimal number or a call, is worked out when the program runs, and stops it when
+  the result does not fit its type (see "Whole numbers that do not fit").
 - A float type holds the numbers that are nearer to its largest number than to
   infinity: up to about 3.4e38 for a `float32`, 65504 for a `float16`. A number
   written out beyond that is an error, as `float32 far = 1e40;` and `float16 h =
   70000;` are, and one too large for a `float` is an error where it is written. A
   number that a float type keeps only nearly, as `0.1`, is not one that does not fit.
 - `as` is how a program says what becomes of a number that does not fit: `300 as
-  uint8` keeps the low bits (44), `-1 as uint32` is 4294967295. A constant made of
-  numbers written out and arithmetic is worked out when the program is compiled, and
-  its value must fit its type (see "Constants and type aliases").
+  uint8` keeps the low bits (44), `-1 as uint32` is 4294967295, and `(200 + 100) as
+  uint8` is 44 as well. A constant made of numbers written out and arithmetic is
+  worked out when the program is compiled, and its value must fit its type (see
+  "Constants and type aliases").
 - `as` converts between numbers, a `char` to a whole number, a `uint8` or a
   character written out to a `char`, a whole number to `char?` (`none` for a number
   that is no character), `bool` to a whole number, between pointers and whole

@@ -1,0 +1,25 @@
+// Arithmetic on numbers written out is worked out when the
+// program is compiled, and what it comes to must fit the type it takes, as a single
+// number written out must. What the compiler finds while it works them out, and
+// arithmetic with constants, is in literal_arithmetic_worked_errors; the values of
+// constants are in literal_fit_constant_errors.
+
+void take(copy uint16 value) {}
+
+int main() {
+    uint8 sum = 200 + 100;
+    int8 below = -100 - 100;
+    uint8 negative = 1 - 2;
+    uint8 product = 16 * 16;
+    uint16 shifted = 1 << 16;
+    uint8 inverted = ~0;
+    int large = 1 << 63;
+    int32 grouped = (1 << 30) * 2;
+    mut uint8 changed = 0;
+    changed = 128 + 128;
+    take(65535 + 1);
+    uint8[2] array = [1, 250 + 6];
+    bool equal = changed == 255 + 1;
+    uint8 added = changed + (200 + 56);
+    return 0;
+}

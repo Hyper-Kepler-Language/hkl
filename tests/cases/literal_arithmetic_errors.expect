@@ -1,0 +1,68 @@
+check: 1
+--- messages
+tests/cases/literal_arithmetic_errors.hkl:10:17: error: 300 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 10 |     uint8 sum = 200 + 100;
+    |                 ^^^^^^^^^
+
+tests/cases/literal_arithmetic_errors.hkl:11:18: error: -200 does not fit in an `int8`, which holds -128 to 127
+    |
+ 11 |     int8 below = -100 - 100;
+    |                  ^^^^^^^^^^
+
+tests/cases/literal_arithmetic_errors.hkl:12:22: error: -1 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 12 |     uint8 negative = 1 - 2;
+    |                      ^^^^^
+
+tests/cases/literal_arithmetic_errors.hkl:13:21: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 13 |     uint8 product = 16 * 16;
+    |                     ^^^^^^^
+
+tests/cases/literal_arithmetic_errors.hkl:14:22: error: 65536 does not fit in a `uint16`, which holds 0 to 65535
+    |
+ 14 |     uint16 shifted = 1 << 16;
+    |                      ^^^^^^^
+
+tests/cases/literal_arithmetic_errors.hkl:15:22: error: -1 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 15 |     uint8 inverted = ~0;
+    |                      ^^
+
+tests/cases/literal_arithmetic_errors.hkl:16:17: error: 9223372036854775808 does not fit in an `int`, which holds -9223372036854775808 to 9223372036854775807
+    |
+ 16 |     int large = 1 << 63;
+    |                 ^^^^^^^
+
+tests/cases/literal_arithmetic_errors.hkl:17:21: error: 2147483648 does not fit in an `int32`, which holds -2147483648 to 2147483647
+    |
+ 17 |     int32 grouped = (1 << 30) * 2;
+    |                     ^^^^^^^^^^^^^
+
+tests/cases/literal_arithmetic_errors.hkl:19:15: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 19 |     changed = 128 + 128;
+    |               ^^^^^^^^^
+
+tests/cases/literal_arithmetic_errors.hkl:20:10: error: 65536 does not fit in a `uint16`, which holds 0 to 65535
+    |
+ 20 |     take(65535 + 1);
+    |          ^^^^^^^^^
+
+tests/cases/literal_arithmetic_errors.hkl:21:26: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 21 |     uint8[2] array = [1, 250 + 6];
+    |                          ^^^^^^^
+
+tests/cases/literal_arithmetic_errors.hkl:22:29: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 22 |     bool equal = changed == 255 + 1;
+    |                             ^^^^^^^
+
+tests/cases/literal_arithmetic_errors.hkl:23:30: error: 256 does not fit in a `uint8`, which holds 0 to 255
+    |
+ 23 |     uint8 added = changed + (200 + 56);
+    |                              ^^^^^^^^
+
+13 errors
