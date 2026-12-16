@@ -121,7 +121,10 @@
         {
           package = hkl;
         }
-        // pkgs.callPackage ./nix/checks.nix { inherit hkl src; }
+        // removeAttrs (pkgs.callPackage ./nix/checks.nix { inherit hkl src; }) [
+          "override"
+          "overrideDerivation"
+        ]
       );
 
       # For working on hkl: clang for the compiler and the programs it builds, lld
