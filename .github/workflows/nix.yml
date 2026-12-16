@@ -54,6 +54,18 @@ jobs:
       - name: Nix version
         run: nix --version
 
+      # flake.nix takes std, lsp and examples as inputs pinned to commits; they must be
+      # the commits this repository's submodules point at.
+      - name: The flake's submodules are the repository's
+        run: |
+          for s in std lsp examples; do
+            want=$(git ls-tree HEAD "$s" | awk '{print $3}')
+            if ! grep -q "/$want\"" flake.nix; then
+              echo "flake.nix takes $s at another commit than the submodule, $want: move its input there"
+              exit 1
+            fi
+          done
+
       - name: nix flake check
         run: nix flake check -L
 

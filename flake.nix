@@ -2,17 +2,33 @@
   description = "hkl, a systems programming language: the compiler hklc and the language server hkl-lsp";
 
   inputs = {
-    # The standard library, the language server and the examples are submodules, and
-    # the build needs them. Nix 2.27 or later fetches them with the flake.
-    self.submodules = true;
-
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.11";
+
+    # The submodules std, lsp and examples, at the commits this repository's
+    # submodules point at (`git ls-tree HEAD std lsp examples`); the workflow nix.yml
+    # checks that they agree. When a submodule moves, its commit here moves with it.
+    # (bootstrap is not needed: stage 0 comes from the release that `stage0` names.)
+    std = {
+      url = "github:Hyper-Kepler-Language/hkl-stdlib/a0c7e24cff562aa4cdc17726e1a8e578c0a98c4e";
+      flake = false;
+    };
+    lsp = {
+      url = "github:Hyper-Kepler-Language/hkl-lsp/340ed272a09a2ae50c76f6c0d45db877d6913866";
+      flake = false;
+    };
+    examples = {
+      url = "github:Hyper-Kepler-Language/examples/2fd09bbdf49b06da2fe7ac6f4f6fc9427e2e06ff";
+      flake = false;
+    };
   };
 
   outputs =
     {
       self,
       nixpkgs,
+      std,
+      lsp,
+      examples,
     }:
     let
       inherit (nixpkgs) lib;
@@ -40,27 +56,34 @@
         in
         builtins.head (lib.splitString " " line);
 
-      # The build needs the submodules. Without them (Nix before 2.27, which ignores
-      # `self.submodules`) it stops here and says so.
-      src =
-        assert lib.assertMsg (builtins.pathExists ./std/builtin.hkl) ''
-          The submodules std, lsp and examples of hkl are missing from the flake's source.
-          They are fetched with the flake by Nix 2.27 or later (`inputs.self.submodules`).
+      # The repository without its submodules, and the three inputs in their places.
+      own = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.difference ./. (
+          lib.fileset.unions [
+            (lib.fileset.maybeMissing ./.github)
+            (lib.fileset.maybeMissing ./bootstrap)
+            (lib.fileset.maybeMissing ./std)
+            (lib.fileset.maybeMissing ./lsp)
+            (lib.fileset.maybeMissing ./examples)
+            ./flake.nix
+            (lib.fileset.maybeMissing ./flake.lock)
+            ./nix
+            ./README.md
+            ./CONTRIBUTING.md
+          ]
+        );
+      };
+      srcFor =
+        pkgs:
+        pkgs.runCommand "hkl-source" { } ''
+          cp -r ${own} $out
+          chmod -R u+w $out
+          cp -r ${std} $out/std
+          cp -r ${lsp} $out/lsp
+          cp -r ${examples} $out/examples
+          chmod -R u+w $out/std $out/lsp $out/examples
         '';
-        lib.fileset.toSource {
-          root = ./.;
-          fileset = lib.fileset.difference ./. (
-            lib.fileset.unions [
-              (lib.fileset.maybeMissing ./.github)
-              (lib.fileset.maybeMissing ./bootstrap)
-              ./flake.nix
-              (lib.fileset.maybeMissing ./flake.lock)
-              ./nix
-              ./README.md
-              ./CONTRIBUTING.md
-            ]
-          );
-        };
 
       # The flake builds the newest commit, not a release.
       version =
@@ -79,8 +102,8 @@
             sha256 = stage0Sum;
           };
           hkl = pkgs.callPackage ./nix/package.nix {
+            src = srcFor pkgs;
             inherit
-              src
               version
               stage0
               stage0Tag
@@ -109,7 +132,7 @@
         {
           package = hkl;
         }
-        // removeAttrs (pkgs.callPackage ./nix/checks.nix { inherit hkl src; }) [
+        // removeAttrs (pkgs.callPackage ./nix/checks.nix { inherit hkl; src = srcFor pkgs; }) [
           "override"
           "overrideDerivation"
         ]
