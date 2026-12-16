@@ -1,0 +1,81 @@
+{
+  "nodes": {
+    "examples": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797431941,
+        "narHash": "sha256-tu7Pkq3FTxXbYokbXwAViBlScMc/vIe3lwH7pe1kLtc=",
+        "owner": "Hyper-Kepler-Language",
+        "repo": "examples",
+        "rev": "2fd09bbdf49b06da2fe7ac6f4f6fc9427e2e06ff",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Hyper-Kepler-Language",
+        "repo": "examples",
+        "rev": "2fd09bbdf49b06da2fe7ac6f4f6fc9427e2e06ff",
+        "type": "github"
+      }
+    },
+    "lsp": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797434670,
+        "narHash": "sha256-gzw1NWCumrcQF9qDv6Zm6AfJ/pkAal59WgyrDi+turs=",
+        "owner": "Hyper-Kepler-Language",
+        "repo": "hkl-lsp",
+        "rev": "340ed272a09a2ae50c76f6c0d45db877d6913866",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Hyper-Kepler-Language",
+        "repo": "hkl-lsp",
+        "rev": "340ed272a09a2ae50c76f6c0d45db877d6913866",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1797390001,
+        "narHash": "sha256-65Soi9IxolEH8dC8pdd11Bbc4xsdtRZe/VNzbP0anvU=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "25bbbdd79c2b985a8a8ae35b038b22408b2eea94",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-26.11",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "examples": "examples",
+        "lsp": "lsp",
+        "nixpkgs": "nixpkgs",
+        "std": "std"
+      }
+    },
+    "std": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797431936,
+        "narHash": "sha256-SHa3p8008ACN6ChWQn6/wDmiDrweGGOeITvb2D9Vsc0=",
+        "owner": "Hyper-Kepler-Language",
+        "repo": "hkl-stdlib",
+        "rev": "a0c7e24cff562aa4cdc17726e1a8e578c0a98c4e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Hyper-Kepler-Language",
+        "repo": "hkl-stdlib",
+        "rev": "a0c7e24cff562aa4cdc17726e1a8e578c0a98c4e",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
