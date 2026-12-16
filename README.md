@@ -76,7 +76,7 @@ hklc import sqlite3           # add a common package to the hkl.toml of this pac
 
 ## More
 
-- [The website](https://hyper-kepler-language.github.io/): a tutorial, the tooling,
+- [The website](https://hkl.sh/): a tutorial, the tooling,
   the reference and the standard library.
 - [SPEC.md](SPEC.md): the specification of the language.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building the compiler, the tests and releases.

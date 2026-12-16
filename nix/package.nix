@@ -85,7 +85,7 @@ stdenv.mkDerivation {
 
   meta = {
     description = "Compiler and language server of hkl, a systems programming language";
-    homepage = "https://hyper-kepler-language.github.io/";
+    homepage = "https://hkl.sh/";
     license = lib.licenses.mit;
     mainProgram = "hklc";
     platforms = [
