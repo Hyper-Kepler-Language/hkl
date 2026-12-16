@@ -1,0 +1,10 @@
+// An index out of range in code the compiler runs stops it, as it stops a program.
+compile int pick(copy int i) {
+    int[3] numbers = [1, 2, 3];
+    return numbers[i];
+}
+
+const int outside = pick(5);
+
+void main() {
+}

@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_cycle_errors.hkl:7:21: error: the constant `a` needs its own value to be worked out
+   |
+ 7 | const int b = twice(a);
+   |                     ^
+

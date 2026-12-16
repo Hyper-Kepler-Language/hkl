@@ -10,7 +10,8 @@
 //   whole program. The outline is every file of the program without the bodies of its
 //   functions and methods: every declaration, import, type, interface (with the
 //   bodies of its methods, which `auto` copies), module-level variable and constant,
-//   what the files embed, and the packages the files belong to. The checks of a body
+//   the values that `compile` functions gave the constants (see `interpret`), what
+//   the files embed, and the packages the files belong to. The checks of a body
 //   see the rest of the program only through the outline, so a body is checked the
 //   same way as long as its own text and the outline are the same.
 // - In the entry, every item of the file that has functions (a function, an `extend`
@@ -634,7 +635,10 @@ private String own_digest() {
 // Asked before constants and `auto` are put in. `dirs` are the directories the files
 // are read from, as `embed` sees them, with an empty text for a file that has none.
 // `fresh` lists the files that are checked now whatever the cache has (to verify it).
-public Recall recall_program(ref Loaded loaded, ref str dir, ref List<bool> fresh) {
+// `computed` has the values of the constants that `compile` functions worked out:
+// they are part of the outline, as they would be if they were written out, so that
+// a change in such a function, or in anything it calls, checks everything again.
+public Recall recall_program(ref Loaded loaded, ref str dir, ref List<bool> fresh, ref str computed) {
     mut Recall recall = no_recall();
     String compiler = own_digest();
     int files = (ref loaded.files).len();
@@ -700,6 +704,7 @@ public Recall recall_program(ref Loaded loaded, ref str dir, ref List<bool> fres
     if next_body != (ref starts).len() {
         return no_recall();
     }
+    put_text(borrow outline, ref computed);
     String shape = digest(ref outline);
     str system = target_system();
     str processor = target_processor();

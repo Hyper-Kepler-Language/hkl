@@ -511,6 +511,10 @@ public type FnDecl {
     // `public unsafe void atomic_store(...)`: a call of it needs an `unsafe` block,
     // and its body is one.
     public bool is_unsafe;
+    // `compile uint32[256] crc_table() { ... }`: the compiler can run it while it
+    // compiles, for the value of a `const` (see `interpret`). It is also an ordinary
+    // function.
+    public bool is_compile;
 }
 
 public type Param {

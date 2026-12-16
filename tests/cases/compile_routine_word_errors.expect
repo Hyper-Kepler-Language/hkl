@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_routine_word_errors.hkl:2:9: error: a routine is not `compile`: the compiler starts no tasks
+   |
+ 2 | compile routine int work() {
+   |         ^^^^^^^
+

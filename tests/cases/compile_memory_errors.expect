@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_memory_errors.hkl:13:1: error: the constant `listed` is worked out when the program is compiled, and a constant is a number, a `bool`, a `char`, a `str`, or an array, a tuple, a `type` or an `enum` of those: a `List<int>` holds memory that is gone when the compiler is done
+    |
+ 13 | const List<int> listed = numbers();
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+

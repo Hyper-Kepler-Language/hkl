@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_overflow_errors.hkl:4:5: error: working out the constant `big` at compile time, `grow` stopped: a whole number left the range of its type
+   |
+ 4 |     x += 100;
+   |     ^^^^^^^^
+

@@ -1,0 +1,13 @@
+// A `compile` function that does not end is stopped: the compiler gives a run a
+// limit of steps.
+compile int spin() {
+    mut int n = 0;
+    while true {
+        n += 1;
+    }
+}
+
+const int forever = spin();
+
+void main() {
+}

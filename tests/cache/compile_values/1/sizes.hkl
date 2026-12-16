@@ -1,0 +1,6 @@
+// The body of `count_of` decides the length of an array in another file.
+public compile int count_of() {
+    return 2;
+}
+
+public const int count = count_of();

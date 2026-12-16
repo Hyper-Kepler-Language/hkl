@@ -1,0 +1,129 @@
+// Generic functions, interfaces, methods, optional values and errors in code the
+// compiler runs, and `compile` methods.
+import std::io;
+import std::string;
+import std::list;
+import std::math;
+
+interface Area {
+    int area(ref self);
+}
+
+type Square {
+    int side;
+}
+
+extend Square with Area {
+    int area(ref self) {
+        return self.side * self.side;
+    }
+}
+
+type Rect {
+    int width;
+    int height;
+}
+
+extend Rect with Area {
+    int area(ref self) {
+        return self.width * self.height;
+    }
+}
+
+type Pair<T> {
+    T first;
+    T second;
+}
+
+extend<T: Deepcopy> Pair<T> {
+    compile T pick(ref self, copy bool left) {
+        if left {
+            return deep self.first;
+        }
+        return deep self.second;
+    }
+}
+
+compile int total_area<T: Area>(ref List<T> items) {
+    mut int sum = 0;
+    for (ref T item in ref items) {
+        sum += (ref item).area();
+    }
+    return sum;
+}
+
+compile int areas() {
+    mut List<Square> squares = new List<Square>();
+    for (int i in 1..4) {
+        (borrow squares).push(new Square(copy i));
+    }
+    List<Rect> rects = List::of([new Rect(2, 5), new Rect(1, 1)]);
+    return total_area(ref squares) * 100 + total_area(ref rects);
+}
+
+compile int? find(ref List<int> numbers, copy int wanted) {
+    for (int i in 0..(ref numbers).len()) {
+        if numbers[i] == wanted {
+            return i;
+        }
+    }
+    return none;
+}
+
+compile int lookup() {
+    List<int> numbers = List::of([4, 5, 6]);
+    int? at = find(ref numbers, 6);
+    int? missing = find(ref numbers, 9);
+    return (move at).or(-1) * 10 + (move missing).or(-1);
+}
+
+compile int!Error divide(copy int a, copy int b) {
+    if b == 0 {
+        return Error::InvalidArgument;
+    }
+    return a / b;
+}
+
+compile int!Error both() {
+    int first = divide(10, 2)?;
+    int second = divide(9, 3)?;
+    return first + second;
+}
+
+compile int tries() {
+    int fine = both().or(0);
+    return switch by divide(1, 0) {
+        ok value => value,
+        error why => fine * 100,
+    };
+}
+
+compile int numbers() {
+    return max(3, 9) + min(2, 7) + abs(-4) + clamp(15, 0, 10);
+}
+
+compile int changed() {
+    mut List<int> numbers = List::of([1, 2, 3]);
+    mode borrow (numbers) {
+        (numbers).push(4);
+        for (borrow int n in numbers) {
+            n *= 2;
+        }
+    }
+    mut int sum = 0;
+    for (int n in ref numbers) {
+        sum += n;
+    }
+    return sum;
+}
+
+const int area_sum = areas();
+const int looked = lookup();
+const int tried = tries();
+const int picked = new Pair<int>(3, 4).pick(false);
+const int compared = numbers();
+const int doubled = changed();
+
+void main() {
+    println(ref format "{area_sum} {looked} {tried} {picked} {compared} {doubled}");
+}

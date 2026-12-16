@@ -1,0 +1,9 @@
+check: 0
+tests/cases/compile_library.hkl: ok, 5 declarations
+--- messages
+--- run: 0
+ALPHA|BETA|GAMMA|5x+y+z8-42a--b--cababab5
+ALPHA|BETA|GAMMA|5x+y+z8-42a--b--cababab5
+1 1 6 6
+1 1 6 6
+--- messages

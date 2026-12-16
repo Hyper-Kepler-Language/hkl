@@ -1,0 +1,7 @@
+// A routine is not `compile`: the compiler starts no tasks.
+compile routine int work() {
+    return 1;
+}
+
+void main() {
+}

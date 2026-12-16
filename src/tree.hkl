@@ -7,6 +7,7 @@ import std::string;
 import ast;
 import hex;
 import expand;
+import interpret;
 import load;
 import borrowck;
 import codegen;
@@ -37,6 +38,11 @@ public void tree(ref Module module, ref List<Diag> diags, borrow String out) {
 public void expanded(borrow Loaded loaded, borrow String out) {
     if (ref loaded.errors).len() > 0 {
         resolved(ref loaded, borrow out);
+        return;
+    }
+    // The constants that `compile` functions give are worked out first, as for a build.
+    CompileTime worked = work_out_constants(borrow loaded.module);
+    if put_errors(ref worked.diags, borrow out) {
         return;
     }
     Resolved names = resolve(ref loaded.module);
@@ -155,6 +161,11 @@ public void borrowed(borrow Loaded loaded, borrow String out) {
     if put_errors(ref loaded.errors, borrow out) {
         return;
     }
+    // The constants that `compile` functions give are worked out first, as for a build.
+    CompileTime worked = work_out_constants(borrow loaded.module);
+    if put_errors(ref worked.diags, borrow out) {
+        return;
+    }
     Resolved names = resolve(ref loaded.module);
     if put_errors(ref names.diags, borrow out) {
         return;
@@ -190,6 +201,11 @@ public void borrowed(borrow Loaded loaded, borrow String out) {
 // not get as far, what is wrong with it is printed.
 public void ir(borrow Loaded loaded, ref str how, borrow String out) {
     if put_errors(ref loaded.errors, borrow out) {
+        return;
+    }
+    // The constants that `compile` functions give are worked out first, as for a build.
+    CompileTime worked = work_out_constants(borrow loaded.module);
+    if put_errors(ref worked.diags, borrow out) {
         return;
     }
     Resolved names = resolve(ref loaded.module);
@@ -272,6 +288,11 @@ public DebugFile debug_file(ref str name, copy int start, ref str text) {
 // get as far as the type checker, only what is wrong is printed.
 public void typed(borrow Loaded loaded, borrow String out) {
     if put_errors(ref loaded.errors, borrow out) {
+        return;
+    }
+    // The constants that `compile` functions give are worked out first, as for a build.
+    CompileTime worked = work_out_constants(borrow loaded.module);
+    if put_errors(ref worked.diags, borrow out) {
         return;
     }
     Resolved names = resolve(ref loaded.module);
@@ -696,6 +717,9 @@ private void dump_function(borrow String out, copy int depth, ref FnDecl decl) {
     }
     if decl.is_unsafe {
         line(borrow out, depth + 1, "unsafe");
+    }
+    if decl.is_compile {
+        line(borrow out, depth + 1, "compile");
     }
     switch by decl.as_routine {
         some spec => {

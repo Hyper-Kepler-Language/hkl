@@ -105,20 +105,10 @@ tests/cases/constants/main.hkl:48:19: error: the constant `alone` needs its own 
  48 | const int alone = alone;
     |                   ^^^^^
 
-tests/cases/constants/main.hkl:49:20: error: a constant must be known when the program is compiled: only literals, other constants, arithmetic and comparisons are allowed here
-    |
- 49 | const int called = f();
-    |                    ^^^
-
 tests/cases/constants/main.hkl:50:24: error: a constant must be known when the program is compiled: only literals, other constants, arithmetic and comparisons are allowed here
     |
  50 | const int unknown_op = a && b;
     |                        ^^^^^^
-
-tests/cases/constants/main.hkl:51:25: error: a constant must be known when the program is compiled: only literals, other constants, arithmetic and comparisons are allowed here
-    |
- 51 | const (int, int) pair = (1, 2);
-    |                         ^^^^^^
 
 tests/cases/constants/main.hkl:53:7: error: a constant is a number, a `bool`, a `char`, a `str`, a `ptr<T>` or an `extern function<...>`
     |
@@ -160,4 +150,4 @@ tests/cases/constants/main.hkl:69:5: error: `a` is a constant: it cannot be give
  69 |     a = 5;
     |     ^
 
-32 errors
+30 errors

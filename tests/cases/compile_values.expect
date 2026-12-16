@@ -1,0 +1,12 @@
+check: 0
+tests/cases/compile_values.hkl: ok, 31 declarations
+--- messages
+--- run: 0
+4 8
+1 -6 frame
+rect 2 3
+empty
+9 16 6 -12 true q
+-3.125 5 none 11
+255 seven 7 -9223372036854775808
+--- messages

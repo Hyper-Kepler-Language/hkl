@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_index_errors.hkl:4:12: error: working out the constant `outside` at compile time, `pick` stopped: index out of range
+   |
+ 4 |     return numbers[i];
+   |            ^^^^^^^^^^
+

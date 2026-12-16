@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/compile_constant_errors.hkl:25:24: error: the value of the constant `from_plain` is worked out when the program is compiled, but `plain` is not a `compile` function
+    |
+ 25 | const int from_plain = plain();
+    |                        ^^^^^^^
+
+tests/cases/compile_constant_errors.hkl:26:25: error: the value of the constant `from_method` is worked out when the program is compiled, but `next` is not a `compile` method
+    |
+ 26 | const int from_method = start().next();
+    |                         ^^^^^^^^^^^^^^
+
+2 errors
