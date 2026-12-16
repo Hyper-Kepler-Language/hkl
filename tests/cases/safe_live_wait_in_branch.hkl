@@ -2,6 +2,7 @@
 // was waited for on every path, and each round of a loop names its own element.
 import std::env;
 import std::io;
+import std::list;
 import std::string;
 
 routine<int progress = 0> int work(copy int n) {

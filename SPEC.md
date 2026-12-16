@@ -1937,7 +1937,20 @@ Imports:
   used, and the module's name cannot be put in front of the listed ones either.
 - Each file is a namespace; see "Namespaces" for the rules of names with a namespace in
   front.
-- A method that implements an interface is reachable wherever the interface is.
+- A method is a declaration of its module like any other: a file reaches the
+  methods of the modules it imports (also those passed on to it with `public
+  import`, and also through an import that lists names, since methods are not
+  listed), of its own file, and of what is built in. That holds for a method called
+  on a value, a function called with a type in front (`Type::name(...)`) and a
+  constructor `new Type(...)`. What another file of the program imports, or the
+  program that uses a package, puts nothing in reach: with `as_ptr` of a slice
+  declared in `std::memory`, `(ref data).as_ptr()` in a file that does not import
+  `std::memory` is the error "the method `as_ptr` of `T[]` is declared in a module
+  this file does not import: add `import std::memory;`", wherever else the program
+  imports it.
+- A method that implements an interface is reachable wherever the interface is, as
+  well as where the module of its `extend` is: `len` of `Container` on a `List` is in
+  reach in a file that imports `std::container` or `std::list`.
 - A type with a field that a file may not use can only be made with `new` where all its
   fields can be used: a `private` field keeps it to its own file, a field without a
   word to its own package. A constructor that the file may use works anywhere. Built

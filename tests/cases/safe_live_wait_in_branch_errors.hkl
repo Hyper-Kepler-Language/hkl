@@ -3,6 +3,7 @@
 // free it. Two groups cannot share one either.
 import std::env;
 import std::io;
+import std::list;
 import std::string;
 
 routine<int progress = 0> int work(copy int n) {

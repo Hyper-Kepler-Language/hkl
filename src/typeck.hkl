@@ -1050,10 +1050,39 @@ private bool has_impl(ref Checker c, ref str key, ref str interface_name) {
 private String method_hidden(ref Checker c, ref Module module, copy int id, ref str what) {
     ref FnDecl decl = fn_at(ref module, copy c.fn_ats[id - 1].item, copy c.fn_ats[id - 1].index);
     int owner = file_index(ref c, copy decl.span);
-    if c.impl_methods[id - 1] || visible_from(copy decl.visibility, copy owner, copy c.current_file, ref module.file_packages) {
+    if !c.impl_methods[id - 1] && !visible_from(copy decl.visibility, copy owner, copy c.current_file, ref module.file_packages) {
+        return hidden_message(ref what, copy decl.visibility, copy owner, copy c.current_file, ref module.file_packages);
+    }
+    // A method is a declaration of its module like any other: a file reaches the
+    // methods of the modules it imports. One that implements an interface is also
+    // reachable wherever the interface is.
+    if file_in_reach(ref c, ref module, copy owner) {
         return new String("");
     }
-    return hidden_message(ref what, copy decl.visibility, copy owner, copy c.current_file, ref module.file_packages);
+    if c.impl_methods[id - 1] {
+        String interface_name = interface_name_of(extend_at(ref module, copy c.fn_ats[id - 1].item));
+        int item = index_of(ref c.interfaces, ref interface_name);
+        if item < 0 || file_in_reach(ref c, ref module, file_index(ref c, copy module.items[item].span)) {
+            return new String("");
+        }
+    }
+    return not_imported(ref module.file_names, ref module.import_paths, ref module.file_packages, copy owner, copy c.current_file, ref what);
+}
+
+// Whether the file being checked sees what the file `file` declares: it is that
+// file, the file of what is built in, or a module it imports (also through a
+// `public import`).
+private bool file_in_reach(ref Checker c, ref Module module, copy int file) {
+    if file == c.current_file || file == module.builtin_file || c.current_file >= (ref module.file_imports).len() {
+        return true;
+    }
+    ref List<FileImport> imports = ref module.file_imports[c.current_file];
+    for (int i in 0..(ref imports).len()) {
+        if imports[i].file == file {
+            return true;
+        }
+    }
+    return false;
 }
 
 // ----- lowering syntax to types -----
@@ -1686,6 +1715,7 @@ private void check_foreign_marks(borrow Checker c, ref Module module, ref Extend
 }
 
 private void check_item(borrow Checker c, ref Module module, copy int index) {
+    c.current_file = file_index(ref c, copy module.items[index].span);
     check_item_inner(borrow c, ref module, copy index);
     unplaced_numbers(borrow c);
 }

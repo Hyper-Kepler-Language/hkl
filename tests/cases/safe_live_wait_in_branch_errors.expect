@@ -1,13 +1,13 @@
 check: 1
 --- messages
-tests/cases/safe_live_wait_in_branch_errors.hkl:24:12: error: two tasks would show their live value in `slot`: each task needs a `live` of its own
+tests/cases/safe_live_wait_in_branch_errors.hkl:25:12: error: two tasks would show their live value in `slot`: each task needs a `live` of its own
     |
- 24 |     invoke<slot> work(2) in tasks;
+ 25 |     invoke<slot> work(2) in tasks;
     |            ^^^^
 
-tests/cases/safe_live_wait_in_branch_errors.hkl:33:12: error: two tasks would show their live value in `slot`: each task needs a `live` of its own
+tests/cases/safe_live_wait_in_branch_errors.hkl:34:12: error: two tasks would show their live value in `slot`: each task needs a `live` of its own
     |
- 33 |     invoke<slot> work(2) in second;
+ 34 |     invoke<slot> work(2) in second;
     |            ^^^^
 
 2 errors
