@@ -11,7 +11,7 @@ struct counter {
 };
 
 int mapping_total = 0;
-const char mapping_version_text[] = "mapping 1.2";
+const signed char mapping_version_text[] = "mapping 1.2";
 point_t mapping_origin = { 10, 20 };
 compare_fn mapping_compare = 0;
 const char *mapping_greeting = "hello";
@@ -156,7 +156,7 @@ int clamp_to(int value, int anon_limit) {
     return value < anon_limit ? value : anon_limit;
 }
 
-int count_char(const char *text, char wanted) {
+int count_char(const char *text, signed char wanted) {
     int count = 0;
     for (; *text; text++) {
         if (*text == wanted) {

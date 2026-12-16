@@ -261,7 +261,7 @@ extend Aligned_value {
 // Its 17 bytes are kept as numbers: C puts `block` at byte 1, where hkl would put it at
 // 16; with `pack` it would hold a field that asks with `align` to be aligned to 16
 // bytes, which C compilers place differently in a packed struct. Its fields in C:
-//   char tag
+//   signed char tag
 //   struct aligned_block block
 public type Packed_block {
     public uint8[17] bits;

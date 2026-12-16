@@ -23,7 +23,7 @@ typedef struct point point_t;
 
 /* A struct with a field of every kind. */
 typedef struct shape {
-    char name[16];
+    signed char name[16];
     signed char tiny;
     unsigned short small;
     long wide;
@@ -59,7 +59,7 @@ union value {
 
 /* Packed: `pack 1`. */
 struct packed_pair {
-    char tag;
+    signed char tag;
     int32_t value;
 } __attribute__((packed));
 
@@ -74,7 +74,7 @@ struct packed_nothing {
 /* Packed to 2: every field aligned to 2 at most. */
 #pragma pack(push, 2)
 struct packed_two {
-    char tag;
+    signed char tag;
     double value;
     short count;
 };
@@ -88,7 +88,7 @@ struct __attribute__((aligned(16))) aligned_block {
 
 /* Holds an aligned struct, so it is aligned to 16 too. */
 struct holds_block {
-    char tag;
+    signed char tag;
     struct aligned_block block;
 };
 
@@ -103,7 +103,7 @@ union aligned_value {
    elsewhere it is kept as bytes. */
 #pragma pack(push, 1)
 struct packed_block {
-    char tag;
+    signed char tag;
     struct aligned_block block;
 };
 #pragma pack(pop)
@@ -166,8 +166,9 @@ int CamelCase(int x);
 int MAPPING_Upper(int x);
 int move(int x);
 void use_callback(callback_fn *f, int value);
-/* Text: a pointer to `char` is a `ptr<uint8>`, a `char` itself keeps its sign. */
-int count_char(const char *text, char wanted);
+/* Text: a pointer to `char` is a `ptr<uint8>`. A plain `char` value has the sign of the
+   target (unsigned on Linux for arm64), so the values here say `signed char`. */
+int count_char(const char *text, signed char wanted);
 size_t total_length(const char *const *texts, size_t count);
 int is_marker(compare_fn compare);
 double packed_two_sum(const struct packed_two *p);
@@ -179,7 +180,7 @@ int clamp_to(int value, int anon_limit);
 
 /* Variables. */
 extern int mapping_total;
-extern const char mapping_version_text[];
+extern const signed char mapping_version_text[];
 extern point_t mapping_origin;
 extern compare_fn mapping_compare;
 extern const char *mapping_greeting;
