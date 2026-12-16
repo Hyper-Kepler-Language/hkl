@@ -17,6 +17,12 @@
 # whose commit is gone, git missing, a repository that cannot be reached, a package
 # without a version, and a package taken with git that names a directory outside it.
 #
+# Then `hklc import`: `vec` as a common package (`HKL_COMMON` names the repositories
+# here), `geom` with `git:`, versions with `@`, into an hkl.toml with `\r\n` and
+# comments that stay; a dependency that is there already, an hkl.toml that is put back
+# when the versions do not fit, the errors, and a build of what was imported without
+# the repositories and without git.
+#
 # Everything is made in build/packages, with a cache of its own (HKL_CACHE).
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -274,5 +280,91 @@ int main() { return 0; }'
 run_path="$out/nothing"
 fails 'git missing' "check $out/no_git/main.hkl" 'packages are taken with the program `git`, and it cannot be started'
 run_path=""
+
+# ----- hklc import -----
+# A common package is the repository that `HKL_COMMON` names with the package's name
+# after it: here those above.
+common="$(address "$repos")/"
+HKL_COMMON="$common"
+export HKL_COMMON
+untagged="$repos/untagged"
+mkdir -p "$untagged"
+in_git "$untagged" init -q
+write "$untagged/hkl.toml" '[package]' 'name = "untagged"' 'version = "0.1.0"'
+in_git "$untagged" add -A
+in_git "$untagged" commit -q -m first
+
+# A file holds exactly what `printf` makes of the arguments after the label and the
+# path.
+file_is() {
+    label="$1"
+    path="$2"
+    shift 2
+    # shellcheck disable=SC2059
+    printf "$@" > "$out/wanted"
+    said=$(cat "$path" 2> /dev/null)
+    code=0
+    passed=0
+    cmp -s "$path" "$out/wanted" && passed=1
+    result $passed "$label"
+}
+
+# hkl.toml with `\r\n`, comments, no `[dependencies]` and no end at its last line.
+imports="$out/imports"
+first='# A program that imports.\r\n[package]\r\nname = "imports"  # its name\r\nversion = "0.1.0"\r\n\r\n[link]\r\nlibraries = []  # none'
+mkdir -p "$imports"
+printf "$first" > "$imports/hkl.toml"
+write "$imports/main.hkl" 'import geom;' 'import std::io;' 'import vec;' '' 'int main() {' '    print_int(geom_value());' '    println("");' '    print_int(vec_version());' '    println("");' '    return 0;' '}'
+mkdir -p "$out/empty"
+cd "$out/empty"
+fails 'import without hkl.toml' 'import vec' '`hklc import` adds the dependency to the `hkl.toml` of the package of the current directory, and there is none in' 'with `[package]` and `name = "..."` under it'
+cd "$imports"
+# The newest release of vec is 0.3.0, whose hkl.toml says 0.2.9.
+fails 'import of a version whose hkl.toml says another' 'import vec' 'the tag v0.3.0 of `' 'says `version = "0.2.9"`'
+file_is 'a failed import leaves hkl.toml as it was' "$imports/hkl.toml" "$first"
+passed=1
+[ -e "$imports/hkl.lock" ] && passed=0
+result $passed 'a failed import writes no hkl.lock'
+fails 'import of no name of a package' 'import Vec-2' '`Vec-2` is no name of a common package'
+fails 'import of a version no tag has' 'import vec@0.9' "no tag of \`${common}vec\` is a version that \`version = \"0.9\"\` takes: its tags are v0.1.0, v0.1.1, v0.1.2, v0.1.3-rc.1, v0.2.0, v0.3.0"
+fails 'import of no version requirement' 'import vec@latest' '`latest` in `hklc import vec@latest` is no version requirement'
+works 'import of a common package at a version' 'import vec@0.1' "added vec 0.1.2 (${common}vec) to hkl.toml"
+works 'import of a package that is there' 'import vec' "vec (${common}vec) is a dependency in hkl.toml already, with \`version = \"0.1\"\`"
+works 'import with git: and the newest version' "import git:$geom_address" "added geom 1.0.0 ($geom_address) to hkl.toml"
+# A comment on the line of vec stays when its version changes.
+dependencies="$first\\r\\n\\r\\n[dependencies]\\r\\nvec = { git = \"${common}vec\", version = \"0.1\" }%s\\r\\ngeom = { git = \"$geom_address\", version = \"1\" }\\r\\n"
+file_is 'hkl.toml after two imports' "$imports/hkl.toml" "$dependencies" ''
+
+# shellcheck disable=SC2059
+printf "$dependencies" '  # vectors' > "$out/toml-commented"
+cp "$out/toml-commented" "$imports/hkl.toml"
+fails 'import of a version another package does not take' 'import vec@0.2' "no version of \`${common}vec\` fits all that ask for it"
+passed=0
+cmp -s "$imports/hkl.toml" "$out/toml-commented" && passed=1
+said=$(cat "$imports/hkl.toml")
+result $passed 'hkl.toml is put back when the versions do not fit'
+works 'import of a package that is there at another version' 'import vec@0.1.1' "changed vec to \`version = \"0.1.1\"\`, taking 0.1.2 (${common}vec), in hkl.toml"
+fails 'import of a repository that cannot be reached' "import git:$(address "$out")/nowhere" 'fetching `file://' 'failed: '
+fails 'import of a common package that is not there' 'import nothing' "fetching \`${common}nothing\` failed: "
+fails 'import of a repository without versions' "import git:$(address "$untagged")" 'has no version to import: it has no tag `vMAJOR.MINOR.PATCH`'
+cd "$root"
+file_is 'hkl.toml after the imports, with its comments and line ends' "$imports/hkl.toml" "$first\\r\\n\\r\\n[dependencies]\\r\\nvec = { git = \"${common}vec\", version = \"0.1.1\" }  # vectors\\r\\ngeom = { git = \"$geom_address\", version = \"1\" }\\r\\n"
+file_has 'hkl.lock after the imports has vec' "$imports/hkl.lock" "git = \"${common}vec\"${newline}version = \"0.1.2\""
+file_has 'hkl.lock after the imports has geom' "$imports/hkl.lock" "git = \"$geom_address\"${newline}version = \"1.0.0\""
+
+# A name that the package has for a directory already, with `git:` and a version: the
+# name is the one in the repository's hkl.toml.
+program imports_taken 'vec = "../vec"' 'int main() { return 0; }'
+cd "$out/imports_taken"
+fails 'import of a name the package has already' "import git:$vec_address@0.2" 'has a dependency `vec` already, the directory `../vec`: change it there'
+cd "$root"
+
+# What was imported builds without the repositories, and is checked without git.
+mv "$repos" "$out/repos-away"
+run_path="$out/nothing"
+works 'check of the imports without the network and without git' "check $imports/main.hkl"
+run_path=""
+works 'run of the imports without the network' "run $imports/main.hkl" "1027${newline}102"
+mv "$out/repos-away" "$repos"
 
 [ $failed -eq 0 ]

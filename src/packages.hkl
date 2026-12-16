@@ -21,6 +21,7 @@ import std::string;
 import std::text;
 import digest;
 import load;
+import token;
 
 // The name of the file that keeps the versions of the packages taken with git.
 private const str lock_name = "hkl.lock";
@@ -1665,4 +1666,451 @@ public int update_command(ref str name) {
         println(ref graph.changes[i]);
     }
     return 0;
+}
+
+// ----- hklc import -----
+
+// Whether a package can have this name: a module of hkl, a small letter first, then
+// small letters, digits and `_`.
+bool good_package_name(ref str name) {
+    if (ref name).len() == 0 || !((ref name).byte(0) >= 'a' && (ref name).byte(0) <= 'z') {
+        return false;
+    }
+    for (int i in 0..(ref name).len()) {
+        uint8 b = (ref name).byte(copy i);
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_') {
+            return false;
+        }
+    }
+    return !reserved_word(ref name);
+}
+
+// Where the common packages are: the address of one is this with its name after it,
+// as in `https://github.com/Hyper-Kepler-Language/common-sqlite3`.
+private const str common_address = "https://github.com/Hyper-Kepler-Language/common-";
+
+// What the name of a common package is put after: what `HKL_COMMON` names, else
+// `common_address`.
+private String common_base() {
+    switch by env_var("HKL_COMMON") {
+        some found => {
+            if (ref found).len() > 0 {
+                return found;
+            }
+        }
+        none => {}
+    }
+    return new String(common_address);
+}
+
+// The lines of a text, each with its end, `\n` or `\r\n`, as the text has it; the last
+// without one if the text does not end with one.
+private List<String> lines_with_ends(ref str text) {
+    mut List<String> out = new List<String>();
+    mut int from = 0;
+    for (int i in 0..(ref text).len()) {
+        if (ref text).byte(copy i) == '\n' {
+            (borrow out).push(new String(text[from..(i + 1)]));
+            from = i + 1;
+        }
+    }
+    if from < (ref text).len() {
+        (borrow out).push(new String(text[from..(ref text).len()]));
+    }
+    return out;
+}
+
+// A line without its end.
+private str line_text(ref str line) {
+    mut int end = (ref line).len();
+    if end > 0 && (ref line).byte(end - 1) == '\n' {
+        end -= 1;
+    }
+    if end > 0 && (ref line).byte(end - 1) == '\r' {
+        end -= 1;
+    }
+    return line[0..end];
+}
+
+// Where `[dependencies]` is in the lines of `hkl.toml`, as `read_manifest` reads them.
+private type DependencyLines {
+    // The line `[dependencies]`, or -1.
+    int header;
+    // The line after the last one of its section that says something.
+    int end;
+    // The line of the dependency that is looked for, or -1.
+    int entry;
+}
+
+private DependencyLines dependency_lines(ref List<String> lines, ref str name) {
+    mut DependencyLines out = new DependencyLines(-1, -1, -1);
+    mut bool in_dependencies = false;
+    mut bool first = false;
+    for (int i in 0..(ref lines).len()) {
+        str line = trim(ref without_comment(ref line_text(ref lines[i])));
+        if (ref line).len() > 0 && (ref line).byte(0) == '[' && !contains(ref line, "=") {
+            in_dependencies = line == "[dependencies]";
+            first = in_dependencies && out.header < 0;
+            if first {
+                out.header = copy i;
+                out.end = i + 1;
+            }
+            continue;
+        }
+        if !in_dependencies || (ref line).len() == 0 {
+            continue;
+        }
+        if first {
+            out.end = i + 1;
+        }
+        switch by find(ref line, "=") {
+            some at => {
+                if trim(line[0..at]) == name {
+                    out.entry = copy i;
+                }
+            }
+            none => {}
+        }
+    }
+    return out;
+}
+
+private String joined_lines(ref List<String> lines) {
+    mut String out = new String("");
+    for (int i in 0..(ref lines).len()) {
+        (borrow out).push_str(ref lines[i]);
+    }
+    return out;
+}
+
+// The text of `hkl.toml` with the dependency `name = value` added at the end of
+// `[dependencies]`, or with a section `[dependencies]` for it at the end of the file.
+// Every other line stays as it is; the new ones end as the file's lines do.
+private String with_dependency(ref str text, ref str name, ref str value) {
+    str end = if contains(ref text, "\r\n") { "\r\n"; } else { "\n"; };
+    mut List<String> lines = lines_with_ends(ref text);
+    DependencyLines places = dependency_lines(ref lines, ref name);
+    String entry = format "{name} = {value}{end}";
+    if places.header >= 0 {
+        int at = copy places.end;
+        if !ends_with(ref lines[at - 1], "\n") {
+            lines[at - 1] = concat(ref lines[at - 1], ref end);
+        }
+        (borrow lines).insert(copy at, move entry);
+        return joined_lines(ref lines);
+    }
+    int count = (ref lines).len();
+    if count > 0 {
+        if !ends_with(ref lines[count - 1], "\n") {
+            lines[count - 1] = concat(ref lines[count - 1], ref end);
+        }
+        if (ref trim(ref line_text(ref lines[count - 1]))).len() > 0 {
+            (borrow lines).push(new String(ref end));
+        }
+    }
+    (borrow lines).push(format "[dependencies]{end}");
+    (borrow lines).push(move entry);
+    return joined_lines(ref lines);
+}
+
+// The text of `hkl.toml` with the value of the dependency `name` replaced by `value`;
+// what is around the value on its line, a comment too, stays.
+private String with_value(ref str text, ref str name, ref str value) {
+    mut List<String> lines = lines_with_ends(ref text);
+    DependencyLines places = dependency_lines(ref lines, ref name);
+    if places.entry < 0 {
+        return new String(ref text);
+    }
+    String line = new String(ref lines[places.entry]);
+    str whole = line_text(ref line);
+    str code = without_comment(ref whole);
+    int equals = switch by find(ref code, "=") {
+        some at => at,
+        none => 0,
+    };
+    str old = code[(equals + 1)..(ref code).len()];
+    int lead = (ref old).len() - (ref trim_start(ref old)).len();
+    int trail = (ref old).len() - (ref trim_end(ref old)).len();
+    mut String out = new String(whole[0..(equals + 1)]);
+    (borrow out).push_str(old[0..lead]);
+    (borrow out).push_str(ref value);
+    (borrow out).push_str(old[((ref old).len() - trail)..(ref old).len()]);
+    (borrow out).push_str(whole[(ref code).len()..(ref whole).len()]);
+    (borrow out).push_str(line[(ref whole).len()..(ref line).len()]);
+    lines[places.entry] = move out;
+    return joined_lines(ref lines);
+}
+
+// The requirement `hklc import` writes for a version when none is asked for: the
+// versions that are compatible with it, as `version = "..."` reads them. "1" for 1.4.2,
+// "0.3" for 0.3.1, and "0.0.3" for 0.0.3, which no other version is compatible with.
+private String requirement_for(ref Version version) {
+    int major = copy version.major;
+    int minor = copy version.minor;
+    int patch = copy version.patch;
+    if major > 0 {
+        return format "{major}";
+    }
+    if minor > 0 {
+        return format "0.{minor}";
+    }
+    return format "0.0.{patch}";
+}
+
+// `import`: adds a package taken with git to the dependencies of the package of the
+// current directory, the nearest one, going up, with an `hkl.toml`, and takes it into
+// `hkl.lock`. `word` is the name of a common package, `sqlite3`, or `git:` and the
+// address of a repository; either with `@` and a version requirement after it.
+public int import_command(ref str word) {
+    bool by_git = starts_with(ref word, "git:");
+    mut str rest = copy word;
+    if by_git {
+        rest = word[4..(ref word).len()];
+    }
+    // A version requirement after the last `@` that follows the last `/`: an address
+    // may have an `@` before its path, as `ssh://git@host/...` has.
+    mut String requirement = new String("");
+    mut int last_slash = -1;
+    mut int last_at = -1;
+    for (int i in 0..(ref rest).len()) {
+        uint8 b = (ref rest).byte(copy i);
+        if b == '/' {
+            last_slash = copy i;
+        } else if b == '@' {
+            last_at = copy i;
+        }
+    }
+    if last_at > last_slash {
+        str after = rest[(last_at + 1)..(ref rest).len()];
+        bool fits = switch by parse_requirement(ref after) {
+            some found => true,
+            none => false,
+        };
+        if !fits && !by_git {
+            eprintln(ref format "error: `{after}` in `hklc import {word}` is no version requirement: it is MAJOR, MAJOR.MINOR or MAJOR.MINOR.PATCH, as in `hklc import sqlite3@0.2`, which takes 0.2.0 and the later versions before 0.3.0");
+            return 1;
+        }
+        if fits {
+            requirement = new String(ref after);
+            rest = rest[0..last_at];
+        }
+    }
+    mut String name = new String("");
+    mut String url = new String("");
+    if by_git {
+        if (ref rest).len() == 0 {
+            eprintln("error: `hklc import git:` takes the address of a repository after `git:`, as in `hklc import git:https://github.com/owner/name`");
+            return 1;
+        }
+        url = new String(ref rest);
+    } else {
+        if !good_package_name(ref rest) {
+            eprintln(ref format "error: `{rest}` is no name of a common package: the name of a package is that of a module, a small letter first, then small letters, digits and `_`; a package of another repository is imported with `git:` and its address, as in `hklc import git:https://github.com/owner/name`");
+            return 1;
+        }
+        name = new String(ref rest);
+        String base = common_base();
+        url = format "{base}{rest}";
+    }
+    String wrong_address = address_problem(ref url);
+    if (ref wrong_address).len() > 0 {
+        eprintln(ref format "error: the address `{url}` {wrong_address}");
+        return 1;
+    }
+
+    // The package it goes into.
+    mut String here = new String(".");
+    switch by current_dir() {
+        ok found => { here = slashes(ref found); }
+        error problem => {}
+    }
+    String root = package_root(ref here);
+    String toml = join_path(ref root, "hkl.toml");
+    mut String text = new String("");
+    if !read_into(ref toml, borrow text) {
+        eprintln(ref format "error: `hklc import` adds the dependency to the `hkl.toml` of the package of the current directory, and there is none in `{here}` or a directory above it: a package has an `hkl.toml` that names it, with `[package]` and `name = \"...\"` under it");
+        return 1;
+    }
+    String shown_toml = if root == here { new String("hkl.toml"); } else { new String(ref toml); };
+    Manifest manifest = read_manifest(ref root);
+    for (int i in 0..(ref manifest.errors).len()) {
+        ref String message = ref manifest.errors[i];
+        eprintln(ref format "error: {message}");
+    }
+    if (ref manifest.errors).len() > 0 {
+        return 1;
+    }
+
+    // A dependency taken from the same repository already.
+    String plain = plain_address(ref url);
+    mut int same = -1;
+    for (int i in 0..(ref manifest.dependencies).len()) {
+        ref DependencySpec spec = ref manifest.dependencies[i];
+        if (ref spec.git).len() > 0 && plain_address(ref spec.git) == plain {
+            same = copy i;
+        }
+    }
+    mut String written = new String(ref url);
+    if same >= 0 {
+        ref DependencySpec spec = ref manifest.dependencies[same];
+        ref String existing = ref spec.name;
+        if !by_git && !(ref existing).equals(ref name) {
+            eprintln(ref format "error: `{url}` is a dependency of `{toml}` already, as `{existing}`");
+            return 1;
+        }
+        name = new String(ref existing);
+        written = new String(ref spec.git);
+        if (ref requirement).len() == 0 {
+            ref String version = ref spec.version;
+            println(ref format "{name} ({written}) is a dependency in {shown_toml} already, with `version = \"{version}\"`: `hklc update {name}` takes the newest version that fits");
+            return 0;
+        }
+    }
+    if same < 0 && !by_git && !dependency_free(ref manifest, ref name, ref toml) {
+        return 1;
+    }
+
+    // The versions of the repository.
+    mut Resolver resolver = new Resolver(Fetching::Newest, new List<String>(), new List<Locked>(), new List<String>(), new List<String>(), new List<String>());
+    String fetch_wrong = fetch_tags(ref written, borrow resolver);
+    if (ref fetch_wrong).len() > 0 {
+        eprintln(ref format "error: {fetch_wrong}");
+        return 1;
+    }
+    mut String problem = new String("");
+    List<Tagged> tags = version_tags(ref written, borrow problem);
+    if (ref problem).len() > 0 {
+        eprintln(ref format "error: {problem}");
+        return 1;
+    }
+    mut int best = -1;
+    switch by parse_requirement(ref requirement) {
+        some asked => {
+            for (int i in 0..(ref tags).len()) {
+                if requirement_takes(ref asked, ref tags[i].version) {
+                    best = copy i;
+                }
+            }
+        }
+        none => {
+            for (int i in 0..(ref tags).len()) {
+                if (ref tags[i].version.pre).len() == 0 {
+                    best = copy i;
+                }
+            }
+        }
+    }
+    if best < 0 {
+        String listed = tag_list(ref tags);
+        if (ref tags).len() == 0 {
+            eprintln(ref format "error: `{written}` has no version to import: {listed}, as in `v0.1.0`");
+        } else if (ref requirement).len() > 0 {
+            eprintln(ref format "error: no tag of `{written}` is a version that `version = \"{requirement}\"` takes: {listed}");
+        } else {
+            String newest = version_text(ref tags[(ref tags).len() - 1].version);
+            eprintln(ref format "error: `{written}` has pre-releases only: {listed}; one is imported by naming it, as in `hklc import {word}@{newest}`");
+        }
+        return 1;
+    }
+    ref Tagged tag = ref tags[best];
+    String version = version_text(ref tag.version);
+
+    // A repository names its package in its `hkl.toml`.
+    if by_git && same < 0 {
+        String known_as = address_name(ref written);
+        String dir = check_out(ref written, ref tag.commit, ref version, ref known_as, borrow resolver, borrow problem);
+        if (ref problem).len() > 0 {
+            eprintln(ref format "error: {problem}");
+            return 1;
+        }
+        Manifest taken = read_manifest(ref dir);
+        ref String taken_name = ref taken.name;
+        if !taken.found {
+            eprintln(ref format "error: the tag v{version} of `{written}` has no `hkl.toml`: a package taken with git has one at the top of its repository, with its name and `version = \"{version}\"` under `[package]`");
+            return 1;
+        }
+        if (ref taken_name).len() == 0 {
+            eprintln(ref format "error: the `hkl.toml` of the tag v{version} of `{written}` names no package: the package is imported by the `name = \"...\"` under `[package]`");
+            return 1;
+        }
+        if !good_package_name(ref taken_name) {
+            eprintln(ref format "error: the `hkl.toml` of the tag v{version} of `{written}` names the package `{taken_name}`, which is no name of a module: a small letter first, then small letters, digits and `_`");
+            return 1;
+        }
+        name = new String(ref taken_name);
+        if !dependency_free(ref manifest, ref name, ref toml) {
+            return 1;
+        }
+    }
+
+    // Into `hkl.toml`, and then into `hkl.lock` with the rest of the program; when that
+    // fails, `hkl.toml` is put back as it was.
+    if (ref requirement).len() == 0 {
+        requirement = requirement_for(ref tag.version);
+    }
+    String value = format "{{ git = \"{written}\", version = \"{requirement}\" }}";
+    String changed = if same >= 0 { with_value(ref text, ref name, ref value); } else { with_dependency(ref text, ref name, ref value); };
+    switch by write_file(ref toml, ref changed) {
+        ok => {}
+        error failed => {
+            eprintln(ref format "error: cannot write `{toml}`");
+            return 1;
+        }
+    }
+    mut List<String> names = new List<String>();
+    (borrow names).push(new String(ref name));
+    PackageGraph graph = package_graph(ref root, Fetching::Newest, ref names);
+    if (ref graph.errors).len() > 0 {
+        for (int i in 0..(ref graph.errors).len()) {
+            ref String message = ref graph.errors[i];
+            eprintln(ref format "error: {message}");
+        }
+        switch by write_file(ref toml, ref text) {
+            ok => {}
+            error failed => {
+                eprintln(ref format "error: cannot write `{toml}` back as it was");
+            }
+        }
+        return 1;
+    }
+    // The version the program takes, which other packages may hold lower.
+    mut String taken_version = new String(ref version);
+    mut List<String> lock_errors = new List<String>();
+    List<Locked> lock = read_lock(ref join_path(ref root, lock_name), borrow lock_errors);
+    for (int i in 0..(ref lock).len()) {
+        if plain_address(ref lock[i].url) == plain {
+            taken_version = new String(ref lock[i].version);
+        }
+    }
+    if same >= 0 {
+        println(ref format "changed {name} to `version = \"{requirement}\"`, taking {taken_version} ({written}), in {shown_toml}");
+    } else {
+        println(ref format "added {name} {taken_version} ({written}) to {shown_toml}");
+    }
+    return 0;
+}
+
+// Whether the package has no dependency called `name` yet; says so if it has.
+private bool dependency_free(ref Manifest manifest, ref str name, ref str toml) {
+    for (int i in 0..(ref manifest.dependencies).len()) {
+        ref DependencySpec spec = ref manifest.dependencies[i];
+        if (ref spec.name).equals(ref name) {
+            mut String what = new String("");
+            if (ref spec.git).len() > 0 {
+                ref String git = ref spec.git;
+                ref String version = ref spec.version;
+                what = format "taken from `{git}` with `version = \"{version}\"`";
+            } else {
+                ref String path = ref spec.path;
+                what = format "the directory `{path}`";
+            }
+            if (ref spec.git).len() > 0 {
+                eprintln(ref format "error: `{toml}` has a dependency `{name}` already, {what}: change it there, or run `hklc update {name}` for a newer version of it");
+            } else {
+                eprintln(ref format "error: `{toml}` has a dependency `{name}` already, {what}: change it there");
+            }
+            return false;
+        }
+    }
+    return true;
 }

@@ -154,6 +154,19 @@ public Prim? prim_from_word(ref str word) {
     return none;
 }
 
+// Whether the language keeps the word for itself.
+bool reserved_word(ref str word) {
+    switch by kw_from_word(ref word) {
+        some kw => { return true; }
+        none => {}
+    }
+    switch by prim_from_word(ref word) {
+        some prim => { return true; }
+        none => {}
+    }
+    return false;
+}
+
 // How a reserved word is written.
 public str kw_word(copy Kw kw) {
     return switch by kw {

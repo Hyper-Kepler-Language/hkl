@@ -71,6 +71,7 @@ hklc run hello.hkl            # build and run
 hklc check hello.hkl          # check without building
 hklc build hello.hkl -o hello
 hklc test                     # run the tests of the _test.hkl files below this directory
+hklc import sqlite3           # add a common package to the hkl.toml of this package
 ```
 
 ## More

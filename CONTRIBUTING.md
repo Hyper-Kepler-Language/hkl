@@ -88,7 +88,8 @@ standard library inside itself otherwise.
   targets only, checked and turned into IR for several with `--target`, so that
   every target is asked for on every machine; `tests/packages.sh`
   (`tests/packages.ps1`): packages taken with git from repositories that it makes,
-  with tags, reached with `file://`. It needs `git`, and no network; and
+  with tags, reached with `file://`, and `hklc import` with `HKL_COMMON` pointing at
+  them. It needs `git`, and no network; and
   `tests/cache.sh` (`tests/cache.ps1`): programs in `tests/cache` whose files change
   between checks, each checked with the cache of checked units and without it.
 - `HKL_CACHE_VERIFY=1 ./test.sh` runs everything with the cache of checked units
