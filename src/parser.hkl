@@ -69,7 +69,7 @@ public void parse_in(ref str src, copy int base, ref str dir, copy bool has_dir,
     mut Parser p = new Parser(move toks, 0, false, new List<Diag>(), false, new List<Item>());
     while !at_eof(ref p) {
         int before = copy p.pos;
-        switch by item_into(borrow p, borrow items) {
+        switch by item_into(borrow p, borrow items, false) {
             ok => {}
             error wrong => {
                 (borrow p.diags).push(problem(ref wrong.message, copy wrong.span));
@@ -82,9 +82,16 @@ public void parse_in(ref str src, copy int base, ref str dir, copy bool has_dir,
     }
 }
 
-private void!Diag item_into(borrow Parser p, borrow List<Item> items) {
+// One declaration, or a `when` around some. `nested` is for one in a namespace.
+private void!Diag item_into(borrow Parser p, borrow List<Item> items, copy bool nested) {
     // What a broken declaration read along with it is left out with it.
     p.extra = new List<Item>();
+    if at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
+        mut List<Field> fields = new List<Field>();
+        mut List<FnDecl> fns = new List<FnDecl>();
+        parse_when_block(borrow p, WhenPlace::Items, copy nested, false, Visibility::Package, borrow items, borrow fields, borrow fns)?;
+        return;
+    }
     Item item = parse_item(borrow p)?;
     (borrow items).push(move item);
     while (ref p.extra).len() > 0 {
@@ -504,6 +511,338 @@ private void skip_declaration(borrow Parser p, copy int before, copy bool nested
     }
 }
 
+// ----- `when`: what is there for some targets only -----
+//
+// `when windows { ... } else when linux and arm64 { ... } else { ... }` chooses, while
+// the file is read, what is there for the target: the declarations, fields or
+// functions of C of the first branch whose condition holds, or those of `else`. The
+// other branches are read too, so that their syntax errors show on every machine,
+// and then left out: their names are not looked up and their types not checked.
+// `when windows { int32 } else { uint32 }` chooses a type the same way.
+
+// Where a `when` around declarations stands, and so what its branches hold.
+private enum WhenPlace {
+    // Declarations, at the top of a file or in a namespace.
+    Items,
+    // Fields, in the body of a type.
+    Fields,
+    // Functions and variables of C, in an `extern` block.
+    Externs,
+}
+
+// The words a condition of `when` is made of, as messages name them.
+private const str when_words = "`windows`, `linux`, `macos`, `x64` and `arm64`, with `and`, `or`, `not` and parentheses";
+
+// What is said of `public`, `private` or `unsafe` in front of `when`.
+private const str when_words_first = "`when` chooses between declarations: `public`, `private` and `unsafe` are written on each declaration inside it";
+
+// What is said of `&&`, `||` and `!` in a condition of `when`.
+private const str when_signs = "a condition of `when` is written with `and`, `or` and `not`, not `&&`, `||` and `!`, as in `when windows and not arm64`";
+
+// Whether the name `word` is at the cursor: `and`, `or` or `not` in a condition.
+private bool at_word(ref Parser p, ref str word) {
+    if !is_ident(ref p, 0) {
+        return false;
+    }
+    String name = name_ahead(ref p, 0);
+    str text = (ref name).as_str();
+    return text == word;
+}
+
+// Reads the condition of a `when` and says whether it holds for the target. Every
+// word is read and checked, also those after the answer is clear.
+private bool!Diag when_condition(borrow Parser p) {
+    mut bool holds = when_all(borrow p)?;
+    while at_word(ref p, "or") {
+        bump(borrow p);
+        bool other = when_all(borrow p)?;
+        holds = holds || other;
+    }
+    return holds;
+}
+
+// Conditions with `and` between them.
+private bool!Diag when_all(borrow Parser p) {
+    mut bool holds = when_single(borrow p)?;
+    while at_word(ref p, "and") {
+        bump(borrow p);
+        bool other = when_single(borrow p)?;
+        holds = holds && other;
+    }
+    return holds;
+}
+
+// A target word, `not` and what follows it, or a condition in parentheses.
+private bool!Diag when_single(borrow Parser p) {
+    if at_word(ref p, "not") {
+        bump(borrow p);
+        bool inner = when_single(borrow p)?;
+        return !inner;
+    }
+    if at(ref p, Punct::LParen) {
+        bump(borrow p);
+        bool inner = when_condition(borrow p)?;
+        expect(borrow p, Punct::RParen)?;
+        return inner;
+    }
+    if at(ref p, Punct::Bang) || at(ref p, Punct::AndAnd) || at(ref p, Punct::OrOr) {
+        return fail(ref p, when_signs);
+    }
+    if !is_ident(ref p, 0) {
+        return expected(ref p, ref format "a target word: {when_words}");
+    }
+    Span word_at = span(ref p);
+    String word = take_name(borrow p);
+    str text = (ref word).as_str();
+    if text == "windows" || text == "linux" || text == "macos" {
+        return text == target_system();
+    }
+    if text == "x64" || text == "arm64" {
+        return text == target_processor();
+    }
+    return problem(ref format "`{word}` names no target that hkl knows: a condition of `when` takes {when_words}", copy word_at);
+}
+
+// The condition of a `when`, as `when_condition` reads it. A mistake in it is
+// reported and the rest of it passed, and the condition does not hold: the branches
+// after it are still read.
+private bool when_condition_or_none(borrow Parser p) {
+    switch by when_condition(borrow p) {
+        ok holds => { return holds; }
+        error wrong => {
+            (borrow p.diags).push(problem(ref wrong.message, copy wrong.span));
+        }
+    }
+    while !at_eof(ref p) && !at(ref p, Punct::LBrace) && !at(ref p, Punct::RBrace) && !at(ref p, Punct::Semi) {
+        bump(borrow p);
+    }
+    return false;
+}
+
+// The `{` after the condition of a `when`.
+private Span!Diag when_open(borrow Parser p) {
+    if at(ref p, Punct::LBrace) {
+        return bump(borrow p);
+    }
+    if at(ref p, Punct::Bang) || at(ref p, Punct::AndAnd) || at(ref p, Punct::OrOr) {
+        return fail(ref p, when_signs);
+    }
+    if is_ident(ref p, 0) {
+        return fail(ref p, "the words of a condition of `when` are joined with `and` or `or`, as in `when linux or macos`");
+    }
+    return expected(ref p, "`{` after the condition of `when`");
+}
+
+// `when windows { int32 } else when macos { int64 } else { uint32 }`: the type of the
+// first branch whose condition holds for the target, or that of `else`, which is
+// always there, so that the type names one for every target.
+private Type!Diag parse_when_type(borrow Parser p) {
+    Span start = span(ref p);
+    expect_kw(borrow p, Kw::When)?;
+    mut bool holds = when_condition_or_none(borrow p);
+    mut Type chosen = new Type(TypeKind::Primitive(Prim::Void), copy start);
+    mut bool found = false;
+    mut bool is_else = false;
+    while true {
+        when_open(borrow p)?;
+        Type ty = parse_type(borrow p)?;
+        if !at(ref p, Punct::RBrace) {
+            return expected(ref p, "`}` after the type: a branch of a type chosen with `when` holds one type");
+        }
+        bump(borrow p);
+        if holds && !found {
+            chosen = move ty;
+            found = true;
+        }
+        if is_else {
+            break;
+        }
+        if !at_kw(ref p, Kw::Else) {
+            return problem("a type chosen with `when` has `else`, so that it names a type for every target: `when windows { int32 } else { uint32 }`", since(ref p, copy start));
+        }
+        bump(borrow p);
+        if at_kw(ref p, Kw::When) {
+            bump(borrow p);
+            holds = when_condition_or_none(borrow p);
+        } else {
+            holds = true;
+            is_else = true;
+        }
+    }
+    return chosen;
+}
+
+// Whether a type chosen with `when` is at the cursor, with a name after it: then the
+// `when` is the type of a declaration or a field, not a choice between declarations
+// or fields.
+private bool when_type_ahead(borrow Parser p) {
+    int saved = copy p.pos;
+    int diags = (ref p.diags).len();
+    bool typed = switch by parse_type(borrow p) {
+        ok => true,
+        error => false,
+    };
+    bool found = typed && is_ident(ref p, 0) && !at_ahead(ref p, 1, Punct::ColonColon);
+    p.pos = copy saved;
+    while (ref p.diags).len() > diags {
+        (borrow p.diags).remove((ref p.diags).len() - 1);
+    }
+    return found;
+}
+
+// `when windows { ... } else when linux { ... } else { ... }` around declarations of
+// the kind `place` says: those of the first branch whose condition holds for the
+// target go into `items`, `fields` or `fns`; the others are read and left out.
+// `nested` is for declarations in a namespace, where no `import` stands; `c` and
+// `visibility` are those of the `extern` block around functions of C.
+private void!Diag parse_when_block(borrow Parser p, copy WhenPlace place, copy bool nested, copy bool c, copy Visibility visibility, borrow List<Item> items, borrow List<Field> fields, borrow List<FnDecl> fns) {
+    expect_kw(borrow p, Kw::When)?;
+    mut bool holds = when_condition_or_none(borrow p);
+    mut bool taken = false;
+    mut bool is_else = false;
+    while true {
+        bool take = holds && !taken;
+        when_branch(borrow p, copy place, copy nested, copy c, copy visibility, copy take, borrow items, borrow fields, borrow fns)?;
+        if take {
+            taken = true;
+        }
+        if is_else || !at_kw(ref p, Kw::Else) {
+            break;
+        }
+        bump(borrow p);
+        if at_kw(ref p, Kw::When) {
+            bump(borrow p);
+            holds = when_condition_or_none(borrow p);
+        } else {
+            holds = true;
+            is_else = true;
+        }
+    }
+    return;
+}
+
+// One branch of a `when` around declarations, from `{` to `}`. What it holds is kept
+// if `take`, and left out if not.
+private void!Diag when_branch(borrow Parser p, copy WhenPlace place, copy bool nested, copy bool c, copy Visibility visibility, copy bool take, borrow List<Item> items, borrow List<Field> fields, borrow List<FnDecl> fns) {
+    Span open_span = when_open(borrow p)?;
+    mut List<Item> own_items = new List<Item>();
+    mut List<Field> own_fields = new List<Field>();
+    mut List<FnDecl> own_fns = new List<FnDecl>();
+    // The variables of C in an `extern` block go to the declarations read along with
+    // it: those of a branch that is not taken are taken back.
+    int extra = (ref p.extra).len();
+    while !at(ref p, Punct::RBrace) {
+        if at_eof(ref p) {
+            return problem("this `when` is never closed", copy open_span);
+        }
+        if place == WhenPlace::Items {
+            int before = copy p.pos;
+            if nested && import_ahead(ref p) {
+                (borrow p.diags).push(fail(ref p, "an `import` belongs to the whole file: write it outside the namespace"));
+                skip_declaration(borrow p, copy before, true);
+                continue;
+            }
+            switch by item_into(borrow p, borrow own_items, copy nested) {
+                ok => {}
+                error wrong => {
+                    (borrow p.diags).push(problem(ref wrong.message, copy wrong.span));
+                    skip_declaration(borrow p, copy before, true);
+                }
+            }
+        } else if place == WhenPlace::Fields {
+            field_into(borrow p, borrow own_fields)?;
+        } else {
+            extern_member(borrow p, copy c, copy visibility, borrow own_fns)?;
+        }
+    }
+    bump(borrow p);
+    if !take {
+        while (ref p.extra).len() > extra {
+            (borrow p.extra).remove((ref p.extra).len() - 1);
+        }
+        return;
+    }
+    while (ref own_items).len() > 0 {
+        (borrow items).push((borrow own_items).remove(0));
+    }
+    while (ref own_fields).len() > 0 {
+        (borrow fields).push((borrow own_fields).remove(0));
+    }
+    while (ref own_fns).len() > 0 {
+        (borrow fns).push((borrow own_fns).remove(0));
+    }
+    return;
+}
+
+// Passes a `when` that stands where it may not, with all its branches.
+private void skip_when(borrow Parser p) {
+    bump(borrow p);
+    while true {
+        while !at_eof(ref p) && !at(ref p, Punct::LBrace) && !at(ref p, Punct::RBrace) && !at(ref p, Punct::Semi) {
+            bump(borrow p);
+        }
+        if !at(ref p, Punct::LBrace) {
+            return;
+        }
+        mut int depth = 0;
+        while !at_eof(ref p) {
+            if at(ref p, Punct::LBrace) {
+                depth += 1;
+            } else if at(ref p, Punct::RBrace) {
+                depth -= 1;
+                if depth == 0 {
+                    bump(borrow p);
+                    break;
+                }
+            }
+            bump(borrow p);
+        }
+        if !at_kw(ref p, Kw::Else) {
+            return;
+        }
+        bump(borrow p);
+    }
+}
+
+// One field of a type, or a `when` around fields.
+private void!Diag field_into(borrow Parser p, borrow List<Field> fields) {
+    if at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
+        mut List<Item> items = new List<Item>();
+        mut List<FnDecl> fns = new List<FnDecl>();
+        parse_when_block(borrow p, WhenPlace::Fields, false, false, Visibility::Package, borrow items, borrow fields, borrow fns)?;
+        return;
+    }
+    Span start = span(ref p);
+    Visibility visibility = parse_visibility(borrow p);
+    if at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
+        return fail(ref p, "`when` chooses between fields: `public` and `private` are written on each field inside it");
+    }
+    Type ty = parse_type(borrow p)?;
+    String field_name = ident(borrow p, "a field name")?;
+    expect(borrow p, Punct::Semi)?;
+    (borrow fields).push(new Field(copy visibility, move ty, move field_name, since(ref p, copy start)));
+    return;
+}
+
+// One function or variable of C in an `extern` block, or a `when` around some.
+private void!Diag extern_member(borrow Parser p, copy bool c, copy Visibility visibility, borrow List<FnDecl> fns) {
+    if at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
+        mut List<Item> items = new List<Item>();
+        mut List<Field> fields = new List<Field>();
+        parse_when_block(borrow p, WhenPlace::Externs, false, copy c, copy visibility, borrow items, borrow fields, borrow fns)?;
+        return;
+    }
+    if c_variable_ahead(borrow p) {
+        if !c {
+            return fail(ref p, "a variable is declared only of C: `extern \"C\" { int32 counter; }`");
+        }
+        parse_c_variable(borrow p, copy visibility)?;
+    } else {
+        (borrow fns).push(parse_method(borrow p, true)?);
+    }
+    return;
+}
+
 // ----- items -----
 
 // `private`, `public` or neither in front of a declaration. A second word is reported
@@ -555,6 +894,9 @@ private bool parse_unsafe_word(borrow Parser p) {
 }
 
 private ItemKind!Diag parse_item_kind(borrow Parser p, copy Span start, copy Visibility visibility, copy bool is_unsafe) {
+    if at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
+        return fail(ref p, when_words_first);
+    }
     if is_unsafe {
         bool fits = at_kw(ref p, Kw::Extend) || at_kw(ref p, Kw::Extern) || at_mode(ref p) || (can_start_type(ref p) && !at_kw(ref p, Kw::Mut) && !at_kw(ref p, Kw::Const));
         if at_kw(ref p, Kw::Routine) {
@@ -699,7 +1041,7 @@ private ItemKind!Diag parse_namespace(borrow Parser p) {
             skip_declaration(borrow p, copy before, true);
             continue;
         }
-        switch by item_into(borrow p, borrow items) {
+        switch by item_into(borrow p, borrow items, true) {
             ok => {}
             error wrong => {
                 (borrow p.diags).push(problem(ref wrong.message, copy wrong.span));
@@ -789,12 +1131,10 @@ private ItemKind!Diag parse_type_decl(borrow Parser p) {
     }
     mut List<Field> fields = new List<Field>();
     while !at(ref p, Punct::RBrace) {
-        Span start = span(ref p);
-        Visibility visibility = parse_visibility(borrow p);
-        Type ty = parse_type(borrow p)?;
-        String field_name = ident(borrow p, "a field name")?;
-        expect(borrow p, Punct::Semi)?;
-        (borrow fields).push(new Field(copy visibility, move ty, move field_name, since(ref p, copy start)));
+        if at_eof(ref p) {
+            return expected(ref p, "`}`");
+        }
+        field_into(borrow p, borrow fields)?;
     }
     expect(borrow p, Punct::RBrace)?;
     return ItemKind::Type(new TypeDecl(move name, move generics, move fields, copy align, copy pack));
@@ -994,14 +1334,10 @@ private ItemKind!Diag parse_extern_block(borrow Parser p, copy Visibility visibi
         // Functions and variables of C, in any order.
         bump(borrow p);
         while !at(ref p, Punct::RBrace) {
-            if c_variable_ahead(borrow p) {
-                if !c {
-                    return fail(ref p, "a variable is declared only of C: `extern \"C\" { int32 counter; }`");
-                }
-                parse_c_variable(borrow p, copy visibility)?;
-            } else {
-                (borrow fns).push(parse_method(borrow p, true)?);
+            if at_eof(ref p) {
+                return expected(ref p, "`}`");
             }
+            extern_member(borrow p, copy c, copy visibility, borrow fns)?;
         }
         expect(borrow p, Punct::RBrace)?;
     } else if c_variable_ahead(borrow p) {
@@ -1065,6 +1401,9 @@ private List<FnDecl>!Diag parse_method_list(borrow Parser p, copy bool allow_no_
     expect(borrow p, Punct::LBrace)?;
     mut List<FnDecl> methods = new List<FnDecl>();
     while !at(ref p, Punct::RBrace) {
+        if at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
+            return fail(ref p, "`when` chooses declarations at the top of a file or in a namespace, fields in a type, and functions in an `extern` block: methods for one system are chosen by putting the whole `extend` block under `when`");
+        }
         (borrow methods).push(parse_method(borrow p, copy allow_no_body)?);
     }
     expect(borrow p, Punct::RBrace)?;
@@ -1372,7 +1711,7 @@ private bool can_start_type(ref Parser p) {
     if at_prim(ref p) || is_type_ident(ref p, 0) || at(ref p, Punct::LParen) {
         return true;
     }
-    if at_kw(ref p, Kw::Ref) || at_kw(ref p, Kw::Borrow) || at_kw(ref p, Kw::Failable) || at_kw(ref p, Kw::Errorable) || at_kw(ref p, Kw::Heap) || at_kw(ref p, Kw::Ptr) || at_kw(ref p, Kw::Dynamic) || at_kw(ref p, Kw::Group) || at_kw(ref p, Kw::Live) {
+    if at_kw(ref p, Kw::Ref) || at_kw(ref p, Kw::Borrow) || at_kw(ref p, Kw::Failable) || at_kw(ref p, Kw::Errorable) || at_kw(ref p, Kw::Heap) || at_kw(ref p, Kw::Ptr) || at_kw(ref p, Kw::Dynamic) || at_kw(ref p, Kw::Group) || at_kw(ref p, Kw::Live) || at_kw(ref p, Kw::When) {
         return true;
     }
     // `function<...>` is a type; `function int(...) { ... }` is a closure.
@@ -1472,6 +1811,9 @@ private List<Type>!Diag parse_type_list(borrow Parser p, copy Punct close) {
 // A type without suffixes. Used after `new` and `as`, where `?` means "propagate".
 private Type!Diag parse_base_type(borrow Parser p) {
     Span start = span(ref p);
+    if at_kw(ref p, Kw::When) {
+        return parse_when_type(borrow p);
+    }
     switch by p.toks[p.pos].tok {
         Tok::Primitive prim => {
             Prim found = copy prim;
@@ -1740,6 +2082,12 @@ private Block!Diag parse_block(borrow Parser p) {
         if at_eof(ref p) {
             return problem("this block is never closed", copy start);
         }
+        // `when` chooses declarations, fields and types, not statements.
+        if at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
+            (borrow p.diags).push(fail(ref p, "in a body, `when` only chooses a type, as in `when windows { int32 } else { int64 } handle = 0;`: statements for one system are chosen with `if on_windows()` or `if on_macos()`, which the compiler decides when it compiles"));
+            skip_when(borrow p);
+            continue;
+        }
         // An error in one statement does not stop the rest from being read.
         int before = copy p.pos;
         switch by stmt_into(borrow p, borrow stmts) {
@@ -1766,7 +2114,7 @@ private bool only_starts_type(ref Parser p, copy int index) {
     if tok_is_kw(ref tok, Kw::Extern) {
         return index + 1 < (ref p.toks).len() && tok_is_kw(ref p.toks[index + 1].tok, Kw::Function);
     }
-    return is_prim || tok_is_kw(ref tok, Kw::Failable) || tok_is_kw(ref tok, Kw::Errorable) || tok_is_kw(ref tok, Kw::Heap) || tok_is_kw(ref tok, Kw::Ptr) || tok_is_kw(ref tok, Kw::Dynamic) || tok_is_kw(ref tok, Kw::Function) || tok_is_kw(ref tok, Kw::Group) || tok_is_kw(ref tok, Kw::Live) || tok_is_kw(ref tok, Kw::Routine);
+    return is_prim || tok_is_kw(ref tok, Kw::Failable) || tok_is_kw(ref tok, Kw::Errorable) || tok_is_kw(ref tok, Kw::Heap) || tok_is_kw(ref tok, Kw::Ptr) || tok_is_kw(ref tok, Kw::Dynamic) || tok_is_kw(ref tok, Kw::Function) || tok_is_kw(ref tok, Kw::Group) || tok_is_kw(ref tok, Kw::Live) || tok_is_kw(ref tok, Kw::Routine) || tok_is_kw(ref tok, Kw::When);
 }
 
 private Stmt!Diag parse_stmt(borrow Parser p) {

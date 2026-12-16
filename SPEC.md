@@ -31,7 +31,7 @@ Guiding rules:
   writes) is skipped.
 - Paths use `::` (`Shape::Circle`, `std::io`).
 - All keywords are reserved, so `new`, `type`, `heap`, `stack`, `by`, `with`, `auto`, `in`,
-  `public`, `private`, `null` and the mode words cannot be used as names. Construction is always `new T(...)`.
+  `public`, `private`, `null`, `when` and the mode words cannot be used as names. Construction is always `new T(...)`.
 - Operators: `+ - * / %`, `== != < > <= >=`, `&& || !`, `& | ^ ~ << >>`, `as`,
   `= += -= *= /= %=`, unary `*` to reach what a `ptr<T>` or a `heap<T>` points at.
 - Strings use `"..."` with `\n \t \r \0 \\ \" \' \xNN \u{...}` and cannot span lines.
@@ -2017,6 +2017,13 @@ Files for one target:
   of another module (`rawer.hkl`, `raw_extra.linux.hkl`) is no file of `raw`.
 - The language server checks for the machine it runs on. `hklc doc` writes the page
   of a module from its file for the target, once.
+- A file for each target is for a module that differs as a whole; a few declarations
+  that differ inside one file are chosen with `when` (see "Declarations for some
+  targets: `when`"). `hklc check --all-targets` checks the files of every target.
+- The packages of others are built on machines their authors have not: the CI of a
+  package runs `hklc check --all-targets` on its main file, or on a program that
+  imports what it offers, so that every file and every branch of `when` is checked
+  for every target on one machine.
 
 Packages:
 
@@ -2319,6 +2326,109 @@ The standard library:
 - All of it is written in hkl, the runtime included. There is no C code in the
   compiler or in a program: where something needs the operating system, it calls the
   C library (`malloc`, `putchar`, `fopen`, ...) through `extern "C"`.
+
+## Declarations for some targets: `when`
+
+What differs between systems inside one file is chosen with `when`, in the syntax of
+the language, while the file is read. There is no preprocessor.
+
+```hkl
+// declarations per system, at the top of a file
+when windows {
+    public type Handle = ptr<uint8>;
+} else {
+    public type Handle = int32;
+}
+
+// a type that differs per system
+public type Key = when windows { int32 } else { uint32 };
+
+// a field only some systems have
+public type Window {
+    public int32 width;
+    when windows {
+        public ptr<uint8> hwnd;
+    }
+}
+
+// functions of C for one system
+extern "C" {
+    when windows {
+        uint32 current_process_id() as "GetCurrentProcessId";
+    } else {
+        int32 getpid();
+    }
+}
+```
+
+- The condition is made of the target words that `as "name"` takes and the names of
+  the files of a module say: the systems `windows`, `linux` and `macos`, and the
+  processors `x64` and `arm64`, joined with `and`, `or`, `not` and parentheses:
+  `when linux and not arm64`, `when (windows or macos) and x64`. `not` binds tightest,
+  then `and`, then `or`. A system word holds when the program is built for that
+  system, a processor word when it is built for that processor. The target is what
+  `--target` names, or the machine the compiler runs on; a `--target` that names no
+  processor, like `--target linux`, makes both `x64` and `arm64` false.
+- A word that is no target word is an error that names them: "`freebsd` names no
+  target that hkl knows: a condition of `when` takes `windows`, `linux`, `macos`,
+  `x64` and `arm64`, with `and`, `or`, `not` and parentheses". `&&`, `||` and `!` are
+  the operators of values, not of conditions of `when`, and are an error there that
+  says so; so are two words without `and` or `or` between them.
+- The grammar, where a branch holds what may stand where the `when` stands:
+
+  ```
+  when      = "when" condition "{" branch "}" { "else" "when" condition "{" branch "}" } [ "else" "{" branch "}" ]
+  condition = all { "or" all }
+  all       = single { "and" single }
+  single    = "not" single | "(" condition ")" | "windows" | "linux" | "macos" | "x64" | "arm64"
+  ```
+
+- Where `when` stands:
+  - at the top of a file, and in a namespace, around declarations of every kind: types,
+    enums, interfaces, `extend` blocks, functions, constants, module-level variables,
+    `extern` blocks and namespaces. At the top of a file also around `import`: a
+    module that only some systems have is imported in their branch. In a namespace an
+    `import` is an error there as everywhere else in it;
+  - in the body of a type, around fields;
+  - in an `extern` block, around functions and variables of C;
+  - in place of a type, wherever a type is written: `when windows { int32 } else {
+    uint32 }`. Each branch holds one type, and `else` is always there, so that the
+    type names one for every target: without it, "a type chosen with `when` has
+    `else`, so that it names a type for every target".
+- `when` around declarations needs no `else`: where no condition holds, none of the
+  branches is there. `else when` goes on with another condition; the first branch
+  whose condition holds is taken, and no other of the same `when`.
+- `public`, `private` and `unsafe` are written on each declaration inside a branch,
+  not in front of `when`, and `public` and `private` on each field.
+- Not around statements in a body: there, what is done on one system only is chosen
+  with `if on_windows()` or `if on_macos()` (see "Unsafe and C interop"), whose side
+  that does not hold is not generated. Unlike a branch of `when`, the other side of
+  such an `if` is checked like any code, so names in it exist on every target. A
+  `when` that stands as a statement is an error that says this. In a body `when`
+  chooses only a type: `when windows { int32 } else { int64 } handle = 0;`.
+- Not around the methods of an `extend` block or an interface, or the variants of an
+  enum: the whole declaration goes under `when`.
+- At the top of a file, in a type and in an `extern` block, `when` in front of a type
+  with a name after it is that type: `when windows { int32 } else { int64 } counter =
+  0;` is a module-level variable. A `when` that holds declarations is told apart by
+  what is in its braces.
+- A branch that is not taken for the target is read, so its syntax errors are
+  reported on every machine, and then left out: its names are not looked up, its
+  types not checked, and it may name what this target does not have, a function of
+  another system's C library or a module of its own. It is not checked when the
+  program is built or checked for this target; `hklc check --all-targets` checks
+  every target (see "The compiler").
+- The same name declared in two `when` whose conditions both hold for a target (`when
+  windows` and `when x64` on windows-x64) is declared twice for that target: the error
+  of any name declared twice, reported where both are there.
+- What the program is then is what the taken branches hold, as if the others were not
+  written: `hklc tree` shows the taken ones, `hklc doc` documents them, and the cache
+  of checked units keeps what it found for each target apart.
+- `when` or files for one target (see "Modules and packages"): a whole module that
+  differs between targets, like the raw layer of C bindings that `hklc bind --target`
+  writes for each, is a file per target, `raw.linux-x64.hkl`. A few declarations,
+  fields or functions of C that differ inside a module are written with `when`, in
+  the one file.
 
 ## Containers
 
@@ -5245,7 +5355,18 @@ built and tested is described in `CONTRIBUTING.md`.
   commit. `hklc import <package>` adds a package taken with git to `hkl.toml`, a
   common package of Hyper-Kepler-Language by its name (or one of the place
   `HKL_COMMON` names) or another with `git:<address>`, and `hklc update [name]` takes
-  newer versions of the packages taken with git (see "Modules and packages"). Every message of the compiler is an
+  newer versions of the packages taken with git (see "Modules and packages").
+  `hklc check --all-targets <file>` checks the program once for each target hkl
+  knows, as `check --target` would: windows-x64, windows-arm64, linux-x64,
+  linux-arm64, macos-x64 and macos-arm64, so that the branches of `when` and the
+  files of modules for other targets are checked on any machine. It links nothing
+  and needs no C compiler. Every message has the target in front, `for linux-arm64:
+  main.hkl:15:25: error: ...`, and so has the line of each target that is fine, `for
+  windows-x64: main.hkl: ok, 2 declarations`; at the end it says which targets
+  failed, "main.hkl fails for 2 of the 6 targets: linux-x64 and linux-arm64", and
+  exits with 1 if any did. It is only for `check`, and not given with `--target`.
+  The cache of checked units keeps what it finds for each target apart, as for
+  `--target`. Every message of the compiler is an
   error, a warning or an info. An error stops `check` and a build; a warning says that
   something is likely not meant, and an info says what the compiler did where the
   program left it open, like a value that is not given and is zero. Neither stops
@@ -5319,4 +5440,7 @@ built and tested is described in `CONTRIBUTING.md`.
   directory, it is read from there instead.
 - **The language server** for editors is written in hkl too, on top of the
   compiler's own stages. It hands every message to the editor at its level: an
-  error, a warning, or an info as "information".
+  error, a warning, or an info as "information". It checks for the machine it runs
+  on: a branch of `when` that is not taken there shows its syntax errors and nothing
+  else, and hover in it shows no types. Its declarations are still highlighted, found
+  by going to a definition and shown by hover, as the scan of the tokens finds them.

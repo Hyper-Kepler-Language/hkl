@@ -86,7 +86,9 @@ standard library inside itself otherwise.
   or `raw.windows-x64.hkl`, and compares that with its `.expect` too;
   `tests/targets.sh` (`tests/targets.ps1`): a package with a file of `raw` for some
   targets only, checked and turned into IR for several with `--target`, so that
-  every target is asked for on every machine; `tests/packages.sh`
+  every target is asked for on every machine, and a program with `when` whose branch
+  for Linux has a mistake, which `check --all-targets` finds on every machine;
+  `tests/packages.sh`
   (`tests/packages.ps1`): packages taken with git from repositories that it makes,
   with tags, reached with `file://`, and `hklc import` with `HKL_COMMON` pointing at
   them. It needs `git`, and no network; and
