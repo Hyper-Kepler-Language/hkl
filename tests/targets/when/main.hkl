@@ -1,0 +1,23 @@
+// A program with `when` whose branch for Linux has a mistake in it: a check for
+// Windows or macOS does not see it, `check --all-targets` does.
+
+import std::io;
+
+// A module for some systems only: `console` on Windows, `terminal` elsewhere.
+when windows {
+    import console;
+} else {
+    import terminal;
+}
+
+when linux {
+    // The mistake: a text where a number belongs.
+    const int columns = "eighty";
+} else {
+    const int columns = 80;
+}
+
+int main() {
+    println(greeting());
+    return columns - 80;
+}

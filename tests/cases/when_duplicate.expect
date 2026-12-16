@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/when_duplicate.hkl:11:5: error: the name `value` is already used
+    |
+ 11 |     const int value = 2;
+    |     ^^^^^^^^^^^^^^^^^^^^
+

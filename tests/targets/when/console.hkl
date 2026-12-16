@@ -1,0 +1,5 @@
+// What main.hkl imports on Windows.
+
+str greeting() {
+    return "hello from the console";
+}

@@ -1,0 +1,53 @@
+check: 1
+--- messages
+tests/cases/when_errors.hkl:6:6: error: `freebsd` names no target that hkl knows: a condition of `when` takes `windows`, `linux`, `macos`, `x64` and `arm64`, with `and`, `or`, `not` and parentheses
+   |
+ 6 | when freebsd {
+   |      ^^^^^^^
+
+tests/cases/when_errors.hkl:11:14: error: a condition of `when` is written with `and`, `or` and `not`, not `&&`, `||` and `!`, as in `when windows and not arm64`
+    |
+ 11 | when windows && x64 {
+    |              ^^
+
+tests/cases/when_errors.hkl:16:12: error: the words of a condition of `when` are joined with `and` or `or`, as in `when linux or macos`
+    |
+ 16 | when linux macos {
+    |            ^^^^^
+
+tests/cases/when_errors.hkl:21:12: error: a type chosen with `when` has `else`, so that it names a type for every target: `when windows { int32 } else { uint32 }`
+    |
+ 21 | type Key = when windows { int32 };
+    |            ^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/when_errors.hkl:24:8: error: `when` chooses between declarations: `public`, `private` and `unsafe` are written on each declaration inside it
+    |
+ 24 | public when windows {
+    |        ^^^^
+
+tests/cases/when_errors.hkl:31:17: error: expected an expression, found `;`
+    |
+ 31 |         int x = ;
+    |                 ^
+
+tests/cases/when_errors.hkl:40:5: error: `when` chooses declarations at the top of a file or in a namespace, fields in a type, and functions in an `extern` block: methods for one system are chosen by putting the whole `extend` block under `when`
+    |
+ 40 |     when windows {
+    |     ^^^^
+
+tests/cases/when_errors.hkl:49:12: error: `when` chooses between fields: `public` and `private` are written on each field inside it
+    |
+ 49 |     public when windows {
+    |            ^^^^
+
+tests/cases/when_errors.hkl:56:5: error: in a body, `when` only chooses a type, as in `when windows { int32 } else { int64 } handle = 0;`: statements for one system are chosen with `if on_windows()` or `if on_macos()`, which the compiler decides when it compiles
+    |
+ 56 |     when windows {
+    |     ^^^^
+
+tests/cases/when_errors.hkl:66:9: error: an `import` belongs to the whole file: write it outside the namespace
+    |
+ 66 |         import std::text;
+    |         ^^^^^^
+
+10 errors

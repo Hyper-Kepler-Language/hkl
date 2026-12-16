@@ -1,0 +1,15 @@
+check: 0
+tests/cases/when_blocks.hkl: ok, 11 declarations
+--- messages
+--- run: 0
+system chosen right: true
+or, and, not: true
+a processor: true
+Key has 4 bytes: true
+Handle chosen right: true
+Window has its fields: true
+Pair: 8 bytes, 2
+a process id: true
+separator chosen right: true
+doubled: 42, counter: 3
+--- messages

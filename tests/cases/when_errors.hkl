@@ -1,0 +1,68 @@
+// What is wrong with a `when`, found while the file is read, the same on every
+// machine.
+import std::io;
+
+// A word that names no target.
+when freebsd {
+    const int one = 1;
+}
+
+// `&&` where `and` belongs.
+when windows && x64 {
+    const int two = 2;
+}
+
+// Two words without `and` or `or` between them.
+when linux macos {
+    const int three = 3;
+}
+
+// A type chosen with `when` names a type for every target, so it has `else`.
+type Key = when windows { int32 };
+
+// `public` is written on the declarations inside.
+public when windows {
+    const int four = 4;
+}
+
+// A branch that is never taken is still read: its syntax errors show everywhere.
+when not (windows or linux or macos) {
+    void broken() {
+        int x = ;
+    }
+}
+
+// Not around methods: the whole `extend` block goes under `when`.
+type Counter {
+    int count;
+}
+extend Counter {
+    when windows {
+        int twice(ref self) {
+            return self.count * 2;
+        }
+    }
+}
+
+// Not around fields with `public` in front.
+type Window {
+    public when windows {
+        ptr<uint8> hwnd;
+    }
+}
+
+// Not around statements: that is `if on_windows()`.
+int main() {
+    when windows {
+        println("windows");
+    } else {
+        println("elsewhere");
+    }
+    return 0;
+}
+
+namespace inner {
+    when windows {
+        import std::text;
+    }
+}

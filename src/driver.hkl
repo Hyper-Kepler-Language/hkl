@@ -178,20 +178,25 @@ void hide_infos() {
     infos_hidden = true;
 }
 
+// What is written in front of every message, and of the number of errors: the
+// target, as in `for linux-arm64: `, while `check --all-targets` checks for it.
+private mut String reported_for = new String("");
+
 private void report(ref List<Diag> diags, ref Loaded loaded) {
     mut int errors = 0;
     for (int i in 0..(ref diags).len()) {
         if diags[i].is_info && infos_hidden {
             continue;
         }
-        eprintln(ref render(ref loaded, ref diags[i]));
+        String shown = render(ref loaded, ref diags[i]);
+        eprintln(ref format "{reported_for}{shown}");
         eprintln("");
         if !diags[i].is_warning {
             errors += 1;
         }
     }
     if errors > 1 {
-        eprintln(ref format "{errors} errors");
+        eprintln(ref format "{reported_for}{errors} errors");
     }
 }
 
@@ -2507,6 +2512,53 @@ public int check_command(ref str file, ref BuildSetup setup) {
         }
         none => {}
     }
+    return 1;
+}
+
+// `check --all-targets`: checks the program as `check --target` does, once for each
+// target that hkl knows, so that the branches of `when` and the files of modules for
+// other targets are checked too, wherever this runs. Nothing is linked and no C
+// compiler is asked. Every line it reports has the target in front, as in
+// `for linux-arm64: `; it fails if the program fails for any target.
+public int check_all_command(ref str file, ref BuildSetup setup) {
+    str[] triples = ["x86_64-windows-msvc", "aarch64-windows-msvc", "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-apple-macos", "aarch64-apple-macos"];
+    mut List<String> failed = new List<String>();
+    for (int i in 0..(ref triples).len()) {
+        set_target(ref triples[i]);
+        String name = file_target();
+        reported_for = format "for {name}: ";
+        mut Loaded loaded = load(ref file);
+        switch by compile(borrow loaded, ref file, "", BuildKind::Plain, true, false, false, true, !cache_off(ref setup), Sanitizer::None) {
+            some made => {
+                mut int own = 0;
+                for (int k in 0..(ref loaded.module.items).len()) {
+                    if (ref loaded.module.file_starts).len() < 2 || loaded.module.items[k].span.start < loaded.module.file_starts[1] {
+                        own += 1;
+                    }
+                }
+                println(ref format "for {name}: {file}: ok, {own} declarations");
+            }
+            none => {
+                (borrow failed).push(move name);
+            }
+        }
+    }
+    reported_for = new String("");
+    int count = (ref failed).len();
+    if count == 0 {
+        return 0;
+    }
+    mut String names = new String("");
+    for (int i in 0..count) {
+        if i > 0 && i == count - 1 {
+            (borrow names).push_str(" and ");
+        } else if i > 0 {
+            (borrow names).push_str(", ");
+        }
+        (borrow names).push_str(ref failed[i]);
+    }
+    int all = (ref triples).len();
+    eprintln(ref format "{file} fails for {count} of the {all} targets: {names}");
     return 1;
 }
 
