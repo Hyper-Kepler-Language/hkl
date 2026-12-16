@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/safe_generic_drop_errors.hkl:20:6: error: `text` cannot be borrowed for changing: `value` still refers to it
+    |
+ 20 |     (borrow text).push_str(" that grows");
+    |      ^^^^^^^^^^^
+
+tests/cases/safe_generic_drop_errors.hkl:27:5: error: `text` cannot be changed here: `values` still refers to it
+    |
+ 27 |     text = new String("another");
+    |     ^^^^
+
+tests/cases/safe_generic_drop_errors.hkl:32:6: error: `text` cannot be borrowed for changing: `value` still refers to it
+    |
+ 32 |     (borrow text).clear();
+    |      ^^^^^^^^^^^
+
+tests/cases/safe_generic_drop_errors.hkl:38:19: error: `text` cannot be moved: `pair` still refers to it
+    |
+ 38 |     String gone = move text;
+    |                   ^^^^^^^^^
+
+4 errors

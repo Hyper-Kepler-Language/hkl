@@ -1,0 +1,45 @@
+// The package `shapes`: types whose values a program of another package builds
+// field by field.
+
+public type Extent {
+    public int width;
+    public int height;
+}
+
+public type Image {
+    public Extent size;
+    public int layers;
+    public str name;
+}
+
+// A constructor of its own, and every field zero is a value of it too.
+public type Info {
+    public int kind;
+    public int count;
+}
+
+extend Info {
+    public Info new(copy int count) {
+        return Info { kind = 7; count = copy count; };
+    }
+}
+
+extend Info with Zero { }
+
+// A field that other packages may not use, and a zero that is meant: the field is
+// zero where it is not named.
+public type Handle {
+    public int id;
+    int secret;
+}
+
+extend Handle with Zero { }
+
+public int secret_of(ref Handle handle) {
+    return handle.secret;
+}
+
+public type Box<T> {
+    public T value;
+    public int tag;
+}

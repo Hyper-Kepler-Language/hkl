@@ -1,0 +1,48 @@
+check: 1
+--- messages
+tests/cases/constant_hidden_errors.hkl:10:1: error: the length of an array is a whole number or a constant, and `size` is a variable here, which hides the constant `size`
+    |
+ 10 | int[size] whole(copy int size) {
+    | ^^^^^^^^^
+
+tests/cases/constant_hidden_errors.hkl:14:15: error: the length of an array is a whole number or a constant, and `size` is a variable here, which hides the constant `size`
+    |
+ 14 | int first(ref int[size] cells, copy int size) {
+    |               ^^^^^^^^^
+
+tests/cases/constant_hidden_errors.hkl:19:5: error: the length of an array is a whole number or a constant, and `size` is a variable here, which hides the constant `size`
+    |
+ 19 |     int[size] cells = [0; 4];
+    |     ^^^^^^^^^
+
+tests/cases/constant_hidden_errors.hkl:20:16: error: a number as a generic argument is a whole number or a constant, and `size` is a variable here, which hides the constant `size`
+    |
+ 20 |     Lanes<int, size> lanes = new Lanes<int, size>([1, 2, 3, 4]);
+    |                ^^^^
+
+tests/cases/constant_hidden_errors.hkl:20:45: error: a number as a generic argument is a whole number or a constant, and `size` is a variable here, which hides the constant `size`
+    |
+ 20 |     Lanes<int, size> lanes = new Lanes<int, size>([1, 2, 3, 4]);
+    |                                             ^^^^
+
+tests/cases/constant_hidden_errors.hkl:27:9: error: `size` is a variable here, which hides the constant `size`: in a pattern the name could mean either, so give the value another name
+    |
+ 27 |         size => 1,
+    |         ^^^^
+
+tests/cases/constant_hidden_errors.hkl:35:9: error: `size` is a variable here, which hides the constant `size`: in a pattern the name could mean either, so give the value another name
+    |
+ 35 |         size => 1,
+    |         ^^^^
+
+tests/cases/constant_hidden_errors.hkl:43:9: error: `size` is a number parameter: a variable cannot have its name
+    |
+ 43 |         size => 1,
+    |         ^^^^
+
+tests/cases/constant_hidden_errors.hkl:51:22: error: the length of an array is a whole number or a constant, and `size` is a variable here, which hides the constant `size`
+    |
+ 51 |     function<int(ref int[size])> f = function int(ref int[size] c) { return c[0]; };
+    |                      ^^^^^^^^^
+
+9 errors

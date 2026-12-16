@@ -1,21 +1,21 @@
 check: 1
 --- messages
-tests/cases/const_alias_type_errors.hkl:13:7: error: a constant is a number, a `bool`, a `char` or a `str`
+tests/cases/const_alias_type_errors.hkl:13:7: error: a constant is a number, a `bool`, a `char`, a `str`, a `ptr<T>` or an `extern function<...>`
     |
  13 | const Place origin = 0;
     |       ^^^^^
 
-tests/cases/const_alias_type_errors.hkl:14:25: error: 256 does not fit in a `uint8`
+tests/cases/const_alias_type_errors.hkl:14:25: error: 256 does not fit in a `uint8`, which holds 0 to 255
     |
  14 | const Small too_large = 256;
     |                         ^^^
 
-tests/cases/const_alias_type_errors.hkl:15:24: error: -129 does not fit in a `int8`
+tests/cases/const_alias_type_errors.hkl:15:24: error: -129 does not fit in an `int8`, which holds -128 to 127
     |
  15 | const Signed too_low = -129;
     |                        ^^^^
 
-tests/cases/const_alias_type_errors.hkl:16:7: error: a constant is a number, a `bool`, a `char` or a `str`
+tests/cases/const_alias_type_errors.hkl:16:7: error: a constant is a number, a `bool`, a `char`, a `str`, a `ptr<T>` or an `extern function<...>`
     |
  16 | const Many several = 1;
     |       ^^^^

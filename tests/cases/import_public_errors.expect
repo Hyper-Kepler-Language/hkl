@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/import_public_errors/main.hkl:6:1: error: the imported module has no public `Missing`
+   |
+ 6 | import pkg::{Other, Missing};
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/import_public_errors/main.hkl:9:5: error: `Other` is declared in `more`, which the module `pkg` passes on: write `more::Other`, or `Other` alone
+   |
+ 9 |     pkg::Other other = new pkg::Other(1);
+   |     ^^^^^^^^^^
+
+tests/cases/import_public_errors/main.hkl:9:28: error: `Other` is declared in `more`, which the module `pkg` passes on: write `more::Other`, or `Other` alone
+   |
+ 9 |     pkg::Other other = new pkg::Other(1);
+   |                            ^^^^^^^^^^
+
+tests/cases/import_public_errors/main.hkl:10:13: error: `value` is in both `left` and `right`: write `left::value` or `right::value`
+    |
+ 10 |     int d = value();
+    |             ^^^^^
+
+4 errors

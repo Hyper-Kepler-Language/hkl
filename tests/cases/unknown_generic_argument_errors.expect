@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/unknown_generic_argument_errors.hkl:11:12: error: the generic argument `T` of this call does not follow from its arguments or from what its result is wanted as: write it out, as in `name::<int>(...)`
+    |
+ 11 |     return pick(ref none);
+    |            ^^^^^^^^^^^^^^
+

@@ -1,0 +1,37 @@
+// A value built field by field outside its type goes through the same checks of
+// borrows and lifetimes as one made with `new`.
+import std::string;
+
+type Viewer {
+    ref String text;
+    int at;
+}
+
+type Changer {
+    borrow String text;
+}
+
+type Owner {
+    String name;
+}
+
+Viewer dangling() {
+    String text = new String("gone");
+    return Viewer { text = ref text; at = 1; };
+}
+
+int main() {
+    mut String text = new String("x");
+    Viewer seen = Viewer { text = ref text; at = 2; };
+    (borrow text).push_str("y");
+    int at = copy seen.at;
+
+    mut Changer first = Changer { text = borrow text; };
+    Changer second = Changer { text = borrow text; };
+    (borrow first.text).push_str("z");
+
+    String name = new String("n");
+    Owner owner = Owner { name = move name; };
+    Owner again = Owner { name = move name; };
+    return 0;
+}

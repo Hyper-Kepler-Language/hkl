@@ -617,6 +617,25 @@ public bool is_float_lit(ref Ty ty) {
     };
 }
 
+// Whether a type is that of a literal number, or a tuple or an array with one in it:
+// `(int literal, Plain)`, the type of `(1, new Plain(2))` before it is stored.
+public bool holds_literal(ref Ty ty) {
+    switch by ty {
+        Ty::IntLit => { return true; }
+        Ty::FloatLit => { return true; }
+        Ty::Tuple items => {
+            for (int i in 0..(ref items).len()) {
+                if holds_literal(ref items[i]) {
+                    return true;
+                }
+            }
+        }
+        Ty::Array (inner, length) => { return holds_literal(ref inner); }
+        default => {}
+    }
+    return false;
+}
+
 public bool is_none_lit(ref Ty ty) {
     return switch by ty {
         Ty::NoneLit => true,
@@ -1180,7 +1199,10 @@ public void bind(ref Ty pattern, ref Ty given, borrow TyMap map) {
                 Ty::Primitive prim => true,
                 default => false,
             };
-            bool refine = (is_int_lit(ref map.types[at]) || is_float_lit(ref map.types[at])) && is_primitive;
+            // A literal, also one in a tuple or an array, takes the type a later
+            // value has: `T` of `(1, 2)` and then `(a, b)` of `uint8`s is `(uint8, uint8)`.
+            bool settles = holds_literal(ref map.types[at]) && !holds_literal(ref actual) && assignable(ref actual, ref map.types[at]);
+            bool refine = ((is_int_lit(ref map.types[at]) || is_float_lit(ref map.types[at])) && is_primitive) || settles;
             if is_unknown(ref map.types[at]) || refine {
                 map.types[at] = deep actual;
             }

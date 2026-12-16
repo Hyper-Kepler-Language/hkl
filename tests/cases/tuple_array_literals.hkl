@@ -1,0 +1,42 @@
+// Tuples written out in an array written out take the types the array is wanted as:
+// in a variable, a field, an argument (also a slice), a result, nested, and through a
+// generic call.
+
+import std::io;
+import std::list;
+import std::string;
+
+type Plain {
+    int32 x;
+}
+
+type Holder {
+    (uint8, Plain)[2] pairs;
+}
+
+int total(ref (uint8, int16)[] pairs) {
+    mut int sum = 0;
+    for ((uint8, int16) pair in ref pairs) {
+        sum += pair.0 as int + pair.1 as int;
+    }
+    return sum;
+}
+
+(Plain, float32)[2] made() {
+    return [(new Plain(5), 0.5), (new Plain(7), 1.5)];
+}
+
+int main() {
+    (Plain, uint8)[3] tuples = [(new Plain(1), 2), (new Plain(3), 4), (new Plain(5), 255)];
+    (uint8, uint8)[2] small = [(1, 2), (3, 4)];
+    Holder h = new Holder([(9, new Plain(10)), (11, new Plain(12))]);
+    ((uint8, float32), int8[2])[2] nested = [((1, 0.5), [1, -2]), ((200, 1.5), [-3, 4])];
+    (String, uint16)[2] named = [(new String("a"), 65535), (new String("bc"), 7)];
+    List<(uint8, int16)> listed = List::of([(1, -1), (2, -300)]);
+    int sum = total(ref [(10, -20), (250, 1000)]);
+    (Plain, float32)[2] result = made();
+    println(ref format "{tuples[1].0.x} {tuples[2].1} {small[1].0} {h.pairs[1].0} {h.pairs[1].1.x}");
+    println(ref format "{nested[1].0.0} {nested[1].0.1} {nested[1].1[0]} {named[1].0} {named[0].1}");
+    println(ref format "{listed[1].0} {listed[1].1} {sum} {result[1].0.x} {result[1].1}");
+    return 0;
+}

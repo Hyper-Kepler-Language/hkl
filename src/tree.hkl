@@ -884,6 +884,17 @@ private void dump_var(borrow String out, copy int depth, ref VarDecl decl) {
         Storage::Stack => "stack",
         Storage::Heap => "heap",
     });
+    // Only a variable of C has one.
+    switch by decl.c_name {
+        some name => {
+            put(borrow out, " c_name=");
+            push_hex_bytes(borrow out, ref name);
+            if decl.c_dynamic {
+                put(borrow out, " dynamic");
+            }
+        }
+        none => {}
+    }
     close(borrow out, copy decl.span);
     dump_type(borrow out, depth + 1, ref decl.ty);
     switch by decl.init {
@@ -1201,6 +1212,13 @@ private void dump_pattern(borrow String out, copy int depth, ref Pattern pattern
             put(borrow out, "binding ");
             put(borrow out, ref name);
             close(borrow out, copy span);
+        }
+        PatternKind::Tuple parts => {
+            put(borrow out, "tuple");
+            close(borrow out, copy span);
+            for (int i in 0..(ref parts).len()) {
+                dump_pattern(borrow out, depth + 1, ref parts[i]);
+            }
         }
         PatternKind::Variant (path, parts) => {
             put(borrow out, "variant ");

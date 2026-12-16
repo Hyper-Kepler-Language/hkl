@@ -1,0 +1,9 @@
+check: 0
+tests/cases/text_words_bytes.hkl: ok, 1 declarations
+--- messages
+--- run: 0
+[one, two, three, four] (4)
+[] [] [alone]
+abcdefghi (9 bytes)
+3 bytes, 3 characters
+--- messages

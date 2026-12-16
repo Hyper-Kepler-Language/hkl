@@ -1,0 +1,90 @@
+// What `pack` and `align` refuse: a packed type holds only what C has in a struct,
+// no field that asks for more alignment than the packing, no `align` below what the
+// fields need, and no `ref` or `borrow` of a field that may be at any address.
+
+import std::io;
+import std::string;
+
+type Owns pack 1 {
+    uint8 tag;
+    String name;
+}
+
+type Refers pack 1 {
+    uint8 tag;
+    str name;
+}
+
+type Wide align 16 {
+    float32 x;
+}
+
+type HoldsWide pack 4 {
+    uint8 tag;
+    Wide wide;
+}
+
+type HoldsWideArray pack 8 {
+    uint8 tag;
+    Wide[2] wides;
+}
+
+type Lowered align 2 {
+    int64 value;
+}
+
+type Header pack 1 {
+    uint8 tag;
+    uint32 size;
+    uint32[2] pair;
+    Inner inner;
+}
+
+type Inner {
+    int32 p;
+    int32 q;
+}
+
+// Fields that are where their types need them may be pointed at.
+type Bytes pack 1 {
+    uint8 first;
+    uint8[3] rest;
+}
+
+void look(ref uint32 value) {
+}
+
+void change(borrow uint32 value) {
+    value = 2;
+}
+
+void look_inner(ref Inner inner) {
+}
+
+routine uint32 work() {
+    return 3;
+}
+
+int main() {
+    mut Header header = new Header(1, 2, [3, 4], new Inner(5, 6));
+    look(ref header.size);
+    change(borrow header.size);
+    look(ref header.pair[1]);
+    look_inner(ref header.inner);
+    for (uint32 value in ref header.pair) {
+        println(ref format "{value}");
+    }
+    header.size = invoke work();
+    // Allowed: an address, a copy, a byte, and the whole value.
+    ptr<uint32> place = (ref header.size) as ptr<uint32>;
+    uint32 size = copy header.size;
+    mut Bytes bytes = new Bytes(1, [2, 3, 4]);
+    (borrow bytes.rest[1]) = 9;
+    look_whole(ref header);
+    return 0;
+}
+
+void look_whole(ref Header header) {
+    // Through a reference the fields are still where the packing puts them.
+    look(ref header.size);
+}

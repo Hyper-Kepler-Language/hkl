@@ -1,0 +1,40 @@
+// Two tasks cannot show their live value in the same `live`: a task named it until
+// its group was waited for on every path, and a `wait` in one branch only does not
+// free it. Two groups cannot share one either.
+import std::env;
+import std::io;
+import std::string;
+
+routine<int progress = 0> int work(copy int n) {
+    mut int total = 0;
+    for (int k in 0..1000) {
+        total += k % 7;
+        progress = copy k;
+    }
+    return total + n;
+}
+
+bool seldom() { return (ref args()).len() > 1000; }
+
+void in_a_branch() {
+    live<int> slot;
+    group tasks;
+    invoke<slot> work(1) in tasks;
+    if seldom() { wait tasks; }
+    invoke<slot> work(2) in tasks;
+    wait tasks;
+}
+
+void two_groups() {
+    live<int> slot;
+    group first;
+    group second;
+    invoke<slot> work(1) in first;
+    invoke<slot> work(2) in second;
+    wait first;
+    wait second;
+}
+
+int main() {
+    return 0;
+}

@@ -1,0 +1,38 @@
+check: 1
+--- messages
+tests/cases/keyword_types_errors.hkl:6:21: error: `ExternFunction` is how the built-in file names this type underneath its keyword, and a program writes the keyword: `extern function<...>`, as in `extern function<int32(copy ptr<uint8>)>`
+   |
+ 6 | bool loaded<F>(copy ExternFunction<F> command) {
+   |                     ^^^^^^^^^^^^^^^^^
+
+tests/cases/keyword_types_errors.hkl:14:16: error: `Group` is how the built-in file names this type underneath its keyword, and a program writes the keyword: `group`, as in `group tasks;`
+    |
+ 14 | void tasks(ref Group g) {}
+    |                ^^^^^
+
+tests/cases/keyword_types_errors.hkl:17:5: error: `ExternFunction` is how the built-in file names this type underneath its keyword, and a program writes the keyword: `extern function<...>`, as in `extern function<int32(copy ptr<uint8>)>`
+    |
+ 17 |     ExternFunction<Callback> callback = unsafe { null<uint8> as extern function<int32(copy int32)>; };
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/keyword_types_errors.hkl:18:5: error: `RoutineFunction` is how the built-in file names this type underneath its keyword, and a program writes the keyword: `routine function<...>`, as in `routine function<int(copy char)>`
+    |
+ 18 |     RoutineFunction<Work, ()> worker = work;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/keyword_types_errors.hkl:19:5: error: `Live` is how the built-in file names this type underneath its keyword, and a program writes the keyword: `live<T>`, as in `live<float>`
+    |
+ 19 |     Live<int> slot;
+    |     ^^^^^^^^^
+
+tests/cases/keyword_types_errors.hkl:20:5: error: `Group` is how the built-in file names this type underneath its keyword, and a program writes the keyword: `group`, as in `group tasks;`
+    |
+ 20 |     Group all = new Group();
+    |     ^^^^^
+
+tests/cases/keyword_types_errors.hkl:20:21: error: `Group` is how the built-in file names this type underneath its keyword, and a program writes the keyword: `group`, as in `group tasks;`
+    |
+ 20 |     Group all = new Group();
+    |                     ^^^^^
+
+7 errors

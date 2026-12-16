@@ -1,0 +1,526 @@
+// ----- types -----
+
+// struct counter, typedef counter
+// C does not show its fields: it is only used through a `ptr`.
+public type Counter {
+}
+
+// struct point, typedef point_t
+public type Point_t {
+    public int32 x;
+    public int32 y;
+}
+
+extend Point_t with Zero {
+}
+
+// struct shape, typedef shape
+public type Shape {
+    public int8[16] name;
+    public int8 tiny;
+    public uint16 small;
+    public int32 wide;
+    public int64 big;
+    public float32 ratio;
+    public float64 precise;
+    public bool visible;
+    public ptr<uint8> label;
+    public ptr<uint8> user;
+    public Point_t[4] corners;
+    public Shape_color color;
+    // an anonymous member of C: its fields are reached through this one
+    public Shape_anonymous anonymous;
+    public extern function<int32(copy ptr<Shape>, copy int32)> measure;
+    // the bit-fields of C `unsigned int kind : 3`, `unsigned int solid : 1`, in this
+    // order; where each one lies is up to the C compiler of the target
+    public uint32[1] bits;
+    public uint32 depth;
+    public uint64 count;
+    // C: type
+    public int32 type_;
+    // C: Format
+    public int32 format_;
+}
+
+extend Shape with Zero {
+}
+
+// the struct without a name of `Shape.color`
+public type Shape_color {
+    public uint8 r;
+    public uint8 g;
+    public uint8 b;
+    public uint8 a;
+}
+
+extend Shape_color with Zero {
+}
+
+// an anonymous union in Shape
+// A union of C, 4 bytes: one of these, through `as_...` and `of_...`:
+//   int32 whole
+//   float32 part
+public type Shape_anonymous {
+    public uint32[1] bits;
+}
+
+extend Shape_anonymous with Zero {
+}
+
+extend Shape_anonymous {
+    // The union read as its `whole`.
+    public int32 as_whole(ref self) {
+        ptr<int32> place = (ref self.bits) as ptr<int32>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `whole` set.
+    public Shape_anonymous of_whole(copy int32 value) {
+        mut Shape_anonymous made = new Shape_anonymous();
+        ptr<int32> place = (borrow made.bits) as ptr<int32>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+
+    // The union read as its `part`.
+    public float32 as_part(ref self) {
+        ptr<float32> place = (ref self.bits) as ptr<float32>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `part` set.
+    public Shape_anonymous of_part(copy float32 value) {
+        mut Shape_anonymous made = new Shape_anonymous();
+        ptr<float32> place = (borrow made.bits) as ptr<float32>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+}
+
+// union value
+// A union of C, 8 bytes: one of these, through `as_...` and `of_...`:
+//   int64 i
+//   float64 d
+//   ptr<uint8> p
+//   uint8[8] bytes
+public type Value {
+    public uint64[1] bits;
+}
+
+extend Value with Zero {
+}
+
+extend Value {
+    // The union read as its `i`.
+    public int64 as_i(ref self) {
+        ptr<int64> place = (ref self.bits) as ptr<int64>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `i` set.
+    public Value of_i(copy int64 value) {
+        mut Value made = new Value();
+        ptr<int64> place = (borrow made.bits) as ptr<int64>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+
+    // The union read as its `d`.
+    public float64 as_d(ref self) {
+        ptr<float64> place = (ref self.bits) as ptr<float64>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `d` set.
+    public Value of_d(copy float64 value) {
+        mut Value made = new Value();
+        ptr<float64> place = (borrow made.bits) as ptr<float64>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+
+    // The union read as its `p`.
+    public ptr<uint8> as_p(ref self) {
+        ptr<ptr<uint8>> place = (ref self.bits) as ptr<ptr<uint8>>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `p` set.
+    public Value of_p(copy ptr<uint8> value) {
+        mut Value made = new Value();
+        ptr<ptr<uint8>> place = (borrow made.bits) as ptr<ptr<uint8>>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+
+    // The union read as its `bytes`.
+    public uint8[8] as_bytes(ref self) {
+        ptr<uint8[8]> place = (ref self.bits) as ptr<uint8[8]>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `bytes` set.
+    public Value of_bytes(copy uint8[8] value) {
+        mut Value made = new Value();
+        ptr<uint8[8]> place = (borrow made.bits) as ptr<uint8[8]>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+}
+
+// struct packed_pair
+public type Packed_pair pack 1 {
+    public int8 tag;
+    public int32 value;
+}
+
+extend Packed_pair with Zero {
+}
+
+// struct packed_nothing
+// C packs it (`packed` or `#pragma pack`), which changes nothing here: its layout is
+// the plain one.
+public type Packed_nothing {
+    public int32 a;
+    public int32 b;
+}
+
+extend Packed_nothing with Zero {
+}
+
+// struct packed_two
+public type Packed_two pack 2 {
+    public int8 tag;
+    public float64 value;
+    public int16 count;
+}
+
+extend Packed_two with Zero {
+}
+
+// struct aligned_block
+public type Aligned_block align 16 {
+    public float32 x;
+    public float32 y;
+}
+
+extend Aligned_block with Zero {
+}
+
+// struct holds_block
+public type Holds_block {
+    public int8 tag;
+    public Aligned_block block;
+}
+
+extend Holds_block with Zero {
+}
+
+// union aligned_value
+// A union of C, 16 bytes: one of these, through `as_...` and `of_...`:
+//   Aligned_block block
+//   int64 i
+public type Aligned_value align 16 {
+    public uint64[2] bits;
+}
+
+extend Aligned_value with Zero {
+}
+
+extend Aligned_value {
+    // The union read as its `block`.
+    public Aligned_block as_block(ref self) {
+        ptr<Aligned_block> place = (ref self.bits) as ptr<Aligned_block>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `block` set.
+    public Aligned_value of_block(copy Aligned_block value) {
+        mut Aligned_value made = new Aligned_value();
+        ptr<Aligned_block> place = (borrow made.bits) as ptr<Aligned_block>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+
+    // The union read as its `i`.
+    public int64 as_i(ref self) {
+        ptr<int64> place = (ref self.bits) as ptr<int64>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `i` set.
+    public Aligned_value of_i(copy int64 value) {
+        mut Aligned_value made = new Aligned_value();
+        ptr<int64> place = (borrow made.bits) as ptr<int64>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+}
+
+// struct packed_block
+// C packs it (`packed` or `#pragma pack`), which changes nothing here: its layout is
+// the plain one.
+public type Packed_block {
+    public int8 tag;
+    public Aligned_block block;
+}
+
+extend Packed_block with Zero {
+}
+
+// struct buffer
+// `data`: an array of C without a length (`[]`): it has 0 elements here, and the rest
+// follow it in memory
+public type Buffer {
+    public uint64 length;
+    public uint8[0] data;
+}
+
+extend Buffer with Zero {
+}
+
+// typedef vec2
+public type Vec2 {
+    public float32 x;
+    public float32 y;
+}
+
+extend Vec2 with Zero {
+}
+
+// typedef quad
+public type Quad {
+    public float64[4] m;
+}
+
+extend Quad with Zero {
+}
+
+// union bits
+// A union of C, 4 bytes: one of these, through `as_...` and `of_...`:
+//   uint32 word
+//   uint8[4] bytes
+public type Bits {
+    public uint32[1] bits;
+}
+
+extend Bits with Zero {
+}
+
+extend Bits {
+    // The union read as its `word`.
+    public uint32 as_word(ref self) {
+        ptr<uint32> place = (ref self.bits) as ptr<uint32>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `word` set.
+    public Bits of_word(copy uint32 value) {
+        mut Bits made = new Bits();
+        ptr<uint32> place = (borrow made.bits) as ptr<uint32>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+
+    // The union read as its `bytes`.
+    public uint8[4] as_bytes(ref self) {
+        ptr<uint8[4]> place = (ref self.bits) as ptr<uint8[4]>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `bytes` set.
+    public Bits of_bytes(copy uint8[4] value) {
+        mut Bits made = new Bits();
+        ptr<uint8[4]> place = (borrow made.bits) as ptr<uint8[4]>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+}
+
+// union number
+// A union of C, 4 bytes: one of these, through `as_...` and `of_...`:
+//   int32 whole
+//   float32 part
+public type Number {
+    public uint32[1] bits;
+}
+
+extend Number with Zero {
+}
+
+extend Number {
+    // The union read as its `whole`.
+    public int32 as_whole(ref self) {
+        ptr<int32> place = (ref self.bits) as ptr<int32>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `whole` set.
+    public Number of_whole(copy int32 value) {
+        mut Number made = new Number();
+        ptr<int32> place = (borrow made.bits) as ptr<int32>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+
+    // The union read as its `part`.
+    public float32 as_part(ref self) {
+        ptr<float32> place = (ref self.bits) as ptr<float32>;
+        return unsafe { copy place[0]; };
+    }
+
+    // The union with its `part` set.
+    public Number of_part(copy float32 value) {
+        mut Number made = new Number();
+        ptr<float32> place = (borrow made.bits) as ptr<float32>;
+        unsafe { place[0] = copy value; }
+        return made;
+    }
+}
+
+// enum color
+public type Color = int32;
+
+// typedef mode
+public type Mode = int32;
+
+// enum big, typedef big
+public type Big = int32;
+
+// enum flags
+public type Flags = int32;
+
+// typedef byte_t
+public type Byte_t = uint8;
+
+// typedef octet_t
+public type Octet_t = Byte_t;
+
+// typedef flags32
+public type Flags32 = uint32;
+
+// typedef compare_fn
+public type Compare_fn = extern function<int32(copy ptr<uint8>, copy ptr<uint8>)>;
+
+// typedef log_fn
+// a pointer to a C function that cannot be an `extern function<...>`, one that takes
+// more arguments with `...`, which a C function as a value cannot: it is a `ptr<uint8>`
+public type Log_fn = ptr<uint8>;
+
+// typedef check_fn
+public type Check_fn = extern function<bool(copy int32)>;
+
+// ----- constants -----
+
+// Color
+public const Color color_red = 0;   // COLOR_RED
+public const Color color_green = 5;   // COLOR_GREEN
+public const Color color_blue = 6;   // COLOR_BLUE
+public const Color color_lime = 5;   // COLOR_LIME
+
+// Mode
+public const Mode mode_off = 0;   // MODE_OFF
+public const Mode mode_on = 1;   // MODE_ON
+public const Mode mode_broken = -1;   // MODE_BROKEN
+
+// An enum without a name
+public const int32 anon_limit = 64;   // ANON_LIMIT
+
+// Big
+public const Big big_one = 1;   // BIG_ONE
+public const Big big_high = -2147483648;   // BIG_HIGH
+
+// Flags
+public const Flags flag_a = 1;   // FLAG_A
+public const Flags flag_b = 2;   // FLAG_B
+public const Flags flag_c = 4;   // FLAG_C
+
+// The macros of C whose values are numbers, texts, or numbers as pointers.
+public const int32 mapping_version = 3;   // MAPPING_VERSION
+public const str mapping_name_ = "mapping";   // MAPPING_NAME
+public const float64 mapping_pi = 3.14159;   // MAPPING_PI
+public const float32 mapping_half = 0.5;   // MAPPING_HALF
+public const uint32 mapping_mask = 255;   // MAPPING_MASK
+public const int32 mapping_negative = -7;   // MAPPING_NEGATIVE
+public const int64 mapping_largest = 9223372036854775807;   // MAPPING_LARGEST
+public const int32 mapping_shifted = 16;   // MAPPING_SHIFTED
+public const int32 mapping_combined = 5;   // MAPPING_COMBINED
+public const str mapping_escaped = "tab\there \"quoted\"\n";   // MAPPING_ESCAPED
+public const float64 mapping_third = 0.3333333333333333;   // MAPPING_THIRD
+public const ptr<uint8> mapping_nothing = 0 as ptr<uint8>;   // MAPPING_NOTHING
+public const ptr<uint8> mapping_invalid = -1 as ptr<uint8>;   // MAPPING_INVALID
+public const Compare_fn mapping_sorted = 0 as Compare_fn;   // MAPPING_SORTED
+public const Compare_fn mapping_reversed = -1 as Compare_fn;   // MAPPING_REVERSED
+public const ptr<uint8> mapping_high = 4096 as ptr<uint8>;   // MAPPING_HIGH
+
+// ----- functions -----
+
+public extern "C" {
+    ptr<Counter> counter_new(copy int32 start);
+    void counter_free(copy ptr<Counter> c);
+    int32 counter_add(copy ptr<Counter> c, copy int32 amount);
+    int32 counter_wide(copy ptr<Counter> c);
+    bool counter_is_even(copy ptr<Counter> c);
+    int32 shape_area(copy ptr<Shape> s);
+    int32 sum_ints(copy int32 count, ...);
+    float64 value_as_double(copy ptr<Value> v);
+    void sort_ints(copy ptr<int32> values, copy uint64 count, copy Compare_fn compare);
+    int32 apply(copy extern function<int32(copy int32)> f, copy int32 x);
+    ptr<uint8> mapping_name();
+    Color next_color(copy Color c);
+    Mode toggle(copy Mode m);
+    uint64 buffer_length(copy ptr<Buffer> b);
+    int32 camelCase(copy int32 x) as "CamelCase";
+    int32 mapping_Upper(copy int32 x) as "MAPPING_Upper";
+    int32 move_(copy int32 x) as "move";
+    void use_callback(copy extern function<void(copy int32)> f, copy int32 value);
+    int32 count_char(copy ptr<uint8> text, copy int8 wanted);
+    uint64 total_length(copy ptr<ptr<uint8>> texts, copy uint64 count);
+    int32 is_marker(copy Compare_fn compare);
+    float64 packed_two_sum(copy ptr<Packed_two> p);
+    float32 holds_block_sum(copy ptr<Holds_block> h);
+    int64 aligned_value_int(copy ptr<Aligned_value> v);
+    uint64 packed_block_size(copy ptr<Packed_block> p);
+    int32 clamp_to(copy int32 value, copy int32 anon_limit);
+    Point_t point_add(copy Point_t a, copy Point_t b);
+    Vec2 vec2_scale(copy Vec2 v, copy float32 by_);
+    Quad quad_sum(copy Quad a, copy Quad b);
+    Bits bits_flip(copy Bits b);
+    bool check_twice(copy Check_fn f, copy int32 value);
+}
+
+// ----- variables -----
+
+// Variables of C: every use of one is `unsafe`, since C may change it at any time.
+public extern "C" {
+    int32 mapping_total;
+    // an array of C without a length (`[]`): it has 0 elements here, and the rest
+    // follow it in memory
+    // `const` in C: what writes it may fault
+    int8[0] mapping_version_text;
+    Point_t mapping_origin;
+    Compare_fn mapping_compare;
+    ptr<uint8> mapping_greeting;
+    int32 type_ as "type";
+}
+
+// ----- left out -----
+//
+// Declarations that hkl cannot write:
+//   typedef callback_fn: a function type, not a pointer to one (a pointer to it is an
+//   `extern function<...>`)
+//   number_part: it takes a union as a value that hkl cannot pass as C does: a union
+//   with a number with a fraction in it, which C passes in other registers than whole
+//   numbers
+//   helper: its body is in the header (`inline`), so the library has no function to
+//   call
+//   the variable mapping_per_thread: a variable of each thread (`_Thread_local`), which
+//   hkl has no declaration for
+//   the variable mapping_hidden: a variable of the header itself (`static`), which the
+//   library does not have
+//
+// Macros that take arguments:
+//   MAPPING_SQUARE
+//
+// Macros whose values are no number and no text:
+//   MAPPING_TYPE

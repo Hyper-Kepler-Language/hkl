@@ -1,0 +1,9 @@
+check: 0
+tests/cases/layout_c/main.hkl: ok, 7 declarations
+--- messages
+--- run: 0
+18 sizes, alignments and places compared, 0 differ
+header 123 123 6 41
+mixed 6.5
+lanes 59
+--- messages

@@ -1,0 +1,42 @@
+// A `bool` is C's `bool`: one byte that is 0 or 1, as a parameter and a result of a
+// function of C, as a field of a struct that C reads, and in an `extern function<...>`
+// that C calls or that hkl calls.
+
+import std::io;
+import std::string;
+
+type Settings {
+    bool on;
+    int32 level;
+    bool loud;
+}
+
+type Holder {
+    extern function<bool(copy int32)> test;
+}
+
+extern "C" {
+    bool flip(copy bool value);
+    bool all_on(copy ptr<Settings> settings);
+    Settings toggled(copy Settings settings);
+    int32 count_true(copy extern function<bool(copy int32)> test, copy int32 below);
+    extern function<bool(copy int32)> odd_test();
+}
+
+extern "C" bool multiple_of_three(copy int32 value) {
+    return value % 3 == 0;
+}
+
+int main() {
+    bool a = unsafe { flip(true); };
+    bool b = unsafe { flip(false); };
+    mut Settings settings = new Settings(true, 3, true);
+    bool on = unsafe { all_on((ref settings) as ptr<Settings>); };
+    Settings other = unsafe { toggled(copy settings); };
+    int32 threes = unsafe { count_true(multiple_of_three, 10); };
+    Holder holder = new Holder(unsafe { odd_test(); });
+    bool odd = unsafe { (holder.test)(7); };
+    bool even = unsafe { (holder.test)(8); };
+    println(ref format "{a} {b} {on} {other.on} {other.level} {other.loud} {threes} {odd} {even}");
+    return 0;
+}

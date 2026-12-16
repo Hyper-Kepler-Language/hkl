@@ -1,0 +1,7 @@
+// At the end of a chain of `public import`s. It imports `more` back: the chain
+// stops where a module comes round again.
+public import more;
+
+public int deep_value() {
+    return 3;
+}

@@ -50,7 +50,7 @@ int main() {
     float32 third_wide = third as float32;
     println(ref format "a third: {third_wide}");
     float16 big = 65504.0;
-    float16 too_big = 70000.0;
+    float16 too_big = 70000.0 as float16;
     float16 tiny = 0.00000006;
     println(ref format "largest: {big}, beyond: {too_big}, smallest: {tiny}");
     float16 tie = 2049.0;

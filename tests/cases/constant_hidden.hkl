@@ -1,0 +1,101 @@
+// A parameter or a variable may have the name of a constant. Where it can be seen,
+// the name is the parameter or the variable; everywhere else it is the constant.
+import std::io;
+import std::math;
+import std::string;
+
+// As in windows.h: a constant and a parameter of a C function with one name.
+const int32 tokenType = 7;
+
+extern "C" {
+    int32 abs(copy int32 tokenType);
+}
+
+int32 kind(copy int32 tokenType) {
+    return tokenType * 10;
+}
+
+const int limit = 3;
+const str greeting = "hi";
+
+// A variable hides the constant until the end of its block.
+int after_block(copy bool inside) {
+    if inside {
+        int limit = 100;
+        println(ref format "inside {limit}");
+    }
+    return limit;
+}
+
+// The loop variable hides it in the loop only.
+int loop_sum() {
+    mut int total = 0;
+    for (int limit in 0..4) {
+        total += limit;
+    }
+    return total + limit;
+}
+
+// A pattern with the name is the constant; a variable in an arm hides it there.
+int arms(copy int v) {
+    return switch by v {
+        limit => 1,
+        default => {
+            int limit = 50;
+            limit;
+        }
+    };
+}
+
+// The body of a closure sees its parameters, what it captures and the module level:
+// a variable of the function around it that is not captured hides nothing there.
+int closures(copy int limit) {
+    function<int()> outer = function int() { return limit; };
+    function<int()> caught = function int() with (copy limit) { return limit; };
+    function<int(copy int)> own = function int(copy int limit) { return limit + 1; };
+    return outer() * 10000 + caught() * 100 + own(5);
+}
+
+int closure_pattern(copy int limit) {
+    function<int(copy int)> f = function int(copy int v) {
+        return switch by v {
+            limit => 1,
+            default => 0,
+        };
+    };
+    return f(3) * 10 + f(4);
+}
+
+// A `mode` block gives its mode to the variable.
+int modes(copy int limit) {
+    mut int greeting = 0;
+    mode copy (limit) {
+        greeting = limit + 1;
+    }
+    return greeting;
+}
+
+// Where no variable hides it, the constant is the length of an array.
+int[limit] sized(copy int n) {
+    int[limit] grid = [n; limit];
+    return grid;
+}
+
+// A constant of an imported module is hidden the same way.
+float area(copy float pi) {
+    return pi * 2.0;
+}
+
+void main() {
+    int32 absolute = unsafe { abs(-5); };
+    println(ref format "{kind(2)} {tokenType} {absolute}");
+    println(ref format "{after_block(true)} {after_block(false)}");
+    println(ref format "{loop_sum()}");
+    println(ref format "{arms(3)} {arms(9)}");
+    println(ref format "{closures(42)}");
+    println(ref format "{closure_pattern(9)}");
+    println(ref format "{modes(4)} {greeting}");
+    int[limit] g = sized(5);
+    println(ref format "{g[0]} {g[2]}");
+    println(ref format "{area(1.5)} {pi > 3.0}");
+}

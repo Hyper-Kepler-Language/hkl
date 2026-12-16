@@ -1,0 +1,8 @@
+check: 0
+tests/cases/tuple_array_literals.hkl: ok, 5 declarations
+--- messages
+--- run: 0
+3 255 3 11 12
+200 1.5 -3 bc 65535
+2 -300 1240 7 1.5
+--- messages

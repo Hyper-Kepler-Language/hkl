@@ -1,0 +1,819 @@
+// The families of programs that are not put together from an owner, a view and a
+// holder (see `generate.hkl`): each attacks one rule of its own, with its parts
+// picked at random.
+
+import std::list;
+import std::random;
+import std::string;
+import std::text;
+import generate;
+
+// What frees or moves the value of a `String?` named `maybe`.
+String spoil_maybe(borrow Random r) {
+    switch by pick_number(borrow r, 5) {
+        0 => { return new String("maybe = none;"); }
+        1 => { return new String("maybe = new String(\"another text that takes the place of the old one\");"); }
+        2 => { return new String("consume_maybe(move maybe);"); }
+        3 => { return new String("{ String? old = replace(borrow maybe, none); }"); }
+        default => {}
+    }
+    return new String("spoil_maybe(borrow maybe);");
+}
+
+// `switch by` over a value whose names are used after the value changed.
+Program switched(borrow Random r) {
+    mut Program p = start("switched");
+    need_helpers(borrow p);
+    need(borrow p, "void consume_maybe(move String? m) {}");
+    need(borrow p, "void spoil_maybe(borrow String? m) { m = none; }");
+    need(borrow p, "enum Shape { String Text, int Count }");
+    String spoil = spoil_maybe(borrow r);
+    str how = switch by pick_number(borrow r, 4) {
+        0 => "",
+        1 => "ref ",
+        2 => "borrow ",
+        default => "move ",
+    };
+    p.family = format "switched/{how}";
+    switch by pick_number(borrow r, 6) {
+        0 => {
+            say(borrow p, "mut String? maybe = new String(\"the text in the optional value, long enough\");");
+            say(borrow p, ref format "switch by {how}maybe {{ some s => {{ {spoil} show_string(ref s); }} none => {{}} }}");
+        }
+        1 => {
+            say(borrow p, "mut String? maybe = new String(\"the text in the optional value, long enough\");");
+            say(borrow p, "mut str kept = \"\";");
+            say(borrow p, ref format "switch by {how}maybe {{ some s => {{ kept = (ref s).as_str(); }} none => {{}} }}");
+            say(borrow p, ref spoil);
+            say(borrow p, "show_str(ref kept);");
+        }
+        2 => {
+            say(borrow p, "mut Shape shape = Shape::Text(new String(\"the text of the shape, long enough to live on the heap\"));");
+            str change = if coin(borrow r) { "shape = Shape::Count(3);"; } else { "shape = Shape::Text(new String(\"another\"));"; };
+            say(borrow p, ref format "switch by {how}shape {{ Shape::Text t => {{ {change} show_string(ref t); }} default => {{}} }}");
+        }
+        3 => {
+            say(borrow p, "mut String! result = new String(\"the text of the result, long enough to live on the heap\");");
+            say(borrow p, ref format "switch by {how}result {{ ok s => {{ result = Error::NotFound; show_string(ref s); }} error e => {{}} }}");
+        }
+        4 => {
+            // A name of an arm kept in a list that outlives the value.
+            say(borrow p, "mut List<str> kept = new List<str>();");
+            say(borrow p, "{");
+            say(borrow p, "mut String? maybe = new String(\"the text in the optional value, long enough\");");
+            say(borrow p, ref format "switch by {how}maybe {{ some s => {{ (borrow kept).push((ref s).as_str()); }} none => {{}} }}");
+            say(borrow p, "}");
+            say(borrow p, "show_str(ref kept[0]);");
+        }
+        default => {
+            // The value is the result of a call: the names own what they name.
+            need(borrow p, "String? make_maybe() { return new String(\"a text that a call made, long enough\"); }");
+            say(borrow p, "mut str kept = \"\";");
+            say(borrow p, "switch by make_maybe() { some s => { kept = (ref s).as_str(); } none => {} }");
+            say(borrow p, "show_str(ref kept);");
+        }
+    }
+    return p;
+}
+
+// A value whose `drop` reads what it refers to, released after that is gone.
+Program dropped(borrow Random r) {
+    mut Program p = start("dropped");
+    need_helpers(borrow p);
+    need(borrow p, "type Watch { ref String target; }");
+    need(borrow p, "extend Watch with Drop { void drop(borrow self) { println(ref self.target); } }");
+    need(borrow p, "type ViewWatch { str target; }");
+    need(borrow p, "extend ViewWatch with Drop { void drop(borrow self) { println(ref self.target); } }");
+    int which = pick_number(borrow r, 10);
+    p.family = format "dropped/{which}";
+    switch by which {
+        0 => {
+            say(borrow p, "mut Watch? watch = none;");
+            say(borrow p, "String text = new String(\"the text the watch reads when it goes\");");
+            say(borrow p, "watch = new Watch(ref text);");
+        }
+        1 => {
+            say(borrow p, "mut List<Watch> watches = new List<Watch>();");
+            say(borrow p, "{ String text = new String(\"the text the watch reads when it goes\"); (borrow watches).push(new Watch(ref text)); }");
+        }
+        2 => {
+            say(borrow p, "mut String text = new String(\"the text the watch reads when it goes\");");
+            say(borrow p, "Watch watch = new Watch(ref text);");
+            say(borrow p, ref pick_drop_spoil(borrow r));
+        }
+        3 => {
+            say(borrow p, "mut String text = new String(\"the text the watch reads when it goes\");");
+            say(borrow p, "{ Watch watch = new Watch(ref text); }");
+            say(borrow p, ref pick_drop_spoil(borrow r));
+        }
+        4 => {
+            say(borrow p, "mut String text = new String(\"the text the watch reads when it goes\");");
+            say(borrow p, "Watch watch = new Watch(ref text);");
+            say(borrow p, "heap<function<void()>> keep = heap function void() with (move watch) { };");
+            say(borrow p, ref pick_drop_spoil(borrow r));
+        }
+        5 => {
+            say(borrow p, "mut String text = new String(\"the text the watch reads when it goes\");");
+            say(borrow p, "ViewWatch watch = new ViewWatch((ref text).as_str());");
+            say(borrow p, ref pick_drop_spoil(borrow r));
+        }
+        6 => {
+            need(borrow p, "type Box<T> { T value; }");
+            say(borrow p, "mut String text = new String(\"the text the watch reads when it goes\");");
+            say(borrow p, "Box<Watch> boxed = new Box<Watch>(new Watch(ref text));");
+            say(borrow p, ref pick_drop_spoil(borrow r));
+        }
+        7 => {
+            say(borrow p, "mut String text = new String(\"the text the watch reads when it goes\");");
+            say(borrow p, "(Watch, int) pair = (new Watch(ref text), 1);");
+            say(borrow p, ref pick_drop_spoil(borrow r));
+        }
+        8 => {
+            // Handed to a function that keeps it nowhere: released in there.
+            need(borrow p, "void let_go(move Watch w) {}");
+            say(borrow p, "mut String text = new String(\"the text the watch reads when it goes\");");
+            say(borrow p, "Watch watch = new Watch(ref text);");
+            say(borrow p, "let_go(move watch);");
+            say(borrow p, ref pick_drop_spoil(borrow r));
+        }
+        default => {
+            need(borrow p, "Watch watch_of(ref String text) { return new Watch(ref text); }");
+            say(borrow p, "mut String text = new String(\"the text the watch reads when it goes\");");
+            say(borrow p, "Watch watch = watch_of(ref text);");
+            say(borrow p, ref pick_drop_spoil(borrow r));
+        }
+    }
+    return p;
+}
+
+String pick_drop_spoil(borrow Random r) {
+    switch by pick_number(borrow r, 4) {
+        0 => { return new String("text = new String(\"another text\");"); }
+        1 => { return new String("consume_string(move text);"); }
+        2 => { return new String("spoil_string(borrow text);"); }
+        default => {}
+    }
+    return new String("{ String old = replace(borrow text, new String(\"another\")); }");
+}
+
+// Tasks that reach what their starter frees or changes.
+Program tasks(borrow Random r) {
+    mut Program p = start("tasks");
+    need_helpers(borrow p);
+    need(borrow p, "bool runtime_false() { return (ref args()).len() > 1000; }");
+    // The tasks read the bytes, again and again, so that a task that still runs
+    // when they are freed reads freed memory.
+    need(borrow p, "routine int measure(ref String s) { mut int total = 0; for (int k in 0..200000) { str view = (ref s).as_str(); total += (ref view).byte(k % 8) as int; } return total; }");
+    need(borrow p, "routine void lengthen(borrow String s) { for (int k in 0..10) { (borrow s).push_str(\"................................................................\"); } }");
+    need(borrow p, "routine int measure_view(copy str s) { mut int total = 0; for (int k in 0..200000) { total += (ref s).byte(k % 8) as int; } return total; }");
+    int which = pick_number(borrow r, 13);
+    p.family = format "tasks/{which}";
+    str spoil = switch by pick_number(borrow r, 3) {
+        0 => "text = new String(\"another text\");",
+        1 => "consume_string(move text);",
+        default => "spoil_string(borrow text);",
+    };
+    switch by which {
+        0 => {
+            say(borrow p, "mut String text = new String(\"the text a task reads, long enough to live on the heap\");");
+            say(borrow p, "group tasks;");
+            say(borrow p, "int n = invoke measure(ref text) in tasks;");
+            say(borrow p, ref spoil);
+            say(borrow p, "wait tasks;");
+        }
+        1 => {
+            say(borrow p, "mut String text = new String(\"the text a task reads, long enough to live on the heap\");");
+            say(borrow p, "group tasks;");
+            say(borrow p, "Task<int> t = invoke measure(ref text) in tasks;");
+            say(borrow p, ref spoil);
+            say(borrow p, "int n = wait t;");
+        }
+        2 => {
+            say(borrow p, "mut String text = new String(\"the text a task changes, long enough to live on the heap\");");
+            say(borrow p, "group tasks;");
+            say(borrow p, "invoke lengthen(borrow text) in tasks;");
+            say(borrow p, "show_string(ref text);");
+            say(borrow p, "wait tasks;");
+        }
+        3 => {
+            // The group is declared before the text: it is released after it.
+            say(borrow p, "group tasks;");
+            say(borrow p, "String text = new String(\"the text a task reads, long enough to live on the heap\");");
+            say(borrow p, "invoke measure(ref text) in tasks;");
+        }
+        4 => {
+            say(borrow p, "group tasks;");
+            say(borrow p, "for (int k in 0..3) { String text = new String(\"a text of one round, long enough\"); invoke measure(ref text) in tasks; }");
+            say(borrow p, "wait tasks;");
+        }
+        5 => {
+            need(borrow p, "routine void start_reader(ref group g, ref String s) { invoke measure(ref s) in g; }");
+            say(borrow p, "group tasks;");
+            say(borrow p, "{ String text = new String(\"a text that a task of the group reads\"); start_reader(ref tasks, ref text); }");
+            say(borrow p, "wait tasks;");
+        }
+        6 => {
+            say(borrow p, "mut String text = new String(\"the text a task reads, long enough to live on the heap\");");
+            say(borrow p, "group tasks;");
+            say(borrow p, "int n = invoke measure_view((ref text).as_str()) in tasks;");
+            say(borrow p, ref spoil);
+            say(borrow p, "wait tasks;");
+        }
+        7 => {
+            // An `invoke for` that changes elements and reads another one.
+            say(borrow p, "mut List<String> names = new List<String>();");
+            say(borrow p, "(borrow names).push(new String(\"the first name, long enough to live on the heap\"));");
+            say(borrow p, "(borrow names).push(new String(\"the second name, long enough to live on the heap\"));");
+            str body = switch by pick_number(borrow r, 4) {
+                0 => "names[i] = new String(\"x\"); show_string(ref names[1 - i]);",
+                1 => "(borrow names[i]).push_str(\"................................................................\"); show_string(ref names[0]);",
+                2 => "show_string(ref names[i]); (borrow names).push(new String(\"more\"));",
+                default => "names[i] = new String(\"a new name\");",
+            };
+            say(borrow p, ref format "invoke for (int i in 0..2) {{ {body} }}");
+            say(borrow p, "show_string(ref names[0]);");
+        }
+        8 => {
+            // A task that returns: its handle may not leave the function.
+            need(borrow p, "Task<int> started(ref group g, copy int n) { return invoke measure_number(copy n) in g; }");
+            need(borrow p, "routine int measure_number(copy int n) { return n * 2; }");
+            say(borrow p, "group tasks;");
+            say(borrow p, "Task<int> t = started(ref tasks, 4);");
+            say(borrow p, "int n = wait t;");
+        }
+        9 => {
+            // A wait on some paths only: in a branch, an arm, a loop that may not run.
+            say(borrow p, "mut String text = new String(\"the text a task reads, long enough to live on the heap\");");
+            say(borrow p, "group tasks;");
+            say(borrow p, "int n = invoke measure(ref text) in tasks;");
+            need(borrow p, "bool runtime_false() { return (ref args()).len() > 1000; }");
+            str waiting = switch by pick_number(borrow r, 4) {
+                0 => "if runtime_false() { wait tasks; }",
+                1 => "switch by (ref args()).len() { 1000 => { wait tasks; } default => {} }",
+                2 => "while runtime_false() { wait tasks; break; }",
+                default => "if runtime_false() { wait tasks; } else { wait tasks; }",
+            };
+            say(borrow p, ref waiting);
+            say(borrow p, ref spoil);
+        }
+        10 => {
+            // A task of the function itself, without a group.
+            say(borrow p, "mut String text = new String(\"the text a task reads, long enough to live on the heap\");");
+            say(borrow p, "invoke measure(ref text);");
+            say(borrow p, ref spoil);
+        }
+        12 => {
+            // A `live` named by a second task while the first may still show its value
+            // there: after a wait on some paths only, or in another group.
+            need(borrow p, "routine<int progress = 0> int working(copy int n) { mut int total = 0; for (int k in 0..100000) { total += k % 7; progress = copy k; } return total + n; }");
+            say(borrow p, "live<int> slot;");
+            say(borrow p, "group tasks;");
+            say(borrow p, "group others;");
+            say(borrow p, "invoke<slot> working(1) in tasks;");
+            str again = switch by pick_number(borrow r, 4) {
+                0 => "if runtime_false() { wait tasks; } invoke<slot> working(2) in tasks;",
+                1 => "invoke<slot> working(2) in others;",
+                2 => "wait tasks; invoke<slot> working(2) in tasks;",
+                default => "while runtime_false() { wait tasks; break; } invoke<slot> working(2) in others;",
+            };
+            say(borrow p, ref again);
+            say(borrow p, "wait tasks;");
+            say(borrow p, "wait others;");
+        }
+        default => {
+            // A list that tasks read by `ref` while it grows.
+            need(borrow p, "routine int count_all(ref List<String> all) { mut int total = 0; for (int k in 0..200000) { total += (ref all[0]).len(); } return total; }");
+            say(borrow p, "mut List<String> all = new List<String>();");
+            say(borrow p, "(borrow all).push(new String(\"an element, long enough to live on the heap\"));");
+            say(borrow p, "group tasks;");
+            say(borrow p, "int n = invoke count_all(ref all) in tasks;");
+            say(borrow p, "for (int k in 0..100) { (borrow all).push(new String(\"more\")); }");
+            say(borrow p, "wait tasks;");
+        }
+    }
+    return p;
+}
+
+// `deep` and `copy` of values that refer to something or own something.
+Program copied(borrow Random r) {
+    mut Program p = start("copied");
+    need_helpers(borrow p);
+    int which = pick_number(borrow r, 7);
+    p.family = format "copied/{which}";
+    switch by which {
+        0 => {
+            say(borrow p, "mut List<str> copies = new List<str>();");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); mut List<str> views = new List<str>(); (borrow views).push((ref text).as_str()); copies = deep views; }");
+            say(borrow p, "show_str(ref copies[0]);");
+        }
+        1 => {
+            need(borrow p, "type Named { String owned; str view; }");
+            need(borrow p, "extend Named with Deepcopy auto;");
+            say(borrow p, "mut String text = new String(\"a text that a view looks at, long enough\");");
+            say(borrow p, "Named named = new Named(new String(\"owned\"), (ref text).as_str());");
+            str how = if coin(borrow r) { "copy"; } else { "deep"; };
+            say(borrow p, ref format "Named other = {how} named;");
+            say(borrow p, "text = new String(\"another\");");
+            say(borrow p, "show_str(ref other.view);");
+        }
+        2 => {
+            need(borrow p, "type Pair { String owned; str view; }");
+            need(borrow p, "extend Pair with Deepcopy auto;");
+            say(borrow p, "mut String text = new String(\"a text that a view looks at, long enough\");");
+            say(borrow p, "Pair pair = new Pair(new String(\"owned\"), (ref text).as_str());");
+            say(borrow p, "Pair other = deep pair;");
+            say(borrow p, "consume_string(move text);");
+            say(borrow p, "show_str(ref other.view);");
+        }
+        3 => {
+            need(borrow p, "type Holder { String owned; }");
+            say(borrow p, "Holder first = new Holder(new String(\"a text owned twice if it is copied\"));");
+            say(borrow p, "Holder second = copy first;");
+        }
+        4 => {
+            need(borrow p, "type Box<T> { T value; }");
+            need(borrow p, "extend<T: Deepcopy> Box<T> with Deepcopy { Box<T> deepcopy(ref self) { return new Box<T>(deep self.value); } }");
+            say(borrow p, "mut Box<str> kept = new Box<str>(\"\");");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); Box<str> b = new Box<str>((ref text).as_str()); kept = deep b; }");
+            say(borrow p, "show_str(ref kept.value);");
+        }
+        5 => {
+            // A generic function that copies its `T` out of a reference.
+            need(borrow p, "T copy_out<T>(ref T value) { return copy value; }");
+            say(borrow p, "String text = new String(\"a text that would be owned twice\");");
+            say(borrow p, "String other = copy_out(ref text);");
+        }
+        default => {
+            need(borrow p, "T taken<T>(ref List<T> items) { return copy items[0]; }");
+            say(borrow p, "mut List<String> items = new List<String>();");
+            say(borrow p, "(borrow items).push(new String(\"an element that would be owned twice\"));");
+            say(borrow p, "String other = taken(ref items);");
+        }
+    }
+    return p;
+}
+
+// `Cell`, `Shared` and `Checked` holding what refers to something.
+Program cells(borrow Random r) {
+    mut Program p = start("cells");
+    need_helpers(borrow p);
+    int which = pick_number(borrow r, 8);
+    p.family = format "cells/{which}";
+    switch by which {
+        0 => {
+            say(borrow p, "Cell<str> cell = new Cell<str>(\"none\");");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); (ref cell).set((ref text).as_str()); }");
+            say(borrow p, "show_str(ref (ref cell).get());");
+        }
+        1 => {
+            say(borrow p, "Shared<Cell<str>> shared = new Shared<Cell<str>>(new Cell<str>(\"none\"));");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); (ref shared).get().set((ref text).as_str()); }");
+            say(borrow p, "show_str(ref (ref shared).get().get());");
+        }
+        2 => {
+            need(borrow p, "type Slot<T> { Cell<T> inside; }");
+            say(borrow p, "Slot<str> slot = new Slot<str>(new Cell<str>(\"none\"));");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); (ref slot.inside).set((ref text).as_str()); }");
+            say(borrow p, "show_str(ref (ref slot.inside).get());");
+        }
+        3 => {
+            say(borrow p, "Checked<List<str>> checked = new Checked<List<str>>(new List<str>());");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); (ref checked).change(function void(borrow List<str> list) with (ref text) { (borrow list).push((ref text).as_str()); }); }");
+        }
+        4 => {
+            need(borrow p, "type Seen { str view; }");
+            say(borrow p, "Cell<Seen> cell = new Cell<Seen>(new Seen(\"none\"));");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); (ref cell).set(new Seen((ref text).as_str())); }");
+            say(borrow p, "show_str(ref (ref cell).get().view);");
+        }
+        5 => {
+            say(borrow p, "Cell<function<int()>> cell = new Cell<function<int()>>(function int() { return 0; });");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); (ref cell).set(function int() with (ref text) { return (ref text).len(); }); }");
+            say(borrow p, "int got = (ref cell).get()();");
+        }
+        6 => {
+            need(borrow p, "T through_cell<T>(move T value) { Cell<T> cell = new Cell<T>(move value); return (ref cell).get(); }");
+            say(borrow p, "String text = new String(\"a text that is gone after the block\");");
+            say(borrow p, "str seen = through_cell((ref text).as_str());");
+        }
+        default => {
+            say(borrow p, "Shared<Cell<int>> counter = new Shared<Cell<int>>(new Cell<int>(0));");
+            need(borrow p, "routine void bump(borrow List<Shared<Cell<int>>> owners) { (ref (ref owners[0]).get()).set((ref (ref owners[0]).get()).get() + 1); }");
+            say(borrow p, "mut List<Shared<Cell<int>>> owners = new List<Shared<Cell<int>>>();");
+            say(borrow p, "(borrow owners).push((ref counter).share());");
+            say(borrow p, "group tasks;");
+            say(borrow p, "invoke bump(borrow owners) in tasks;");
+            say(borrow p, "wait tasks;");
+        }
+    }
+    return p;
+}
+
+// Module-level variables that a reference points into while a call changes them.
+Program module_level(borrow Random r) {
+    mut Program p = start("module");
+    need_helpers(borrow p);
+    need(borrow p, "mut List<String> items = new List<String>();");
+    need(borrow p, "void grow() { for (int k in 0..100) { (borrow items).push(new String(\"more\")); } }");
+    int which = pick_number(borrow r, 7);
+    p.family = format "module/{which}";
+    say(borrow p, "(borrow items).push(new String(\"the first item, long enough to live on the heap\"));");
+    switch by which {
+        0 => {
+            say(borrow p, "ref String first = ref items[0];");
+            say(borrow p, "grow();");
+            say(borrow p, "show_string(ref first);");
+        }
+        1 => {
+            say(borrow p, "ref String first = ref items[0];");
+            say(borrow p, "function<void()> f = grow;");
+            say(borrow p, "f();");
+            say(borrow p, "show_string(ref first);");
+        }
+        2 => {
+            need(borrow p, "interface Grower { void grow_items(ref self); }");
+            need(borrow p, "type Gardener { int n; }");
+            need(borrow p, "extend Gardener with Grower { void grow_items(ref self) { grow(); } }");
+            say(borrow p, "heap<Grower> g = heap new Gardener(1);");
+            say(borrow p, "ref String first = ref items[0];");
+            say(borrow p, "(ref g).grow_items();");
+            say(borrow p, "show_string(ref first);");
+        }
+        3 => {
+            need(borrow p, "type Leaver { int n; }");
+            need(borrow p, "extend Leaver with Drop { void drop(borrow self) { grow(); } }");
+            say(borrow p, "ref String first = ref items[0];");
+            say(borrow p, "{ Leaver l = new Leaver(1); }");
+            say(borrow p, "show_string(ref first);");
+        }
+        4 => {
+            need(borrow p, "str first_view() { return (ref items[0]).as_str(); }");
+            say(borrow p, "str first = first_view();");
+            say(borrow p, "grow();");
+            say(borrow p, "show_str(ref first);");
+        }
+        5 => {
+            need(borrow p, "void keep_first(borrow List<str> into) { (borrow into).push((ref items[0]).as_str()); }");
+            say(borrow p, "mut List<str> kept = new List<str>();");
+            say(borrow p, "keep_first(borrow kept);");
+            say(borrow p, "grow();");
+            say(borrow p, "show_str(ref kept[0]);");
+        }
+        default => {
+            need(borrow p, "void call_twice(copy function<void()> f) { f(); f(); }");
+            say(borrow p, "ref String first = ref items[0];");
+            say(borrow p, "call_twice(function void() { grow(); });");
+            say(borrow p, "show_string(ref first);");
+        }
+    }
+    return p;
+}
+
+// Closures that leave the place their captures live in.
+Program closures(borrow Random r) {
+    mut Program p = start("closures");
+    need_helpers(borrow p);
+    int which = pick_number(borrow r, 8);
+    p.family = format "closures/{which}";
+    switch by which {
+        0 => {
+            need(borrow p, "function<int()> make_counter() { String text = new String(\"a text of the function\"); return function int() with (ref text) { return (ref text).len(); }; }");
+            say(borrow p, "function<int()> f = make_counter();");
+            say(borrow p, "int got = f();");
+        }
+        1 => {
+            say(borrow p, "mut List<function<int()>> all = new List<function<int()>>();");
+            say(borrow p, "for (int k in 0..2) { String text = new String(\"a text of one round, long enough\"); (borrow all).push(function int() with (ref text) { return (ref text).len(); }); }");
+            say(borrow p, "int got = all[0]();");
+        }
+        2 => {
+            say(borrow p, "mut String text = new String(\"the text the closure keeps a view of, long enough\");");
+            say(borrow p, "str view = (ref text).as_str();");
+            say(borrow p, "heap<function<void()>> f = heap function void() with (move view) { show_str(ref view); };");
+            say(borrow p, "text = new String(\"another\");");
+            say(borrow p, "f();");
+        }
+        3 => {
+            need(borrow p, "heap<function<void()>> make_shower(ref String text) { str view = (ref text).as_str(); return heap function void() with (move view) { show_str(ref view); }; }");
+            say(borrow p, "mut String text = new String(\"the text the closure keeps a view of, long enough\");");
+            say(borrow p, "heap<function<void()>> f = make_shower(ref text);");
+            say(borrow p, "consume_string(move text);");
+            say(borrow p, "f();");
+        }
+        4 => {
+            say(borrow p, "mut String text = new String(\"the text the closure changes, long enough to live\");");
+            say(borrow p, "str view = (ref text).as_str();");
+            say(borrow p, "function<void()> grow = function void() with (borrow text) { spoil_string(borrow text); };");
+            say(borrow p, "grow();");
+            say(borrow p, "show_str(ref view);");
+        }
+        5 => {
+            say(borrow p, "mut str seen = \"\";");
+            say(borrow p, "mut List<String> texts = new List<String>();");
+            say(borrow p, "(borrow texts).push(new String(\"an element, long enough to live on the heap\"));");
+            need(borrow p, "void each(ref List<String> texts, copy function<void(ref String)> action) { for (String text in ref texts) { action(ref text); } }");
+            say(borrow p, "each(ref texts, function void(ref String text) with (borrow seen) { seen = (ref text).as_str(); });");
+            say(borrow p, "texts = new List<String>();");
+            say(borrow p, "show_str(ref seen);");
+        }
+        6 => {
+            // A closure that stores one capture in another.
+            say(borrow p, "mut List<str> kept = new List<str>();");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); function<void()> f = function void() with (borrow kept, ref text) { (borrow kept).push((ref text).as_str()); }; f(); }");
+            say(borrow p, "show_str(ref kept[0]);");
+        }
+        default => {
+            need(borrow p, "type Button { function<int()> on_press; }");
+            say(borrow p, "mut Button button = new Button(function int() { return 0; });");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); button.on_press = function int() with (ref text) { return (ref text).len(); }; }");
+            say(borrow p, "int got = (button.on_press)();");
+        }
+    }
+    return p;
+}
+
+// Lifetimes on functions and methods: what is joined, and what is not.
+Program lifetimes(borrow Random r) {
+    mut Program p = start("lifetimes");
+    need_helpers(borrow p);
+    int which = pick_number(borrow r, 8);
+    p.family = format "lifetimes/{which}";
+    switch by which {
+        0 => {
+            need(borrow p, "ref<a> str longest<a>(ref<a> str x, ref<a> str y) { return if (ref x).len() > (ref y).len() { x; } else { y; }; }");
+            say(borrow p, "mut String first = new String(\"the first and longer text, long enough to live on the heap\");");
+            say(borrow p, "str got = \"\";");
+            say(borrow p, "{ String second = new String(\"second\"); str both = longest((ref first).as_str(), (ref second).as_str()); show_str(ref both); }");
+        }
+        1 => {
+            need(borrow p, "ref<a> str longest<a>(ref<a> str x, ref<a> str y) { return if (ref x).len() > (ref y).len() { x; } else { y; }; }");
+            say(borrow p, "mut str kept = \"\";");
+            say(borrow p, "String first = new String(\"the first and longer text, long enough to live on the heap\");");
+            say(borrow p, "{ String second = new String(\"second\"); kept = longest((ref first).as_str(), (ref second).as_str()); }");
+            say(borrow p, "show_str(ref kept);");
+        }
+        2 => {
+            need(borrow p, "type Holder<a> { str name; }");
+            need(borrow p, "extend<a> Holder<a> { void rename(borrow self, ref<a> str name) { self.name = copy name; } }");
+            say(borrow p, "mut Holder holder = new Holder(\"none\");");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); (borrow holder).rename((ref text).as_str()); }");
+            say(borrow p, "show_str(ref holder.name);");
+        }
+        3 => {
+            need(borrow p, "type Picker { int n; }");
+            need(borrow p, "extend Picker { ref<a> str pick<a>(ref self, ref<a> str other) { return other; } }");
+            say(borrow p, "Picker picker = new Picker(1);");
+            say(borrow p, "mut str kept = \"\";");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); kept = (ref picker).pick((ref text).as_str()); }");
+            say(borrow p, "show_str(ref kept);");
+        }
+        4 => {
+            need(borrow p, "type Picker { str mine; }");
+            need(borrow p, "extend Picker { str pick(ref self, ref str other) { return self.mine; } }");
+            say(borrow p, "Picker picker = new Picker(\"mine\");");
+            say(borrow p, "mut str kept = \"\";");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); kept = (ref picker).pick((ref text).as_str()); }");
+            say(borrow p, "show_str(ref kept);");
+        }
+        5 => {
+            need(borrow p, "void split_words<a>(ref<a> str text, borrow<a> List<str> words) { (borrow words).push(copy text); }");
+            say(borrow p, "mut List<str> words = new List<str>();");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); split_words((ref text).as_str(), borrow words); }");
+            say(borrow p, "show_str(ref words[0]);");
+        }
+        6 => {
+            need(borrow p, "type View<a> { ref String owner; }");
+            need(borrow p, "type Child<a> { ref String owner; }");
+            need(borrow p, "extend<a> View<a> { Child<a> child(ref self) { return new Child(ref self.owner); } }");
+            need(borrow p, "Child make_child(ref String owner) { View view = new View(ref owner); return (ref view).child(); }");
+            say(borrow p, "mut String owner = new String(\"the owner of the view and the child\");");
+            say(borrow p, "Child child = make_child(ref owner);");
+            say(borrow p, ref pick_drop_spoil_named(borrow r, "owner"));
+            say(borrow p, "show_string(ref child.owner);");
+        }
+        default => {
+            need(borrow p, "type Child { ref String owner; }");
+            need(borrow p, "Child make_child() { String owner = new String(\"the owner of the function\"); return new Child(ref owner); }");
+            say(borrow p, "Child child = make_child();");
+            say(borrow p, "show_string(ref child.owner);");
+        }
+    }
+    return p;
+}
+
+String pick_drop_spoil_named(borrow Random r, ref str name) {
+    if name == "owner" {
+        switch by pick_number(borrow r, 3) {
+            0 => { return new String("owner = new String(\"another\");"); }
+            1 => { return new String("consume_string(move owner);"); }
+            default => {}
+        }
+    }
+    return new String("");
+}
+
+// Generic code whose `T` becomes a view where it is used.
+Program generics(borrow Random r) {
+    mut Program p = start("generics");
+    need_helpers(borrow p);
+    int which = pick_number(borrow r, 7);
+    p.family = format "generics/{which}";
+    switch by which {
+        0 => {
+            need(borrow p, "void put<T>(borrow List<T> into, move T value) { (borrow into).push(move value); }");
+            say(borrow p, "mut List<str> kept = new List<str>();");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); put(borrow kept, (ref text).as_str()); }");
+            say(borrow p, "show_str(ref kept[0]);");
+        }
+        1 => {
+            need(borrow p, "T? first<T>(ref List<T> items) { if (ref items).len() == 0 { return none; } return copy items[0]; }");
+            say(borrow p, "mut List<str> views = new List<str>();");
+            say(borrow p, "mut String text = new String(\"a text that a view looks at, long enough\");");
+            say(borrow p, "(borrow views).push((ref text).as_str());");
+            say(borrow p, "str? got = first(ref views);");
+            say(borrow p, "text = new String(\"another\");");
+            say(borrow p, "switch by got { some g => show_str(ref g), none => {} }");
+        }
+        2 => {
+            need(borrow p, "type Pair<T> { T left; T right; }");
+            need(borrow p, "extend<T> Pair<T> { void set_left(borrow self, move T value) { self.left = move value; } }");
+            say(borrow p, "mut Pair<str> pair = new Pair<str>(\"a\", \"b\");");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); (borrow pair).set_left((ref text).as_str()); }");
+            say(borrow p, "show_str(ref pair.left);");
+        }
+        3 => {
+            need(borrow p, "interface Keeper<T> { void keep(borrow self, move T value); }");
+            need(borrow p, "type Shelf<T> { List<T> items; }");
+            need(borrow p, "extend<T> Shelf<T> with Keeper<T> { void keep(borrow self, move T value) { (borrow self.items).push(move value); } }");
+            say(borrow p, "mut Shelf<str> shelf = new Shelf<str>(new List<str>());");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); (borrow shelf).keep((ref text).as_str()); }");
+            say(borrow p, "show_str(ref shelf.items[0]);");
+        }
+        4 => {
+            need(borrow p, "void store<T>(borrow T place, move T value) { place = move value; }");
+            say(borrow p, "mut str kept = \"\";");
+            say(borrow p, "{ String text = new String(\"a text that is gone after the block\"); store(borrow kept, (ref text).as_str()); }");
+            say(borrow p, "show_str(ref kept);");
+        }
+        5 => {
+            need(borrow p, "U convert<T, U>(move T value, copy function<U(move T)> f) { return f(move value); }");
+            need(borrow p, "str view_of(move String s) { return \"static\"; }");
+            say(borrow p, "str got = convert(new String(\"a text\"), view_of);");
+            say(borrow p, "show_str(ref got);");
+        }
+        default => {
+            need(borrow p, "T last<T>(ref T[] items) { return copy items[(ref items).len() - 1]; }");
+            say(borrow p, "mut List<String> texts = new List<String>();");
+            say(borrow p, "(borrow texts).push(new String(\"an element, long enough to live on the heap\"));");
+            say(borrow p, "mut List<str> views = new List<str>();");
+            say(borrow p, "(borrow views).push((ref texts[0]).as_str());");
+            say(borrow p, "str got = last((ref views).as_slice());");
+            say(borrow p, "texts = new List<String>();");
+            say(borrow p, "show_str(ref got);");
+        }
+    }
+    return p;
+}
+
+// Generic code that holds a value of a generic parameter, made of a view of a text,
+// and changes the text while the value may still be released: where the code is
+// used, `T` may be a type whose `drop` reads what it refers to.
+Program generic_bodies(borrow Random r) {
+    mut Program p = start("generic-bodies");
+    need_helpers(borrow p);
+    need(borrow p, "type ViewWatch { str seen; }");
+    need(borrow p, "extend ViewWatch with Drop { void drop(borrow self) { println(ref self.seen); } }");
+    need(borrow p, "ViewWatch watch_of(copy str text) { return new ViewWatch(copy text); }");
+    need(borrow p, "void let_go<T>(move T value) {}");
+    need(borrow p, "type Box<T> { T value; }");
+    str made = "make((ref text).as_str())";
+    String holding = switch by pick_number(borrow r, 6) {
+        0 => format "T kept = {made};",
+        1 => format "mut List<T> kept = new List<T>(); (borrow kept).push({made});",
+        2 => format "T? kept = {made};",
+        3 => format "(T, int) kept = ({made}, 1);",
+        4 => format "Box<T> kept = new Box<T>({made});",
+        default => format "T kept = {made}; function<void()> f = function void() with (ref kept) {{ }};",
+    };
+    String spoil = switch by pick_number(borrow r, 4) {
+        0 => new String("(borrow text).push_str(\"................................................................................................\");"),
+        1 => new String("text = new String(\"another text\");"),
+        2 => new String("consume_string(move text);"),
+        default => new String("spoil_string(borrow text);"),
+    };
+    String between = switch by pick_number(borrow r, 4) {
+        0 => new String("let_go(move kept);"),
+        default => new String(""),
+    };
+    bool in_block = pick_number(borrow r, 4) == 0;
+    bool from_param = coin(borrow r);
+    str params = if from_param { "copy function<T(copy str)> make, borrow String text"; } else { "copy function<T(copy str)> make"; };
+    str own = if from_param { ""; } else { "mut String text = new String(\"a text of the generic function, long enough to live on the heap\"); "; };
+    String body = if in_block {
+        format "{own}{{ {holding} {between} }} {spoil}";
+    } else {
+        format "{own}{holding} {between} {spoil}";
+    };
+    need(borrow p, ref format "void hold<T>({params}) {{ {body} }}");
+    p.family = format "generic-bodies/{from_param}";
+    if from_param {
+        say(borrow p, "mut String text = new String(\"a text of main, long enough to live on the heap\");");
+        say(borrow p, "hold(watch_of, borrow text);");
+    } else {
+        say(borrow p, "hold(watch_of);");
+    }
+    return p;
+}
+
+// A view that a variable gets on some paths: in a branch, an arm, a round of a loop,
+// before a `break` or a `continue`; then the text changes, and the view is used.
+Program paths(borrow Random r) {
+    mut Program p = start("paths");
+    need_helpers(borrow p);
+    say(borrow p, "mut String first = new String(\"the first text, long enough to live on the heap\");");
+    say(borrow p, "mut String second = new String(\"the second text, long enough to live on the heap\");");
+    say(borrow p, "mut List<String> items = new List<String>();");
+    say(borrow p, "(borrow items).push(new String(\"an element, long enough to live on the heap\"));");
+    say(borrow p, "mut str seen = \"\";");
+    int which = pick_number(borrow r, 9);
+    p.family = format "paths/{which}";
+    switch by which {
+        0 => { say(borrow p, "if runtime_true() { seen = (ref second).as_str(); } else { seen = (ref first).as_str(); }"); }
+        1 => { say(borrow p, "if runtime_true() { seen = (ref second).as_str(); }"); }
+        2 => { say(borrow p, "switch by (ref args()).len() { 1 => { seen = (ref second).as_str(); } default => {} }"); }
+        3 => { say(borrow p, "for (int i in 0..(ref items).len()) { seen = (ref items[i]).as_str(); }"); }
+        4 => { say(borrow p, "while runtime_true() { seen = (ref second).as_str(); break; }"); }
+        5 => { say(borrow p, "for (int i in 0..2) { if i == 0 { seen = (ref second).as_str(); continue; } }"); }
+        6 => { say(borrow p, "seen = if runtime_true() { (ref second).as_str(); } else { \"none\"; };"); }
+        7 => { say(borrow p, "seen = switch by (ref args()).len() { 1 => (ref second).as_str(), default => \"none\", };"); }
+        default => {
+            need(borrow p, "str pick(ref str a, ref str b) { return a; }");
+            say(borrow p, "seen = pick(\"none\", (ref second).as_str());");
+        }
+    }
+    String spoil = switch by pick_number(borrow r, 5) {
+        0 => new String("second = new String(\"another\");"),
+        1 => new String("consume_string(move second);"),
+        2 => new String("spoil_string(borrow second);"),
+        3 => new String("items = new List<String>();"),
+        default => new String("first = new String(\"another\");"),
+    };
+    say(borrow p, ref spoil);
+    say(borrow p, "show_str(ref seen);");
+    return p;
+}
+
+// What is worked out first in a call, an operator, an index or a text with values,
+// while a later part moves or changes it.
+Program order(borrow Random r) {
+    mut Program p = start("order");
+    need_helpers(borrow p);
+    need(borrow p, "String take(move String s) { return s; }");
+    need(borrow p, "int grow(borrow List<String> xs) { for (int k in 0..100) { (borrow xs).push(new String(\"more\")); } return 0; }");
+    need(borrow p, "int grow_text(borrow String s) { spoil_string(borrow s); return 0; }");
+    need(borrow p, "void both(ref str a, copy int b) { println(ref a); }");
+    need(borrow p, "void both_strings(ref String a, move String b) { println(ref a); }");
+    say(borrow p, "mut String text = new String(\"the text, long enough to live on the heap\");");
+    say(borrow p, "mut List<String> items = new List<String>();");
+    say(borrow p, "(borrow items).push(new String(\"an element, long enough to live on the heap\"));");
+    int which = pick_number(borrow r, 9);
+    p.family = format "order/{which}";
+    switch by which {
+        0 => { say(borrow p, "both((ref text).as_str(), grow_text(borrow text));"); }
+        1 => { say(borrow p, "both_strings(ref text, take(move text));"); }
+        2 => { say(borrow p, "both((ref items[0]).as_str(), grow(borrow items));"); }
+        3 => { say(borrow p, "items[grow(borrow items)] = new String(\"x\");"); }
+        4 => { say(borrow p, "show_str(ref format \"{(ref text).as_str()}{grow_text(borrow text)}\");"); }
+        5 => { say(borrow p, "(borrow items[0]).push_str(ref format \"{grow(borrow items)}\");"); }
+        6 => { say(borrow p, "mut List<str> views = new List<str>(); (borrow views).push(\"x\"); views[grow(borrow items)] = (ref items[0]).as_str(); show_str(ref views[0]);"); }
+        7 => { say(borrow p, "int n = (ref text).len() + grow_text(borrow text);"); }
+        default => { say(borrow p, "show_string(ref items[grow(borrow items)]);"); }
+    }
+    return p;
+}
+
+// The program of a seed: the family is picked first, then its parts.
+public Program generate(copy uint64 seed) {
+    mut Random r = new Random(copy seed);
+    switch by pick_number(borrow r, 24) {
+        22 => { return paths(borrow r); }
+        23 => { return order(borrow r); }
+        13 => { return generic_bodies(borrow r); }
+        14 => { return tasks(borrow r); }
+        0 => { return switched(borrow r); }
+        1 => { return dropped(borrow r); }
+        2 => { return tasks(borrow r); }
+        3 => { return copied(borrow r); }
+        4 => { return cells(borrow r); }
+        5 => { return module_level(borrow r); }
+        6 => { return closures(borrow r); }
+        7 => { return lifetimes(borrow r); }
+        8 => { return generics(borrow r); }
+        9 => { return iterated(borrow r); }
+        10 => { return outlived(borrow r); }
+        11 => { return returned(borrow r); }
+        12 => { return returned(borrow r); }
+        default => {}
+    }
+    return composed(borrow r);
+}

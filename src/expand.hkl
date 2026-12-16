@@ -20,6 +20,9 @@ private enum Value {
     bool Bool,
     char Char,
     String Str,
+    // A `ptr<T>` or an `extern function<...>` made of a whole number with `as`: the
+    // number, which is not taken as a number where one is asked for.
+    Wide Address,
     // It could not be worked out.
     Nothing,
 }
@@ -27,11 +30,19 @@ private enum Value {
 private Value same_value(ref Value value) {
     return switch by value {
         Value::Int found => Value::Int(copy found),
+        Value::Address found => Value::Address(copy found),
         Value::Float found => Value::Float(copy found),
         Value::Bool found => Value::Bool(copy found),
         Value::Char found => Value::Char(copy found),
         Value::Str found => Value::Str(new String(ref found)),
         Value::Nothing => Value::Nothing,
+    };
+}
+
+private bool is_address(ref Value value) {
+    return switch by value {
+        Value::Address found => true,
+        default => false,
     };
 }
 
@@ -372,20 +383,38 @@ private bool is_float_type(copy Prim prim) {
 
 // Checks that a value is one the declared type of a constant can hold.
 private Value fit(borrow Expander x, ref Value value, ref VarDecl decl) {
-    mut Prim prim = Prim::Void;
-    switch by decl.ty.kind {
-        TypeKind::Primitive found => { prim = copy found; }
-        default => {
-            fail(borrow x, "a constant is a number, a `bool`, a `char` or a `str`", copy decl.ty.span);
-            return Value::Nothing;
-        }
-    }
-    int bits = whole_bits(copy prim);
     mut Span span = copy decl.span;
     switch by decl.init {
         some init => { span = copy init.span; }
         none => {}
     }
+    // A `ptr<T>` or an `extern function<...>`: a whole number made one with `as`, which
+    // the type checker sees in the value. It is an address, so it fits 64 bits.
+    if is_pointer_type(ref decl.ty) {
+        switch by value {
+            Value::Address found => {
+                bool fits = found.hi == 0 && (!found.negative || found.lo <= 0x8000000000000000);
+                if !fits {
+                    String shown = wide_text(copy found);
+                    fail(borrow x, ref format "{shown} does not fit in an address, which has 64 bits", copy span);
+                    return Value::Nothing;
+                }
+                return Value::Address(copy found);
+            }
+            default => {}
+        }
+        fail(borrow x, "the value of a constant that is a `ptr<T>` or an `extern function<...>` is a whole number made one with `as`, as in `-1 as ptr<uint8>`, or `null<T>`", copy span);
+        return Value::Nothing;
+    }
+    mut Prim prim = Prim::Void;
+    switch by decl.ty.kind {
+        TypeKind::Primitive found => { prim = copy found; }
+        default => {
+            fail(borrow x, ref kinds_of_constants, copy decl.ty.span);
+            return Value::Nothing;
+        }
+    }
+    int bits = whole_bits(copy prim);
     str word = prim_word(copy prim);
     if bits > 0 {
         Wide lo = lowest(copy bits, is_signed(copy prim));
@@ -394,7 +423,7 @@ private Value fit(borrow Expander x, ref Value value, ref VarDecl decl) {
             Value::Int found => {
                 if wide_less(copy found, copy lo) || wide_less(copy hi, copy found) {
                     String shown = wide_text(copy found);
-                    fail(borrow x, ref format "{shown} does not fit in a `{word}`", copy span);
+                    fail(borrow x, ref unfit_message(ref shown, ref word, copy prim), copy span);
                     return Value::Nothing;
                 }
                 return Value::Int(copy found);
@@ -414,10 +443,36 @@ private Value fit(borrow Expander x, ref Value value, ref VarDecl decl) {
             default => {}
         }
     } else if is_float_type(copy prim) {
+        mut float number = 0.0;
+        mut String shown = new String("");
         switch by value {
-            Value::Int found => { return Value::Float(wide_to_float(copy found)); }
-            Value::Float found => { return Value::Float(copy found); }
+            Value::Int found => {
+                number = wide_to_float(copy found);
+                shown = wide_text(copy found);
+            }
+            Value::Float found => {
+                number = copy found;
+                shown = format "{number}";
+            }
             default => {}
+        }
+        if (ref shown).len() > 0 {
+            // A number nearer to infinity than to the largest number of the type does
+            // not fit it: from 2^128 - 2^103 on for a `float32`, from 65520 on for a
+            // `float16`, and infinity itself for a `float`.
+            float size = if number < 0.0 { -number; } else { copy number; };
+            bool too_large = if prim == Prim::Float32 {
+                size >= 340282356779733661637539395458142568448.0;
+            } else if prim == Prim::Float16 {
+                size >= 65520.0;
+            } else {
+                size > 1.7976931348623157e308;
+            };
+            if too_large {
+                fail(borrow x, ref unfit_message(ref shown, ref word, copy prim), copy span);
+                return Value::Nothing;
+            }
+            return Value::Float(copy number);
         }
     } else if prim == Prim::Bool {
         switch by value {
@@ -435,7 +490,7 @@ private Value fit(borrow Expander x, ref Value value, ref VarDecl decl) {
             default => {}
         }
     } else {
-        fail(borrow x, "a constant is a number, a `bool`, a `char` or a `str`", copy decl.ty.span);
+        fail(borrow x, ref kinds_of_constants, copy decl.ty.span);
         return Value::Nothing;
     }
     fail(borrow x, ref format "this value is not a `{word}`", copy span);
@@ -443,6 +498,25 @@ private Value fit(borrow Expander x, ref Value value, ref VarDecl decl) {
 }
 
 private const str unknown = "a constant must be known when the program is compiled: only literals, other constants, arithmetic and comparisons are allowed here";
+
+private const str kinds_of_constants = "a constant is a number, a `bool`, a `char`, a `str`, a `ptr<T>` or an `extern function<...>`";
+
+// Whether a type, with its aliases put in, is a `ptr<T>` or an `extern function<...>`.
+private bool is_pointer_type(ref Type ty) {
+    return switch by ty.kind {
+        TypeKind::Ptr inner => true,
+        TypeKind::Path path => (ref path.segments).len() == 1 && (ref path.segments[0]).equals("ExternFunction") && (ref path.generics).len() == 1,
+        default => false,
+    };
+}
+
+// Whether the type after `as` is a `ptr<T>` or an `extern function<...>`, also through
+// an alias.
+private bool casts_to_pointer(borrow Expander x, ref Type ty) {
+    mut Type real = deep ty;
+    expand_type(borrow x, borrow real);
+    return is_pointer_type(ref real);
+}
 
 // The name of the constant an expression is, or an empty text.
 private String const_name(ref Expander x, ref Expr expr) {
@@ -514,6 +588,10 @@ private Value eval(borrow Expander x, ref Expr expr) {
             if is_nothing(ref right) {
                 return Value::Nothing;
             }
+            if is_address(ref left) || is_address(ref right) {
+                fail(borrow x, "a `ptr<T>` or an `extern function<...>` is not worked out with in a constant: it is a whole number made one with `as`", copy span);
+                return Value::Nothing;
+            }
             Value result = combine(borrow x, copy op, ref left, ref right, copy span);
             if is_nothing(ref result) {
                 mut bool said = false;
@@ -572,10 +650,24 @@ private Value eval(borrow Expander x, ref Expr expr) {
                                 return Value::Int(wide_from_int(found as int));
                             }
                         }
+                        Value::Address found => {
+                            if whole {
+                                return Value::Int(copy found);
+                            }
+                        }
                         default => {}
                     }
                 }
-                default => {}
+                default => {
+                    // `-1 as ptr<uint8>`, `0 as Destructor`: an address.
+                    if casts_to_pointer(borrow x, ref ty) {
+                        switch by value {
+                            Value::Int found => { return Value::Address(copy found); }
+                            Value::Address found => { return Value::Address(copy found); }
+                            default => {}
+                        }
+                    }
+                }
             }
         }
         default => {}
@@ -715,6 +807,16 @@ private bool literal(borrow Expander x, ref str name, copy Span span, borrow Lis
         Value::Bool found => { (borrow out).push(new Expr(ExprKind::Bool(copy found), copy span)); }
         Value::Char found => { (borrow out).push(new Expr(ExprKind::Char(copy found), copy span)); }
         Value::Str found => { (borrow out).push(new Expr(ExprKind::Str(new String(ref found)), copy span)); }
+        // An address: its 64 bits as a whole number that is not negative, `-1` as
+        // the largest one, since what stands for it has one type for all its parts.
+        Value::Address found => {
+            mut uint64 bits = copy found.lo;
+            if found.negative && bits > 0 {
+                bits = (0xFFFFFFFFFFFFFFFF - bits) + 1;
+            }
+            Expr number = new Expr(ExprKind::Int(copy bits), copy span);
+            (borrow out).push(typed_number(ref x, copy at, move number, false, copy span));
+        }
         Value::Nothing => {}
     }
     return true;
@@ -1029,6 +1131,8 @@ private void head_of_path(borrow Expander x, borrow TypePath path, copy Span spa
 }
 
 private void expand_block(borrow Expander x, borrow Block block) {
+    // A variable hides a constant of its name until the end of its block.
+    int outer = (ref x.locals).len();
     for (int i in 0..(ref block.stmts).len()) {
         switch by borrow block.stmts[i] {
             Stmt::Let decl => {
@@ -1038,6 +1142,7 @@ private void expand_block(borrow Expander x, borrow Block block) {
             Stmt::Run value => { expand_expr(borrow x, borrow value); }
         }
     }
+    (borrow x.locals).truncate(copy outer);
 }
 
 private void expand_var(borrow Expander x, borrow VarDecl decl) {
@@ -1064,6 +1169,11 @@ private void expand_pattern(borrow Expander x, borrow Pattern pattern) {
             }
         }
         PatternKind::Literal literal => { expand_expr(borrow x, borrow literal); }
+        PatternKind::Tuple parts => {
+            for (int i in 0..(ref parts).len()) {
+                expand_pattern(borrow x, borrow parts[i]);
+            }
+        }
         PatternKind::Default => {}
         PatternKind::Binding name => {}
     }
@@ -1234,15 +1344,19 @@ private void expand_expr(borrow Expander x, borrow Expr expr) {
         ExprKind::For loop => {
             expand_type(borrow x, borrow loop.ty);
             expand_expr(borrow x, borrow loop.iter);
+            int outer = (ref x.locals).len();
             (borrow x.locals).push(new String(ref loop.name));
             expand_block(borrow x, borrow loop.body);
+            (borrow x.locals).truncate(copy outer);
         }
         ExprKind::Switch (subject, arms) => {
             expand_expr(borrow x, borrow subject);
             for (int i in 0..(ref arms).len()) {
                 expand_pattern(borrow x, borrow arms[i].pattern);
+                int outer = (ref x.locals).len();
                 local_pattern_names(ref arms[i].pattern, borrow x.locals);
                 expand_expr(borrow x, borrow arms[i].body);
+                (borrow x.locals).truncate(copy outer);
             }
         }
         ExprKind::Format parts => {
@@ -1259,10 +1373,21 @@ private void expand_expr(borrow Expander x, borrow Expr expr) {
             fail(borrow x, "`for field in self` belongs in an `auto` method of an interface", copy span);
         }
         ExprKind::Closure closure => {
+            expand_exprs(borrow x, borrow closure.captures);
+            // The closure sees its parameters, what it captures and the module level:
+            // a variable of the function around it that it does not capture hides
+            // no constant in it.
+            mut List<String> outer = replace(borrow x.locals, new List<String>());
+            for (int i in 0..(ref closure.captures).len()) {
+                switch by closure.captures[i].kind {
+                    ExprKind::Passed (passing, inner) => { local_name(ref inner, borrow x.locals); }
+                    default => {}
+                }
+            }
             expand_type(borrow x, borrow closure.ret.ty);
             expand_params(borrow x, borrow closure.params);
-            expand_exprs(borrow x, borrow closure.captures);
             expand_block(borrow x, borrow closure.body);
+            x.locals = move outer;
         }
         default => {}
     }
@@ -1297,7 +1422,7 @@ private ExprKind build_text(move List<FormatPart> given, copy Span span, ref str
     mut List<Expr> empty = new List<Expr>();
     (borrow empty).push(new Expr(ExprKind::Str(new String("")), placed(copy span, 1)));
     Expr made = new Expr(ExprKind::New(string_type(copy span), move empty), placed(copy span, 2));
-    (borrow stmts).push(Stmt::Let(new VarDecl(false, true, Storage::Auto, string_type(copy span), new String(ref name), move made, placed(copy span, 0))));
+    (borrow stmts).push(Stmt::Let(new VarDecl(false, true, Storage::Auto, string_type(copy span), new String(ref name), move made, placed(copy span, 0), none, false)));
     (borrow parts).reverse();
     while (ref parts).len() > 0 {
         mut List<Expr> args = new List<Expr>();
@@ -1342,7 +1467,7 @@ private ExprKind build_text(move List<FormatPart> given, copy Span span, ref str
                 (borrow fields).push(new Expr(ExprKind::Char(copy form.base), new Span(copy colon, colon + 9)));
                 mut List<String> segments = new List<String>();
                 (borrow segments).push(new String(ref form_name));
-                Type form_type = new Type(TypeKind::Path(new TypePath(move segments, new List<Type>())), new Span(copy colon, colon + 10));
+                Type form_type = new Type(TypeKind::Path(new TypePath(move segments, new List<Type>(), false)), new Span(copy colon, colon + 10));
                 Expr made_form = new Expr(ExprKind::New(move form_type, move fields), new Span(copy colon, colon + 11));
                 (borrow args).push(borrowed_text(ref name, copy span));
                 (borrow args).push(new Expr(ExprKind::Passed(Mode::Ref, heap move made_form), new Span(copy colon, colon + 12)));
@@ -1372,7 +1497,7 @@ private Span placed(copy Span span, copy int offset) {
 private Type string_type(copy Span span) {
     mut List<String> segments = new List<String>();
     (borrow segments).push(new String("String"));
-    return new Type(TypeKind::Path(new TypePath(move segments, new List<Type>())), placed(copy span, 0));
+    return new Type(TypeKind::Path(new TypePath(move segments, new List<Type>(), false)), placed(copy span, 0));
 }
 
 // The variable the text is built in.
@@ -1386,11 +1511,28 @@ private Expr borrowed_text(ref str name, copy Span span) {
     return new Expr(ExprKind::Passed(Mode::Borrow, heap text_var(ref name, copy span, 3)), placed(copy span, 4));
 }
 
+// The name of a lone variable, put on `out`.
+private void local_name(ref Expr expr, borrow List<String> out) {
+    switch by expr.kind {
+        ExprKind::Path segments => {
+            if (ref segments).len() == 1 {
+                (borrow out).push(new String(ref segments[0].name));
+            }
+        }
+        default => {}
+    }
+}
+
 // The names a pattern gives to parts of the value it matches.
 private void local_pattern_names(ref Pattern pattern, borrow List<String> out) {
     switch by pattern.kind {
         PatternKind::Binding name => { (borrow out).push(new String(ref name)); }
         PatternKind::Variant (path, parts) => {
+            for (int i in 0..(ref parts).len()) {
+                local_pattern_names(ref parts[i], borrow out);
+            }
+        }
+        PatternKind::Tuple parts => {
             for (int i in 0..(ref parts).len()) {
                 local_pattern_names(ref parts[i], borrow out);
             }
@@ -1521,6 +1663,9 @@ private type Shape {
     // An enum whose variants are numbers: its value may be none of them, when it
     // comes from C, so a `switch by` over it has a `default` arm.
     bool numbered;
+    // A `type` with `pack`: a field of it may be where no reference can point, so
+    // `field.value` is a copy of the field.
+    bool packed;
 }
 
 extend Shape with Deepcopy auto;
@@ -1555,14 +1700,14 @@ private Shape? shape_of(ref Module module, ref str name) {
             for (int i in 0..(ref decl.fields).len()) {
                 (borrow members).push(new String(ref decl.fields[i].name));
             }
-            return new Shape(false, new String(ref decl.name), move members, move carried, false);
+            return new Shape(false, new String(ref decl.name), move members, move carried, false, decl.pack > 0);
         }
         ItemKind::Enum decl => {
             for (int i in 0..(ref decl.variants).len()) {
                 (borrow members).push(new String(ref decl.variants[i].name));
                 (borrow carried).push((ref decl.variants[i].payload).len());
             }
-            return new Shape(true, new String(ref decl.name), move members, move carried, is_numbered(ref decl));
+            return new Shape(true, new String(ref decl.name), move members, move carried, is_numbered(ref decl), false);
         }
         default => {}
     }
@@ -1824,7 +1969,10 @@ extend FieldLooper with ExprVisitor {
             mut List<Stmt> stmts = new List<Stmt>();
             for (int i in 0..(ref self.shape.members).len()) {
                 String member = new String(ref self.shape.members[i]);
-                Expr place = new Expr(ExprKind::Field(heap itself(copy span), new String(ref member)), copy span);
+                mut Expr place = new Expr(ExprKind::Field(heap itself(copy span), new String(ref member)), copy span);
+                if self.shape.packed {
+                    place = new Expr(ExprKind::Passed(Mode::Copy, heap move place), copy span);
+                }
                 (borrow stmts).push(copy_for(borrow self, ref bodies[0], ref loop_var, move place, ref member, format "the field `{member}` of `{type_name}`", copy span));
             }
             expr.kind = ExprKind::Nested(new Block(move stmts, copy span));
@@ -1849,7 +1997,7 @@ extend FieldLooper with ExprVisitor {
             mut List<String> segments = new List<String>();
             (borrow segments).push(new String(ref self.shape.name));
             (borrow segments).push(new String(ref variant));
-            Pattern pattern = new Pattern(PatternKind::Variant(new TypePath(move segments, new List<Type>()), move parts), copy span);
+            Pattern pattern = new Pattern(PatternKind::Variant(new TypePath(move segments, new List<Type>(), false), move parts), copy span);
             Expr body = new Expr(ExprKind::Nested(new Block(move stmts, copy span)), copy span);
             (borrow arms).push(new Arm(move pattern, move body, copy span));
         }
@@ -1902,7 +2050,7 @@ extend Namer with ExprVisitor {
             mut List<String> path = new List<String>();
             (borrow path).push(new String(ref self.shape.name));
             (borrow path).push(new String(ref self.shape.members[i]));
-            Pattern pattern = new Pattern(PatternKind::Variant(new TypePath(move path, new List<Type>()), new List<Pattern>()), copy span);
+            Pattern pattern = new Pattern(PatternKind::Variant(new TypePath(move path, new List<Type>(), false), new List<Pattern>()), copy span);
             Expr body = new Expr(ExprKind::Str(new String(ref self.shape.members[i])), copy span);
             (borrow arms).push(new Arm(move pattern, move body, copy span));
         }

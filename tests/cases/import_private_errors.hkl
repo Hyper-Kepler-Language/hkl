@@ -1,0 +1,6 @@
+// An import is the file's own already: `private` says nothing on it.
+private import std::io;
+
+int main() {
+    return 0;
+}

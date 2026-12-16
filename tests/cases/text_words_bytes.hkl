@@ -1,0 +1,28 @@
+// `words` splits a text on any run of spaces, tabs and line breaks; `push_bytes`
+// adds bytes to a `String` as they are.
+import std::io;
+import std::list;
+import std::string;
+import std::text;
+
+int main() {
+    List<str> found = words("  one two\tthree\r\n\n four  ");
+    println(ref format "{found} ({(ref found).len()})");
+    println(ref format "{words("")} {words(" \t\n")} {words("alone")}");
+
+    mut String line = new String("ab");
+    (borrow line).push_bytes(ref [99, 100]);
+    (borrow line).push_bytes((ref "ef").as_bytes());
+    uint8[3] more = [103, 104, 105];
+    (borrow line).push_bytes(ref more);
+    List<uint8> empty = new List<uint8>();
+    (borrow line).push_bytes((ref empty).as_slice());
+    println(ref format "{line} ({(ref line).len()} bytes)");
+
+    // The bytes are not checked: a byte that is not UTF-8 is shown as U+FFFD by
+    // what reads characters.
+    mut String raw = new String("");
+    (borrow raw).push_bytes(ref [104, 255, 105]);
+    println(ref format "{(ref raw).len()} bytes, {char_count(ref raw)} characters");
+    return 0;
+}

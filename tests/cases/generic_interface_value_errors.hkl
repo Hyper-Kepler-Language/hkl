@@ -1,0 +1,32 @@
+// A generic interface is not the type of a value: no value fits a `heap<Seq<int>>`.
+// The message is where the type is written.
+import std::list;
+
+interface Seq<T> {
+    int size(ref self);
+}
+
+extend<T> List<T> with Seq<T> {
+    int size(ref self) {
+        return (ref self).len();
+    }
+}
+
+int count(ref heap<Seq<int>> items) {
+    return (ref *items).size();
+}
+
+int count_ref(ref Seq<int> items) {
+    return 0;
+}
+
+int fine<C: Seq<int>>(ref C items) {
+    return (ref items).size();
+}
+
+int main() {
+    mut List<int> list = new List<int>();
+    (borrow list).push(1);
+    heap<Seq<int>> boxed = heap move list;
+    return 0;
+}

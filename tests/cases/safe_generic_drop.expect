@@ -1,0 +1,11 @@
+check: 0
+tests/cases/safe_generic_drop.hkl: ok, 8 declarations
+--- messages
+--- run: 0
+moved away
+moved away and grown
+in a block
+another
+seen
+other grown
+--- messages

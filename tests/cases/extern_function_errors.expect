@@ -1,16 +1,16 @@
 check: 1
 --- messages
-tests/cases/extern_function_errors.hkl:6:5: error: a C function gives a number, a pointer or nothing, which C and hkl pass the same way: `String` is not one
+tests/cases/extern_function_errors.hkl:6:5: error: a C function gives a value that C has, or nothing: a number, a `bool`, a pointer, an enum with numbers, a C function or a struct of C; `String` is not one
    |
  6 |     extern function<String(copy int32)> gives_text;
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-tests/cases/extern_function_errors.hkl:7:5: error: the parameters of a C function are numbers and pointers passed with `copy`, which C and hkl pass the same way: `ref int32` is not one
+tests/cases/extern_function_errors.hkl:7:5: error: the parameters of a C function are values that C has, passed with `copy`: numbers, `bool`, pointers, enums with numbers, C functions and structs of C; `ref int32` is not one
    |
  7 |     extern function<void(ref int32)> takes_reference;
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-tests/cases/extern_function_errors.hkl:10:29: error: `takes_text` is called by C, so its parameters are numbers and pointers passed with `copy`, which C and hkl pass the same way: `text` is a `String`
+tests/cases/extern_function_errors.hkl:10:29: error: `takes_text` is called by C, which passes `text` as a struct of C, but C has no struct for `String`: `String` owns a resource, which C would not release
     |
  10 | extern "C" int32 takes_text(copy String text) {
     |                             ^^^^^^^^^^^^^^^^
@@ -20,12 +20,12 @@ tests/cases/extern_function_errors.hkl:10:29: error: a `String` owns a resource 
  10 | extern "C" int32 takes_text(copy String text) {
     |                             ^^^^^^^^^^^^^^^^
 
-tests/cases/extern_function_errors.hkl:14:12: error: `gives_text` is called by C, so it gives a number, a pointer or nothing, which C and hkl pass the same way: its result is a `String`
+tests/cases/extern_function_errors.hkl:14:12: error: `gives_text` is called by C, which takes its result as a struct of C, but C has no struct for `String`: `String` owns a resource, which C would not release
     |
  14 | extern "C" String gives_text(copy int32 value) {
     |            ^^^^^^
 
-tests/cases/extern_function_errors.hkl:18:34: error: `takes_reference` is called by C, so its parameters are numbers and pointers passed with `copy`, which C and hkl pass the same way: `value` is a `ref int32`
+tests/cases/extern_function_errors.hkl:18:34: error: `takes_reference` is called by C, so its parameters are values that C has, passed with `copy`: numbers, `bool`, pointers, enums with numbers, C functions and structs of C; `value` is a `ref int32`
     |
  18 | extern "C" int32 takes_reference(ref int32 value) {
     |                                  ^^^^^^^^^^^^^^^
@@ -70,7 +70,7 @@ tests/cases/extern_function_errors.hkl:46:47: error: turning `ptr<uint8>` into `
  46 |     extern function<int32(copy int32)> back = address as extern function<int32(copy int32)>;
     |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-tests/cases/extern_function_errors.hkl:47:27: error: `as` turns a C function as a value into a `ptr<...>` and back, not `extern function<int32(int32)>` into `int`
+tests/cases/extern_function_errors.hkl:47:27: error: `as` turns a C function as a value into a `ptr<...>` and back, and a whole number into one, not `extern function<int32(int32)>` into `int`
     |
  47 |     int number = unsafe { good as int; };
     |                           ^^^^^^^^^^^

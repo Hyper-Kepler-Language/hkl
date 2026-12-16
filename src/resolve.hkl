@@ -123,7 +123,8 @@ private type Resolver {
     // The names of the `for field in self` loops around the current point.
     List<String> field_vars;
     // True while resolving a `switch by` pattern, which never repeats generic
-    // arguments: the value being switched over decides them.
+    // arguments: the value being switched over decides them. Also for the type of a
+    // value built field by field, whose generic arguments may follow from its values.
     bool in_pattern;
     // Whether the current function has a `self` parameter.
     bool has_self;
@@ -159,6 +160,8 @@ private type Resolver {
     bool waiting;
     // The package of every file.
     List<int> file_packages;
+    // How a file of each package imports each file (see `Module.import_paths`).
+    List<List<String>> import_paths;
 }
 
 // Checks the names of a module.
@@ -186,7 +189,7 @@ public Resolved resolve(ref Module module) {
         new String(""), false, false, false, new List<String>(), false, false,
         false, new List<String>(), new List<String>(),
         new List<String>(), 0, new List<Cover>(), 0, new List<BlockMode>(),
-        move file_starts, move imports, move file_names, copy module.builtin_file, 0, new Map<String, Home>(), 0, new List<String>(), false, move file_packages);
+        move file_starts, move imports, move file_names, copy module.builtin_file, 0, new Map<String, Home>(), 0, new List<String>(), false, move file_packages, deep module.import_paths);
     collect(borrow r, ref module);
     for (int i in 0..(ref module.items).len()) {
         resolve_item(borrow r, ref module.items[i]);
@@ -625,6 +628,15 @@ private String out_of_reach(ref Resolver r, ref str name) {
     if file >= (ref r.file_names).len() {
         return format "`{shown}` is declared in a module this file does not import";
     }
+    // How this file's package imports the module, as loading the program found it.
+    int package = if r.current_file < (ref r.file_packages).len() { copy r.file_packages[r.current_file]; } else { -1; };
+    if file < (ref r.import_paths).len() && package >= 0 && package < (ref r.import_paths[file]).len() {
+        ref String import_path = ref r.import_paths[file][package];
+        if (ref import_path).len() == 0 {
+            return format "`{shown}` is declared in a package that this one does not depend on: name it under `[dependencies]` in its `hkl.toml` to import its modules";
+        }
+        return format "`{shown}` is declared in a module this file does not import: add `import {import_path};`";
+    }
     // The module as an import names it: without `.hkl`, with `::` between its parts.
     mut str path = (ref r.file_names[file]).as_str();
     while ends_with(ref path, ".hkl") {
@@ -854,6 +866,8 @@ private void resolve_function(borrow Resolver r, ref FnDecl decl) {
         some lifetime => { resolve_lifetime(borrow r, ref lifetime, copy decl.ret.ty.span); }
         none => {}
     }
+    // The parameters hide constants in the types of the function as well.
+    (borrow r.scopes).push(param_names(ref decl.params));
     resolve_moded_type(borrow r, copy decl.ret.passing, ref decl.ret.ty);
 
     mut List<String> scope = new List<String>();
@@ -880,10 +894,6 @@ private void resolve_function(borrow Resolver r, ref FnDecl decl) {
             }
             ParamKind::Named (ty, name) => {
                 resolve_moded_type(borrow r, copy param.passing, ref ty);
-                if value_of(ref r, ref name) == is_const && (ref out_of_reach(ref r, ref name)).len() == 0 {
-                    str constant = (ref name).as_str();
-                    fail(borrow r, ref format "`{constant}` is a constant: a parameter cannot have its name", copy param.span);
-                }
                 if has_name(ref r.type_params, ref name) {
                     str number = (ref name).as_str();
                     fail(borrow r, ref format "`{number}` is a number parameter: a parameter cannot have its name", copy param.span);
@@ -897,6 +907,7 @@ private void resolve_function(borrow Resolver r, ref FnDecl decl) {
             }
         }
     }
+    (borrow r.scopes).remove((ref r.scopes).len() - 1);
 
     // The live values of a routine are variables of it.
     switch by decl.as_routine {
@@ -1070,7 +1081,9 @@ private void resolve_type(borrow Resolver r, ref Type ty) {
                 Found::Interface => true,
                 default => false,
             };
-            if is_interface {
+            if is_interface && (ref path.generics).len() > 0 {
+                generic_interface_value(borrow r, ref path, copy ty.span);
+            } else if is_interface {
                 str name = (ref path.segments[0]).as_str();
                 fail(borrow r, ref format "`{name}` is an interface: a value of it is written `heap<{name}>`, `ref {name}` or `borrow {name}`; or use a generic parameter, like `<T: {name}>`", copy ty.span);
             }
@@ -1093,6 +1106,8 @@ private void resolve_type(borrow Resolver r, ref Type ty) {
                 // A number parameter of the code around it: known in every instance.
             } else if (ref unreachable).len() > 0 {
                 fail(borrow r, ref unreachable, copy ty.span);
+            } else if is_local(ref r, ref name) && value_of(ref r, ref name) == is_const {
+                fail(borrow r, ref format "the length of an array is a whole number or a constant, and `{name}` is a variable here, which hides the constant `{name}`", copy ty.span);
             } else if value_of(ref r, ref name) != is_const {
                 fail(borrow r, ref format "the length of an array is a whole number or a constant, and `{name}` is not a constant", copy ty.span);
             }
@@ -1164,6 +1179,8 @@ private void resolve_type(borrow Resolver r, ref Type ty) {
                 String unreachable = out_of_reach(ref r, ref name);
                 if (ref unreachable).len() > 0 {
                     fail(borrow r, ref unreachable, copy ty.span);
+                } else if is_local(ref r, ref name) && value_of(ref r, ref name) == is_const {
+                    fail(borrow r, ref format "a number as a generic argument is a whole number or a constant, and `{name}` is a variable here, which hides the constant `{name}`", copy ty.span);
                 } else if value_of(ref r, ref name) != is_const {
                     fail(borrow r, ref format "a number as a generic argument is a whole number or a constant, and `{name}` is not a constant", copy ty.span);
                 }
@@ -1177,12 +1194,52 @@ private void resolve_type(borrow Resolver r, ref Type ty) {
 private void resolve_pointee(borrow Resolver r, ref Type ty) {
     switch by ty.kind {
         TypeKind::Path path => {
-            lookup(borrow r, ref path, copy ty.span);
+            bool is_interface = switch by lookup(borrow r, ref path, copy ty.span) {
+                Found::Interface => true,
+                default => false,
+            };
+            // `heap<Seq<int>>`: a generic interface is not the type of a value.
+            if is_interface && (ref path.generics).len() > 0 {
+                generic_interface_value(borrow r, ref path, copy ty.span);
+            }
             return;
         }
         default => {}
     }
     resolve_type(borrow r, ref ty);
+}
+
+// A generic interface written where a value's type is: no value is of it, also not
+// behind a `heap`, `ref` or `borrow`.
+private void generic_interface_value(borrow Resolver r, ref TypePath path, copy Span span) {
+    mut String shown = new String("");
+    written_path(ref path, borrow shown);
+    fail(borrow r, ref format "`{shown}` is a generic interface, which is not the type of a value: use a generic parameter with it as its bound, like `<T: {shown}>`", copy span);
+}
+
+// A type as it is written, for a message: its name and its generic arguments, with
+// `...` for a part that is not a name or a built-in type.
+private void written_type(ref Type ty, borrow String out) {
+    switch by ty.kind {
+        TypeKind::Primitive prim => { (borrow out).push_str(prim_word(copy prim)); }
+        TypeKind::Path path => { written_path(ref path, borrow out); }
+        default => { (borrow out).push_str("..."); }
+    }
+}
+
+private void written_path(ref TypePath path, borrow String out) {
+    (borrow out).push_str(ref joined(ref path.segments));
+    if (ref path.generics).len() == 0 {
+        return;
+    }
+    (borrow out).push_str("<");
+    for (int i in 0..(ref path.generics).len()) {
+        if i > 0 {
+            (borrow out).push_str(", ");
+        }
+        written_type(ref path.generics[i], borrow out);
+    }
+    (borrow out).push_str(">");
 }
 
 // The type of a parameter or a result that is passed with a mode.
@@ -1225,13 +1282,23 @@ private bool is_local(ref Resolver r, ref str name) {
     return false;
 }
 
+// The names of some parameters. They hide a constant in the whole function or
+// closure, its types included.
+private List<String> param_names(ref List<Param> params) {
+    mut List<String> names = new List<String>();
+    for (int i in 0..(ref params).len()) {
+        switch by params[i].kind {
+            ParamKind::Named (ty, name) => { (borrow names).push(new String(ref name)); }
+            ParamKind::SelfParam => {}
+        }
+    }
+    return names;
+}
+
+// A variable may have the name of a constant, a module-level variable or a
+// function: where the variable can be seen, the name is the variable.
 private void declare_local(borrow Resolver r, ref str name, copy Span span) {
     if name == "_" {
-        return;
-    }
-    // A constant this file cannot see is no obstacle: the variable is all the name means here.
-    if value_of(ref r, ref name) == is_const && (ref out_of_reach(ref r, ref name)).len() == 0 {
-        fail(borrow r, ref format "`{name}` is a constant: a variable cannot have its name", copy span);
         return;
     }
     if has_name(ref r.type_params, ref name) {
@@ -1486,7 +1553,19 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
         ExprKind::MethodCall (receiver, name, method_generics, args) => {
             record(borrow r, ref receiver);
             if lacks_mode(ref r, ref receiver) {
-                fail(borrow r, "a variable must be passed with a mode: write `(ref x).method()` or `(borrow x).method()`", copy receiver.span);
+                // The variable as it is written, when it is a name.
+                mut String shown = new String("x");
+                switch by receiver.kind {
+                    ExprKind::Path segments => {
+                        if (ref segments).len() == 1 {
+                            shown = new String(ref segments[0].name);
+                        }
+                    }
+                    ExprKind::SelfValue => { shown = new String("self"); }
+                    default => {}
+                }
+                str call = if (ref args).len() == 0 { "()"; } else { "(...)"; };
+                fail(borrow r, ref format "a variable must be passed with a mode: write `(ref {shown}).{name}{call}` or `(borrow {shown}).{name}{call}`", copy receiver.span);
             }
             resolve_expr(borrow r, ref receiver, false);
             for (int i in 0..(ref method_generics).len()) {
@@ -1751,7 +1830,6 @@ private bool captures_by_move(ref Expr capture) {
 
 // `owning`: the closure is made with `heap`.
 private void resolve_closure(borrow Resolver r, ref Closure closure, copy bool owning) {
-    resolve_moded_type(borrow r, copy closure.ret.passing, ref closure.ret.ty);
     // The body sees its parameters and what it captures, nothing else of the
     // function around it.
     mut List<String> scope = new List<String>();
@@ -1782,15 +1860,21 @@ private void resolve_closure(borrow Resolver r, ref Closure closure, copy bool o
             (borrow scope).push(new String(ref name));
         }
     }
+    // The types of the closure see what its body sees: a variable of the function
+    // around it hides a constant there only if it is captured.
+    int outer_base = copy r.scope_base;
+    r.scope_base = (ref r.scopes).len();
+    mut List<String> seen = param_names(ref closure.params);
+    for (int i in 0..(ref scope).len()) {
+        (borrow seen).push(new String(ref scope[i]));
+    }
+    (borrow r.scopes).push(move seen);
+    resolve_moded_type(borrow r, copy closure.ret.passing, ref closure.ret.ty);
     for (int i in 0..(ref closure.params).len()) {
         ref Param param = ref closure.params[i];
         switch by param.kind {
             ParamKind::Named (ty, name) => {
                 resolve_moded_type(borrow r, copy param.passing, ref ty);
-                if value_of(ref r, ref name) == is_const && (ref out_of_reach(ref r, ref name)).len() == 0 {
-                    str constant = (ref name).as_str();
-                    fail(borrow r, ref format "`{constant}` is a constant: a parameter cannot have its name", copy param.span);
-                }
                 if has_name(ref r.type_params, ref name) {
                     str number = (ref name).as_str();
                     fail(borrow r, ref format "`{number}` is a number parameter: a parameter cannot have its name", copy param.span);
@@ -1805,6 +1889,8 @@ private void resolve_closure(borrow Resolver r, ref Closure closure, copy bool o
             default => {}
         }
     }
+    (borrow r.scopes).remove((ref r.scopes).len() - 1);
+    r.scope_base = copy outer_base;
     int reachable = (ref r.outer_locals).len();
     for (int i in r.scope_base..(ref r.scopes).len()) {
         for (int k in 0..(ref r.scopes[i]).len()) {
@@ -1842,7 +1928,11 @@ private void resolve_init(borrow Resolver r, ref Type ty, ref List<FieldInit> fi
     mut int index = -1;
     switch by ty.kind {
         TypeKind::Path path => {
-            switch by lookup(borrow r, ref path, copy ty.span) {
+            // The generic arguments may follow from the values, as in `new`.
+            r.in_pattern = true;
+            Found looked = lookup(borrow r, ref path, copy ty.span);
+            r.in_pattern = false;
+            switch by looked {
                 Found::Struct found => { index = copy found; }
                 Found::Missing => { return; }
                 default => {
@@ -1853,11 +1943,9 @@ private void resolve_init(borrow Resolver r, ref Type ty, ref List<FieldInit> fi
         }
         default => { return; }
     }
+    // Where a value may be built field by field, and which fields it may name, the
+    // type checker says: that depends on where the fields can be used.
     String name = new String(ref r.infos[index].name);
-    if !r.has_self_ty || r.self_ty != name {
-        fail(borrow r, ref format "`{name}` can only be built field by field inside `extend {name}`; use `new {name}(...)` here", copy span);
-    }
-
     mut List<String> declared = new List<String>();
     for (int i in 0..(ref r.infos[index].members).len()) {
         (borrow declared).push(new String(ref r.infos[index].members[i]));
@@ -2050,9 +2138,16 @@ private void resolve_pattern(borrow Resolver r, ref Pattern pattern) {
         PatternKind::Default => {}
         PatternKind::Binding name => {
             // A constant this file can see stands for its value (expand.hkl puts the
-            // value there); it is not a new name.
+            // value there); it is not a new name. Where a variable or a number
+            // parameter hides the constant, the name would be unclear.
             if value_of(ref r, ref name) == is_const && (ref out_of_reach(ref r, ref name)).len() == 0 {
-                return;
+                if is_local(ref r, ref name) {
+                    fail(borrow r, ref format "`{name}` is a variable here, which hides the constant `{name}`: in a pattern the name could mean either, so give the value another name", copy pattern.span);
+                    return;
+                }
+                if !has_name(ref r.type_params, ref name) {
+                    return;
+                }
             }
             declare_local(borrow r, ref name, copy pattern.span);
         }
@@ -2063,6 +2158,11 @@ private void resolve_pattern(borrow Resolver r, ref Pattern pattern) {
             }
         }
         PatternKind::Literal literal => { resolve_expr(borrow r, ref literal, false); }
+        PatternKind::Tuple parts => {
+            for (int i in 0..(ref parts).len()) {
+                resolve_pattern(borrow r, ref parts[i]);
+            }
+        }
         PatternKind::Variant (path, parts) => {
             r.in_pattern = true;
             Found found = lookup(borrow r, ref path, copy pattern.span);
@@ -2074,7 +2174,12 @@ private void resolve_pattern(borrow Resolver r, ref Pattern pattern) {
                     if named > 0 && named != carried {
                         String whole = joined(ref path.segments);
                         String carries = plural(copy carried, "value");
-                        fail(borrow r, ref format "`{whole}` carries {carries}, but {named} were named", copy pattern.span);
+                        if carried == 1 {
+                            // `Pair::Both (a, b)` for a variant that carries a tuple.
+                            fail(borrow r, ref format "`{whole}` carries {carries}, but {named} were named; if the value is a tuple, its parts are matched as `{whole} ((a, b))`", copy pattern.span);
+                        } else {
+                            fail(borrow r, ref format "`{whole}` carries {carries}, but {named} were named", copy pattern.span);
+                        }
                     }
                 }
                 // A type: the arm asks whether the value behind a value of an

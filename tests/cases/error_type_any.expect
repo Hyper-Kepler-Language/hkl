@@ -1,0 +1,9 @@
+check: 0
+tests/cases/error_type_any.hkl: ok, 7 declarations
+--- messages
+--- run: 0
+error 5
+ok 1
+8 true true
+4 true true true true
+--- messages

@@ -9,6 +9,7 @@
 //   hklc borrowed <file.hkl>  print what the borrow checker says about a program
 //   hklc ir <file.hkl>        print the LLVM IR of a program (also ir-all, ir-typed, ir-release, ir-debug)
 //   hklc ir --units <dir> <file.hkl>   write the LLVM IR of every unit into <dir>
+//   hklc bind <header.h> ...  a package of hkl made from the header of a C library (bind.hkl)
 //
 // `--target <system>` with any of them makes it the program for another system than
 // the one the compiler runs on: `hklc build --target x86_64-linux-gnu file.hkl`.
@@ -17,6 +18,7 @@
 // is expected. The standard library is part of the compiler; it is read from the
 // directory that `HKL_STD` names if there is one.
 
+import bind;
 import docs;
 import driver;
 import std::env;
@@ -29,6 +31,7 @@ import ast;
 import hex;
 import lexer;
 import load;
+import packages;
 import parser;
 import target;
 import token;
@@ -119,6 +122,10 @@ private void dump(ref List<Token> tokens, ref str src, ref str indent, borrow St
 }
 
 int! main(copy str[] args) {
+    // `bind` reads its own options.
+    if (ref args).len() >= 2 && args[1] == "bind" {
+        return bind_command(ref args);
+    }
     // The commands that work on a whole program.
     mut List<String> words = new List<String>();
     mut BuildKind kind = BuildKind::Plain;
@@ -131,8 +138,21 @@ int! main(copy str[] args) {
     mut bool header = false;
     // The text after `--target`, and whether one is still to come.
     mut bool wants_target = false;
+    // The same for `--sanitize`.
+    mut Sanitizer sanitizer = Sanitizer::None;
+    mut bool wants_sanitizer = false;
     for (int i in 1..(ref args).len()) {
-        if wants_target {
+        if wants_sanitizer {
+            wants_sanitizer = false;
+            switch by sanitizer_named(ref args[i]) {
+                some named => { sanitizer = copy named; }
+                none => {
+                    str given = copy args[i];
+                    eprintln(ref format "`--sanitize {given}` names no sanitizer this knows: there are `--sanitize address` and `--sanitize thread`");
+                    return 2;
+                }
+            }
+        } else if wants_target {
             wants_target = false;
             if !set_target(ref args[i]) {
                 str given = copy args[i];
@@ -141,6 +161,8 @@ int! main(copy str[] args) {
             }
         } else if args[i] == "--target" {
             wants_target = true;
+        } else if args[i] == "--sanitize" {
+            wants_sanitizer = true;
         } else if args[i] == "--debug" {
             debug = true;
         } else if args[i] == "--release" {
@@ -165,6 +187,10 @@ int! main(copy str[] args) {
         eprintln("`--target` needs the system to build for after it, as in `--target x86_64-linux-gnu`");
         return 2;
     }
+    if wants_sanitizer {
+        eprintln("`--sanitize` needs the sanitizer after it, as in `--sanitize address`");
+        return 2;
+    }
     if debug {
         kind = BuildKind::Debug;
     } else if release {
@@ -175,9 +201,9 @@ int! main(copy str[] args) {
         some named => { shared_libc = false; }
         none => {}
     }
-    BuildSetup setup = new BuildSetup(copy kind, copy shared_libc, copy keep, copy no_cache, copy verbose, copy header);
+    BuildSetup setup = new BuildSetup(copy kind, copy shared_libc, copy keep, copy no_cache, copy verbose, copy header, copy sanitizer);
     if (ref words).len() == 2 && (ref words[0]).equals("check") {
-        return check_command(ref words[1]);
+        return check_command(ref words[1], ref setup);
     }
     if (ref words).len() == 2 && (ref words[0]).equals("emit-llvm") {
         return emit_command(ref words[1], ref setup);
@@ -209,6 +235,12 @@ int! main(copy str[] args) {
     if (ref words).len() == 2 && (ref words[0]).equals("cache") && (ref words[1]).equals("clear") {
         return cache_command(true);
     }
+    if (ref words).len() == 1 && (ref words[0]).equals("update") {
+        return update_command("");
+    }
+    if (ref words).len() == 2 && (ref words[0]).equals("update") {
+        return update_command(ref words[1]);
+    }
     if (ref words).len() == 4 && (ref words[0]).equals("ir") && (ref words[1]).equals("--units") {
         return units_command(ref words[3], ref words[2], ref setup);
     }
@@ -228,7 +260,9 @@ int! main(copy str[] args) {
         eprintln("       hklc run <file.hkl>");
         eprintln("       hklc test [<file.hkl> or <directory>]   (the files whose names end in _test.hkl)");
         eprintln("       hklc doc <std, file.hkl or directory> [-o <directory>]   (the reference, from the comments)");
+        eprintln("       hklc bind <header.h> [--link <library>] [--name <package>] [-o <directory>] [-I <dir>] [-D <macro>] [--include-all] [--check]");
         eprintln("       hklc cache [clear]");
+        eprintln("       hklc update [<name>]   (the newest versions of the packages taken with git, into hkl.lock)");
         eprintln("       hklc tokens <file.hkl>");
         eprintln("       hklc tree <file.hkl>");
         eprintln("       hklc linked <file.hkl>");
@@ -239,6 +273,7 @@ int! main(copy str[] args) {
         eprintln("       hklc ir <file.hkl>");
         eprintln("       hklc ir --units <dir> <file.hkl>");
         eprintln("       --target <system> builds for another system, as in --target x86_64-linux-gnu");
+        eprintln("       --sanitize address (or thread) builds, runs or tests the program with a sanitizer of clang (build, run, test)");
         eprintln("       --no-info leaves out the infos: what the compiler did where the program left it open");
         return 2;
     }

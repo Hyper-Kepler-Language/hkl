@@ -1,0 +1,26 @@
+// The package `shapes`: types whose fields other packages may not all use.
+
+public type Rect {
+    public int w;
+    int h;
+}
+
+public type Secret {
+    public int shown;
+    private int hidden;
+}
+
+// A constructor of its own keeps something true: it is the only way in.
+public type Sorted {
+    public int low;
+    public int high;
+}
+
+extend Sorted {
+    public Sorted new(copy int a, copy int b) {
+        if a < b {
+            return Sorted { low = copy a; high = copy b; };
+        }
+        return Sorted { low = copy b; high = copy a; };
+    }
+}

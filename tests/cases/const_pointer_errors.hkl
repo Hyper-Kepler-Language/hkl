@@ -1,0 +1,14 @@
+// Constants that are a `ptr<T>` or an `extern function<...>` are made of a whole
+// number with `as`, and are no number themselves.
+type Destructor = extern function<void(copy ptr<uint8>)>;
+
+const ptr<uint8> plain = 5;
+const int number = -1 as ptr<uint8>;
+const ptr<uint8> moved = (-1 as ptr<uint8>) + 1;
+const ptr<uint8> too_far = -0xFFFFFFFFFFFFFFFF as ptr<uint8>;
+const ptr<uint8> address = 16 as ptr<uint8>;
+type Grid = int[address];
+
+int main() {
+    return 0;
+}

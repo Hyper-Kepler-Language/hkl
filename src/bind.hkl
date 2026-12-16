@@ -1,0 +1,666 @@
+// `hklc bind`: a package of hkl made from the header of a C library.
+//
+//   hklc bind <header.h> [--link <library>]... [--name <package>] [-o <directory>]
+//             [-I <directory>]... [-D <macro>[=<value>]]... [--target <system>]
+//             [--include-all] [--check]
+//
+// It writes the raw layer: `raw.hkl`, every declaration of the header as hkl declares
+// it, made again each time the command runs. The safe layer, `lib.hkl`, is written by
+// hand; the command writes it only if there is none, as a start that imports `raw`,
+// and never changes it after that. `hkl.toml` too is written only if there is none.
+//
+// The header is read by clang, the C compiler every hkl program is built with (or
+// what `HKL_CC` names), three times:
+//
+// 1. `clang -E -dD`: the macros, and which file is a header of the system;
+// 2. `clang -Xclang -ast-dump=json`: the declarations;
+// 3. the same for a small C file that includes the header and asks clang for what
+//    the header does not say in words: the size, alignment and field offsets of
+//    every struct, and the value of every macro that is a number, a text or a number
+//    made a pointer.
+//
+// See "Binding a C library" in SPEC.md.
+
+import std::env;
+import std::fs;
+import std::io;
+import std::json;
+import std::list;
+import std::map;
+import std::process;
+import std::string;
+import std::text;
+import bind_read;
+import bind_write;
+import driver;
+import target;
+
+// What the command was asked to do.
+private type BindOptions {
+    String header;
+    List<String> links;
+    String name;
+    String out_dir;
+    // The words for clang: `-I`, `-D` and `-target`, as they were given.
+    List<String> c_words;
+    bool include_all;
+    bool check;
+    bool has_target;
+    // The command line, for the head of raw.hkl.
+    String command;
+}
+
+private void bind_usage() {
+    eprintln("usage: hklc bind <header.h> [--link <library>]... [--name <package>] [-o <directory>]");
+    eprintln("                 [-I <directory>]... [-D <macro>[=<value>]]... [--target <system>]");
+    eprintln("                 [--include-all] [--check]");
+}
+
+// The name of the package, from the name of the header: small letters, digits and `_`.
+private String package_name(ref str header) {
+    str stem = path_stem(ref header);
+    mut String out = new String("");
+    for (int i in 0..(ref stem).len()) {
+        uint8 b = (ref stem).byte(copy i);
+        if b >= 'A' && b <= 'Z' {
+            (borrow out).push_byte(b + 32);
+        } else if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' {
+            (borrow out).push_byte(copy b);
+        } else {
+            (borrow out).push_byte('_');
+        }
+    }
+    str made = (ref out).as_str();
+    if (ref made).len() == 0 || !((ref made).byte(0) >= 'a' && (ref made).byte(0) <= 'z') {
+        return format "c_{out}";
+    }
+    return out;
+}
+
+// Whether a package can have this name: a module of hkl, a small letter first, then
+// small letters, digits and `_`.
+private bool good_package_name(ref str name) {
+    if (ref name).len() == 0 || !((ref name).byte(0) >= 'a' && (ref name).byte(0) <= 'z') {
+        return false;
+    }
+    for (int i in 0..(ref name).len()) {
+        uint8 b = (ref name).byte(copy i);
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_') {
+            return false;
+        }
+    }
+    return !reserved_word(ref name);
+}
+
+// Runs a command, its output into `out` and its error output into `err`; gives its
+// exit code.
+private int run_into(ref List<String> words, ref str out, ref str err) {
+    String to_out = quoted(ref out);
+    String to_err = quoted(ref err);
+    return run_words(ref words, ref format " > {to_out} 2> {to_err}");
+}
+
+private String read_or_empty(ref str path) {
+    switch by read_file(ref path) {
+        ok text => { return text; }
+        error why => {}
+    }
+    return new String("");
+}
+
+// The first line of a text.
+private str first_line(ref str text) {
+    switch by find(ref text, "\n") {
+        some at => { return trim(text[0..at]); }
+        none => {}
+    }
+    return trim(ref text);
+}
+
+// The path of the header, whole: as the file that includes it names it.
+private String whole_path(ref str path) {
+    mut String out = new String(ref path);
+    if !path_is_absolute(ref path) {
+        switch by current_dir() {
+            ok dir => { out = path_join((ref dir).as_str(), ref path); }
+            error why => {}
+        }
+    }
+    mut String forward = new String("");
+    String normal_text = path_normalize((ref out).as_str());
+    str normal = (ref normal_text).as_str();
+    for (int i in 0..(ref normal).len()) {
+        uint8 b = (ref normal).byte(copy i);
+        (borrow forward).push_byte(if b == '\\' { '/' as uint8; } else { b; });
+    }
+    return forward;
+}
+
+// Reads the options; `none` after saying what is wrong.
+private BindOptions? bind_options(ref str[] args) {
+    mut BindOptions o = new BindOptions(new String(""), new List<String>(), new String(""), new String(""), new List<String>(), false, false, false, new String("hklc bind"));
+    mut int i = 2;
+    while i < (ref args).len() {
+        str word = copy args[i];
+        String shown = quoted(ref word);
+        (borrow o.command).push_str(" ");
+        (borrow o.command).push_str(ref shown);
+        bool takes_value = word == "--link" || word == "--name" || word == "-o" || word == "-I" || word == "-D" || word == "--target";
+        if takes_value {
+            if i + 1 >= (ref args).len() {
+                eprintln(ref format "`{word}` needs a value after it");
+                return none;
+            }
+            str value = copy args[i + 1];
+            String shown_value = quoted(ref value);
+            (borrow o.command).push_str(" ");
+            (borrow o.command).push_str(ref shown_value);
+            i += 2;
+            if word == "--link" {
+                (borrow o.links).push(new String(ref value));
+            } else if word == "--name" {
+                o.name = new String(ref value);
+            } else if word == "-o" {
+                o.out_dir = new String(ref value);
+            } else if word == "--target" {
+                if !set_target(ref value) {
+                    eprintln(ref format "`--target {value}` names no system this knows: the text has to say `windows`, `linux` or `macos`, as in `x86_64-linux-gnu`");
+                    return none;
+                }
+                o.has_target = true;
+                (borrow o.c_words).push(new String("-target"));
+                (borrow o.c_words).push(new String(ref value));
+            } else {
+                (borrow o.c_words).push(new String(ref word));
+                (borrow o.c_words).push(new String(ref value));
+            }
+            continue;
+        }
+        i += 1;
+        if word == "--include-all" {
+            o.include_all = true;
+        } else if word == "--check" {
+            o.check = true;
+        } else if (starts_with(ref word, "-I") || starts_with(ref word, "-D")) && (ref word).len() > 2 {
+            (borrow o.c_words).push(new String(ref word));
+        } else if starts_with(ref word, "-") {
+            eprintln(ref format "`hklc bind` does not know `{word}`");
+            bind_usage();
+            return none;
+        } else if (ref o.header).len() == 0 {
+            o.header = new String(ref word);
+        } else {
+            eprintln(ref format "one header at a time: `{word}` is a second one");
+            bind_usage();
+            return none;
+        }
+    }
+    if (ref o.header).len() == 0 {
+        bind_usage();
+        return none;
+    }
+    if (ref o.name).len() == 0 {
+        o.name = package_name((ref o.header).as_str());
+    }
+    if !good_package_name((ref o.name).as_str()) {
+        String name = deep o.name;
+        eprintln(ref format "`{name}` cannot be the name of a package: it is the name of a module, so it starts with a small letter and has small letters, digits and `_`; give another with `--name`");
+        return none;
+    }
+    if (ref o.out_dir).len() == 0 {
+        o.out_dir = deep o.name;
+    }
+    return o;
+}
+
+// `hklc bind ...`; `args` is the whole command line.
+public int bind_command(ref str[] args) {
+    BindOptions o = switch by bind_options(ref args) {
+        some given => given,
+        none => { return 2; },
+    };
+    str header = (ref o.header).as_str();
+    if !is_file(ref header) {
+        eprintln(ref format "{header}: there is no such file");
+        return 1;
+    }
+    if o.check && o.has_target {
+        eprintln("`--check` runs what it builds, so it checks for the system it runs on: leave out `--target`, or check on that system");
+        return 2;
+    }
+    String whole = whole_path(ref header);
+    mut List<String> clang = c_compiler();
+    for (String word in ref o.c_words) {
+        (borrow clang).push(deep word);
+    }
+    mut List<String> temporary = new List<String>();
+    String probe = temp_path("bind.c");
+    String out_path = temp_path("bind-out.txt");
+    String err_path = temp_path("bind-err.txt");
+    (borrow temporary).push(deep probe);
+    (borrow temporary).push(deep out_path);
+    (borrow temporary).push(deep err_path);
+    int code = bind_with(ref o, ref clang, (ref whole).as_str(), (ref probe).as_str(), (ref out_path).as_str(), (ref err_path).as_str());
+    for (String path in ref temporary) {
+        remove_file(ref path);
+    }
+    return code;
+}
+
+// Runs clang with `tail` after its words; gives what it printed, or `none` after
+// showing what it said on its error output, if it failed and `must_work`.
+private String? clang_output(ref List<String> clang, ref str[] tail, ref str out_path, ref str err_path, copy bool must_work) {
+    mut List<String> words = deep clang;
+    for (str word in ref tail) {
+        (borrow words).push(new String(ref word));
+    }
+    int code = run_into(ref words, ref out_path, ref err_path);
+    if code != 0 && must_work {
+        String said = read_or_empty(ref err_path);
+        eprint(ref said);
+        String line = command_line(ref words, "");
+        eprintln(ref format "hklc bind: clang failed: {line}");
+        return none;
+    }
+    String text = read_or_empty(ref out_path);
+    return text;
+}
+
+private int bind_with(ref BindOptions o, ref List<String> clang, ref str whole, ref str probe, ref str out_path, ref str err_path) {
+    // What clang says about itself and the target.
+    String version_said = switch by clang_output(ref clang, ["--version"], ref out_path, ref err_path, true) {
+        some text => text,
+        none => { return 1; },
+    };
+    String triple_said = switch by clang_output(ref clang, ["-print-target-triple"], ref out_path, ref err_path, true) {
+        some text => text,
+        none => { return 1; },
+    };
+    str version = first_line((ref version_said).as_str());
+    str triple = first_line((ref triple_said).as_str());
+    String include = format "#include \"{whole}\"\n\nenum hkl_bind_target {{ hkl_bind_char_signed = ((char)-1 < 0), hkl_bind_long = sizeof(long), hkl_bind_long_double = sizeof(long double), hkl_bind_pointer = sizeof(void *) }};\n";
+    switch by write_file(ref probe, ref include) {
+        ok => {}
+        error why => {
+            eprintln(ref format "hklc bind: cannot write {probe}");
+            return 1;
+        }
+    }
+    mut Bind b = new_bind();
+    b.include_all = copy o.include_all;
+    b.probe_file = new String(ref probe);
+    // 1. The macros, and which files are the system's.
+    String preprocessed = switch by clang_output(ref clang, ["-E", "-dD", "-w", probe], ref out_path, ref err_path, true) {
+        some text => text,
+        none => { return 1; },
+    };
+    read_preprocessed(borrow b, (ref preprocessed).as_str());
+    // 2. The declarations.
+    String dump = switch by clang_output(ref clang, ["-Xclang", "-ast-dump=json", "-fsyntax-only", "-w", probe], ref out_path, ref err_path, true) {
+        some text => text,
+        none => { return 1; },
+    };
+    if !read_dump(borrow b, (ref dump).as_str()) {
+        return 1;
+    }
+    if b.pointer_size != 8 {
+        eprintln(ref format "hklc bind: the target has pointers of {b.pointer_size} bytes; hkl is for targets of 64 bits");
+        return 1;
+    }
+    mark_needs(borrow b);
+    mut Out out = new_out(ref b);
+    give_names(borrow b, borrow out);
+    // 3. What only clang can work out.
+    String asking = probe_text(borrow b, borrow out, ref whole);
+    switch by write_file(ref probe, ref asking) {
+        ok => {}
+        error why => {
+            eprintln(ref format "hklc bind: cannot write {probe}");
+            return 1;
+        }
+    }
+    String answers = switch by clang_output(ref clang, ["-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter=hkl_bind_", "-fsyntax-only", "-ferror-limit=0", "-w", probe], ref out_path, ref err_path, false) {
+        some text => text,
+        none => { return 1; },
+    };
+    read_answers(borrow out, (ref answers).as_str());
+    // raw.hkl.
+    String name = deep o.name;
+    String command = deep o.command;
+    mut String head = format "// The raw layer of the package `{name}`: what {path_name(ref whole)} declares, as hkl\n";
+    (borrow head).push_str("// declares it. Written by `hklc bind`: do not change it, run the command again.\n");
+    (borrow head).push_str("// What programs use is the safe layer, lib.hkl, which is written by hand.\n//\n");
+    (borrow head).push_str(ref format "//   {command}\n//\n");
+    (borrow head).push_str(ref format "// C compiler: {version}\n");
+    push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign, the type of an enum and the layout of structs differ between systems, so another one gets raw.hkl made for it (`--target`).");
+    mut List<CheckLine> checks = new List<CheckLine>();
+    mut List<String> left_out = new List<String>();
+    String raw = write_raw(borrow b, borrow out, ref head, borrow checks, borrow left_out);
+    str dir = (ref o.out_dir).as_str();
+    switch by create_dir_all(ref dir) {
+        ok => {}
+        error why => {
+            eprintln(ref format "hklc bind: cannot make the directory {dir}");
+            return 1;
+        }
+    }
+    String raw_path = path_join(ref dir, "raw.hkl");
+    if !write_text(ref raw_path, ref raw) {
+        return 1;
+    }
+    mut List<String> written = new List<String>();
+    (borrow written).push(deep raw_path);
+    String lib_path = path_join(ref dir, "lib.hkl");
+    if !exists(ref lib_path) {
+        mut String lib = format "// The package `{name}`: the safe layer over the C library, what programs use.\n";
+        (borrow lib).push_str("//\n");
+        (borrow lib).push_str("// It is written by hand. The C declarations are in raw.hkl, which `hklc bind`\n");
+        (borrow lib).push_str("// made; their calls need `unsafe`. Here they get types that keep what C asks\n");
+        (borrow lib).push_str("// for: who owns what, how long a pointer is good, which number means a failure.\n");
+        (borrow lib).push_str("// `hklc bind` wrote this start and never changes the file again.\n\n");
+        (borrow lib).push_str("import raw;\n");
+        if !write_text(ref lib_path, ref lib) {
+            return 1;
+        }
+        (borrow written).push(deep lib_path);
+    }
+    String toml_path = path_join(ref dir, "hkl.toml");
+    if !exists(ref toml_path) {
+        mut String toml = format "[package]\nname = \"{name}\"\n";
+        if (ref o.links).len() > 0 {
+            (borrow toml).push_str("\n[link]\nlibraries = [");
+            for (int i in 0..(ref o.links).len()) {
+                if i > 0 {
+                    (borrow toml).push_str(", ");
+                }
+                String link = deep o.links[i];
+                (borrow toml).push_str(ref format "\"{link}\"");
+            }
+            (borrow toml).push_str("]\n");
+        }
+        if !write_text(ref toml_path, ref toml) {
+            return 1;
+        }
+        (borrow written).push(deep toml_path);
+    }
+    for (String path in ref written) {
+        println(ref format "wrote {path}");
+    }
+    print_counts(ref raw, ref left_out, ref b);
+    if o.check {
+        return check_layouts(ref o, ref clang, ref whole, ref raw_path, ref checks);
+    }
+    return 0;
+}
+
+private bool write_text(ref str path, ref str text) {
+    switch by write_file(ref path, ref text) {
+        ok => { return true; }
+        error why => {
+            eprintln(ref format "hklc bind: cannot write {path}");
+            return false;
+        }
+    }
+    return false;
+}
+
+// How many of each were written, counted in the text.
+private void print_counts(ref str raw, ref List<String> left_out, ref Bind b) {
+    mut int functions = 0;
+    mut int variables = 0;
+    mut int types = 0;
+    mut int constants = 0;
+    mut int addresses = 0;
+    mut bool in_block = false;
+    mut bool in_variables = false;
+    for (str line in ref lines(ref raw)) {
+        if starts_with(ref line, "public type ") {
+            types += 1;
+        } else if starts_with(ref line, "public const ") {
+            constants += 1;
+            if contains(ref line, " as ") {
+                addresses += 1;
+            }
+        } else if starts_with(ref line, "// ----- variables -----") {
+            in_variables = true;
+        } else if starts_with(ref line, "public extern \"C\" {") {
+            in_block = true;
+        } else if in_block && starts_with(ref line, "}") {
+            in_block = false;
+        } else if in_block && starts_with(ref line, "    ") && !starts_with(ref line, "    //") {
+            if in_variables {
+                variables += 1;
+            } else {
+                functions += 1;
+            }
+        }
+    }
+    println(ref format "{functions} functions, {variables} variables, {types} types, {constants} constants ({addresses} of them pointers)");
+    int skipped = (ref left_out).len();
+    int macros = (ref b.macro_functions).len();
+    if skipped + macros > 0 {
+        println(ref format "left out, as the end of raw.hkl says: {skipped} declarations, {macros} macros with arguments");
+    }
+}
+
+// Reads the declarations of the dump, item by item: only those that are needed are
+// read as JSON.
+private bool read_dump(borrow Bind b, ref str dump) {
+    mut List<int> starts = new List<int>();
+    mut List<int> ends = new List<int>();
+    json_items(ref dump, borrow starts, borrow ends);
+    if (ref starts).len() == 0 {
+        eprintln("hklc bind: clang gave no declarations");
+        return false;
+    }
+    mut String file = new String("");
+    for (int i in 0..(ref starts).len()) {
+        int start = copy starts[i];
+        int end = copy ends[i];
+        mut int loc_start = 0;
+        mut int loc_end = 0;
+        location_of(ref dump, copy start, borrow loc_start, borrow loc_end);
+        if loc_end > loc_start {
+            file = follow_files(ref dump, copy loc_start, copy loc_end, (ref file).as_str());
+        }
+        String item_file = deep file;
+        file = follow_files(ref dump, copy loc_end, copy end, (ref file).as_str());
+        String kind = kind_at(ref dump, copy start, copy end);
+        bool own = own_file(ref b, (ref item_file).as_str());
+        bool probe = (ref item_file).equals((ref b.probe_file).as_str());
+        if !wanted_kind((ref kind).as_str(), copy own) && !probe {
+            continue;
+        }
+        switch by json_parse(dump[start..end]) {
+            some node => {
+                if probe {
+                    read_target(borrow b, ref node);
+                } else {
+                    read_item(borrow b, ref node, (ref item_file).as_str());
+                }
+            }
+            none => {
+                // Deeper than the reader of JSON goes: a long expression in the body of
+                // a function of the header.
+            }
+        }
+    }
+    return true;
+}
+
+// What the probe asks about the target: whether `char` has a sign, the sizes of `long`,
+// `long double` and pointers.
+private void read_target(borrow Bind b, ref JsonValue node) {
+    if json_text(json_get(ref node, "name")) != "hkl_bind_target" {
+        return;
+    }
+    ref JsonValue inner = json_get(ref node, "inner");
+    for (int i in 0..json_len(ref inner)) {
+        ref JsonValue item = json_item(ref inner, copy i);
+        mut String value = new String("");
+        mut String value_type = new String("");
+        constant_value(ref item, borrow value, borrow value_type);
+        int n = switch by parse_int((ref value).as_str()) {
+            some v => v,
+            none => -1,
+        };
+        str name = json_text(json_get(ref item, "name"));
+        if name == "hkl_bind_char_signed" {
+            b.char_signed = n == 1;
+        } else if name == "hkl_bind_long" {
+            b.long_size = copy n;
+        } else if name == "hkl_bind_long_double" {
+            b.long_double_size = copy n;
+        } else if name == "hkl_bind_pointer" {
+            b.pointer_size = copy n;
+        }
+    }
+}
+
+private void read_answers(borrow Out out, ref str text) {
+    mut List<int> starts = new List<int>();
+    mut List<int> ends = new List<int>();
+    json_items(ref text, borrow starts, borrow ends);
+    for (int i in 0..(ref starts).len()) {
+        switch by json_parse(text[starts[i]..ends[i]]) {
+            some node => { read_probe(borrow out, ref node); }
+            none => {}
+        }
+    }
+}
+
+// ----- --check -----
+
+// Builds a program of hkl that prints the layout of every struct of raw.hkl and a
+// program of C that prints what C says, runs both and compares them. A difference is
+// an error that names the struct and the field.
+private int check_layouts(ref BindOptions o, ref List<String> clang, ref str whole, ref str raw_path, ref List<CheckLine> checks) {
+    String dir = temp_path("bind-check");
+    switch by create_dir_all(ref dir) {
+        ok => {}
+        error why => {
+            eprintln(ref format "hklc bind: cannot make the directory {dir}");
+            return 1;
+        }
+    }
+    int code = check_in((ref dir).as_str(), ref clang, ref whole, ref raw_path, ref checks);
+    switch by remove_dir_all(ref dir) {
+        ok => {}
+        error why => {}
+    }
+    return code;
+}
+
+private int check_in(ref str dir, ref List<String> clang, ref str whole, ref str raw_path, ref List<CheckLine> checks) {
+    String raw = read_or_empty(ref raw_path);
+    mut String program = new String("// Prints the layout of every struct of raw.hkl, as hkl lays it out.\n\nimport std::io;\nimport std::memory;\nimport std::string;\nimport raw;\n\n");
+    mut String c = format "#include \"{whole}\"\n#include <stdio.h>\n\nint main(void) {{\n";
+    mut String calls = new String("");
+    for (int i in 0..(ref checks).len()) {
+        String name = deep checks[i].name;
+        String value = deep checks[i].value;
+        String at = deep checks[i].at;
+        (borrow program).push_str(ref format "private void check{i}() {{\n    {name} {value} = zeroed();\n    int {at} = address_of(ref {value});\n    println(ref format \"{name}");
+        mut String pattern = new String(ref name);
+        mut String values = new String("");
+        for (int k in 0..(ref checks[i].hkl).len()) {
+            String h = deep checks[i].hkl[k];
+            (borrow program).push_str(ref format " {{{h}}}");
+            if (ref checks[i].c[k]).len() == 0 {
+                (borrow pattern).push_str(" ?");
+            } else {
+                String e = deep checks[i].c[k];
+                (borrow pattern).push_str(" %d");
+                (borrow values).push_str(ref format ", (int)({e})");
+            }
+        }
+        (borrow program).push_str("\");\n}\n\n");
+        (borrow calls).push_str(ref format "    check{i}();\n");
+        (borrow c).push_str(ref format "    printf(\"{pattern}\\n\"{values});\n");
+    }
+    (borrow program).push_str("int main() {\n");
+    (borrow program).push_str(ref calls);
+    (borrow program).push_str("    return 0;\n}\n");
+    (borrow c).push_str("    return 0;\n}\n");
+    String raw_copy = path_join(ref dir, "raw.hkl");
+    String main_path = path_join(ref dir, "main.hkl");
+    String toml_path = path_join(ref dir, "hkl.toml");
+    String c_path = path_join(ref dir, "layout.c");
+    if !write_text(ref raw_copy, ref raw) || !write_text(ref main_path, ref program) || !write_text(ref toml_path, "[package]\nname = \"layout_check\"\n") || !write_text(ref c_path, ref c) {
+        return 1;
+    }
+    str ending = if on_windows() { ".exe"; } else { ""; };
+    String hkl_program = path_join(ref dir, ref format "layout_hkl{ending}");
+    String c_program = path_join(ref dir, ref format "layout_c{ending}");
+    String self_path = switch by program_path() {
+        ok found => found,
+        error why => new String("hklc"),
+    };
+    mut List<String> build = new List<String>();
+    (borrow build).push(move self_path);
+    (borrow build).push(new String("build"));
+    (borrow build).push(deep main_path);
+    (borrow build).push(new String("-o"));
+    (borrow build).push(deep hkl_program);
+    (borrow build).push(new String("--no-info"));
+    if run_words(ref build, "") != 0 {
+        eprintln("hklc bind --check: the program of hkl that measures the structs does not build");
+        return 1;
+    }
+    mut List<String> compile = deep clang;
+    (borrow compile).push(new String("-w"));
+    (borrow compile).push(deep c_path);
+    (borrow compile).push(new String("-o"));
+    (borrow compile).push(deep c_program);
+    if run_words(ref compile, "") != 0 {
+        eprintln("hklc bind --check: the program of C that measures the structs does not build");
+        return 1;
+    }
+    String from_hkl = switch by capture(ref hkl_program, []) {
+        ok done => deep done.output,
+        error why => new String(""),
+    };
+    String from_c = switch by capture(ref c_program, []) {
+        ok done => deep done.output,
+        error why => new String(""),
+    };
+    List<str> hkl_lines = lines((ref from_hkl).as_str());
+    List<str> c_lines = lines((ref from_c).as_str());
+    if (ref hkl_lines).len() < (ref checks).len() || (ref c_lines).len() < (ref checks).len() {
+        eprintln("hklc bind --check: a program that measures the structs did not finish");
+        return 1;
+    }
+    mut int differ = 0;
+    mut int numbers = 0;
+    for (int i in 0..(ref checks).len()) {
+        List<str> h = split(trim_end(ref hkl_lines[i]), ' ');
+        List<str> cs = split(trim_end(ref c_lines[i]), ' ');
+        mut bool same = true;
+        for (int k in 0..(ref checks[i].what).len()) {
+            if k + 1 >= (ref h).len() || k + 1 >= (ref cs).len() {
+                same = false;
+                break;
+            }
+            if cs[k + 1] == "?" {
+                continue;
+            }
+            numbers += 1;
+            if h[k + 1] != cs[k + 1] {
+                same = false;
+                String name = deep checks[i].name;
+                String what = deep checks[i].what[k];
+                str in_c = copy cs[k + 1];
+                str in_hkl = copy h[k + 1];
+                eprintln(ref format "hklc bind --check: struct `{name}`: {what} is {in_c} in C and {in_hkl} in hkl");
+            }
+        }
+        if !same {
+            differ += 1;
+        }
+    }
+    println(ref format "{(ref checks).len()} structs compared with C ({numbers} sizes, alignments and offsets): {differ} differ");
+    if differ > 0 {
+        return 1;
+    }
+    return 0;
+}

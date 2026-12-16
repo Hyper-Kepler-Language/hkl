@@ -1,0 +1,23 @@
+// Where a value is wanted and there is none: a `return` without one, a call of a
+// function that hands back nothing, a block whose last statement is no value.
+import std::io;
+
+void nothing() {}
+
+int early() {
+    return;
+}
+
+int from_call() {
+    int x = nothing();
+    return x;
+}
+
+int from_block(copy bool flag) {
+    int x = if flag { 1; } else { println("no"); };
+    return x;
+}
+
+int main() {
+    return 0;
+}

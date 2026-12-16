@@ -1,0 +1,97 @@
+// A value is built field by field wherever its fields can be used: `public` fields
+// from another package, every field in its own package, and every field in its own
+// file. The fields that are not named are zero.
+import std::io;
+import std::list;
+import std::string;
+import shapes;
+
+type Local {
+    int first;
+    private int second;
+}
+
+type Named {
+    String name;
+    List<int> items;
+}
+
+type Viewer {
+    ref String text;
+    int at;
+}
+
+type Counter {
+    borrow int count;
+}
+
+type Loud {
+    String name;
+}
+
+extend Loud with Drop {
+    void drop(borrow self) {
+        println(ref format "{self.name} goes");
+    }
+}
+
+type Pair<A, B> {
+    A first;
+    B second;
+}
+
+int main() {
+    Image image = Image {
+        size = Extent { width = 640; height = 480; };
+        layers = 1;
+        name = "sky";
+    };
+    println(ref format "{image.name}: {image.size.width} x {image.size.height}, {image.layers}");
+
+    // A type with a constructor of its own that says `with Zero`.
+    Info info = Info { count = 3; };
+    Info made = new Info(4);
+    println(ref format "info {info.kind} {info.count}, made {made.kind} {made.count}");
+
+    // The field this package may not use is zero.
+    Handle handle = Handle { id = 5; };
+    println(ref format "handle {handle.id}, secret {secret_of(ref handle)}");
+
+    // The generic arguments follow from the values, or are written.
+    Box<int> boxed = Box { value = 3; tag = 1; };
+    Box<str> named = Box<str> { value = "x"; tag = 2; };
+    println(ref format "box {boxed.value} {boxed.tag}, {named.value} {named.tag}");
+    Pair<int, bool> pair = Pair { first = 1; second = true; };
+    println(ref format "pair {pair.first} {pair.second}");
+
+    // In its own file, a private field is named too.
+    Local local = Local { first = 1; second = 2; };
+    println(ref format "local {local.first} {local.second}");
+
+    // Owning fields are moved in; one that is not named is its empty zero.
+    String name = new String("n");
+    Named owner = Named { name = move name; };
+    println(ref format "named {owner.name} with {(ref owner.items).len()} items");
+
+    // `ref` and `borrow` fields are given the place they refer to.
+    String text = new String("hello");
+    Viewer viewer = Viewer { text = ref text; at = 1; };
+    println(ref format "viewer {viewer.text} at {viewer.at}");
+    mut int count = 1;
+    {
+        mut Counter counter = Counter { count = borrow count; };
+        counter.count += 1;
+    }
+    println(ref format "count {count}");
+
+    // A type with `drop` is released once, at the end of its block.
+    {
+        Loud loud = Loud { name = new String("loud"); };
+        println(ref format "made {loud.name}");
+    }
+
+    // An array of values built field by field.
+    Extent[2] sizes = [Extent { width = 1; height = 2; }, Extent { width = 3; }];
+    println(ref format "sizes {sizes[0].width} {sizes[0].height} {sizes[1].width} {sizes[1].height}");
+    return 0;
+}

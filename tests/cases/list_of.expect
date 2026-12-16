@@ -1,0 +1,12 @@
+check: 0
+tests/cases/list_of.hkl: ok, 4 declarations
+--- messages
+--- run: 0
+[1, 2, 3] [7, 8, 255] [0.5, 1.5]
+total 15
+[first, second, third, fourth], 4 of them
+2 loud values
+b goes
+a goes
+[(1, one), (2, two)]
+--- messages

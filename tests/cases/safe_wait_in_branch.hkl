@@ -1,0 +1,63 @@
+// What the tasks of a group borrowed is free again once the group was waited for on
+// every path: in each branch, or after them.
+import std::env;
+import std::io;
+import std::string;
+
+routine int measure(ref String text) {
+    mut int total = 0;
+    for (int k in 0..1000) {
+        str view = (ref text).as_str();
+        total += (ref view).byte(k % 8) as int;
+    }
+    return total;
+}
+
+void consume(move String text) {}
+
+bool seldom() { return (ref args()).len() > 1000; }
+
+int in_both_branches() {
+    mut String text = new String("the text a task reads");
+    group tasks;
+    int n = invoke measure(ref text) in tasks;
+    if seldom() {
+        wait tasks;
+    } else {
+        wait tasks;
+    }
+    consume(move text);
+    return n;
+}
+
+int after_the_branch() {
+    mut String text = new String("the text a task reads");
+    group tasks;
+    int n = invoke measure(ref text) in tasks;
+    if seldom() { wait tasks; }
+    wait tasks;
+    text = new String("another");
+    return n;
+}
+
+int every_round() {
+    mut String text = new String("the text a task reads");
+    group tasks;
+    mut int total = 0;
+    mut int n = 0;
+    for (int round in 0..3) {
+        n = invoke measure(ref text) in tasks;
+        wait tasks;
+        (borrow text).push_str("!");
+        total += n;
+    }
+    return total;
+}
+
+int main() {
+    int a = in_both_branches();
+    int b = after_the_branch();
+    int c = every_round();
+    println(ref format "{a} {b} {c}");
+    return 0;
+}

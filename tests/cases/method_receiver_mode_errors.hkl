@@ -1,0 +1,8 @@
+// A variable that a method is called on is passed with a mode: the hint names it.
+import std::string;
+
+int main() {
+    String text = new String("four");
+    int n = text.len();
+    return n;
+}

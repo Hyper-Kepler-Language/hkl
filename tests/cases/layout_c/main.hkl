@@ -1,0 +1,108 @@
+// Packed and aligned types that C declares too (`layout.c`): C and hkl agree on the
+// size, the alignment and the place of every field, and C reads and changes them
+// through pointers, also with loads that need the address to be a multiple of 16.
+import std::io;
+import std::list;
+import std::memory;
+import std::string;
+
+type Header pack 1 {
+    uint8 tag;
+    uint32 size;
+    uint16 kind;
+    uint32[2] pair;
+}
+
+type Mixed pack 2 {
+    uint8 a;
+    float64 b;
+    uint8 c;
+}
+
+type Lanes align 16 {
+    float32[4] v;
+}
+
+type HoldsLanes {
+    uint8 first;
+    Lanes lanes;
+    uint8 last;
+}
+
+type Both pack 4 align 8 {
+    uint16 a;
+    uint64 b;
+}
+
+extern "C" {
+    int64 c_layout(copy int32 which);
+    uint32 c_header_grow(copy ptr<Header> header, copy uint32 more);
+    float64 c_mixed_sum(copy ptr<Mixed> mixed);
+    float32 c_lanes_sum(copy ptr<Lanes> lanes);
+    float32 c_holds_sum(copy ptr<HoldsLanes> holds);
+}
+
+int main() {
+    Header header = new Header(0, 0, 0, [0, 0]);
+    Mixed mixed = new Mixed(0, 0.0, 0);
+    HoldsLanes holds = new HoldsLanes(0, new Lanes([0.0, 0.0, 0.0, 0.0]), 0);
+    Both both = new Both(0, 0);
+    int header_at = (ref header) as ptr<uint8> as int;
+    int mixed_at = (ref mixed) as ptr<uint8> as int;
+    int holds_at = (ref holds) as ptr<uint8> as int;
+    int both_at = (ref both) as ptr<uint8> as int;
+    mut List<int> hkl = new List<int>();
+    (borrow hkl).push(size_of::<Header>());
+    (borrow hkl).push(align_of::<Header>());
+    (borrow hkl).push(((ref header.size) as ptr<uint8> as int) - header_at);
+    (borrow hkl).push(((ref header.kind) as ptr<uint8> as int) - header_at);
+    (borrow hkl).push(((ref header.pair) as ptr<uint8> as int) - header_at);
+    (borrow hkl).push(size_of::<Mixed>());
+    (borrow hkl).push(align_of::<Mixed>());
+    (borrow hkl).push(((ref mixed.b) as ptr<uint8> as int) - mixed_at);
+    (borrow hkl).push(((ref mixed.c) as ptr<uint8> as int) - mixed_at);
+    (borrow hkl).push(size_of::<Lanes>());
+    (borrow hkl).push(align_of::<Lanes>());
+    (borrow hkl).push(size_of::<HoldsLanes>());
+    (borrow hkl).push(align_of::<HoldsLanes>());
+    (borrow hkl).push(((ref holds.lanes) as ptr<uint8> as int) - holds_at);
+    (borrow hkl).push(((ref holds.last) as ptr<uint8> as int) - holds_at);
+    (borrow hkl).push(size_of::<Both>());
+    (borrow hkl).push(align_of::<Both>());
+    (borrow hkl).push(((ref both.b) as ptr<uint8> as int) - both_at);
+    mut int differ = 0;
+    for (int i in 0..(ref hkl).len()) {
+        int64 c = unsafe { c_layout(i as int32); };
+        if c != hkl[i] {
+            println(ref format "{i}: C {c}, hkl {hkl[i]}");
+            differ += 1;
+        }
+    }
+    println(ref format "{(ref hkl).len()} sizes, alignments and places compared, {differ} differ");
+
+    mut Header grown = new Header(1, 100, 3, [40, 0]);
+    uint32 size = unsafe { c_header_grow((borrow grown) as ptr<Header>, 23); };
+    println(ref format "header {size} {grown.size} {grown.kind} {grown.pair[1]}");
+    Mixed summed = new Mixed(1, 2.5, 3);
+    float64 sum = unsafe { c_mixed_sum((ref summed) as ptr<Mixed>); };
+    println(ref format "mixed {sum}");
+
+    // C loads 16 bytes at once from where hkl keeps the lanes: on the stack, in a
+    // list, behind `heap`, inside another type.
+    Lanes alone = new Lanes([1.0, 2.0, 3.0, 4.0]);
+    mut float32 total = unsafe { c_lanes_sum((ref alone) as ptr<Lanes>); };
+    mut List<Lanes> many = new List<Lanes>();
+    for (int i in 0..5) {
+        float32 f = i as float32;
+        (borrow many).push(new Lanes([f, f, f, f]));
+    }
+    for (int i in 0..5) {
+        total += unsafe { c_lanes_sum((ref many[i]) as ptr<Lanes>); };
+    }
+    heap<Lanes> boxed = heap new Lanes([0.5, 0.5, 0.5, 0.5]);
+    total += unsafe { c_lanes_sum((ref *boxed) as ptr<Lanes>); };
+    HoldsLanes inside = new HoldsLanes(1, new Lanes([1.0, 1.0, 1.0, 1.0]), 2);
+    total += unsafe { c_holds_sum((ref inside) as ptr<HoldsLanes>); };
+    println(ref format "lanes {total}");
+    return 0;
+}

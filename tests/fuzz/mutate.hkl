@@ -1,0 +1,215 @@
+// Programs made by changing existing ones a little: a statement left out, two
+// statements the other way round, a statement moved out of its block or written
+// twice, another passing mode, a lifetime left out. The programs to change are those
+// that are refused for a reason that such a change may take away (the `_errors`
+// cases, the programs that attack the checks), and those that are accepted, which a
+// change may make unsafe. Only programs with a `main` and without `unsafe` are taken,
+// since only those can be run and judged.
+
+import std::fs;
+import std::list;
+import std::random;
+import std::string;
+import std::text;
+import generate;
+
+// A changed program and where it comes from.
+type Mutated {
+    String family;
+    String text;
+}
+
+// Whether a file is a program that can be changed and run.
+bool runnable(ref str path) {
+    if !ends_with(ref path, ".hkl") {
+        return false;
+    }
+    switch by read_file(ref path) {
+        ok text => {
+            return contains(ref text, " main(") && !contains(ref text, "unsafe") && !contains(ref text, "extern");
+        }
+        error problem => {}
+    }
+    return false;
+}
+
+// The programs in the files and directories named.
+List<String> mutation_sources(ref List<String> given) {
+    mut List<String> found = new List<String>();
+    for (int i in 0..(ref given).len()) {
+        ref String path = ref given[i];
+        if is_dir(ref path) {
+            switch by walk_dir(ref path) {
+                ok entries => {
+                    for (int k in 0..(ref entries).len()) {
+                        if entries[k].kind == FileKind::File {
+                            String full = path_join(ref path, ref entries[k].name);
+                            if runnable(ref full) {
+                                (borrow found).push(move full);
+                            }
+                        }
+                    }
+                }
+                error why => {}
+            }
+        } else if runnable(ref path) {
+            (borrow found).push(new String(ref path));
+        }
+    }
+    (borrow found).sort();
+    return found;
+}
+
+// Whether a line is a statement inside a function: indented, and ending with `;`.
+bool is_statement(ref str line) {
+    str trimmed = trim_end(ref line);
+    return (ref trimmed).len() > 4 && starts_with(ref trimmed, "    ") && ends_with(ref trimmed, ";");
+}
+
+// The lines of a text, without their line breaks.
+List<String> lines_of(ref str text) {
+    mut List<String> out = new List<String>();
+    List<str> parts = split(ref text, 10);
+    for (int i in 0..(ref parts).len()) {
+        str line = trim_end(ref parts[i]);
+        (borrow out).push(new String(ref line));
+    }
+    return out;
+}
+
+// A line that `wanted` says yes to, picked at random; -1 if there is none.
+int pick_line(borrow Random r, ref List<String> lines, copy int kind) {
+    mut List<int> fitting = new List<int>();
+    for (int i in 0..(ref lines).len()) {
+        str line = (ref lines[i]).as_str();
+        bool fits = switch by kind {
+            // A statement.
+            0 => is_statement(ref line),
+            // A statement followed by the end of its block.
+            1 => is_statement(ref line) && i + 1 < (ref lines).len() && trim(ref lines[i + 1]) == "}",
+            // A statement followed by another.
+            2 => is_statement(ref line) && i + 1 < (ref lines).len() && is_statement(ref lines[i + 1]),
+            // A line with a passing mode.
+            3 => contains(ref line, "ref ") || contains(ref line, "borrow ") || contains(ref line, "copy ") || contains(ref line, "move "),
+            // A line with a lifetime.
+            default => contains(ref line, "<a>"),
+        };
+        if fits {
+            (borrow fitting).push(copy i);
+        }
+    }
+    if (ref fitting).len() == 0 {
+        return -1;
+    }
+    return fitting[pick_number(borrow r, (ref fitting).len())];
+}
+
+// Another passing mode in a line: one of its modes, picked at random, becomes
+// another.
+String other_mode(borrow Random r, ref str line) {
+    str[4] modes = ["ref ", "borrow ", "copy ", "move "];
+    mut List<int> starts = new List<int>();
+    mut List<int> which = new List<int>();
+    for (int m in 0..4) {
+        str word = copy modes[m];
+        int size = (ref word).len();
+        for (int at in 0..((ref line).len() - size + 1)) {
+            if line[at..(at + size)] == word && (at == 0 || !is_letter((ref line).byte(at - 1))) {
+                (borrow starts).push(copy at);
+                (borrow which).push(copy m);
+            }
+        }
+    }
+    if (ref starts).len() == 0 {
+        return new String(ref line);
+    }
+    int k = pick_number(borrow r, (ref starts).len());
+    int at = copy starts[k];
+    str old = copy modes[which[k]];
+    mut int instead = pick_number(borrow r, 3);
+    if instead >= which[k] {
+        instead += 1;
+    }
+    str new_mode = copy modes[instead];
+    str before = line[0..at];
+    str after = line[(at + (ref old).len())..(ref line).len()];
+    return format "{before}{new_mode}{after}";
+}
+
+// One change of the lines, of a kind picked at random. Gives its name, or an empty
+// text if no line fits it.
+String change(borrow Random r, borrow List<String> lines) {
+    int kind = pick_number(borrow r, 7);
+    switch by kind {
+        0 => {
+            int at = pick_line(borrow r, ref lines, 0);
+            if at < 0 { return new String(""); }
+            String gone = (borrow lines).remove(copy at);
+            return new String("left-out");
+        }
+        1 => {
+            int at = pick_line(borrow r, ref lines, 2);
+            if at < 0 { return new String(""); }
+            (borrow lines).swap(copy at, at + 1);
+            return new String("swapped");
+        }
+        2 => {
+            int at = pick_line(borrow r, ref lines, 1);
+            if at < 0 { return new String(""); }
+            (borrow lines).swap(copy at, at + 1);
+            return new String("out-of-block");
+        }
+        3 => {
+            int at = pick_line(borrow r, ref lines, 0);
+            if at < 0 { return new String(""); }
+            String again = new String(ref lines[at]);
+            (borrow lines).insert(at + 1, move again);
+            return new String("twice");
+        }
+        4 => {
+            int at = pick_line(borrow r, ref lines, 4);
+            if at < 0 { return new String(""); }
+            String a = replace_all(ref lines[at], "ref<a> ", "ref ");
+            String b = replace_all(ref a, "borrow<a> ", "borrow ");
+            String c = replace_all(ref b, "<a>", "");
+            lines[at] = move c;
+            return new String("no-lifetime");
+        }
+        default => {}
+    }
+    int at = pick_line(borrow r, ref lines, 3);
+    if at < 0 { return new String(""); }
+    String changed = other_mode(borrow r, ref lines[at]);
+    lines[at] = move changed;
+    return new String("mode");
+}
+
+// The program of a seed: a file picked at random, with one to three changes.
+Mutated mutated(ref List<String> sources, copy uint64 seed) {
+    mut Random r = new Random(copy seed);
+    ref String path = ref sources[pick_number(borrow r, (ref sources).len())];
+    mut String text = new String("");
+    switch by read_file(ref path) {
+        ok found => { text = move found; }
+        error problem => {}
+    }
+    mut List<String> lines = lines_of(ref text);
+    int changes = 1 + pick_number(borrow r, 3);
+    mut String done = new String("");
+    for (int k in 0..changes) {
+        String name = change(borrow r, borrow lines);
+        if (ref name).len() > 0 {
+            if (ref done).len() > 0 {
+                (borrow done).push_str("+");
+            }
+            (borrow done).push_str(ref name);
+        }
+    }
+    mut String out = new String("");
+    for (int k in 0..(ref lines).len()) {
+        (borrow out).push_str(ref lines[k]);
+        (borrow out).push_str("\n");
+    }
+    str file = path_name(ref path);
+    return new Mutated(format "mutate/{file}/{done}", move out);
+}

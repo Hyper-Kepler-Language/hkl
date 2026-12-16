@@ -1,0 +1,2270 @@
+// `hklc bind`, the writing half: what hkl declares for what bind_read.hkl read.
+//
+// - `mark_needs` works out what is written: everything of the bound headers, and of
+//   other headers what that needs (a struct used as a value in full, one only pointed
+//   at as a type without fields).
+// - `give_names` gives every type and value its hkl name.
+// - `probe_text` is the C file that asks clang for the layout of every struct and for
+//   the values of the macros; `read_probes` reads its answers.
+// - `write_raw` lays out every struct as hkl will, compares that with what clang said,
+//   and writes raw.hkl.
+
+import std::json;
+import std::list;
+import std::map;
+import std::string;
+import std::text;
+import bind_read;
+import token;
+
+// One field as hkl declares it.
+type HField {
+    String name;
+    String text;
+    int size;
+    int align;
+    // Where hkl puts it, and where C does: -1 if that is not known.
+    int offset;
+    int c_offset;
+    String comment;
+}
+
+// What one struct or union becomes.
+type HRecord {
+    bool done;
+    // Its fields could not be laid out as C lays them out: its bytes are kept as numbers.
+    bool opaque;
+    // It cannot be written at all, not even as bytes (an anonymous member whose size
+    // C does not say): the struct that holds it is then kept as bytes.
+    bool broken;
+    String why;
+    int size;
+    int align;
+    // `pack` and `align` of the type as hkl writes it, 0 where it has none: what makes
+    // hkl lay it out as C does.
+    int pack;
+    int align_word;
+    // The alignment C gives it where that is more than hkl can (16), else 0.
+    int over_aligned;
+    // The largest alignment that `align` asks for in it or in one of its fields: a
+    // packed struct with such a field is laid out differently by MSVC and by GCC and
+    // clang, so hkl refuses it.
+    int asked;
+    List<HField> fields;
+    bool has_bool;
+    // A union: the C fields and what hkl calls their types, for `as_x` and `of_x`.
+    List<String> members;
+    List<String> member_types;
+    List<bool> member_bools;
+    // How C names it in `sizeof`, empty if it cannot (an anonymous member).
+    String spelling;
+    // The record offsets are measured in: itself, or for an anonymous member the
+    // nearest one that holds it and has a spelling.
+    int anchor;
+    List<String> notes;
+}
+
+// A type as hkl writes it.
+type HType {
+    bool ok;
+    String text;
+    int size;
+    int align;
+    bool has_bool;
+    String why;
+}
+
+// Everything the writer works out.
+type Out {
+    List<HRecord> recs;
+    // What clang said: the values of the enums of the probe, with their C types, and
+    // the types and values of the variables of the probe.
+    Map<String, String> facts;
+    Map<String, String> fact_types;
+    Map<String, String> var_types;
+    Map<String, String> var_values;
+    Map<String, bool> type_names;
+    Map<String, bool> value_names;
+    // For each typedef: its hkl name if it is written as an alias, else empty; and
+    // 0 not decided yet, 1 written, 2 not written, 3 being decided.
+    List<String> typedef_names;
+    List<int> typedef_state;
+    // For each enum: the number type of its values, and its hkl name (empty for one
+    // that has none: its values are plain numbers).
+    List<String> enum_numbers;
+    List<int> enum_sizes;
+    List<String> enum_names;
+    // The C names of the macros that were written as constants.
+    Map<String, bool> written_constants;
+    // The hkl name of each function.
+    List<String> function_names;
+}
+
+Out new_out(ref Bind b) {
+    mut List<HRecord> recs = new List<HRecord>();
+    for (int i in 0..(ref b.records).len()) {
+        (borrow recs).push(new HRecord(false, false, false, new String(""), 0, 1, 0, 0, 0, 0, new List<HField>(), false, new List<String>(), new List<String>(), new List<bool>(), new String(""), copy i, new List<String>()));
+    }
+    mut List<String> typedef_names = new List<String>();
+    mut List<int> typedef_state = new List<int>();
+    for (int i in 0..(ref b.typedefs).len()) {
+        (borrow typedef_names).push(new String(""));
+        (borrow typedef_state).push(0);
+    }
+    mut List<String> enum_numbers = new List<String>();
+    mut List<int> enum_sizes = new List<int>();
+    mut List<String> enum_names = new List<String>();
+    for (int i in 0..(ref b.enums).len()) {
+        (borrow enum_numbers).push(new String("int32"));
+        (borrow enum_sizes).push(4);
+        (borrow enum_names).push(new String(""));
+    }
+    mut Out o = new Out(move recs, new Map<String, String>(), new Map<String, String>(), new Map<String, String>(), new Map<String, String>(), new Map<String, bool>(), new Map<String, bool>(), move typedef_names, move typedef_state, move enum_numbers, move enum_sizes, move enum_names, new Map<String, bool>(), new List<String>());
+    // Names the language has already.
+    str[] types = ["Error", "Equal", "Ordered", "Drop", "Deepcopy", "From", "Zero", "Send", "Share", "Self", "ExternFunction", "Show", "Hash"];
+    for (str name in ref types) {
+        (borrow o.type_names).insert(new String(ref name), true);
+    }
+    str[] values = ["main", "panic", "assert", "size_of", "size_for", "slice_of", "str_start", "str_length", "str_from", "on_windows", "on_macos", "program_args", "null"];
+    for (str name in ref values) {
+        (borrow o.value_names).insert(new String(ref name), true);
+    }
+    return o;
+}
+
+// ----- what is needed -----
+
+void mark_record(borrow Bind b, copy int r, copy bool value) {
+    int wanted = if value { 2; } else { 1; };
+    if b.records[r].need >= wanted {
+        return;
+    }
+    b.records[r].need = copy wanted;
+    if wanted == 2 {
+        int count = (ref b.records[r].fields).len();
+        for (int f in 0..count) {
+            int ty = copy b.records[r].fields[f].ty;
+            mark(borrow b, copy ty, true);
+        }
+    }
+}
+
+void mark(borrow Bind b, copy int ty, copy bool value) {
+    if ty < 0 {
+        return;
+    }
+    int kind = copy b.types[ty].kind;
+    if kind == c_pointer {
+        mark(borrow b, copy b.types[ty].of, false);
+    } else if kind == c_array {
+        mark(borrow b, copy b.types[ty].of, copy value);
+    } else if kind == c_function {
+        mark(borrow b, copy b.types[ty].of, true);
+        List<int> params = deep b.types[ty].params;
+        for (int p in ref params) {
+            mark(borrow b, copy p, true);
+        }
+    } else if kind == c_record {
+        mark_record(borrow b, copy b.types[ty].decl, copy value);
+    } else if kind == c_enum {
+        b.enums[b.types[ty].decl].need = 2;
+    } else if kind == c_typedef {
+        int t = copy b.types[ty].decl;
+        bool first = b.typedefs[t].need == 0;
+        int wanted = if value { 2; } else { 1; };
+        if b.typedefs[t].need < wanted {
+            b.typedefs[t].need = copy wanted;
+            mark(borrow b, copy b.typedefs[t].ty, copy value);
+        } else if first {
+            mark(borrow b, copy b.typedefs[t].ty, copy value);
+        }
+    }
+}
+
+// Marks what the bound headers declare, and what that needs.
+void mark_needs(borrow Bind b) {
+    for (int r in 0..(ref b.records).len()) {
+        if b.records[r].own && b.records[r].parent < 0 {
+            mark_record(borrow b, copy r, copy b.records[r].complete);
+        }
+    }
+    for (int e in 0..(ref b.enums).len()) {
+        if b.enums[e].own {
+            b.enums[e].need = 2;
+        }
+    }
+    for (int t in 0..(ref b.typedefs).len()) {
+        if b.typedefs[t].own {
+            if b.typedefs[t].need == 0 {
+                b.typedefs[t].need = 1;
+            }
+            mark(borrow b, copy b.typedefs[t].ty, false);
+        }
+    }
+    for (int f in 0..(ref b.functions).len()) {
+        if (ref b.functions[f].skip).len() == 0 {
+            mark(borrow b, copy b.functions[f].result, true);
+            List<int> params = deep b.functions[f].param_types;
+            for (int p in ref params) {
+                mark(borrow b, copy p, true);
+            }
+        }
+    }
+    for (int v in 0..(ref b.variables).len()) {
+        if (ref b.variables[v].skip).len() == 0 {
+            mark(borrow b, copy b.variables[v].ty, true);
+        }
+    }
+}
+
+// ----- names -----
+
+private bool is_upper(copy uint8 b) {
+    return b >= 'A' && b <= 'Z';
+}
+
+private bool is_lower(copy uint8 b) {
+    return b >= 'a' && b <= 'z';
+}
+
+private uint8 lower_byte(copy uint8 b) {
+    if is_upper(copy b) {
+        return b + 32;
+    }
+    return b;
+}
+
+// Whether the language keeps the word for itself.
+bool reserved_word(ref str word) {
+    switch by kw_from_word(ref word) {
+        some kw => { return true; }
+        none => {}
+    }
+    switch by prim_from_word(ref word) {
+        some prim => { return true; }
+        none => {}
+    }
+    return false;
+}
+
+// The hkl name of a value (a function, a constant, a field, a parameter) that C calls
+// `c`. hkl starts such a name with a small letter: an uppercase start is made small,
+// the whole of it where the name has no small letter (`SQLITE_OK` is `sqlite_ok`),
+// else up to the word that starts in uppercase (`SDL_Init` is `sdl_Init`,
+// `CreateFileA` is `createFileA`). A word of the language gets `_` at its end.
+String value_name(ref str c) {
+    int length = (ref c).len();
+    mut String out = new String("");
+    if length > 0 && is_upper((ref c).byte(0)) {
+        mut int run = 0;
+        while run < length && (is_upper((ref c).byte(copy run)) || is_digit((ref c).byte(copy run)) || (ref c).byte(copy run) == '_') {
+            run += 1;
+        }
+        mut int cut = copy run;
+        if run < length && run > 1 && is_upper((ref c).byte(run - 1)) {
+            cut = run - 1;
+        }
+        if cut == 0 {
+            cut = 1;
+        }
+        for (int i in 0..length) {
+            uint8 b = (ref c).byte(copy i);
+            if i < cut {
+                (borrow out).push_byte(lower_byte(copy b));
+            } else {
+                (borrow out).push_byte(copy b);
+            }
+        }
+    } else {
+        out = new String(ref c);
+    }
+    if reserved_word((ref out).as_str()) {
+        (borrow out).push_str("_");
+    }
+    return out;
+}
+
+// The hkl name of a type that C calls `c`: it starts with an uppercase letter, so a
+// small first letter is made large (`sqlite3` is `Sqlite3`), and a name that starts
+// with `_` gets a `C` in front (`_iobuf` is `C_iobuf`).
+String type_name(ref str c) {
+    if (ref c).len() == 0 {
+        return new String("Unnamed");
+    }
+    uint8 first = (ref c).byte(0);
+    if is_upper(copy first) {
+        return new String(ref c);
+    }
+    if is_lower(copy first) {
+        mut String out = new String("");
+        (borrow out).push_byte(first - 32);
+        (borrow out).push_str(c[1..(ref c).len()]);
+        return out;
+    }
+    return format "C{c}";
+}
+
+// A name for a variable of the code that bind writes: it gets `_` after it while a
+// value has it, so that it does not hide a constant that the code may use.
+String local_name(ref Out o, ref str name) {
+    mut String out = new String(ref name);
+    while (ref o.value_names).contains(ref out) {
+        (borrow out).push_str("_");
+    }
+    return out;
+}
+
+// `name`, or with `_` after it until no other has it; then taken.
+String unique(borrow Map<String, bool> taken, move String name) {
+    mut String out = move name;
+    while (ref taken).contains(ref out) {
+        (borrow out).push_str("_");
+    }
+    (borrow taken).insert(deep out, true);
+    return out;
+}
+
+private String record_name(borrow Bind b, borrow Out o, copy int r) {
+    if (ref b.records[r].name).len() > 0 {
+        return deep b.records[r].name;
+    }
+    mut String wanted = new String("");
+    if (ref b.records[r].typedef_name).len() > 0 {
+        wanted = type_name((ref b.records[r].typedef_name).as_str());
+    } else if (ref b.records[r].tag).len() > 0 {
+        wanted = type_name((ref b.records[r].tag).as_str());
+    } else if b.records[r].parent >= 0 {
+        String outer = record_name(borrow b, borrow o, copy b.records[r].parent);
+        if (ref b.records[r].field_name).len() > 0 {
+            String field = deep b.records[r].field_name;
+            wanted = format "{outer}_{field}";
+        } else {
+            wanted = format "{outer}_anonymous";
+        }
+    } else {
+        wanted = new String("Unnamed");
+    }
+    String name = unique(borrow o.type_names, move wanted);
+    b.records[r].name = deep name;
+    return name;
+}
+
+// Gives every struct, enum and typedef that is written its hkl name.
+void give_names(borrow Bind b, borrow Out o) {
+    for (int r in 0..(ref b.records).len()) {
+        if b.records[r].need > 0 {
+            record_name(borrow b, borrow o, copy r);
+        }
+    }
+    for (int e in 0..(ref b.enums).len()) {
+        if b.enums[e].need > 0 {
+            mut String wanted = new String("");
+            if (ref b.enums[e].typedef_name).len() > 0 {
+                wanted = type_name((ref b.enums[e].typedef_name).as_str());
+            } else if (ref b.enums[e].tag).len() > 0 {
+                wanted = type_name((ref b.enums[e].tag).as_str());
+            }
+            if (ref wanted).len() > 0 {
+                o.enum_names[e] = unique(borrow o.type_names, move wanted);
+            }
+        }
+    }
+    // A function keeps its name before a constant takes it: `MAPPING_NAME` becomes
+    // `mapping_name_` where a function is called `mapping_name`.
+    for (int f in 0..(ref b.functions).len()) {
+        if (ref b.functions[f].skip).len() == 0 {
+            String hkl = unique(borrow o.value_names, value_name((ref b.functions[f].name).as_str()));
+            (borrow o.function_names).push(move hkl);
+        } else {
+            (borrow o.function_names).push(new String(""));
+        }
+    }
+    // So does a variable.
+    for (int v in 0..(ref b.variables).len()) {
+        if (ref b.variables[v].skip).len() == 0 {
+            b.variables[v].hkl = unique(borrow o.value_names, value_name((ref b.variables[v].name).as_str()));
+        }
+    }
+    for (int t in 0..(ref b.typedefs).len()) {
+        if !b.typedefs[t].own {
+            continue;
+        }
+        // A typedef that gave a struct or an enum its name is that struct or enum.
+        int ty = copy b.typedefs[t].ty;
+        str name = (ref b.typedefs[t].name).as_str();
+        if b.types[ty].kind == c_record && (ref b.records[b.types[ty].decl].typedef_name).as_str() == name {
+            o.typedef_state[t] = 2;
+            continue;
+        }
+        if b.types[ty].kind == c_enum && (ref b.enums[b.types[ty].decl].typedef_name).as_str() == name {
+            o.typedef_state[t] = 2;
+            continue;
+        }
+        o.typedef_names[t] = unique(borrow o.type_names, type_name(ref name));
+    }
+}
+
+// ----- how C names a struct, for `sizeof` -----
+
+// The nearest record that holds `r` (or `r` itself) and that C can name.
+int anchor_of(ref Bind b, copy int r) {
+    mut int at = copy r;
+    while b.records[at].anonymous_member && b.records[at].parent >= 0 {
+        at = copy b.records[at].parent;
+    }
+    return at;
+}
+
+// How C names the type of record `r` in `sizeof`; empty for one it cannot name.
+String spelling_of(ref Bind b, copy int r) {
+    if b.records[r].anonymous_member {
+        return new String("");
+    }
+    if (ref b.records[r].tag).len() > 0 {
+        str word = if b.records[r].is_union { "union"; } else { "struct"; };
+        String tag = deep b.records[r].tag;
+        return format "{word} {tag}";
+    }
+    if (ref b.records[r].typedef_name).len() > 0 {
+        return deep b.records[r].typedef_name;
+    }
+    if b.records[r].parent >= 0 && (ref b.records[r].field_name).len() > 0 {
+        int holder = anchor_of(ref b, copy b.records[r].parent);
+        String outer = spelling_of(ref b, copy holder);
+        if (ref outer).len() == 0 {
+            return new String("");
+        }
+        String field = deep b.records[r].field_name;
+        // The type of one element, for an array of them.
+        mut String index = new String("");
+        int count = (ref b.records[holder].fields).len();
+        for (int f in 0..count) {
+            if (ref b.records[holder].fields[f].name).equals((ref field).as_str()) {
+                mut int t = copy b.records[holder].fields[f].ty;
+                while t >= 0 && b.types[t].kind == c_array {
+                    (borrow index).push_str("[0]");
+                    t = copy b.types[t].of;
+                }
+            }
+        }
+        // The field may be in an anonymous member of the holder; C reaches it directly.
+        return format "__typeof__((({outer} *)0)->{field}{index})";
+    }
+    return new String("");
+}
+
+// The first field of `r` that `offsetof` can measure, reaching into anonymous
+// members; empty if there is none.
+String first_leaf(ref Bind b, copy int r) {
+    int count = (ref b.records[r].fields).len();
+    // Every member of a union starts where the union does: any of them will do.
+    int tried = if b.records[r].is_union { count; } else if count > 0 { 1; } else { 0; };
+    for (int f in 0..tried) {
+        if b.records[r].fields[f].bits >= 0 {
+            continue;
+        }
+        if (ref b.records[r].fields[f].name).len() > 0 {
+            return deep b.records[r].fields[f].name;
+        }
+        int held = element_of(ref b, copy b.records[r].fields[f].ty);
+        if held >= 0 && b.types[held].kind == c_record {
+            String leaf = first_leaf(ref b, copy b.types[held].decl);
+            if (ref leaf).len() > 0 {
+                return leaf;
+            }
+        }
+    }
+    return new String("");
+}
+
+// The largest number of bytes that a field of record `r` (or of one it holds) is
+// declared with, up to 8: the largest unit its bytes may be kept in.
+private int largest_unit(borrow Bind b, borrow Out o, copy int r) {
+    mut int largest = 1;
+    int count = (ref b.records[r].fields).len();
+    for (int f in 0..count) {
+        int held = element_of(ref b, copy b.records[r].fields[f].ty);
+        mut int size = 1;
+        if held >= 0 && b.types[held].kind == c_record && b.records[r].fields[f].bits < 0 {
+            size = largest_unit(borrow b, borrow o, copy b.types[held].decl);
+        } else {
+            mut List<String> unused = new List<String>();
+            HType h = map_type(borrow b, borrow o, copy held, in_field, borrow unused);
+            if h.ok {
+                size = if b.records[r].fields[f].bits >= 0 { h.size; } else { h.align; };
+            }
+        }
+        if size > largest {
+            largest = copy size;
+        }
+    }
+    return if largest > 8 { 8; } else { largest; };
+}
+
+// The record an anonymous member field holds, or -1.
+int member_record(ref Bind b, copy int r, copy int f) {
+    if (ref b.records[r].fields[f].name).len() > 0 {
+        return -1;
+    }
+    int held = element_of(ref b, copy b.records[r].fields[f].ty);
+    if held >= 0 && b.types[held].kind == c_record {
+        return copy b.types[held].decl;
+    }
+    return -1;
+}
+
+// Whether a struct is written with its fields: one that is needed as a value and
+// whose fields C shows.
+bool full_record(ref Bind b, copy int r) {
+    return b.records[r].complete && (b.records[r].need == 2 || (b.records[r].parent >= 0 && b.records[r].need > 0));
+}
+
+// ----- asking clang -----
+
+// Whether a macro is worth asking clang about: its value could be a number or a text.
+private bool may_be_constant(ref str value) {
+    if (ref value).len() == 0 {
+        return false;
+    }
+    mut int depth = 0;
+    for (int i in 0..(ref value).len()) {
+        uint8 b = (ref value).byte(copy i);
+        if b == '{' || b == '}' || b == ';' || b == '#' {
+            return false;
+        }
+        if b == '(' {
+            depth += 1;
+        } else if b == ')' {
+            depth -= 1;
+            if depth < 0 {
+                return false;
+            }
+        } else if b == ',' && depth == 0 {
+            return false;
+        }
+    }
+    return depth == 0;
+}
+
+// The C file that asks clang what the header does not say in words: the layout of
+// every struct that is written, the type of number of every enum, and the values of
+// the macros. Every answer is a value of an enum (or a variable) named `hkl_bind_...`.
+String probe_text(borrow Bind b, borrow Out o, ref str include) {
+    mut String out = format "#include \"{include}\"\n\n";
+    for (int m in 0..(ref b.macros).len()) {
+        if b.macros[m].removed || !may_be_constant((ref b.macros[m].value).as_str()) {
+            continue;
+        }
+        String name = deep b.macros[m].name;
+        (borrow out).push_str(ref format "static const __auto_type hkl_bind_m{m}_t = ({name});\n");
+        (borrow out).push_str(ref format "enum hkl_bind_m{m} {{ hkl_bind_m{m}_v = ({name}) }};\n");
+        // A pointer that is a number, like `((HANDLE)(LONG_PTR)-1)`: the number.
+        (borrow out).push_str(ref format "enum hkl_bind_m{m}_p {{ hkl_bind_m{m}_a = (__UINTPTR_TYPE__)({name}) }};\n");
+    }
+    for (int e in 0..(ref b.enums).len()) {
+        if b.enums[e].need == 0 {
+            continue;
+        }
+        mut String spelling = new String("");
+        if (ref b.enums[e].tag).len() > 0 {
+            String tag = deep b.enums[e].tag;
+            spelling = format "enum {tag}";
+        } else if (ref b.enums[e].typedef_name).len() > 0 {
+            spelling = deep b.enums[e].typedef_name;
+        }
+        if (ref spelling).len() > 0 {
+            (borrow out).push_str(ref format "enum hkl_bind_e{e} {{ hkl_bind_e{e}_size = sizeof({spelling}), hkl_bind_e{e}_signed = (({spelling})-1 < 0) }};\n");
+        }
+    }
+    for (int r in 0..(ref b.records).len()) {
+        if !full_record(ref b, copy r) {
+            continue;
+        }
+        o.recs[r].spelling = spelling_of(ref b, copy r);
+        o.recs[r].anchor = anchor_of(ref b, copy r);
+        String anchor = spelling_of(ref b, copy o.recs[r].anchor);
+        if (ref anchor).len() == 0 {
+            continue;
+        }
+        mut String line = format "enum hkl_bind_r{r} {{ hkl_bind_r{r}_none = 0";
+        if (ref o.recs[r].spelling).len() > 0 {
+            String spelling = deep o.recs[r].spelling;
+            (borrow line).push_str(ref format ", hkl_bind_r{r}_size = sizeof({spelling}), hkl_bind_r{r}_align = _Alignof({spelling})");
+        } else {
+            String leaf = first_leaf(ref b, copy r);
+            if (ref leaf).len() > 0 {
+                (borrow line).push_str(ref format ", hkl_bind_r{r}_start = __builtin_offsetof({anchor}, {leaf})");
+            }
+        }
+        int count = (ref b.records[r].fields).len();
+        for (int f in 0..count) {
+            if b.records[r].fields[f].bits >= 0 {
+                continue;
+            }
+            mut String leaf = deep b.records[r].fields[f].name;
+            int member = member_record(ref b, copy r, copy f);
+            if member >= 0 {
+                leaf = first_leaf(ref b, copy member);
+            }
+            if (ref leaf).len() == 0 {
+                continue;
+            }
+            (borrow line).push_str(ref format ", hkl_bind_r{r}_o{f} = __builtin_offsetof({anchor}, {leaf})");
+            if member < 0 {
+                (borrow line).push_str(ref format ", hkl_bind_r{r}_s{f} = sizeof((({anchor} *)0)->{leaf}), hkl_bind_r{r}_a{f} = _Alignof(__typeof__((({anchor} *)0)->{leaf}))");
+            }
+        }
+        (borrow line).push_str(" };\n");
+        (borrow out).push_str(ref line);
+    }
+    return out;
+}
+
+// A text of C (`"a\n"` as clang writes it) as hkl writes it, or `none` if it is not
+// one hkl can write.
+private String? hkl_text_literal(ref str c) {
+    int length = (ref c).len();
+    if length < 2 || (ref c).byte(0) != '"' || (ref c).byte(length - 1) != '"' {
+        return none;
+    }
+    mut List<uint8> bytes = new List<uint8>();
+    mut int i = 1;
+    while i < length - 1 {
+        uint8 b = (ref c).byte(copy i);
+        if b != '\\' {
+            (borrow bytes).push(copy b);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        uint8 e = (ref c).byte(copy i);
+        i += 1;
+        if e == 'n' {
+            (borrow bytes).push('\n');
+        } else if e == 't' {
+            (borrow bytes).push('\t');
+        } else if e == 'r' {
+            (borrow bytes).push('\r');
+        } else if e == 'a' {
+            (borrow bytes).push(7);
+        } else if e == 'b' {
+            (borrow bytes).push(8);
+        } else if e == 'f' {
+            (borrow bytes).push(12);
+        } else if e == 'v' {
+            (borrow bytes).push(11);
+        } else if e == 'x' {
+            mut int value = 0;
+            while i < length - 1 && is_hex_digit((ref c).byte(copy i)) {
+                value = value * 16 + hex_value((ref c).byte(copy i));
+                i += 1;
+            }
+            (borrow bytes).push((value % 256) as uint8);
+        } else if e >= '0' && e <= '7' {
+            mut int value = (e - '0') as int;
+            mut int digits = 1;
+            while digits < 3 && i < length - 1 && (ref c).byte(copy i) >= '0' && (ref c).byte(copy i) <= '7' {
+                value = value * 8 + ((ref c).byte(copy i) - '0') as int;
+                i += 1;
+                digits += 1;
+            }
+            (borrow bytes).push((value % 256) as uint8);
+        } else {
+            (borrow bytes).push(copy e);
+        }
+    }
+    if !is_utf8((ref bytes).as_slice()) {
+        return none;
+    }
+    mut String out = new String("\"");
+    for (uint8 b in ref bytes) {
+        if b == '"' {
+            (borrow out).push_str("\\\"");
+        } else if b == '\\' {
+            (borrow out).push_str("\\\\");
+        } else if b == '\n' {
+            (borrow out).push_str("\\n");
+        } else if b == '\t' {
+            (borrow out).push_str("\\t");
+        } else if b == '\r' {
+            (borrow out).push_str("\\r");
+        } else if b < 32 || b == 127 {
+            (borrow out).push_str("\\x");
+            str digits = "0123456789abcdef";
+            (borrow out).push_byte((ref digits).byte((b / 16) as int));
+            (borrow out).push_byte((ref digits).byte((b % 16) as int));
+        } else {
+            (borrow out).push_byte(copy b);
+        }
+    }
+    (borrow out).push_str("\"");
+    return out;
+}
+
+private bool is_hex_digit(copy uint8 b) {
+    return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F');
+}
+
+private int hex_value(copy uint8 b) {
+    if b >= '0' && b <= '9' {
+        return (b - '0') as int;
+    }
+    if b >= 'a' && b <= 'f' {
+        return (b - 'a') as int + 10;
+    }
+    return (b - 'A') as int + 10;
+}
+
+// The value of a small expression of floats, as clang wrote its tree.
+private float? float_value(ref JsonValue node) {
+    str kind = json_text(json_get(ref node, "kind"));
+    ref JsonValue inner = json_get(ref node, "inner");
+    if kind == "FloatingLiteral" || kind == "IntegerLiteral" {
+        return parse_float(json_text(json_get(ref node, "value")));
+    }
+    if (kind == "ParenExpr" || kind == "ImplicitCastExpr" || kind == "CStyleCastExpr") && json_len(ref inner) == 1 {
+        return float_value(json_item(ref inner, 0));
+    }
+    str op = json_text(json_get(ref node, "opcode"));
+    if kind == "UnaryOperator" && json_len(ref inner) == 1 {
+        switch by float_value(json_item(ref inner, 0)) {
+            some v => {
+                if op == "-" {
+                    return 0.0 - v;
+                }
+                if op == "+" {
+                    return v;
+                }
+            }
+            none => {}
+        }
+        return none;
+    }
+    if kind == "BinaryOperator" && json_len(ref inner) == 2 {
+        float? left = float_value(json_item(ref inner, 0));
+        float? right = float_value(json_item(ref inner, 1));
+        switch by left {
+            some l => {
+                switch by right {
+                    some r => {
+                        if op == "+" {
+                            return l + r;
+                        }
+                        if op == "-" {
+                            return l - r;
+                        }
+                        if op == "*" {
+                            return l * r;
+                        }
+                        if op == "/" && r != 0.0 {
+                            return l / r;
+                        }
+                    }
+                    none => {}
+                }
+            }
+            none => {}
+        }
+    }
+    return none;
+}
+
+// The text literal a small expression is, as clang wrote its tree.
+private String? text_value(ref JsonValue node) {
+    str kind = json_text(json_get(ref node, "kind"));
+    ref JsonValue inner = json_get(ref node, "inner");
+    if kind == "StringLiteral" {
+        return hkl_text_literal(json_text(json_get(ref node, "value")));
+    }
+    if (kind == "ParenExpr" || kind == "ImplicitCastExpr") && json_len(ref inner) == 1 {
+        return text_value(json_item(ref inner, 0));
+    }
+    return none;
+}
+
+// Reads one answer of clang to the probe.
+void read_probe(borrow Out o, ref JsonValue node) {
+    str kind = json_text(json_get(ref node, "kind"));
+    ref JsonValue inner = json_get(ref node, "inner");
+    if kind == "EnumDecl" {
+        for (int i in 0..json_len(ref inner)) {
+            ref JsonValue item = json_item(ref inner, copy i);
+            mut String value = new String("");
+            mut String value_type = new String("");
+            constant_value(ref item, borrow value, borrow value_type);
+            if (ref value).len() > 0 {
+                String name = new String(json_text(json_get(ref item, "name")));
+                (borrow o.facts).insert(deep name, move value);
+                (borrow o.fact_types).insert(move name, move value_type);
+            }
+        }
+    } else if kind == "VarDecl" && json_len(ref inner) == 1 {
+        String name = new String(json_text(json_get(ref node, "name")));
+        (borrow o.var_types).insert(deep name, new String(json_text(json_path(ref node, "type.qualType"))));
+        switch by text_value(json_item(ref inner, 0)) {
+            some text => {
+                (borrow o.var_values).insert(move name, move text);
+                return;
+            }
+            none => {}
+        }
+        switch by float_value(json_item(ref inner, 0)) {
+            some v => {
+                if v == v && v - v == 0.0 {
+                    (borrow o.var_values).insert(move name, json_to_text(ref json_of_float(copy v)));
+                }
+            }
+            none => {}
+        }
+    }
+}
+
+// A number clang gave for the probe, or -1.
+int fact(ref Out o, ref str name) {
+    String key = new String(ref name);
+    if !(ref o.facts).contains(ref key) {
+        return -1;
+    }
+    switch by parse_int((ref (ref o.facts).at(ref key)).as_str()) {
+        some n => { return n; }
+        none => {}
+    }
+    return -1;
+}
+
+// ----- types as hkl writes them -----
+
+private HType no_type(ref str why) {
+    return new HType(false, new String(""), 0, 1, false, new String(ref why));
+}
+
+private HType number_type(ref str text, copy int size) {
+    return new HType(true, new String(ref text), copy size, copy size, false, new String(""));
+}
+
+// The hkl type of a C number: the target decides about `char` and `long`.
+private HType number_of(ref Bind b, ref str c) {
+    if c == "char" {
+        return if b.char_signed { number_type("int8", 1); } else { number_type("uint8", 1); };
+    }
+    if c == "signed char" {
+        return number_type("int8", 1);
+    }
+    if c == "unsigned char" {
+        return number_type("uint8", 1);
+    }
+    if c == "short" {
+        return number_type("int16", 2);
+    }
+    if c == "unsigned short" {
+        return number_type("uint16", 2);
+    }
+    if c == "int" {
+        return number_type("int32", 4);
+    }
+    if c == "unsigned int" {
+        return number_type("uint32", 4);
+    }
+    if c == "long" {
+        return if b.long_size == 4 { number_type("int32", 4); } else { number_type("int64", 8); };
+    }
+    if c == "unsigned long" {
+        return if b.long_size == 4 { number_type("uint32", 4); } else { number_type("uint64", 8); };
+    }
+    if c == "long long" {
+        return number_type("int64", 8);
+    }
+    if c == "unsigned long long" {
+        return number_type("uint64", 8);
+    }
+    if c == "size_t" {
+        return number_type("uint64", 8);
+    }
+    if c == "ptrdiff_t" {
+        return number_type("int64", 8);
+    }
+    if c == "float" {
+        return number_type("float32", 4);
+    }
+    if c == "double" {
+        return number_type("float64", 8);
+    }
+    if c == "_Float16" {
+        return number_type("float16", 2);
+    }
+    if c == "_Bool" {
+        return new HType(true, new String("bool"), 1, 1, true, new String(""));
+    }
+    if c == "long double" {
+        if b.long_double_size == 8 {
+            return number_type("float64", 8);
+        }
+        return no_type(ref format "a `long double` of {b.long_double_size} bytes, which hkl has no number for");
+    }
+    return no_type(ref format "C's `{c}`, which hkl has no number for");
+}
+
+// Where a type stands: what each place allows.
+const int in_field = 0;
+const int in_call = 1;
+const int in_pointer = 2;
+
+// The hkl type of C type `ty` where it stands (`in_field`, `in_call` for a parameter
+// or a result, `in_pointer` for what a pointer points at). What cannot be written
+// there says why; a pointer to something hkl cannot write is a `ptr<uint8>`, and
+// `notes` says so.
+HType map_type(borrow Bind b, borrow Out o, copy int ty, copy int place, borrow List<String> notes) {
+    int kind = copy b.types[ty].kind;
+    if kind == c_void {
+        if place == in_pointer {
+            return number_type("uint8", 1);
+        }
+        return new HType(place == in_call, new String("void"), 0, 1, false, new String("`void` as a value"));
+    }
+    if kind == c_number {
+        String c = deep b.types[ty].name;
+        return number_of(ref b, (ref c).as_str());
+    }
+    if kind == c_unknown {
+        return no_type((ref b.types[ty].name).as_str());
+    }
+    if kind == c_pointer {
+        int target = copy b.types[ty].of;
+        int plain = without_typedefs(ref b, copy target);
+        if b.types[plain].kind == c_function {
+            HType f = function_type(borrow b, borrow o, copy plain, borrow notes);
+            if f.ok {
+                return f;
+            }
+            String why = deep f.why;
+            (borrow notes).push(format "a pointer to a C function that cannot be an `extern function<...>`, {why}: it is a `ptr<uint8>`");
+            return new HType(true, new String("ptr<uint8>"), copy b.pointer_size, copy b.pointer_size, false, new String(""));
+        }
+        // A pointer to C's `char`, also through a typedef of it, is text: a
+        // `ptr<uint8>`, which is what `str_start` gives. The bytes are the same, so
+        // only `char` as a value keeps its sign.
+        if b.types[plain].kind == c_number && (ref b.types[plain].name).as_str() == "char" {
+            return new HType(true, new String("ptr<uint8>"), copy b.pointer_size, copy b.pointer_size, false, new String(""));
+        }
+        HType inner = map_type(borrow b, borrow o, copy target, in_pointer, borrow notes);
+        if !inner.ok && (ref inner.why).as_str() == va_list_why {
+            return inner;
+        }
+        if !inner.ok {
+            String why = deep inner.why;
+            (borrow notes).push(format "a pointer to {why}: it is a `ptr<uint8>`");
+            return new HType(true, new String("ptr<uint8>"), copy b.pointer_size, copy b.pointer_size, false, new String(""));
+        }
+        String text = deep inner.text;
+        return new HType(true, format "ptr<{text}>", copy b.pointer_size, copy b.pointer_size, false, new String(""));
+    }
+    if kind == c_array {
+        if place == in_call {
+            return no_type("an array as a value");
+        }
+        HType inner = map_type(borrow b, borrow o, copy b.types[ty].of, in_field, borrow notes);
+        if !inner.ok {
+            return inner;
+        }
+        mut int count = copy b.types[ty].count;
+        if count < 0 {
+            count = 0;
+            (borrow notes).push(new String("an array of C without a length (`[]`): it has 0 elements here, and the rest follow it in memory"));
+        }
+        String text = deep inner.text;
+        return new HType(true, format "{text}[{count}]", inner.size * count, copy inner.align, copy inner.has_bool, new String(""));
+    }
+    if kind == c_function {
+        return no_type("a function type, not a pointer to one (a pointer to it is an `extern function<...>`)");
+    }
+    if kind == c_record {
+        int r = copy b.types[ty].decl;
+        bool is_union = copy b.records[r].is_union;
+        String name = deep b.records[r].name;
+        if place == in_pointer {
+            return new HType(true, move name, 0, 1, false, new String(""));
+        }
+        if !b.records[r].complete {
+            return no_type("a struct whose fields C does not show");
+        }
+        if place == in_call {
+            // hkl passes a struct as a value the way C does, when it holds what C
+            // holds: the convention of C looks at the numbers in it.
+            String problem = value_problem(borrow b, borrow o, copy r);
+            if (ref problem).len() > 0 {
+                str what = if is_union { "union"; } else { "struct"; };
+                return no_type(ref format "a {what} as a value that hkl cannot pass as C does: {problem}");
+            }
+        }
+        lay_out(borrow b, borrow o, copy r);
+        if o.recs[r].broken {
+            return no_type("a struct that hkl cannot lay out as C does");
+        }
+        return new HType(true, move name, copy o.recs[r].size, copy o.recs[r].align, copy o.recs[r].has_bool, new String(""));
+    }
+    if kind == c_enum {
+        int e = copy b.types[ty].decl;
+        String number = deep o.enum_numbers[e];
+        int size = copy o.enum_sizes[e];
+        if (ref o.enum_names[e]).len() > 0 {
+            return new HType(true, deep o.enum_names[e], copy size, copy size, false, new String(""));
+        }
+        return new HType(true, move number, copy size, copy size, false, new String(""));
+    }
+    // A typedef: its own name where it is written as an alias, else what it stands for.
+    int t = copy b.types[ty].decl;
+    if typedef_written(borrow b, borrow o, copy t) {
+        HType inner = map_type(borrow b, borrow o, copy b.typedefs[t].ty, copy place, borrow notes);
+        if !inner.ok {
+            return inner;
+        }
+        return new HType(true, deep o.typedef_names[t], copy inner.size, copy inner.align, copy inner.has_bool, new String(""));
+    }
+    return map_type(borrow b, borrow o, copy b.typedefs[t].ty, copy place, borrow notes);
+}
+
+// Why a struct or a union of C cannot go to a function of C, or come from one, as a
+// value of the type hkl writes for it; empty if it can. The convention of C passes
+// a struct by the numbers in it, so the type of hkl has to hold the same numbers in
+// the same places: not a struct kept as its bytes, not a union with a number with a
+// fraction in it (hkl keeps a union as whole numbers, which go in other registers),
+// and not a field that hkl does not pass in a struct (`_Float16`, an array without a
+// length).
+String value_problem(borrow Bind b, borrow Out o, copy int r) {
+    lay_out(borrow b, borrow o, copy r);
+    if o.recs[r].broken {
+        return new String("hkl cannot lay it out as C does");
+    }
+    if o.recs[r].opaque {
+        return new String("hkl keeps it as its bytes");
+    }
+    if o.recs[r].over_aligned > 0 {
+        return new String("C aligns it to more bytes than hkl does");
+    }
+    if b.records[r].is_union {
+        for (CField field in ref b.records[r].fields) {
+            if has_fraction(ref b, copy field.ty) {
+                return new String("a union with a number with a fraction in it, which C passes in other registers than whole numbers");
+            }
+        }
+        return new String("");
+    }
+    int count = (ref b.records[r].fields).len();
+    for (int f in 0..count) {
+        if b.records[r].fields[f].bits >= 0 {
+            continue;
+        }
+        String problem = value_field_problem(borrow b, borrow o, copy b.records[r].fields[f].ty);
+        if (ref problem).len() > 0 {
+            return problem;
+        }
+    }
+    return new String("");
+}
+
+private String value_field_problem(borrow Bind b, borrow Out o, copy int ty) {
+    int plain = without_typedefs(ref b, copy ty);
+    int kind = copy b.types[plain].kind;
+    if kind == c_number {
+        ref String name = ref b.types[plain].name;
+        if name == "_Float16" {
+            return new String("it holds a `_Float16`, which hkl does not pass to C in a struct");
+        }
+        if name == "long double" && b.long_double_size != 8 {
+            return new String("it holds a `long double`, which hkl has no number for");
+        }
+        return new String("");
+    }
+    if kind == c_array {
+        if b.types[plain].count <= 0 {
+            return new String("it holds an array without a length");
+        }
+        return value_field_problem(borrow b, borrow o, copy b.types[plain].of);
+    }
+    if kind == c_record {
+        return value_problem(borrow b, borrow o, copy b.types[plain].decl);
+    }
+    if kind == c_pointer || kind == c_enum {
+        return new String("");
+    }
+    return new String("it holds what hkl cannot write");
+}
+
+// Whether a C type has a number with a fraction in it.
+private bool has_fraction(ref Bind b, copy int ty) {
+    int plain = without_typedefs(ref b, copy ty);
+    int kind = copy b.types[plain].kind;
+    if kind == c_number {
+        ref String name = ref b.types[plain].name;
+        return name == "float" || name == "double" || name == "long double" || name == "_Float16";
+    }
+    if kind == c_array {
+        return has_fraction(ref b, copy b.types[plain].of);
+    }
+    if kind == c_record {
+        int r = copy b.types[plain].decl;
+        for (CField field in ref b.records[r].fields) {
+            if has_fraction(ref b, copy field.ty) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// The type a typedef stands for, through every typedef.
+int without_typedefs(ref Bind b, copy int ty) {
+    mut int t = copy ty;
+    while b.types[t].kind == c_typedef {
+        t = copy b.typedefs[b.types[t].decl].ty;
+    }
+    return t;
+}
+
+// A C function type as an `extern function<...>`.
+private HType function_type(borrow Bind b, borrow Out o, copy int ty, borrow List<String> notes) {
+    if b.types[ty].variadic {
+        return no_type("one that takes more arguments with `...`, which a C function as a value cannot");
+    }
+    HType result = map_type(borrow b, borrow o, copy b.types[ty].of, in_call, borrow notes);
+    if !result.ok {
+        return result;
+    }
+    mut String text = new String("extern function<");
+    (borrow text).push_str(ref result.text);
+    (borrow text).push_str("(");
+    List<int> params = deep b.types[ty].params;
+    for (int i in 0..(ref params).len()) {
+        HType param = map_type(borrow b, borrow o, copy params[i], in_call, borrow notes);
+        if !param.ok {
+            return param;
+        }
+        if i > 0 {
+            (borrow text).push_str(", ");
+        }
+        (borrow text).push_str("copy ");
+        (borrow text).push_str(ref param.text);
+    }
+    (borrow text).push_str(")>");
+    return new HType(true, move text, copy b.pointer_size, copy b.pointer_size, false, new String(""));
+}
+
+// Whether a typedef of the bound headers is written as an alias: one that hkl can write.
+bool typedef_written(borrow Bind b, borrow Out o, copy int t) {
+    int state = copy o.typedef_state[t];
+    if state == 1 {
+        return true;
+    }
+    if state != 0 {
+        return false;
+    }
+    if !b.typedefs[t].own || (ref o.typedef_names[t]).len() == 0 {
+        o.typedef_state[t] = 2;
+        return false;
+    }
+    o.typedef_state[t] = 3;
+    mut List<String> notes = new List<String>();
+    HType inner = alias_type(borrow b, borrow o, copy t, borrow notes);
+    o.typedef_state[t] = if inner.ok { 1; } else { 2; };
+    return inner.ok;
+}
+
+// What typedef `t` stands for, as its alias is written: a struct whose fields C does
+// not show is a name too, used through a `ptr`.
+HType alias_type(borrow Bind b, borrow Out o, copy int t, borrow List<String> notes) {
+    int ty = copy b.typedefs[t].ty;
+    HType inner = map_type(borrow b, borrow o, copy ty, in_field, borrow notes);
+    int plain = without_typedefs(ref b, copy ty);
+    if !inner.ok && b.types[plain].kind == c_record && !b.records[b.types[plain].decl].complete {
+        return map_type(borrow b, borrow o, copy ty, in_pointer, borrow notes);
+    }
+    return inner;
+}
+
+// ----- the layout of a struct -----
+
+private int align_up(copy int value, copy int align) {
+    if align <= 1 {
+        return value;
+    }
+    return (value + align - 1) / align * align;
+}
+
+// The hkl number of `size` bytes, as the unit of storage that is kept as numbers.
+private str unit_type(copy int size) {
+    if size >= 8 {
+        return "uint64";
+    }
+    if size >= 4 {
+        return "uint32";
+    }
+    if size >= 2 {
+        return "uint16";
+    }
+    return "uint8";
+}
+
+// The storage for `size` bytes at alignment `align`: numbers of the largest size up
+// to 8 that the alignment and the size allow.
+private HField storage(ref str name, copy int size, copy int align, ref str comment) {
+    mut int unit = if align > 8 { 8; } else { align; };
+    while unit > 1 && size % unit != 0 {
+        unit = unit / 2;
+    }
+    if unit < 1 {
+        unit = 1;
+    }
+    str number = unit_type(copy unit);
+    int count = size / unit;
+    return new HField(new String(ref name), format "{number}[{count}]", copy size, copy unit, 0, -1, new String(ref comment));
+}
+
+// The C offset of field `f` of record `r` from the start of `r`, or -1.
+private int c_offset_of(ref Bind b, ref Out o, copy int r, copy int f) {
+    int at = fact(ref o, ref format "hkl_bind_r{r}_o{f}");
+    if at < 0 {
+        return -1;
+    }
+    if o.recs[r].anchor == r {
+        return at;
+    }
+    int start = fact(ref o, ref format "hkl_bind_r{r}_start");
+    if start < 0 {
+        return -1;
+    }
+    return at - start;
+}
+
+// Lays out record `r` as hkl will, and compares that with what C does: where they
+// differ, its bytes are kept as numbers instead.
+void lay_out(borrow Bind b, borrow Out o, copy int r) {
+    if o.recs[r].done {
+        return;
+    }
+    o.recs[r].done = true;
+    int c_size = fact(ref o, ref format "hkl_bind_r{r}_size");
+    int c_align = fact(ref o, ref format "hkl_bind_r{r}_align");
+    mut List<HField> fields = new List<HField>();
+    mut List<String> notes = new List<String>();
+    mut bool has_bool = false;
+    mut String why = new String("");
+    mut bool fits = true;
+    int count = (ref b.records[r].fields).len();
+    if b.records[r].is_union {
+        mut int size = 0;
+        mut int align = 1;
+        mut Map<String, bool> member_names = new Map<String, bool>();
+        mut int anonymous = 0;
+        for (int f in 0..count) {
+            int ty = copy b.records[r].fields[f].ty;
+            mut List<String> member_notes = new List<String>();
+            HType h = map_type(borrow b, borrow o, copy ty, in_field, borrow member_notes);
+            String c_name = deep b.records[r].fields[f].name;
+            if h.ok && b.records[r].fields[f].bits < 0 {
+                if h.size > size {
+                    size = copy h.size;
+                }
+                if h.align > align {
+                    align = copy h.align;
+                }
+                if h.has_bool {
+                    has_bool = true;
+                }
+                mut String shown = deep c_name;
+                if (ref c_name).len() == 0 {
+                    anonymous += 1;
+                    shown = if anonymous == 1 { new String("anonymous"); } else { format "anonymous{anonymous}"; };
+                }
+                (borrow o.recs[r].members).push(unique(borrow member_names, move shown));
+                (borrow o.recs[r].member_types).push(deep h.text);
+                (borrow o.recs[r].member_bools).push(copy h.has_bool);
+            } else {
+                fits = false;
+            }
+        }
+        if c_size >= 0 {
+            size = copy c_size;
+            align = copy c_align;
+        } else if !fits {
+            o.recs[r].broken = true;
+            return;
+        }
+        size = align_up(copy size, copy align);
+        (borrow fields).push(storage("bits", copy size, copy align, ""));
+        o.recs[r].size = copy size;
+        o.recs[r].align = copy align;
+        // Numbers are aligned to 8 at most: `align` gives the rest, up to 16.
+        if align > 8 {
+            o.recs[r].align_word = copy align;
+        }
+        if align > 16 {
+            o.recs[r].align = 16;
+            o.recs[r].align_word = 16;
+            o.recs[r].over_aligned = copy align;
+        }
+        mut int asked = copy o.recs[r].align_word;
+        for (int f in 0..count) {
+            int member_asked = asked_of(borrow b, borrow o, copy b.records[r].fields[f].ty);
+            if member_asked > asked {
+                asked = copy member_asked;
+            }
+        }
+        o.recs[r].asked = copy asked;
+        o.recs[r].fields = move fields;
+        o.recs[r].has_bool = copy has_bool;
+        return;
+    }
+    mut Map<String, bool> field_names = new Map<String, bool>();
+    mut int offset = 0;
+    mut int max_align = 1;
+    // What `align` asks for in each field (see `asked`), and whether C puts a field
+    // elsewhere than the plain layout does.
+    mut List<int> field_asked = new List<int>();
+    mut bool misplaced = false;
+    mut int bit_groups = 0;
+    mut int anonymous = 0;
+    mut int f = 0;
+    while f < count && fits {
+        int ty = copy b.records[r].fields[f].ty;
+        if b.records[r].fields[f].bits >= 0 {
+            // Bit-fields one after another share their storage: from the end of the
+            // field before them to where the next ordinary field starts.
+            mut String parts = new String("");
+            mut int unit = 1;
+            mut int last = copy f;
+            while last < count && b.records[r].fields[last].bits >= 0 {
+                int width = copy b.records[r].fields[last].bits;
+                mut List<String> unused = new List<String>();
+                HType declared = map_type(borrow b, borrow o, copy b.records[r].fields[last].ty, in_field, borrow unused);
+                if declared.ok && declared.size > unit {
+                    unit = copy declared.size;
+                }
+                if (ref parts).len() > 0 {
+                    (borrow parts).push_str(", ");
+                }
+                String c_name = deep b.records[r].fields[last].name;
+                String c_type = deep b.records[r].fields[last].c_type;
+                if (ref c_name).len() == 0 {
+                    (borrow parts).push_str(ref format "{width} bits unnamed");
+                } else {
+                    (borrow parts).push_str(ref format "`{c_type} {c_name} : {width}`");
+                }
+                last += 1;
+            }
+            mut int end = -1;
+            if last < count {
+                end = c_offset_of(ref b, ref o, copy r, copy last);
+            } else if c_size >= 0 {
+                end = copy c_size;
+            }
+            if end < 0 {
+                fits = false;
+                why = new String("its bit-fields end where C does not say");
+                break;
+            }
+            int length = end - offset;
+            if length > 0 {
+                bit_groups += 1;
+                String base = if bit_groups == 1 { new String("bits"); } else { format "bits{bit_groups}"; };
+                String name = unique(borrow field_names, move base);
+                // The largest unit that the place and the length allow, up to the type
+                // the bit-fields are declared with.
+                mut int u = copy unit;
+                while u > 1 && (offset % u != 0 || length % u != 0) {
+                    u = u / 2;
+                }
+                HField made = storage((ref name).as_str(), copy length, copy u, ref format "the bit-fields of C {parts}, in this order; where each one lies is up to the C compiler of the target");
+                if made.align > max_align {
+                    max_align = copy made.align;
+                }
+                mut HField placed = move made;
+                placed.offset = copy offset;
+                offset += length;
+                (borrow fields).push(move placed);
+                (borrow field_asked).push(0);
+            }
+            f = copy last;
+            continue;
+        }
+        mut List<String> field_notes = new List<String>();
+        HType h = map_type(borrow b, borrow o, copy ty, in_field, borrow field_notes);
+        String c_name = deep b.records[r].fields[f].name;
+        int c_offset = c_offset_of(ref b, ref o, copy r, copy f);
+        mut HField made = new HField(new String(""), new String(""), 0, 1, 0, copy c_offset, new String(""));
+        if (ref c_name).len() == 0 {
+            anonymous += 1;
+            String base = if anonymous == 1 { new String("anonymous"); } else { format "anonymous{anonymous}"; };
+            made.name = unique(borrow field_names, move base);
+            made.comment = new String("an anonymous member of C: its fields are reached through this one");
+            if !h.ok {
+                // One that C does not measure (it holds only bit-fields) is kept as its
+                // bytes: from the end of the field before it to where the next one starts.
+                mut int end = -1;
+                if f + 1 < count {
+                    end = c_offset_of(ref b, ref o, copy r, f + 1);
+                } else if c_size >= 0 {
+                    end = copy c_size;
+                }
+                int member = member_record(ref b, copy r, copy f);
+                if end <= offset || member < 0 {
+                    fits = false;
+                    why = new String("an anonymous member of it cannot be laid out as C does");
+                    break;
+                }
+                int length = end - offset;
+                mut int u = largest_unit(borrow b, borrow o, copy member);
+                while u > 1 && (offset % u != 0 || length % u != 0) {
+                    u = u / 2;
+                }
+                HField kept = storage((ref made.name).as_str(), copy length, copy u, "an anonymous member of C that holds bit-fields, kept as its bytes: where each bit-field lies is up to the C compiler of the target");
+                made.text = deep kept.text;
+                made.size = copy kept.size;
+                made.align = copy kept.align;
+                made.comment = deep kept.comment;
+                if made.align > max_align {
+                    max_align = copy made.align;
+                }
+                made.offset = copy offset;
+                made.c_offset = -1;
+                offset += length;
+                (borrow fields).push(move made);
+                (borrow field_asked).push(0);
+                f += 1;
+                continue;
+            }
+        } else {
+            made.name = unique(borrow field_names, value_name((ref c_name).as_str()));
+            if !(ref made.name).equals((ref c_name).as_str()) {
+                made.comment = format "C: {c_name}";
+            }
+        }
+        if h.ok {
+            made.text = deep h.text;
+            made.size = copy h.size;
+            made.align = copy h.align;
+            if h.has_bool {
+                has_bool = true;
+            }
+        } else {
+            // A field hkl cannot write is kept as bytes of its size.
+            int size = fact(ref o, ref format "hkl_bind_r{r}_s{f}");
+            int align = fact(ref o, ref format "hkl_bind_r{r}_a{f}");
+            if size < 0 || align < 0 {
+                fits = false;
+                why = format "its field `{c_name}` is {h.why}";
+                break;
+            }
+            String c_type = deep b.records[r].fields[f].c_type;
+            HField kept = storage((ref made.name).as_str(), copy size, copy align, ref format "C's `{c_type} {c_name}`, kept as numbers: {h.why}");
+            made.text = deep kept.text;
+            made.size = copy kept.size;
+            made.align = copy kept.align;
+            made.comment = deep kept.comment;
+        }
+        for (String note in ref field_notes) {
+            String field_name = deep made.name;
+            (borrow notes).push(format "`{field_name}`: {note}");
+        }
+        offset = align_up(copy offset, copy made.align);
+        if made.align > max_align {
+            max_align = copy made.align;
+        }
+        if c_offset >= 0 && c_offset != offset {
+            // Laid out again below, with `pack` or `align`; from here on C's places
+            // count, which the bit-fields after it are measured from.
+            if !misplaced {
+                why = format "C puts `{c_name}` at byte {c_offset}, where hkl would put it at {offset}";
+            }
+            misplaced = true;
+            offset = copy c_offset;
+        }
+        made.offset = copy offset;
+        offset += made.size;
+        int field_ask = if h.ok { asked_of(borrow b, borrow o, copy ty); } else { 0; };
+        (borrow fields).push(move made);
+        (borrow field_asked).push(copy field_ask);
+        f += 1;
+    }
+    int size = align_up(copy offset, copy max_align);
+    if fits && !misplaced && c_size >= 0 && (size != c_size || max_align != c_align) {
+        misplaced = true;
+        why = format "C gives it {c_size} bytes aligned to {c_align}, where hkl would give it {size} aligned to {max_align}";
+    }
+    mut int asked = 0;
+    for (int f2 in 0..(ref field_asked).len()) {
+        if field_asked[f2] > asked {
+            asked = copy field_asked[f2];
+        }
+    }
+    if fits && !misplaced {
+        o.recs[r].fields = move fields;
+        o.recs[r].size = copy size;
+        o.recs[r].align = copy max_align;
+        o.recs[r].has_bool = copy has_bool;
+        o.recs[r].notes = move notes;
+        o.recs[r].asked = copy asked;
+        return;
+    }
+    // C packs it (`#pragma pack`, `packed`) or aligns it more (`_Alignas`,
+    // `__declspec(align)`): the `pack` and `align` that lay it out as C does.
+    List<(int, int)> layout_tries = layout_tries_list();
+    mut bool refused = false;
+    if fits && c_size >= 0 && c_align <= 16 {
+        for (int k in 0..(ref layout_tries).len()) {
+            int pack = copy layout_tries[k].0;
+            int raise = if layout_tries[k].1 > 0 { copy c_align; } else { 0; };
+            if pack > 0 && asked > pack {
+                refused = true;
+                continue;
+            }
+            if relay(borrow fields, copy pack, copy raise, copy c_size, copy c_align) {
+                o.recs[r].fields = move fields;
+                o.recs[r].size = copy c_size;
+                o.recs[r].align = copy c_align;
+                o.recs[r].pack = copy pack;
+                o.recs[r].align_word = copy raise;
+                o.recs[r].has_bool = copy has_bool;
+                o.recs[r].notes = move notes;
+                o.recs[r].asked = if raise > asked { copy raise; } else { copy asked; };
+                return;
+            }
+        }
+    }
+    if c_size < 0 {
+        o.recs[r].broken = true;
+        o.recs[r].why = move why;
+        return;
+    }
+    if refused {
+        why = format "{why}; with `pack` it would hold a field that asks with `align` to be aligned to {asked} bytes, which C compilers place differently in a packed struct";
+    }
+    // The bytes as numbers.
+    mut List<HField> kept = new List<HField>();
+    (borrow kept).push(storage("bits", copy c_size, copy c_align, ""));
+    o.recs[r].fields = move kept;
+    o.recs[r].opaque = true;
+    o.recs[r].why = move why;
+    o.recs[r].size = copy c_size;
+    o.recs[r].align = copy c_align;
+    // Numbers are aligned to 8 at most: `align` gives the rest, up to 16.
+    if c_align > 8 {
+        o.recs[r].align_word = copy c_align;
+    }
+    if c_align > 16 {
+        o.recs[r].align = 16;
+        o.recs[r].align_word = 16;
+        o.recs[r].over_aligned = copy c_align;
+    }
+    o.recs[r].asked = copy o.recs[r].align_word;
+}
+
+// The `pack` and `align` that `lay_out` tries, in this order: `align` alone, then
+// each `pack`, then each `pack` with `align`. 1 for `align` is the alignment C gives.
+private List<(int, int)> layout_tries_list() {
+    mut List<(int, int)> out = new List<(int, int)>();
+    (borrow out).push((0, 1));
+    (borrow out).push((1, 0));
+    (borrow out).push((2, 0));
+    (borrow out).push((4, 0));
+    (borrow out).push((8, 0));
+    (borrow out).push((1, 1));
+    (borrow out).push((2, 1));
+    (borrow out).push((4, 1));
+    (borrow out).push((8, 1));
+    return out;
+}
+
+// Lays the fields out again as hkl does with `pack` and `align` (0 for none), and
+// whether that is where C has every field, and C's size and alignment.
+private bool relay(borrow List<HField> fields, copy int pack, copy int raise, copy int c_size, copy int c_align) {
+    mut int offset = 0;
+    mut int align = 1;
+    for (int i in 0..(ref fields).len()) {
+        int part_align = if pack > 0 && fields[i].align > pack { copy pack; } else { copy fields[i].align; };
+        offset = align_up(copy offset, copy part_align);
+        if fields[i].c_offset >= 0 && fields[i].c_offset != offset {
+            return false;
+        }
+        offset += fields[i].size;
+        if part_align > align {
+            align = copy part_align;
+        }
+    }
+    if raise > 0 && raise < align {
+        return false;
+    }
+    if raise > align {
+        align = copy raise;
+    }
+    if align_up(copy offset, copy align) != c_size || align != c_align {
+        return false;
+    }
+    // Where hkl now puts them.
+    offset = 0;
+    for (int i in 0..(ref fields).len()) {
+        int part_align = if pack > 0 && fields[i].align > pack { copy pack; } else { copy fields[i].align; };
+        offset = align_up(copy offset, copy part_align);
+        fields[i].offset = copy offset;
+        offset += fields[i].size;
+    }
+    return true;
+}
+
+// What `align` asks for in a field of C type `ty`: that of the struct or union it is,
+// or that the elements of an array are; 0 for anything else.
+private int asked_of(borrow Bind b, borrow Out o, copy int ty) {
+    int t = without_typedefs(ref b, copy ty);
+    if b.types[t].kind == c_array {
+        return asked_of(borrow b, borrow o, copy b.types[t].of);
+    }
+    if b.types[t].kind == c_record {
+        int r = copy b.types[t].decl;
+        if !b.records[r].complete {
+            return 0;
+        }
+        lay_out(borrow b, borrow o, copy r);
+        return copy o.recs[r].asked;
+    }
+    return 0;
+}
+
+// ----- writing raw.hkl -----
+
+// Lines of a comment, each at most about 88 wide, every one starting with `lead`.
+void push_wrapped(borrow String out, ref str lead, ref str text) {
+    List<str> words = split(ref text, ' ');
+    mut String line = new String(ref lead);
+    mut bool empty = true;
+    for (str word in ref words) {
+        if !empty && (ref line).len() + 1 + (ref word).len() > 88 {
+            (borrow out).push_str(ref line);
+            (borrow out).push_str("\n");
+            line = new String(ref lead);
+            empty = true;
+        }
+        (borrow line).push_str(" ");
+        (borrow line).push_str(ref word);
+        empty = false;
+    }
+    if !empty {
+        (borrow out).push_str(ref line);
+        (borrow out).push_str("\n");
+    }
+}
+
+private void push_notes(borrow String out, ref List<String> notes, ref str indent) {
+    for (String note in ref notes) {
+        String lead = format "{indent}//";
+        push_wrapped(borrow out, (ref lead).as_str(), (ref note).as_str());
+    }
+}
+
+// The comment of a declaration: where C has it and how C calls it, if that is not the
+// hkl name.
+private void push_origin(borrow String out, ref Bind b, ref str c_words, ref str file, copy bool own) {
+    if (ref c_words).len() == 0 && own {
+        return;
+    }
+    mut String text = new String(ref c_words);
+    if !own && (ref file).len() > 0 {
+        if (ref text).len() > 0 {
+            (borrow text).push_str(", ");
+        }
+        (borrow text).push_str("from ");
+        (borrow text).push_str(ref file);
+    }
+    push_wrapped(borrow out, "//", (ref text).as_str());
+}
+
+// Writes the struct or union `r`.
+private void write_record(borrow String out, borrow Bind b, borrow Out o, copy int r) {
+    String name = deep b.records[r].name;
+    bool is_union = copy b.records[r].is_union;
+    str word = if is_union { "union"; } else { "struct"; };
+    mut String c_words = new String("");
+    if (ref b.records[r].tag).len() > 0 && !(ref b.records[r].tag).equals((ref name).as_str()) {
+        String tag = deep b.records[r].tag;
+        c_words = format "{word} {tag}";
+    }
+    if (ref b.records[r].typedef_name).len() > 0 && !(ref b.records[r].typedef_name).equals((ref name).as_str()) {
+        String typedef_name = deep b.records[r].typedef_name;
+        if (ref c_words).len() > 0 {
+            (borrow c_words).push_str(", ");
+        }
+        (borrow c_words).push_str(ref format "typedef {typedef_name}");
+    }
+    if b.records[r].parent >= 0 && (ref c_words).len() == 0 {
+        String outer = deep b.records[b.records[r].parent].name;
+        if b.records[r].anonymous_member {
+            c_words = format "an anonymous {word} in {outer}";
+        } else {
+            String field = deep b.records[r].field_name;
+            c_words = format "the {word} without a name of `{outer}.{field}`";
+        }
+    }
+    push_origin(borrow out, ref b, (ref c_words).as_str(), (ref b.records[r].file).as_str(), copy b.records[r].own);
+    if !full_record(ref b, copy r) {
+        if b.records[r].complete {
+            push_wrapped(borrow out, "//", "Only pointed at here, so its fields are left out.");
+        } else {
+            push_wrapped(borrow out, "//", "C does not show its fields: it is only used through a `ptr`.");
+        }
+        (borrow out).push_str(ref format "public type {name} {{\n}}\n\n");
+        return;
+    }
+    lay_out(borrow b, borrow o, copy r);
+    if o.recs[r].broken {
+        // Written as its bytes inside the struct that holds it.
+        return;
+    }
+    if o.recs[r].opaque {
+        String why = deep o.recs[r].why;
+        push_wrapped(borrow out, "//", ref format "Its {o.recs[r].size} bytes are kept as numbers: {why}. Its fields in C:");
+        int count = (ref b.records[r].fields).len();
+        for (int f in 0..count) {
+            String c_type = deep b.records[r].fields[f].c_type;
+            String c_name = deep b.records[r].fields[f].name;
+            if b.records[r].fields[f].bits >= 0 {
+                (borrow out).push_str(ref format "//   {c_type} {c_name} : {b.records[r].fields[f].bits}\n");
+            } else {
+                (borrow out).push_str(ref format "//   {c_type} {c_name}\n");
+            }
+        }
+    }
+    if o.recs[r].over_aligned > 0 {
+        push_wrapped(borrow out, "//", ref format "C aligns it to {o.recs[r].over_aligned} bytes, hkl to 16 at most: a value of it that C reads must be put where the address is a multiple of {o.recs[r].over_aligned}.");
+    }
+    if b.records[r].packed && !o.recs[r].opaque && o.recs[r].pack == 0 {
+        push_wrapped(borrow out, "//", "C packs it (`packed` or `#pragma pack`), which changes nothing here: its layout is the plain one.");
+    }
+    if is_union {
+        push_wrapped(borrow out, "//", ref format "A union of C, {o.recs[r].size} bytes: one of these, through `as_...` and `of_...`:");
+        for (int m in 0..(ref o.recs[r].members).len()) {
+            String member = deep o.recs[r].members[m];
+            String member_type = deep o.recs[r].member_types[m];
+            (borrow out).push_str(ref format "//   {member_type} {member}\n");
+        }
+    }
+    push_notes(borrow out, ref o.recs[r].notes, "");
+    // `pack 1`, `align 16`: how C lays it out, where that is not the plain layout.
+    mut String words = new String("");
+    if o.recs[r].pack > 0 {
+        (borrow words).push_str(ref format " pack {o.recs[r].pack}");
+    }
+    if o.recs[r].align_word > 0 {
+        (borrow words).push_str(ref format " align {o.recs[r].align_word}");
+    }
+    (borrow out).push_str(ref format "public type {name}{words} {{\n");
+    for (HField field in ref o.recs[r].fields) {
+        if (ref field.comment).len() > 0 {
+            push_wrapped(borrow out, "    //", (ref field.comment).as_str());
+        }
+        String text = deep field.text;
+        String field_name = deep field.name;
+        (borrow out).push_str(ref format "    public {text} {field_name};\n");
+    }
+    (borrow out).push_str("}\n\n");
+    (borrow out).push_str(ref format "extend {name} with Zero {{\n}}\n\n");
+    if is_union && (ref o.recs[r].members).len() > 0 {
+        String place = local_name(ref o, "place");
+        String made = local_name(ref o, "made");
+        String value = local_name(ref o, "value");
+        (borrow out).push_str(ref format "extend {name} {{\n");
+        for (int m in 0..(ref o.recs[r].members).len()) {
+            String member = deep o.recs[r].members[m];
+            String member_type = deep o.recs[r].member_types[m];
+            if m > 0 {
+                (borrow out).push_str("\n");
+            }
+            // A `bool` that C did not write may hold another number than 0 or 1.
+            str unsafe_word = if o.recs[r].member_bools[m] { "unsafe "; } else { ""; };
+            (borrow out).push_str(ref format "    // The union read as its `{member}`.\n");
+            (borrow out).push_str(ref format "    public {unsafe_word}{member_type} as_{member}(ref self) {{\n");
+            (borrow out).push_str(ref format "        ptr<{member_type}> {place} = (ref self.bits) as ptr<{member_type}>;\n");
+            (borrow out).push_str(ref format "        return unsafe {{ copy {place}[0]; }};\n");
+            (borrow out).push_str("    }\n\n");
+            (borrow out).push_str(ref format "    // The union with its `{member}` set.\n");
+            (borrow out).push_str(ref format "    public {name} of_{member}(copy {member_type} {value}) {{\n");
+            (borrow out).push_str(ref format "        mut {name} {made} = new {name}();\n");
+            (borrow out).push_str(ref format "        ptr<{member_type}> {place} = (borrow {made}.bits) as ptr<{member_type}>;\n");
+            (borrow out).push_str(ref format "        unsafe {{ {place}[0] = copy {value}; }}\n");
+            (borrow out).push_str(ref format "        return {made};\n");
+            (borrow out).push_str("    }\n");
+        }
+        (borrow out).push_str("}\n\n");
+    }
+}
+
+// The number type of the values of enum `e`: what clang says about its size and sign,
+// else what its values need.
+private void enum_number(borrow Bind b, borrow Out o, copy int e) {
+    int size = fact(ref o, ref format "hkl_bind_e{e}_size");
+    int signed = fact(ref o, ref format "hkl_bind_e{e}_signed");
+    if size > 0 {
+        str sign = if signed == 1 { "int"; } else { "uint"; };
+        o.enum_numbers[e] = format "{sign}{size * 8}";
+        o.enum_sizes[e] = copy size;
+        return;
+    }
+    // An enum without a name: C gives its values the type `int` while they fit.
+    mut bool fits = true;
+    mut bool negative = false;
+    for (CConstant constant in ref b.enums[e].constants) {
+        switch by parse_int((ref constant.value).as_str()) {
+            some n => {
+                if n < 0 {
+                    negative = true;
+                }
+                if n < -2147483648 || n > 2147483647 {
+                    fits = false;
+                }
+            }
+            none => { fits = false; }
+        }
+    }
+    if !fits {
+        o.enum_numbers[e] = if negative { new String("int64"); } else { new String("uint64"); };
+        o.enum_sizes[e] = 8;
+    }
+}
+
+// A whole number (in decimal) as a value of the number type `number` takes it: wrapped
+// around as C converts it, so `0x80000000u` in an enum whose type is `int` (as on
+// Windows) is -2147483648.
+String fit_number(ref str value, ref str number) {
+    int bits = if ends_with(ref number, "8") { 8; } else if ends_with(ref number, "16") { 16; } else if ends_with(ref number, "32") { 32; } else { 64; };
+    bool signed = !starts_with(ref number, "u");
+    if bits == 64 {
+        return new String(ref value);
+    }
+    switch by parse_int(ref value) {
+        some n => {
+            int span = 1 << bits;
+            mut int wrapped = n % span;
+            if wrapped < 0 {
+                wrapped += span;
+            }
+            if signed && wrapped >= span / 2 {
+                wrapped -= span;
+            }
+            return int_to_text(copy wrapped);
+        }
+        none => {}
+    }
+    return new String(ref value);
+}
+
+// Writes enum `e`: an alias of its number type and a constant for each value. C's
+// enums are open: a value of C may be none of the names, and flags are combined with
+// `|`, so the values are numbers and not an hkl enum.
+private void write_enum(borrow String out, borrow String constants, borrow Bind b, borrow Out o, copy int e) {
+    String number = deep o.enum_numbers[e];
+    String name = deep o.enum_names[e];
+    str type_text = if (ref name).len() > 0 { (ref name).as_str(); } else { (ref number).as_str(); };
+    String type_written = new String(ref type_text);
+    if (ref name).len() > 0 {
+        mut String c_words = new String("");
+        if (ref b.enums[e].tag).len() > 0 && !(ref b.enums[e].tag).equals((ref name).as_str()) {
+            String tag = deep b.enums[e].tag;
+            c_words = format "enum {tag}";
+        }
+        if (ref b.enums[e].typedef_name).len() > 0 && !(ref b.enums[e].typedef_name).equals((ref name).as_str()) {
+            String typedef_name = deep b.enums[e].typedef_name;
+            if (ref c_words).len() > 0 {
+                (borrow c_words).push_str(", ");
+            }
+            (borrow c_words).push_str(ref format "typedef {typedef_name}");
+        }
+        push_origin(borrow out, ref b, (ref c_words).as_str(), (ref b.enums[e].file).as_str(), copy b.enums[e].own);
+        (borrow out).push_str(ref format "public type {name} = {number};\n\n");
+    }
+    if (ref b.enums[e].constants).len() == 0 {
+        return;
+    }
+    if (ref name).len() > 0 {
+        (borrow constants).push_str(ref format "// {name}\n");
+    } else {
+        (borrow constants).push_str("// An enum without a name\n");
+    }
+    for (CConstant constant in ref b.enums[e].constants) {
+        String c_name = deep constant.name;
+        if (ref constant.value).len() == 0 {
+            (borrow constants).push_str(ref format "// {c_name}: its value is not known, so it is left out\n");
+            continue;
+        }
+        String hkl = unique(borrow o.value_names, value_name((ref c_name).as_str()));
+        (borrow o.written_constants).insert(deep c_name, true);
+        String value = fit_number((ref constant.value).as_str(), (ref number).as_str());
+        if (ref hkl).equals((ref c_name).as_str()) {
+            (borrow constants).push_str(ref format "public const {type_written} {hkl} = {value};\n");
+        } else {
+            (borrow constants).push_str(ref format "public const {type_written} {hkl} = {value};   // {c_name}\n");
+        }
+    }
+    (borrow constants).push_str("\n");
+}
+
+// What `--check` compares: for every struct that is written with fields, its name,
+// size, alignment and the offset of every field, as hkl lays it out and as C does.
+type CheckLine {
+    String name;
+    // The names of the variables of the program of hkl that measures it.
+    String value;
+    String at;
+    // C expressions, one for each number; empty where C has none to compare with.
+    List<String> c;
+    // The hkl expressions, and the name of what each number is.
+    List<String> hkl;
+    List<String> what;
+}
+
+// An address as clang gave it, a whole number of 64 bits without a sign, as it is
+// written in hkl: one above the largest `int64` as the negative number with the same
+// bits, so that `-1` stays `-1`.
+private String address_text(ref str decimal) {
+    mut uint64 value = 0;
+    for (int i in 0..(ref decimal).len()) {
+        uint8 digit = (ref decimal).byte(copy i);
+        if digit < '0' || digit > '9' {
+            return new String(ref decimal);
+        }
+        value = value * 10 + (digit - '0') as uint64;
+    }
+    if value > 0x7FFFFFFFFFFFFFFF {
+        uint64 below = (0xFFFFFFFFFFFFFFFF - value) + 1;
+        return format "-{below}";
+    }
+    return format "{value}";
+}
+
+// Writes raw.hkl.
+String write_raw(borrow Bind b, borrow Out o, ref str head, borrow List<CheckLine> checks, borrow List<String> left_out) {
+    mut String types = new String("");
+    mut String constants = new String("");
+    mut String functions = new String("");
+    for (int e in 0..(ref b.enums).len()) {
+        enum_number(borrow b, borrow o, copy e);
+    }
+    // The types, in the order C declares them.
+    for (int r in 0..(ref b.records).len()) {
+        if b.records[r].need > 0 {
+            write_record(borrow types, borrow b, borrow o, copy r);
+        }
+    }
+    for (int e in 0..(ref b.enums).len()) {
+        if b.enums[e].need > 0 {
+            write_enum(borrow types, borrow constants, borrow b, borrow o, copy e);
+        }
+    }
+    for (int t in 0..(ref b.typedefs).len()) {
+        if !b.typedefs[t].own || o.typedef_state[t] == 2 && (ref o.typedef_names[t]).len() == 0 {
+            continue;
+        }
+        if (ref o.typedef_names[t]).len() == 0 {
+            continue;
+        }
+        String c_name = deep b.typedefs[t].name;
+        mut List<String> notes = new List<String>();
+        HType inner = alias_type(borrow b, borrow o, copy t, borrow notes);
+        if !typedef_written(borrow b, borrow o, copy t) || !inner.ok {
+            String why = deep inner.why;
+            (borrow left_out).push(format "typedef {c_name}: {why}");
+            continue;
+        }
+        String name = deep o.typedef_names[t];
+        if !(ref name).equals((ref c_name).as_str()) {
+            (borrow types).push_str(ref format "// typedef {c_name}\n");
+        }
+        push_notes(borrow types, ref notes, "");
+        String text = deep inner.text;
+        (borrow types).push_str(ref format "public type {name} = {text};\n\n");
+    }
+    // The macros.
+    mut String macros = new String("");
+    mut List<String> not_constants = new List<String>();
+    for (int m in 0..(ref b.macros).len()) {
+        if b.macros[m].removed {
+            continue;
+        }
+        String c_name = deep b.macros[m].name;
+        if (ref o.written_constants).contains(ref c_name) || find_in(ref b.function_names, (ref c_name).as_str()) >= 0 {
+            continue;
+        }
+        if (ref b.macros[m].value).len() == 0 {
+            continue;
+        }
+        String value_key = format "hkl_bind_m{m}_v";
+        String type_key = format "hkl_bind_m{m}_t";
+        mut String line = new String("");
+        if (ref o.facts).contains(ref value_key) {
+            String c_type = deep (ref o.fact_types).at(ref value_key);
+            int ty = parse_type(borrow b, (ref c_type).as_str(), -1, -1);
+            mut List<String> unused = new List<String>();
+            HType h = map_type(borrow b, borrow o, copy ty, in_field, borrow unused);
+            int plain = without_typedefs(ref b, copy ty);
+            bool number = b.types[plain].kind == c_number || b.types[plain].kind == c_enum;
+            if h.ok && number {
+                String value = deep (ref o.facts).at(ref value_key);
+                String text = deep h.text;
+                if (ref text).equals("bool") {
+                    str truth = if (ref value).equals("0") { "false"; } else { "true"; };
+                    line = format "public const bool {{name}} = {truth};";
+                } else if (ref text).equals("float32") || (ref text).equals("float64") {
+                    line = new String("");
+                } else {
+                    line = format "public const {text} {{name}} = {value};";
+                }
+            }
+        }
+        if (ref line).len() == 0 && (ref o.var_values).contains(ref type_key) {
+            String c_type = deep (ref o.var_types).at(ref type_key);
+            String value = deep (ref o.var_values).at(ref type_key);
+            String without_const = replace_all((ref c_type).as_str(), "const", "");
+            str plain = trim((ref without_const).as_str());
+            if starts_with((ref value).as_str(), "\"") && (plain == "char *" || plain == "char*") {
+                line = format "public const str {{name}} = {value};";
+            } else if plain == "double" || plain == "float" {
+                str number = if plain == "double" { "float64"; } else { "float32"; };
+                line = format "public const {number} {{name}} = {value};";
+            }
+        }
+        // A number as a pointer or a C function, like `SQLITE_TRANSIENT`: the number
+        // with `as`.
+        String address_key = format "hkl_bind_m{m}_a";
+        if (ref line).len() == 0 && (ref o.facts).contains(ref address_key) && (ref o.var_types).contains(ref type_key) {
+            String c_type = deep (ref o.var_types).at(ref type_key);
+            int ty = parse_type(borrow b, (ref c_type).as_str(), -1, -1);
+            int plain = without_typedefs(ref b, copy ty);
+            mut List<String> unused = new List<String>();
+            HType h = map_type(borrow b, borrow o, copy ty, in_field, borrow unused);
+            if h.ok && b.types[plain].kind == c_pointer {
+                String text = deep h.text;
+                String value = address_text((ref (ref o.facts).at(ref address_key)).as_str());
+                line = format "public const {text} {{name}} = {value} as {text};";
+            }
+        }
+        if (ref line).len() == 0 {
+            (borrow not_constants).push(move c_name);
+            continue;
+        }
+        String hkl = unique(borrow o.value_names, value_name((ref c_name).as_str()));
+        String written = replace_all((ref line).as_str(), "{name}", (ref hkl).as_str());
+        (borrow macros).push_str(ref written);
+        if !(ref hkl).equals((ref c_name).as_str()) {
+            (borrow macros).push_str(ref format "   // {c_name}");
+        }
+        (borrow macros).push_str("\n");
+    }
+    // The functions.
+    mut int function_count = 0;
+    for (int f in 0..(ref b.functions).len()) {
+        String c_name = deep b.functions[f].name;
+        if (ref b.functions[f].skip).len() > 0 {
+            String why = deep b.functions[f].skip;
+            (borrow left_out).push(format "{c_name}: {why}");
+            continue;
+        }
+        mut List<String> notes = new List<String>();
+        HType result = map_type(borrow b, borrow o, copy b.functions[f].result, in_call, borrow notes);
+        if !result.ok {
+            String why = deep result.why;
+            (borrow left_out).push(format "{c_name}: it gives {why}");
+            continue;
+        }
+        mut String params = new String("");
+        mut Map<String, bool> param_names = new Map<String, bool>();
+        mut String failed = new String("");
+        int count = (ref b.functions[f].param_types).len();
+        for (int p in 0..count) {
+            HType param = map_type(borrow b, borrow o, copy b.functions[f].param_types[p], in_call, borrow notes);
+            if !param.ok {
+                String why = deep param.why;
+                failed = format "it takes {why}";
+                break;
+            }
+            String c_param = deep b.functions[f].param_names[p];
+            String wanted = if (ref c_param).len() == 0 { format "arg{p + 1}"; } else { value_name((ref c_param).as_str()); };
+            // A parameter keeps the name C gives it, even that of a constant: it hides
+            // the constant only in a declaration, which has no body.
+            String param_name = unique(borrow param_names, move wanted);
+            if p > 0 {
+                (borrow params).push_str(", ");
+            }
+            String text = deep param.text;
+            (borrow params).push_str(ref format "copy {text} {param_name}");
+        }
+        if (ref failed).len() > 0 {
+            (borrow left_out).push(format "{c_name}: {failed}");
+            continue;
+        }
+        if b.functions[f].variadic {
+            if count > 0 {
+                (borrow params).push_str(", ");
+            }
+            (borrow params).push_str("...");
+        }
+        String hkl = deep o.function_names[f];
+        push_notes(borrow functions, ref notes, "    ");
+        String result_text = deep result.text;
+        if (ref hkl).equals((ref c_name).as_str()) {
+            (borrow functions).push_str(ref format "    {result_text} {hkl}({params});\n");
+        } else {
+            (borrow functions).push_str(ref format "    {result_text} {hkl}({params}) as \"{c_name}\";\n");
+        }
+        function_count += 1;
+    }
+    // The variables.
+    mut String variables = new String("");
+    for (int v in 0..(ref b.variables).len()) {
+        String c_name = deep b.variables[v].name;
+        if (ref b.variables[v].skip).len() > 0 {
+            String why = deep b.variables[v].skip;
+            (borrow left_out).push(format "the variable {c_name}: {why}");
+            continue;
+        }
+        mut List<String> notes = new List<String>();
+        HType h = map_type(borrow b, borrow o, copy b.variables[v].ty, in_field, borrow notes);
+        if !h.ok {
+            String why = deep h.why;
+            (borrow left_out).push(format "the variable {c_name}: it is {why}");
+            continue;
+        }
+        // `const int`, `const char[]` and `char *const` are `const`; `const char *` is
+        // not, only what it points at.
+        str c_type = (ref b.variables[v].c_type).as_str();
+        bool pointer = contains(ref c_type, "*");
+        if (!pointer && starts_with(ref c_type, "const ")) || ends_with(ref c_type, "const") {
+            (borrow notes).push(new String("`const` in C: what writes it may fault"));
+        }
+        push_notes(borrow variables, ref notes, "    ");
+        // One that the header declares `__declspec(dllimport)` is a DLL's.
+        str word = if b.variables[v].imported { "dynamic "; } else { ""; };
+        String text = deep h.text;
+        String hkl = deep b.variables[v].hkl;
+        if (ref hkl).equals((ref c_name).as_str()) {
+            (borrow variables).push_str(ref format "    {word}{text} {hkl};\n");
+        } else {
+            (borrow variables).push_str(ref format "    {word}{text} {hkl} as \"{c_name}\";\n");
+        }
+    }
+    // What `--check` compares.
+    for (int r in 0..(ref b.records).len()) {
+        if !full_record(ref b, copy r) || o.recs[r].broken {
+            continue;
+        }
+        String name = deep b.records[r].name;
+        int anchor = copy o.recs[r].anchor;
+        String anchor_spelling = spelling_of(ref b, copy anchor);
+        if (ref anchor_spelling).len() == 0 {
+            continue;
+        }
+        mut CheckLine line = new CheckLine(deep name, local_name(ref o, "value"), local_name(ref o, "at"), new List<String>(), new List<String>(), new List<String>());
+        String value_local = deep line.value;
+        String at_local = deep line.at;
+        String spelling = deep o.recs[r].spelling;
+        (borrow line.hkl).push(format "size_of::<{name}>()");
+        (borrow line.what).push(new String("its size"));
+        (borrow line.hkl).push(format "align_of::<{name}>()");
+        (borrow line.what).push(new String("its alignment"));
+        if (ref spelling).len() > 0 {
+            (borrow line.c).push(format "sizeof({spelling})");
+            if o.recs[r].over_aligned > 0 {
+                (borrow line.c).push(new String(""));
+            } else {
+                (borrow line.c).push(format "_Alignof({spelling})");
+            }
+        } else {
+            (borrow line.c).push(new String(""));
+            (borrow line.c).push(new String(""));
+        }
+        if !o.recs[r].opaque && !b.records[r].is_union {
+            String start = if anchor == r { new String(""); } else { format " - __builtin_offsetof({anchor_spelling}, {first_leaf(ref b, copy r)})"; };
+            mut int field_index = 0;
+            int count = (ref b.records[r].fields).len();
+            for (HField field in ref o.recs[r].fields) {
+                String field_name = deep field.name;
+                // The address of the field, which a `ref` may not point at in a packed type.
+                (borrow line.hkl).push(format "((ref {value_local}.{field_name}) as ptr<uint8> as int) - {at_local}");
+                (borrow line.what).push(format "the field `{field_name}`");
+                // The C field this one is: bit-fields have none to measure.
+                mut String c = new String("");
+                while field_index < count {
+                    if b.records[r].fields[field_index].bits >= 0 {
+                        while field_index < count && b.records[r].fields[field_index].bits >= 0 {
+                            field_index += 1;
+                        }
+                        break;
+                    }
+                    mut String leaf = deep b.records[r].fields[field_index].name;
+                    int member = member_record(ref b, copy r, copy field_index);
+                    if member >= 0 {
+                        leaf = first_leaf(ref b, copy member);
+                    }
+                    if (ref leaf).len() > 0 {
+                        c = format "__builtin_offsetof({anchor_spelling}, {leaf}){start}";
+                    }
+                    field_index += 1;
+                    break;
+                }
+                (borrow line.c).push(move c);
+            }
+        }
+        (borrow checks).push(move line);
+    }
+    // The text.
+    mut String out = new String(ref head);
+    (borrow out).push_str("\n// ----- types -----\n\n");
+    (borrow out).push_str(ref types);
+    (borrow out).push_str("// ----- constants -----\n\n");
+    (borrow out).push_str(ref constants);
+    if (ref macros).len() > 0 {
+        (borrow out).push_str("// The macros of C whose values are numbers, texts, or numbers as pointers.\n");
+        (borrow out).push_str(ref macros);
+        (borrow out).push_str("\n");
+    }
+    (borrow out).push_str("// ----- functions -----\n\n");
+    if function_count > 0 {
+        (borrow out).push_str("public extern \"C\" {\n");
+        (borrow out).push_str(ref functions);
+        (borrow out).push_str("}\n");
+    }
+    if (ref variables).len() > 0 {
+        (borrow out).push_str("\n// ----- variables -----\n\n");
+        (borrow out).push_str("// Variables of C: every use of one is `unsafe`, since C may change it at any time.\n");
+        (borrow out).push_str("public extern \"C\" {\n");
+        (borrow out).push_str(ref variables);
+        (borrow out).push_str("}\n");
+    }
+    // What is left out.
+    mut String rest = new String("");
+    if (ref left_out).len() > 0 {
+        (borrow rest).push_str("//\n// Declarations that hkl cannot write:\n");
+        for (String line in ref left_out) {
+            push_wrapped(borrow rest, "//  ", (ref line).as_str());
+        }
+    }
+    if (ref b.macro_functions).len() > 0 {
+        (borrow rest).push_str("//\n// Macros that take arguments:\n");
+        push_wrapped(borrow rest, "//  ", (ref join_names(ref b.macro_functions)).as_str());
+    }
+    if (ref not_constants).len() > 0 {
+        (borrow rest).push_str("//\n// Macros whose values are no number and no text:\n");
+        push_wrapped(borrow rest, "//  ", (ref join_names(ref not_constants)).as_str());
+    }
+    if (ref rest).len() > 0 {
+        (borrow out).push_str("\n// ----- left out -----\n");
+        (borrow out).push_str(ref rest);
+    }
+    return out;
+}
+
+private String join_names(ref List<String> names) {
+    mut String out = new String("");
+    for (int i in 0..(ref names).len()) {
+        if i > 0 {
+            (borrow out).push_str(" ");
+        }
+        (borrow out).push_str(ref names[i]);
+    }
+    return out;
+}

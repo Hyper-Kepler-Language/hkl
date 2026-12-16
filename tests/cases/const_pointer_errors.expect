@@ -1,0 +1,28 @@
+check: 1
+--- messages
+tests/cases/const_pointer_errors.hkl:5:26: error: the value of a constant that is a `ptr<T>` or an `extern function<...>` is a whole number made one with `as`, as in `-1 as ptr<uint8>`, or `null<T>`
+   |
+ 5 | const ptr<uint8> plain = 5;
+   |                          ^
+
+tests/cases/const_pointer_errors.hkl:6:20: error: this value is not a `int`
+   |
+ 6 | const int number = -1 as ptr<uint8>;
+   |                    ^^^^^^^^^^^^^^^^
+
+tests/cases/const_pointer_errors.hkl:7:26: error: a `ptr<T>` or an `extern function<...>` is not worked out with in a constant: it is a whole number made one with `as`
+   |
+ 7 | const ptr<uint8> moved = (-1 as ptr<uint8>) + 1;
+   |                          ^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/const_pointer_errors.hkl:8:28: error: -18446744073709551615 does not fit in an address, which has 64 bits
+   |
+ 8 | const ptr<uint8> too_far = -0xFFFFFFFFFFFFFFFF as ptr<uint8>;
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/const_pointer_errors.hkl:10:13: error: the length of an array is a whole number that is not negative, but `address` is not
+    |
+ 10 | type Grid = int[address];
+    |             ^^^^^^^^^^^^
+
+5 errors

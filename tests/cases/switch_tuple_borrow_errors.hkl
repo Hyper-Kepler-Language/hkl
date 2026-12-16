@@ -1,0 +1,31 @@
+// The parts of `switch by (a, b)` are given together, as the arguments of a call,
+// and the names in the arms follow the borrow rules of the part they look into.
+import std::string;
+
+void take(move String text) {}
+
+int main() {
+    mut String? name = new String("ann");
+    int? age = 3;
+    // One part changes what the other looks at.
+    switch by (borrow name, name) {
+        (some a, some b) => {}
+        default => {}
+    }
+    // A name of a part that is looked at is a view: it keeps the part from changing,
+    // and nothing is taken out of it.
+    switch by (name, age) {
+        (some text, some years) => {
+            name = none;
+            int length = (ref text).len();
+        }
+        default => {}
+    }
+    // A part that is moved in is gone afterwards.
+    switch by (move name, age) {
+        (some text, _) => { take(move text); }
+        default => {}
+    }
+    String? again = move name;
+    return 0;
+}

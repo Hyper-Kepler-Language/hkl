@@ -1,9 +1,10 @@
 // A dynamic library that C and hkl programs call: numbers, an enum with numbers, a
-// struct that C sees, one that it does not, C functions as values, module-level
-// variables, output, and threads.
+// struct that C sees, one that it does not, structs and `bool` as values, C functions
+// as values, module-level variables, output, and threads.
 
 import std::io;
 import std::list;
+import std::memory;
 import std::string;
 
 public enum Shape: int32 {
@@ -15,6 +16,12 @@ public enum Shape: int32 {
 public type Point {
     public float64 x;
     public float64 y;
+}
+
+// Goes to C and comes back as a value: two numbers with a fraction, in registers.
+public type Size {
+    public float32 width;
+    public float32 height;
 }
 
 // C only gets a pointer to it.
@@ -67,6 +74,20 @@ public unsafe extern "C" float64 length_squared(copy ptr<Point> point) {
     return point[0].x * point[0].x + point[0].y * point[0].y;
 }
 
+// Structs as values: a `Point` of 16 bytes and a `Size` of 8, each the way the C of
+// the system passes it.
+public extern "C" Point midpoint(copy Point a, copy Point b) {
+    return new Point((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+}
+
+public extern "C" Size scaled(copy Size size, copy float32 factor) as "mathlib_scaled" {
+    return new Size(size.width * factor, size.height * factor);
+}
+
+public extern "C" bool is_even(copy int value) {
+    return value % 2 == 0;
+}
+
 public unsafe extern "C" int32 apply(copy extern function<int32(copy int32)> work, copy int32 value) {
     return work(copy value);
 }
@@ -112,6 +133,62 @@ public unsafe extern "C" int tally_add(copy ptr<Tally> tally, copy int value) {
 public unsafe extern "C" void tally_free(copy ptr<Tally> tally) {
     Tally gone = move tally[0];
     hkl_mem_free(tally as ptr<uint8>);
+}
+
+// Laid out as C's `#pragma pack(1)` lays it out: the header says so to C.
+public type Record pack 1 {
+    public uint8 tag;
+    public uint32 size;
+    public uint16 kind;
+}
+
+// Aligned to 16 bytes, which the header says with the attribute of the struct.
+public type Block align 16 {
+    public float32 x;
+    public float32 y;
+}
+
+// Both: fields aligned to at most 2, the whole to 8.
+public type Both pack 2 align 8 {
+    public uint8 a;
+    public float64 b;
+    public float32[2] pair;
+}
+
+public unsafe extern "C" uint32 record_grow(copy ptr<Record> record, copy uint32 more) {
+    record[0].size += more;
+    record[0].kind = 7;
+    return copy record[0].size;
+}
+
+public unsafe extern "C" float32 block_length_squared(copy ptr<Block> block) {
+    return block[0].x * block[0].x + block[0].y * block[0].y;
+}
+
+public unsafe extern "C" float64 both_sum(copy ptr<Both> both) {
+    return both[0].b + (both[0].pair[1] as float64) + (both[0].a as float64);
+}
+
+// Where hkl puts things, for C to compare with its own `sizeof`, `_Alignof` and
+// `offsetof`: in order, the size and alignment of `Record`, the places of `size` and
+// `kind`, the size and alignment of `Block` and of `Both`, the places of `b` and
+// `pair`.
+public extern "C" int layout_fact(copy int32 which) {
+    Record record = new Record(0, 0, 0);
+    Both both = new Both(0, 0.0, [0.0, 0.0]);
+    int record_at = (ref record) as ptr<uint8> as int;
+    int both_at = (ref both) as ptr<uint8> as int;
+    if which == 0 { return size_of::<Record>(); }
+    if which == 1 { return align_of::<Record>(); }
+    if which == 2 { return ((ref record.size) as ptr<uint8> as int) - record_at; }
+    if which == 3 { return ((ref record.kind) as ptr<uint8> as int) - record_at; }
+    if which == 4 { return size_of::<Block>(); }
+    if which == 5 { return align_of::<Block>(); }
+    if which == 6 { return size_of::<Both>(); }
+    if which == 7 { return align_of::<Both>(); }
+    if which == 8 { return ((ref both.b) as ptr<uint8> as int) - both_at; }
+    if which == 9 { return ((ref both.pair) as ptr<uint8> as int) - both_at; }
+    return -1;
 }
 
 // Not exported: no `public`.

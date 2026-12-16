@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/import_public_reach_errors/main.hkl:6:13: error: `hidden_value` is declared in a module this file does not import: add `import pkg::hidden;`
+   |
+ 6 |     int a = hidden_value();
+   |             ^^^^^^^^^^^^
+
+tests/cases/import_public_reach_errors/main.hkl:7:13: error: `not_picked` is not among the names this file imports from its module: add it to the list in `{ ... }`
+   |
+ 7 |     int b = not_picked();
+   |             ^^^^^^^^^^
+
+tests/cases/import_public_reach_errors/main.hkl:8:13: error: `package_only` belongs to another package: declare it `public` to use it here
+   |
+ 8 |     int c = package_only();
+   |             ^^^^^^^^^^^^
+
+3 errors

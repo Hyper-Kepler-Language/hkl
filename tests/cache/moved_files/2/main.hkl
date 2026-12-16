@@ -1,0 +1,11 @@
+import std::io;
+import lib;
+
+int main() {
+    // A longer main file: every file after it starts later.
+    print_int(counted(false));
+    println("");
+    print_int(counted(true));
+    println("");
+    return 0;
+}

@@ -1,8 +1,9 @@
 // `extern function<...>` holds a function type, or a generic parameter that stands
 // for one; nothing else.
 type Callback = function<int32(copy int32)>;
+type Number = int32;
 
-bool not_a_function(copy ExternFunction<int32> command) {
+bool not_a_function(copy extern function<Number> command) {
     return true;
 }
 

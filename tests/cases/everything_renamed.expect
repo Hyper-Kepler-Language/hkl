@@ -10,10 +10,15 @@ tests/cases/everything_renamed/main.hkl:2:94: error: `Shape` is an interface: a 
  2 | interface Shape<T: Shape<T>> { T make(ref self); auto T make(ref self) { for field in self { Shape s; } return self; } }
    |                                                                                              ^^^^^
 
-tests/cases/everything_renamed/main.hkl:3:13: error: `Shape` is an interface: a value of it is written `heap<Shape>`, `ref Shape` or `borrow Shape`; or use a generic parameter, like `<T: Shape>`
+tests/cases/everything_renamed/main.hkl:3:13: error: `Shape<Kind>` is a generic interface, which is not the type of a value: use a generic parameter with it as its bound, like `<T: Shape<Kind>>`
    |
  3 | enum Kind { Shape<Kind> One, (Kind, heap<Kind>?) Two }
    |             ^^^^^^^^^^^
+
+tests/cases/everything_renamed/main.hkl:4:32: error: `Shape<int>` is a generic interface, which is not the type of a value: use a generic parameter with it as its bound, like `<T: Shape<int>>`
+   |
+ 4 | type Alias = function<Kind(ref Shape<int>, borrow Kind[])>;
+   |                                ^^^^^^^^^^
 
 tests/cases/everything_renamed/main.hkl:5:202: error: cannot find `y`
    |
@@ -45,4 +50,4 @@ tests/cases/everything_renamed/main.hkl:6:83: error: only a `type` can be built 
  6 | Kind make<T: Shape<T>>(copy int x) { Kind[2] ks = [Kind::Two(x, none); 2]; return Kind { x = a::make(1) as Kind; }; }
    |                                                                                   ^^^^
 
-9 errors
+10 errors

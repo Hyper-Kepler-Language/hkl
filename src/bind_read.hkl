@@ -1,0 +1,1324 @@
+// `hklc bind`, the reading half: what clang says about a C header, taken apart.
+//
+// clang is asked three times (see bind.hkl). What it prints is read here:
+//
+// - the preprocessed text with every `#define` in it (`-E -dD`): the macros, and for
+//   every file whether clang counts it as a header of the system;
+// - the syntax tree as JSON (`-ast-dump=json`): the declarations. Its top-level items
+//   are split from the text one by one and only those that are needed are read as
+//   JSON, so a header the size of windows.h is no problem;
+// - the values of small enums that ask clang for numbers: sizes, offsets, the values of
+//   macros.
+//
+// clang writes a C type as text (`const char *(*)(void *, int)`); `parse_type` takes
+// such a text apart into `CType`s, which live in one list and refer to each other by
+// their place in it.
+
+import std::json;
+import std::list;
+import std::map;
+import std::string;
+import std::text;
+
+// Why a `va_list` is a `c_unknown`: a function that takes one is left out, also where
+// C passes it as a pointer (x64 Linux).
+const str va_list_why = "a `va_list`, which hkl cannot make";
+
+// The kinds of `CType`.
+const int c_void = 0;
+const int c_number = 1;
+const int c_pointer = 2;
+const int c_array = 3;
+const int c_function = 4;
+const int c_record = 5;
+const int c_enum = 6;
+const int c_typedef = 7;
+const int c_unknown = 8;
+
+// A C type.
+type CType {
+    int kind;
+    // c_pointer and c_array: what it points at or holds; c_function: its result.
+    int of;
+    // c_array: the number of elements, -1 for `[]`.
+    int count;
+    // c_number: the C words in one order (`unsigned long long`); c_typedef: the name;
+    // c_unknown: why hkl cannot write it.
+    String name;
+    // c_record, c_enum, c_typedef: which one.
+    int decl;
+    // c_function: what it takes.
+    List<int> params;
+    bool variadic;
+}
+
+// A field of a struct or a union.
+type CField {
+    // Empty for an anonymous struct or union, whose fields C reaches directly.
+    String name;
+    int ty;
+    // The width of a bit-field, -1 for an ordinary field.
+    int bits;
+    // Its type as clang writes it.
+    String c_type;
+}
+
+// A struct or a union.
+type CRecord {
+    String tag;
+    String id;
+    bool is_union;
+    bool complete;
+    // Written in a header that is bound (see `own_file`).
+    bool own;
+    String file;
+    List<CField> fields;
+    // For one without a tag that is declared inside another: that one, else -1.
+    int parent;
+    // The field of the parent whose type it is; empty for an anonymous member.
+    String field_name;
+    bool anonymous_member;
+    // The first typedef that names it.
+    String typedef_name;
+    // `__attribute__((packed))`, `#pragma pack`, `__attribute__((aligned(n)))`.
+    bool packed;
+    bool aligned;
+    // 0 not needed, 1 needed behind a pointer, 2 needed as a value.
+    int need;
+    // The hkl name, once it is given.
+    String name;
+}
+
+// A named number of an enum.
+type CConstant {
+    String name;
+    // In decimal, as clang wrote it; empty if it is not known.
+    String value;
+}
+
+type CEnum {
+    String tag;
+    String id;
+    bool own;
+    String file;
+    String typedef_name;
+    // The type C was told to use (`enum E : uint8_t`), as clang writes it; empty if none.
+    String fixed;
+    List<CConstant> constants;
+    int need;
+    String name;
+}
+
+type CTypedef {
+    String name;
+    int ty;
+    bool own;
+    String file;
+    int need;
+}
+
+type CFunction {
+    String name;
+    int result;
+    List<String> param_names;
+    List<int> param_types;
+    bool variadic;
+    String file;
+    // Why it is left out; empty if it is not.
+    String skip;
+}
+
+// A variable of C: `extern int counter;`.
+type CVariable {
+    String name;
+    int ty;
+    // Its type as clang writes it.
+    String c_type;
+    String file;
+    // Why it is left out; empty if it is not.
+    String skip;
+    // The hkl name, once it is given.
+    String hkl;
+    // Declared `__declspec(dllimport)`: a dynamic library has it.
+    bool imported;
+}
+
+// A `#define` without parameters.
+type CMacro {
+    String name;
+    String value;
+    String file;
+    bool removed;
+}
+
+// What is known about the header.
+type Bind {
+    List<CType> types;
+    List<CRecord> records;
+    List<CEnum> enums;
+    List<CTypedef> typedefs;
+    List<CFunction> functions;
+    List<CMacro> macros;
+    // Names of macros with parameters in the bound headers, and their variables of C.
+    List<String> macro_functions;
+    List<CVariable> variables;
+    Map<String, int> record_tags;
+    Map<String, int> enum_tags;
+    Map<String, int> record_ids;
+    Map<String, int> enum_ids;
+    Map<String, int> typedef_names;
+    Map<String, int> function_names;
+    Map<String, int> macro_names;
+    // Every file clang read, and whether it counts as a header of the system.
+    Map<String, bool> system_files;
+    // Take every declaration, not only those of headers that are not the system's.
+    bool include_all;
+    // The file that includes the header, which clang reads first; nothing in it is bound.
+    String probe_file;
+    // The target, as clang knows it.
+    bool char_signed;
+    int long_size;
+    int long_double_size;
+    int pointer_size;
+}
+
+Bind new_bind() {
+    return new Bind(new List<CType>(), new List<CRecord>(), new List<CEnum>(), new List<CTypedef>(), new List<CFunction>(), new List<CMacro>(), new List<String>(), new List<CVariable>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, bool>(), false, new String(""), true, 8, 16, 8);
+}
+
+// The place of `name` in a table, or -1.
+int find_in(ref Map<String, int> table, ref str name) {
+    String key = new String(ref name);
+    if !(ref table).contains(ref key) {
+        return -1;
+    }
+    int found = (ref table).at(ref key);
+    return found;
+}
+
+// Whether a declaration of this file is bound: one of a header that clang does not
+// count as the system's, or of any header with `--include-all`. What clang makes up
+// itself (`<built-in>`) and the file that includes the header are never bound.
+bool own_file(ref Bind b, ref str file) {
+    if (ref file).len() == 0 || (ref file).byte(0) == '<' || file == (ref b.probe_file).as_str() {
+        return false;
+    }
+    if b.include_all {
+        return true;
+    }
+    String key = new String(ref file);
+    if !(ref b.system_files).contains(ref key) {
+        return false;
+    }
+    bool system = (ref b.system_files).at(ref key);
+    return !system;
+}
+
+// ----- the preprocessed text -----
+
+// A file name as clang writes it in a line marker, in quotes with `\\` and `\"`.
+private String marker_file(ref str line, copy int start) {
+    mut String out = new String("");
+    mut int i = copy start;
+    while i < (ref line).len() {
+        uint8 b = (ref line).byte(copy i);
+        if b == '"' {
+            break;
+        }
+        if b == '\\' && i + 1 < (ref line).len() {
+            i += 1;
+            (borrow out).push_byte((ref line).byte(copy i));
+        } else {
+            (borrow out).push_byte(copy b);
+        }
+        i += 1;
+    }
+    return out;
+}
+
+private bool is_word_byte(copy uint8 b) {
+    return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$';
+}
+
+// Reads what `clang -E -dD` printed: which file each part comes from, and the macros.
+void read_preprocessed(borrow Bind b, ref str text) {
+    mut String file = new String("");
+    List<str> all = lines(ref text);
+    for (int n in 0..(ref all).len()) {
+        str line = trim_end(ref all[n]);
+        if starts_with(ref line, "# ") && (ref line).len() > 2 && is_digit((ref line).byte(2)) {
+            // `# 12 "path" 1 3`: 3 says that the file is a header of the system.
+            switch by find(ref line, "\"") {
+                some quote => {
+                    file = marker_file(ref line, quote + 1);
+                    mut int close = quote + 1;
+                    while close < (ref line).len() {
+                        uint8 b = (ref line).byte(copy close);
+                        if b == '\\' {
+                            close += 2;
+                        } else if b == '"' {
+                            break;
+                        } else {
+                            close += 1;
+                        }
+                    }
+                    str flags = if close < (ref line).len() { line[(close + 1)..(ref line).len()]; } else { ""; };
+                    bool system = contains(ref flags, " 3");
+                    if !(ref b.system_files).contains(ref file) {
+                        (borrow b.system_files).insert(deep file, copy system);
+                    }
+                }
+                none => {}
+            }
+            continue;
+        }
+        if starts_with(ref line, "#undef ") {
+            str name = trim(line[7..(ref line).len()]);
+            int at = find_in(ref b.macro_names, ref name);
+            if at >= 0 {
+                b.macros[at].removed = true;
+            }
+            continue;
+        }
+        if !starts_with(ref line, "#define ") {
+            continue;
+        }
+        mut int end = 8;
+        while end < (ref line).len() && is_word_byte((ref line).byte(copy end)) {
+            end += 1;
+        }
+        str name = line[8..end];
+        if !own_file(ref b, (ref file).as_str()) {
+            continue;
+        }
+        if end < (ref line).len() && (ref line).byte(copy end) == '(' {
+            (borrow b.macro_functions).push(new String(ref name));
+            continue;
+        }
+        str value = trim(line[end..(ref line).len()]);
+        int at = find_in(ref b.macro_names, ref name);
+        if at >= 0 {
+            b.macros[at].value = new String(ref value);
+            b.macros[at].file = deep file;
+            b.macros[at].removed = false;
+        } else {
+            (borrow b.macro_names).insert(new String(ref name), (ref b.macros).len());
+            (borrow b.macros).push(new CMacro(new String(ref name), new String(ref value), deep file, false));
+        }
+    }
+}
+
+// ----- the JSON text, item by item -----
+
+// Where the JSON value that starts at `at` ends.
+int skip_json(ref str text, copy int at) {
+    int length = (ref text).len();
+    mut int i = copy at;
+    mut int depth = 0;
+    while i < length {
+        uint8 b = (ref text).byte(copy i);
+        if b == '"' {
+            i += 1;
+            while i < length {
+                uint8 c = (ref text).byte(copy i);
+                if c == '\\' {
+                    i += 2;
+                } else if c == '"' {
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            i += 1;
+            if depth == 0 {
+                return i;
+            }
+            continue;
+        }
+        if b == '{' || b == '[' {
+            depth += 1;
+        } else if b == '}' || b == ']' {
+            depth -= 1;
+            if depth <= 0 {
+                return i + 1;
+            }
+        } else if depth == 0 && (b == ',' || b == ' ' || b == '\n' || b == '\r' || b == '\t') {
+            return i;
+        }
+        i += 1;
+    }
+    return i;
+}
+
+int skip_space(ref str text, copy int at) {
+    mut int i = copy at;
+    while i < (ref text).len() {
+        uint8 b = (ref text).byte(copy i);
+        if b != ' ' && b != '\n' && b != '\r' && b != '\t' && b != ',' {
+            break;
+        }
+        i += 1;
+    }
+    return i;
+}
+
+// A text in quotes that starts at `at`, without the quotes and with its escapes
+// resolved (those that file names have).
+private String json_string_at(ref str text, copy int at) {
+    mut String out = new String("");
+    mut int i = at + 1;
+    while i < (ref text).len() {
+        uint8 b = (ref text).byte(copy i);
+        if b == '"' {
+            break;
+        }
+        if b == '\\' && i + 1 < (ref text).len() {
+            i += 1;
+            uint8 c = (ref text).byte(copy i);
+            if c == 'n' {
+                (borrow out).push_byte('\n');
+            } else if c == 't' {
+                (borrow out).push_byte('\t');
+            } else {
+                (borrow out).push_byte(copy c);
+            }
+        } else {
+            (borrow out).push_byte(copy b);
+        }
+        i += 1;
+    }
+    return out;
+}
+
+// The members of the object at `at`: for each, where its key starts and where its
+// value starts and ends. `keys` gets the keys.
+private void object_members(ref str text, copy int at, borrow List<String> keys, borrow List<int> starts, borrow List<int> ends) {
+    mut int i = skip_space(ref text, at + 1);
+    while i < (ref text).len() && (ref text).byte(copy i) == '"' {
+        String key = json_string_at(ref text, copy i);
+        int after_key = skip_json(ref text, copy i);
+        mut int value = copy after_key;
+        while value < (ref text).len() && ((ref text).byte(copy value) == ':' || (ref text).byte(copy value) == ' ') {
+            value += 1;
+        }
+        int end = skip_json(ref text, copy value);
+        (borrow keys).push(move key);
+        (borrow starts).push(copy value);
+        (borrow ends).push(copy end);
+        i = skip_space(ref text, copy end);
+    }
+}
+
+// The items of the top-level array `inner` of the dump of a whole file, or the
+// objects one after another of a dump that `-ast-dump-filter` made: where each starts
+// and ends.
+void json_items(ref str text, borrow List<int> starts, borrow List<int> ends) {
+    mut int first = skip_space(ref text, 0);
+    if first >= (ref text).len() {
+        return;
+    }
+    // A whole file: one object, the TranslationUnitDecl, whose `inner` holds the items.
+    mut List<String> keys = new List<String>();
+    mut List<int> key_starts = new List<int>();
+    mut List<int> key_ends = new List<int>();
+    object_members(ref text, copy first, borrow keys, borrow key_starts, borrow key_ends);
+    mut bool whole = false;
+    for (int k in 0..(ref keys).len()) {
+        if (ref keys[k]).equals("kind") && text[key_starts[k]..key_ends[k]] == "\"TranslationUnitDecl\"" {
+            whole = true;
+        }
+    }
+    if whole {
+        for (int k in 0..(ref keys).len()) {
+            if (ref keys[k]).equals("inner") {
+                mut int i = skip_space(ref text, key_starts[k] + 1);
+                while i < key_ends[k] - 1 {
+                    int end = skip_json(ref text, copy i);
+                    (borrow starts).push(copy i);
+                    (borrow ends).push(copy end);
+                    i = skip_space(ref text, copy end);
+                }
+            }
+        }
+        return;
+    }
+    mut int i = copy first;
+    while i < (ref text).len() {
+        if (ref text).byte(copy i) != '{' {
+            // A line that is no JSON, such as what a filter prints before an object.
+            while i < (ref text).len() && (ref text).byte(copy i) != '\n' {
+                i += 1;
+            }
+            i = skip_space(ref text, copy i);
+            continue;
+        }
+        int end = skip_json(ref text, copy i);
+        (borrow starts).push(copy i);
+        (borrow ends).push(copy end);
+        i = skip_space(ref text, copy end);
+    }
+}
+
+// The file clang last wrote in a location, after the part `from..to` of the dump.
+// clang writes the file of a location only when it is another than that of the
+// location before (in the order of the text); the file of `includedFrom` does not
+// count.
+String follow_files(ref str text, copy int from, copy int to, ref str before) {
+    mut String file = new String(ref before);
+    str key = "\"file\":";
+    int key_length = (ref key).len();
+    mut int i = copy from;
+    while i + key_length < to {
+        if (ref text).byte(copy i) == '"' && text[i..(i + key_length)] == key {
+            // Inside `"includedFrom": {` the file is another one.
+            mut int back = i - 1;
+            while back > from && ((ref text).byte(copy back) == ' ' || (ref text).byte(copy back) == '\n' || (ref text).byte(copy back) == '\r') {
+                back -= 1;
+            }
+            mut bool included = false;
+            if (ref text).byte(copy back) == '{' && back >= 16 {
+                str ahead = text[(back - 16)..back];
+                included = contains(ref ahead, "includedFrom");
+            }
+            mut int value = i + key_length;
+            while value < to && (ref text).byte(copy value) == ' ' {
+                value += 1;
+            }
+            if !included && value < to && (ref text).byte(copy value) == '"' {
+                file = json_string_at(ref text, copy value);
+            }
+            i = copy value;
+            continue;
+        }
+        i += 1;
+    }
+    return file;
+}
+
+// Where the member `loc` of the item at `at` starts and ends; both 0 if it has none.
+void location_of(ref str text, copy int at, borrow int start, borrow int end) {
+    mut List<String> keys = new List<String>();
+    mut List<int> key_starts = new List<int>();
+    mut List<int> key_ends = new List<int>();
+    object_members(ref text, copy at, borrow keys, borrow key_starts, borrow key_ends);
+    start = 0;
+    end = 0;
+    for (int k in 0..(ref keys).len()) {
+        if (ref keys[k]).equals("loc") {
+            start = copy key_starts[k];
+            end = copy key_ends[k];
+            return;
+        }
+        if (ref keys[k]).equals("inner") {
+            return;
+        }
+    }
+}
+
+// The kind of the item at `at`, read from the text: `"kind": "RecordDecl"`.
+String kind_at(ref str text, copy int at, copy int end) {
+    str key = "\"kind\":";
+    int key_length = (ref key).len();
+    mut int i = copy at;
+    int stop = if end < at + 400 { end; } else { at + 400; };
+    while i + key_length < stop {
+        if text[i..(i + key_length)] == key {
+            mut int value = i + key_length;
+            while value < end && (ref text).byte(copy value) == ' ' {
+                value += 1;
+            }
+            return json_string_at(ref text, copy value);
+        }
+        i += 1;
+    }
+    return new String("");
+}
+
+// ----- C types, from the text clang writes -----
+
+// A piece of the text of a C type: 0 a word, 1 a sign (`*`, `(`, `)`, `[`, `]`, `,`,
+// `...`), 2 a number, 3 the name clang gives a struct without one, `(unnamed at
+// file:1:2)`.
+private type CTok {
+    int kind;
+    String text;
+}
+
+private List<CTok> c_tokens(ref str text) {
+    mut List<CTok> out = new List<CTok>();
+    int length = (ref text).len();
+    mut int i = 0;
+    while i < length {
+        uint8 b = (ref text).byte(copy i);
+        if b == ' ' || b == '\t' {
+            i += 1;
+        } else if is_word_byte(copy b) && !(b >= '0' && b <= '9') {
+            int start = copy i;
+            while i < length && (is_word_byte((ref text).byte(copy i)) || ((ref text).byte(copy i) == ':' && i + 1 < length && (ref text).byte(i + 1) == ':')) {
+                if (ref text).byte(copy i) == ':' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            (borrow out).push(new CTok(0, new String(text[start..i])));
+        } else if b >= '0' && b <= '9' {
+            int start = copy i;
+            while i < length && is_word_byte((ref text).byte(copy i)) {
+                i += 1;
+            }
+            (borrow out).push(new CTok(2, new String(text[start..i])));
+        } else if b == '(' && (starts_with(text[i..length], "(unnamed") || starts_with(text[i..length], "(anonymous")) {
+            // To the parenthesis that closes it: a path may have some, as
+            // `C:\Program Files (x86)\...` has.
+            // `outer::(anonymous union)::(anonymous at ...)` is one name too.
+            int start = copy i;
+            mut bool more = true;
+            while more {
+                if i < length && (ref text).byte(copy i) == '(' {
+                    mut int depth = 0;
+                    while i < length {
+                        uint8 c = (ref text).byte(copy i);
+                        if c == '(' {
+                            depth += 1;
+                        } else if c == ')' {
+                            depth -= 1;
+                            if depth == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        i += 1;
+                    }
+                } else {
+                    while i < length && is_word_byte((ref text).byte(copy i)) {
+                        i += 1;
+                    }
+                }
+                more = i + 1 < length && (ref text).byte(copy i) == ':' && (ref text).byte(i + 1) == ':';
+                if more {
+                    i += 2;
+                }
+            }
+            // `outer::(anonymous at ...)`: the name in front says nothing more.
+            int last = (ref out).len() - 1;
+            if last >= 0 && out[last].kind == 0 && ends_with((ref out[last].text).as_str(), "::") {
+                (borrow out).pop();
+            }
+            (borrow out).push(new CTok(3, new String(text[start..i])));
+        } else if b == '.' && i + 2 < length && (ref text).byte(i + 1) == '.' && (ref text).byte(i + 2) == '.' {
+            (borrow out).push(new CTok(1, new String("...")));
+            i += 3;
+        } else {
+            (borrow out).push(new CTok(1, new String(text[i..(i + 1)])));
+            i += 1;
+        }
+    }
+    return out;
+}
+
+// Where `parse_type` is in the pieces, and what it resolves a struct without a name to.
+private type CParser {
+    List<CTok> toks;
+    int pos;
+    int end;
+    // The struct or union, and the enum, that `(unnamed at ...)` stands for here.
+    int anon_record;
+    int anon_enum;
+    // Why the text is not understood; empty while it is.
+    String why;
+}
+
+int add_type(borrow Bind b, copy int kind, copy int of, copy int count, ref str name, copy int decl) {
+    (borrow b.types).push(new CType(copy kind, copy of, copy count, new String(ref name), copy decl, new List<int>(), false));
+    return (ref b.types).len() - 1;
+}
+
+int unknown_type(borrow Bind b, ref str why) {
+    return add_type(borrow b, c_unknown, -1, 0, ref why, -1);
+}
+
+// The struct or union with this tag, made if there is none yet.
+int record_by_tag(borrow Bind b, ref str tag, copy bool is_union) {
+    int found = find_in(ref b.record_tags, ref tag);
+    if found >= 0 {
+        return found;
+    }
+    (borrow b.records).push(new CRecord(new String(ref tag), new String(""), copy is_union, false, false, new String(""), new List<CField>(), -1, new String(""), false, new String(""), false, false, 0, new String("")));
+    int index = (ref b.records).len() - 1;
+    (borrow b.record_tags).insert(new String(ref tag), copy index);
+    return index;
+}
+
+int enum_by_tag(borrow Bind b, ref str tag) {
+    int found = find_in(ref b.enum_tags, ref tag);
+    if found >= 0 {
+        return found;
+    }
+    (borrow b.enums).push(new CEnum(new String(ref tag), new String(""), false, new String(""), new String(""), new String(""), new List<CConstant>(), 0, new String("")));
+    int index = (ref b.enums).len() - 1;
+    (borrow b.enum_tags).insert(new String(ref tag), copy index);
+    return index;
+}
+
+private bool at_sign(ref CParser p, ref str sign) {
+    return p.pos < p.end && p.toks[p.pos].kind == 1 && (ref p.toks[p.pos].text).as_str() == sign;
+}
+
+private bool at_word(ref CParser p, ref str word) {
+    return p.pos < p.end && p.toks[p.pos].kind == 0 && (ref p.toks[p.pos].text).as_str() == word;
+}
+
+// The attributes of a function type that change nothing about how it is called on a
+// target of 64 bits.
+private bool same_call(ref str word) {
+    return word == "cdecl" || word == "__cdecl__" || word == "stdcall" || word == "__stdcall__" || word == "fastcall" || word == "__fastcall__" || word == "thiscall" || word == "noreturn" || word == "__noreturn__";
+}
+
+private bool is_qualifier(ref str word) {
+    return word == "const" || word == "volatile" || word == "restrict" || word == "__restrict" || word == "__unaligned" || word == "__ptr32" || word == "__ptr64" || word == "__sptr" || word == "__uptr" || word == "_Nonnull" || word == "_Nullable" || word == "_Null_unspecified" || word == "_Nullable_result" || word == "__restrict__";
+}
+
+// The type `parse_type` reads at the parser's place: words, then what is around them.
+private int parse_specifiers(borrow Bind b, borrow CParser p) {
+    mut int sign = 0;
+    mut int shorts = 0;
+    mut int longs = 0;
+    mut bool any_number = false;
+    mut String base = new String("");
+    mut int tag = 0;
+    mut String tag_name = new String("");
+    mut String typedef_name = new String("");
+    while p.pos < p.end && (p.toks[p.pos].kind == 0 || p.toks[p.pos].kind == 3) {
+        String word = deep p.toks[p.pos].text;
+        str w = (ref word).as_str();
+        if p.toks[p.pos].kind == 3 {
+            p.why = format "C's `{w}` stands where a type was expected";
+            return -1;
+        }
+        p.pos += 1;
+        if is_qualifier(ref w) {
+            continue;
+        }
+        if w == "struct" || w == "union" || w == "enum" {
+            tag = if w == "struct" { 1; } else if w == "union" { 2; } else { 3; };
+            if p.pos >= p.end || (p.toks[p.pos].kind != 0 && p.toks[p.pos].kind != 3) {
+                p.why = new String("a tag without a name");
+                return -1;
+            }
+            tag_name = deep p.toks[p.pos].text;
+            if p.toks[p.pos].kind == 3 {
+                tag_name = new String("");
+            }
+            p.pos += 1;
+            continue;
+        }
+        if w == "signed" {
+            sign = 1;
+            any_number = true;
+        } else if w == "unsigned" {
+            sign = 2;
+            any_number = true;
+        } else if w == "short" {
+            shorts += 1;
+            any_number = true;
+        } else if w == "long" {
+            longs += 1;
+            any_number = true;
+        } else if w == "int" {
+            any_number = true;
+        } else if w == "char" || w == "float" || w == "double" || w == "void" || w == "_Bool" || w == "bool" || w == "__int128" || w == "_Float16" {
+            base = new String(ref w);
+            any_number = true;
+        } else if w == "__attribute__" || w == "_Complex" || w == "_Atomic" || w == "__fp16" || w == "__bf16" || w == "_BitInt" || w == "__int128_t" || w == "__uint128_t" {
+            p.why = format "C's `{w}` has no form in hkl";
+            return -1;
+        } else if (ref typedef_name).len() == 0 && !any_number && tag == 0 {
+            typedef_name = new String(ref w);
+        } else {
+            p.why = format "C's word `{w}` is not understood here";
+            return -1;
+        }
+    }
+    if tag != 0 {
+        // A `va_list` of x64 Linux, as a parameter: `struct __va_list_tag *`.
+        if (ref tag_name).as_str() == "__va_list_tag" {
+            return unknown_type(borrow b, va_list_why);
+        }
+        if tag == 3 {
+            if (ref tag_name).len() == 0 {
+                if p.anon_enum < 0 {
+                    p.why = new String("an enum without a name that is not declared right there");
+                    return -1;
+                }
+                return add_type(borrow b, c_enum, -1, 0, "", copy p.anon_enum);
+            }
+            // `typedef enum { ... } mode;` is `enum mode` to clang, without such a tag.
+            if p.anon_enum >= 0 && find_in(ref b.enum_tags, (ref tag_name).as_str()) < 0 {
+                return add_type(borrow b, c_enum, -1, 0, "", copy p.anon_enum);
+            }
+            int e = enum_by_tag(borrow b, (ref tag_name).as_str());
+            return add_type(borrow b, c_enum, -1, 0, "", copy e);
+        }
+        if (ref tag_name).len() == 0 {
+            if p.anon_record < 0 {
+                p.why = new String("a struct without a name that is not declared right there");
+                return -1;
+            }
+            return add_type(borrow b, c_record, -1, 0, "", copy p.anon_record);
+        }
+        if p.anon_record >= 0 && find_in(ref b.record_tags, (ref tag_name).as_str()) < 0 {
+            return add_type(borrow b, c_record, -1, 0, "", copy p.anon_record);
+        }
+        int r = record_by_tag(borrow b, (ref tag_name).as_str(), tag == 2);
+        return add_type(borrow b, c_record, -1, 0, "", copy r);
+    }
+    if (ref typedef_name).len() > 0 {
+        str t = (ref typedef_name).as_str();
+        if t == "va_list" || t == "__builtin_va_list" || t == "__gnuc_va_list" || t == "__va_list" || t == "__builtin_ms_va_list" {
+            return unknown_type(borrow b, va_list_why);
+        }
+        // What clang 22 writes for the type of `sizeof` and of a difference of pointers.
+        if t == "__size_t" {
+            return add_type(borrow b, c_number, -1, 0, "size_t", -1);
+        }
+        if t == "__signed_size_t" || t == "__ptrdiff_t" {
+            return add_type(borrow b, c_number, -1, 0, "ptrdiff_t", -1);
+        }
+        int d = find_in(ref b.typedef_names, ref t);
+        if d < 0 {
+            p.why = format "C's type `{t}` is not declared";
+            return -1;
+        }
+        return add_type(borrow b, c_typedef, -1, 0, ref t, copy d);
+    }
+    if !any_number {
+        p.why = new String("no type");
+        return -1;
+    }
+    str named = (ref base).as_str();
+    if named == "void" {
+        return add_type(borrow b, c_void, -1, 0, "void", -1);
+    }
+    mut String number = new String("");
+    if named == "_Bool" || named == "bool" {
+        number = new String("_Bool");
+    } else if named == "float" {
+        number = new String("float");
+    } else if named == "double" {
+        number = if longs > 0 { new String("long double"); } else { new String("double"); };
+    } else if named == "_Float16" {
+        number = new String("_Float16");
+    } else if named == "char" {
+        number = if sign == 1 { new String("signed char"); } else if sign == 2 { new String("unsigned char"); } else { new String("char"); };
+    } else if named == "__int128" {
+        number = if sign == 2 { new String("unsigned __int128"); } else { new String("__int128"); };
+    } else {
+        str plain = if shorts > 0 { "short"; } else if longs == 1 { "long"; } else if longs >= 2 { "long long"; } else { "int"; };
+        number = if sign == 2 { format "unsigned {plain}"; } else { new String(ref plain); };
+    }
+    return add_type(borrow b, c_number, -1, 0, (ref number).as_str(), -1);
+}
+
+// The index of the `)` that closes the `(` at `open`, or -1.
+private int closing(ref CParser p, copy int open) {
+    mut int depth = 0;
+    mut int i = copy open;
+    while i < p.end {
+        if p.toks[i].kind == 1 {
+            str s = (ref p.toks[i].text).as_str();
+            if s == "(" {
+                depth += 1;
+            } else if s == ")" {
+                depth -= 1;
+                if depth == 0 {
+                    return copy i;
+                }
+            }
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+// What is around a type that `base` started: pointers, arrays, a function, and
+// parentheses that group them, as in `(*)(int)` and `*[4]`.
+private int parse_declarator(borrow Bind b, borrow CParser p, copy int base) {
+    mut int stars = 0;
+    while at_sign(ref p, "*") {
+        stars += 1;
+        p.pos += 1;
+        while p.pos < p.end && p.toks[p.pos].kind == 0 && is_qualifier((ref p.toks[p.pos].text).as_str()) {
+            p.pos += 1;
+        }
+    }
+    mut int group_start = -1;
+    mut int group_end = -1;
+    if at_sign(ref p, "(") && p.pos + 1 < p.end && p.toks[p.pos + 1].kind == 1 && ((ref p.toks[p.pos + 1].text).as_str() == "*" || (ref p.toks[p.pos + 1].text).as_str() == "(" || (ref p.toks[p.pos + 1].text).as_str() == "^") {
+        group_start = p.pos + 1;
+        group_end = closing(ref p, copy p.pos);
+        if group_end < 0 {
+            p.why = new String("a parenthesis that is not closed");
+            return -1;
+        }
+        p.pos = group_end + 1;
+    }
+    // The arrays and the function after the name, in the order they are written.
+    mut List<int> suffix_kinds = new List<int>();
+    mut List<int> suffix_counts = new List<int>();
+    mut List<List<int>> suffix_params = new List<List<int>>();
+    mut List<bool> suffix_variadic = new List<bool>();
+    while at_sign(ref p, "[") || at_sign(ref p, "(") || at_word(ref p, "__attribute__") {
+        if at_word(ref p, "__attribute__") {
+            // `__attribute__((cdecl))` after a function: on a target of 64 bits, C calls
+            // every function the one way that these name. Another way, as
+            // `ms_abi` or `vectorcall`, is not understood.
+            int open = p.pos + 1;
+            int close = closing(ref p, copy open);
+            if close < 0 || close != open + 4 || p.toks[open + 2].kind != 0 || !same_call((ref p.toks[open + 2].text).as_str()) {
+                p.why = new String("a function that C calls in another way than the usual");
+                return -1;
+            }
+            p.pos = close + 1;
+            continue;
+        }
+        if at_sign(ref p, "[") {
+            p.pos += 1;
+            mut int count = -1;
+            if p.pos < p.end && p.toks[p.pos].kind == 2 {
+                switch by parse_int((ref p.toks[p.pos].text).as_str()) {
+                    some n => { count = copy n; }
+                    none => {
+                        p.why = new String("an array whose length is not a number");
+                        return -1;
+                    }
+                }
+                p.pos += 1;
+            }
+            if !at_sign(ref p, "]") {
+                p.why = new String("an array whose length is not a number");
+                return -1;
+            }
+            p.pos += 1;
+            (borrow suffix_kinds).push(c_array);
+            (borrow suffix_counts).push(copy count);
+            (borrow suffix_params).push(new List<int>());
+            (borrow suffix_variadic).push(false);
+            continue;
+        }
+        p.pos += 1;
+        mut List<int> params = new List<int>();
+        mut bool variadic = false;
+        while !at_sign(ref p, ")") {
+            if p.pos >= p.end {
+                p.why = new String("a parenthesis that is not closed");
+                return -1;
+            }
+            if at_sign(ref p, "...") {
+                variadic = true;
+                p.pos += 1;
+            } else {
+                int param = parse_one(borrow b, borrow p);
+                if param < 0 {
+                    return -1;
+                }
+                (borrow params).push(copy param);
+            }
+            if at_sign(ref p, ",") {
+                p.pos += 1;
+            } else if !at_sign(ref p, ")") {
+                p.why = new String("a list of parameters that is not understood");
+                return -1;
+            }
+        }
+        p.pos += 1;
+        // `(void)` takes nothing.
+        if (ref params).len() == 1 && b.types[params[0]].kind == c_void {
+            (borrow params).clear();
+        }
+        (borrow suffix_kinds).push(c_function);
+        (borrow suffix_counts).push(0);
+        (borrow suffix_params).push(move params);
+        (borrow suffix_variadic).push(copy variadic);
+    }
+    mut int ty = copy base;
+    for (int s in 0..stars) {
+        ty = add_type(borrow b, c_pointer, copy ty, 0, "", -1);
+    }
+    mut int k = (ref suffix_kinds).len() - 1;
+    while k >= 0 {
+        if suffix_kinds[k] == c_array {
+            ty = add_type(borrow b, c_array, copy ty, copy suffix_counts[k], "", -1);
+        } else {
+            ty = add_type(borrow b, c_function, copy ty, 0, "", -1);
+            b.types[ty].params = deep suffix_params[k];
+            b.types[ty].variadic = copy suffix_variadic[k];
+        }
+        k -= 1;
+    }
+    if group_start >= 0 {
+        int outer_pos = copy p.pos;
+        int outer_end = copy p.end;
+        p.pos = copy group_start;
+        p.end = copy group_end;
+        ty = parse_declarator(borrow b, borrow p, copy ty);
+        bool whole = p.pos == p.end;
+        p.pos = copy outer_pos;
+        p.end = copy outer_end;
+        if ty < 0 {
+            return -1;
+        }
+        if !whole {
+            p.why = new String("parentheses that are not understood");
+            return -1;
+        }
+    }
+    return ty;
+}
+
+// One whole type: the words, then what is around them.
+private int parse_one(borrow Bind b, borrow CParser p) {
+    int base = parse_specifiers(borrow b, borrow p);
+    if base < 0 {
+        return -1;
+    }
+    return parse_declarator(borrow b, borrow p, copy base);
+}
+
+// The type that clang writes as `text`. A struct, a union or an enum without a name
+// (`(unnamed at ...)`) is `anon_record` or `anon_enum`. A type hkl cannot write, or
+// a text that is not understood, is a `c_unknown` that says why.
+int parse_type(borrow Bind b, ref str text, copy int anon_record, copy int anon_enum) {
+    List<CTok> toks = c_tokens(ref text);
+    int count = (ref toks).len();
+    mut CParser p = new CParser(move toks, 0, copy count, copy anon_record, copy anon_enum, new String(""));
+    int ty = parse_one(borrow b, borrow p);
+    if ty < 0 {
+        String why = deep p.why;
+        return unknown_type(borrow b, ref format "{why}, in C's `{text}`");
+    }
+    if p.pos != p.end {
+        return unknown_type(borrow b, ref format "C's `{text}` is not understood");
+    }
+    return ty;
+}
+
+// The type of a declaration of the dump (its member `type`): as clang writes it, or
+// with every typedef taken away (`desugaredQualType`) where the first is not understood.
+int node_type(borrow Bind b, ref JsonValue node, copy int anon_record, copy int anon_enum) {
+    int ty = parse_type(borrow b, json_text(json_path(ref node, "type.qualType")), copy anon_record, copy anon_enum);
+    if b.types[ty].kind == c_unknown && json_has(json_get(ref node, "type"), "desugaredQualType") {
+        int plain = parse_type(borrow b, json_text(json_path(ref node, "type.desugaredQualType")), copy anon_record, copy anon_enum);
+        if b.types[plain].kind != c_unknown {
+            return plain;
+        }
+    }
+    return ty;
+}
+
+// ----- the declarations -----
+
+// The value of the first `ConstantExpr` in a part of the tree, and its type; an
+// empty value if there is none.
+void constant_value(ref JsonValue node, borrow String value, borrow String type_text) {
+    if (ref json_text(json_get(ref node, "kind"))) == "ConstantExpr" && json_has(ref node, "value") {
+        value = new String(json_text(json_get(ref node, "value")));
+        type_text = new String(json_text(json_path(ref node, "type.qualType")));
+        return;
+    }
+    ref JsonValue inner = json_get(ref node, "inner");
+    for (int i in 0..json_len(ref inner)) {
+        constant_value(json_item(ref inner, copy i), borrow value, borrow type_text);
+        if (ref value).len() > 0 {
+            return;
+        }
+    }
+}
+
+// A decimal number one larger than `text`; empty if that is not known.
+private String next_value(ref str text) {
+    switch by parse_int(ref text) {
+        some n => {
+            if n < 9223372036854775807 {
+                return int_to_text(n + 1);
+            }
+        }
+        none => {}
+    }
+    return new String("");
+}
+
+// Reads an enum, at the top or inside a struct.
+int read_enum(borrow Bind b, ref JsonValue node, ref str file, copy bool own) {
+    str tag = json_text(json_get(ref node, "name"));
+    str id = json_text(json_get(ref node, "id"));
+    mut int index = -1;
+    if (ref tag).len() > 0 {
+        index = enum_by_tag(borrow b, ref tag);
+    } else {
+        (borrow b.enums).push(new CEnum(new String(""), new String(""), false, new String(""), new String(""), new String(""), new List<CConstant>(), 0, new String("")));
+        index = (ref b.enums).len() - 1;
+    }
+    (borrow b.enum_ids).insert(new String(ref id), copy index);
+    ref JsonValue inner = json_get(ref node, "inner");
+    if json_len(ref inner) == 0 {
+        return index;
+    }
+    b.enums[index].id = new String(ref id);
+    b.enums[index].own = copy own;
+    b.enums[index].file = new String(ref file);
+    b.enums[index].fixed = new String(json_text(json_path(ref node, "fixedUnderlyingType.qualType")));
+    mut List<CConstant> constants = new List<CConstant>();
+    mut String last = new String("-1");
+    for (int i in 0..json_len(ref inner)) {
+        ref JsonValue item = json_item(ref inner, copy i);
+        if json_text(json_get(ref item, "kind")) != "EnumConstantDecl" {
+            continue;
+        }
+        mut String value = new String("");
+        mut String value_type = new String("");
+        constant_value(ref item, borrow value, borrow value_type);
+        if (ref value).len() == 0 {
+            value = next_value((ref last).as_str());
+        }
+        last = deep value;
+        (borrow constants).push(new CConstant(new String(json_text(json_get(ref item, "name"))), move value));
+    }
+    b.enums[index].constants = move constants;
+    return index;
+}
+
+// The decl that the type tree of a typedef starts with, through `ElaboratedType` and
+// `QualType`: its id if it is a struct, a union or an enum without a name, else "".
+private String unnamed_decl(ref JsonValue node) {
+    str kind = json_text(json_get(ref node, "kind"));
+    if kind == "RecordType" || kind == "EnumType" {
+        if (ref json_text(json_path(ref node, "decl.name"))).len() == 0 {
+            return new String(json_text(json_path(ref node, "decl.id")));
+        }
+        return new String("");
+    }
+    if kind == "PointerType" || kind == "ConstantArrayType" || kind == "ElaboratedType" || kind == "QualType" || kind == "ParenType" || kind == "IncompleteArrayType" {
+        ref JsonValue inner = json_get(ref node, "inner");
+        if json_len(ref inner) > 0 {
+            return unnamed_decl(json_item(ref inner, 0));
+        }
+    }
+    return new String("");
+}
+
+// The first part of a type that is no array: what an array of structs holds.
+int element_of(ref Bind b, copy int ty) {
+    mut int t = copy ty;
+    while t >= 0 && b.types[t].kind == c_array {
+        t = copy b.types[t].of;
+    }
+    return t;
+}
+
+// Reads a struct or a union. Inside one, a struct without a name belongs to it.
+int read_record(borrow Bind b, ref JsonValue node, ref str file, copy bool own, copy int parent) {
+    str tag = json_text(json_get(ref node, "name"));
+    str id = json_text(json_get(ref node, "id"));
+    bool is_union = json_text(json_get(ref node, "tagUsed")) == "union";
+    mut int index = -1;
+    if (ref tag).len() > 0 {
+        index = record_by_tag(borrow b, ref tag, copy is_union);
+    } else {
+        (borrow b.records).push(new CRecord(new String(""), new String(ref id), copy is_union, false, false, new String(""), new List<CField>(), copy parent, new String(""), false, new String(""), false, false, 0, new String("")));
+        index = (ref b.records).len() - 1;
+    }
+    (borrow b.record_ids).insert(new String(ref id), copy index);
+    if !json_bool(json_get(ref node, "completeDefinition")) {
+        if !b.records[index].complete {
+            b.records[index].own = b.records[index].own || own;
+            if (ref b.records[index].file).len() == 0 {
+                b.records[index].file = new String(ref file);
+            }
+        }
+        return index;
+    }
+    if b.records[index].complete {
+        // Declared twice in full, as a header read twice without a guard does.
+        return index;
+    }
+    b.records[index].complete = true;
+    b.records[index].own = copy own;
+    b.records[index].file = new String(ref file);
+    b.records[index].id = new String(ref id);
+    ref JsonValue inner = json_get(ref node, "inner");
+    mut int anon_record = -1;
+    mut int anon_enum = -1;
+    mut List<CField> fields = new List<CField>();
+    for (int i in 0..json_len(ref inner)) {
+        ref JsonValue item = json_item(ref inner, copy i);
+        str kind = json_text(json_get(ref item, "kind"));
+        if kind == "PackedAttr" || kind == "MaxFieldAlignmentAttr" {
+            b.records[index].packed = true;
+        } else if kind == "AlignedAttr" {
+            b.records[index].aligned = true;
+        } else if kind == "RecordDecl" {
+            int nested = read_record(borrow b, ref item, ref file, copy own, copy index);
+            if (ref json_text(json_get(ref item, "name"))).len() == 0 {
+                anon_record = copy nested;
+            }
+        } else if kind == "EnumDecl" {
+            int nested = read_enum(borrow b, ref item, ref file, copy own);
+            if (ref json_text(json_get(ref item, "name"))).len() == 0 {
+                anon_enum = copy nested;
+            }
+        } else if kind == "FieldDecl" {
+            str name = json_text(json_get(ref item, "name"));
+            int ty = node_type(borrow b, ref item, copy anon_record, copy anon_enum);
+            mut int bits = -1;
+            if json_bool(json_get(ref item, "isBitfield")) {
+                mut String value = new String("");
+                mut String value_type = new String("");
+                constant_value(ref item, borrow value, borrow value_type);
+                switch by parse_int((ref value).as_str()) {
+                    some n => { bits = copy n; }
+                    none => { bits = 0; }
+                }
+            }
+            // A struct without a name that this field holds is named after it.
+            int held = element_of(ref b, copy ty);
+            if held >= 0 && b.types[held].kind == c_record {
+                int r = copy b.types[held].decl;
+                if r >= 0 && b.records[r].parent == index && (ref b.records[r].tag).len() == 0 {
+                    if (ref name).len() == 0 {
+                        b.records[r].anonymous_member = true;
+                    } else if (ref b.records[r].field_name).len() == 0 {
+                        b.records[r].field_name = new String(ref name);
+                    }
+                }
+            }
+            (borrow fields).push(new CField(new String(ref name), copy ty, copy bits, new String(json_text(json_path(ref item, "type.qualType")))));
+        }
+    }
+    b.records[index].fields = move fields;
+    return index;
+}
+
+// Reads a typedef.
+private void read_typedef(borrow Bind b, ref JsonValue node, ref str file, copy bool own) {
+    str name = json_text(json_get(ref node, "name"));
+    if find_in(ref b.typedef_names, ref name) >= 0 {
+        return;
+    }
+    mut int anon_record = -1;
+    mut int anon_enum = -1;
+    ref JsonValue inner = json_get(ref node, "inner");
+    if json_len(ref inner) > 0 {
+        String id = unnamed_decl(json_item(ref inner, 0));
+        if (ref id).len() > 0 {
+            anon_record = find_in(ref b.record_ids, (ref id).as_str());
+            anon_enum = find_in(ref b.enum_ids, (ref id).as_str());
+        }
+    }
+    int ty = node_type(borrow b, ref node, copy anon_record, copy anon_enum);
+    // A typedef that names a struct or an enum directly gives it its name.
+    if b.types[ty].kind == c_record {
+        int r = copy b.types[ty].decl;
+        if (ref b.records[r].typedef_name).len() == 0 {
+            b.records[r].typedef_name = new String(ref name);
+        }
+    } else if b.types[ty].kind == c_enum {
+        int e = copy b.types[ty].decl;
+        if (ref b.enums[e].typedef_name).len() == 0 {
+            b.enums[e].typedef_name = new String(ref name);
+        }
+    }
+    (borrow b.typedef_names).insert(new String(ref name), (ref b.typedefs).len());
+    (borrow b.typedefs).push(new CTypedef(new String(ref name), copy ty, copy own, new String(ref file), 0));
+}
+
+// Reads a function.
+private void read_function(borrow Bind b, ref JsonValue node, ref str file) {
+    str name = json_text(json_get(ref node, "name"));
+    if find_in(ref b.function_names, ref name) >= 0 {
+        return;
+    }
+    int ty = node_type(borrow b, ref node, -1, -1);
+    mut String skip = new String("");
+    str storage = json_text(json_get(ref node, "storageClass"));
+    if storage == "static" || (json_bool(json_get(ref node, "inline")) && storage != "extern") {
+        skip = new String("its body is in the header (`inline`), so the library has no function to call");
+    }
+    mut int result = -1;
+    mut List<int> types = new List<int>();
+    mut List<String> names = new List<String>();
+    mut bool variadic = false;
+    if b.types[ty].kind == c_function {
+        result = copy b.types[ty].of;
+        types = deep b.types[ty].params;
+        variadic = copy b.types[ty].variadic;
+        // The names come from the parameters, where it has them.
+        ref JsonValue inner = json_get(ref node, "inner");
+        for (int i in 0..json_len(ref inner)) {
+            ref JsonValue item = json_item(ref inner, copy i);
+            if json_text(json_get(ref item, "kind")) == "ParmVarDecl" {
+                (borrow names).push(new String(json_text(json_get(ref item, "name"))));
+            }
+        }
+    } else if (ref skip).len() == 0 {
+        skip = deep b.types[ty].name;
+    }
+    while (ref names).len() < (ref types).len() {
+        (borrow names).push(new String(""));
+    }
+    (borrow b.function_names).insert(new String(ref name), (ref b.functions).len());
+    (borrow b.functions).push(new CFunction(new String(ref name), copy result, move names, move types, copy variadic, new String(ref file), move skip));
+}
+
+// Reads one top-level item of the dump: what it declares, if that is needed.
+void read_item(borrow Bind b, ref JsonValue node, ref str file) {
+    str kind = json_text(json_get(ref node, "kind"));
+    bool own = own_file(ref b, ref file);
+    if kind == "RecordDecl" {
+        read_record(borrow b, ref node, ref file, copy own, -1);
+    } else if kind == "EnumDecl" {
+        read_enum(borrow b, ref node, ref file, copy own);
+    } else if kind == "TypedefDecl" {
+        read_typedef(borrow b, ref node, ref file, copy own);
+    } else if kind == "FunctionDecl" && own {
+        read_function(borrow b, ref node, ref file);
+    } else if kind == "VarDecl" && own {
+        read_variable(borrow b, ref node, ref file);
+    }
+}
+
+// Reads a variable of C. One that is declared again is read once.
+private void read_variable(borrow Bind b, ref JsonValue node, ref str file) {
+    str name = json_text(json_get(ref node, "name"));
+    for (CVariable seen in ref b.variables) {
+        if (ref seen.name).as_str() == name {
+            return;
+        }
+    }
+    int ty = node_type(borrow b, ref node, -1, -1);
+    mut String skip = new String("");
+    if (ref json_text(json_get(ref node, "tls"))).len() > 0 {
+        skip = new String("a variable of each thread (`_Thread_local`), which hkl has no declaration for");
+    } else if json_text(json_get(ref node, "storageClass")) == "static" {
+        skip = new String("a variable of the header itself (`static`), which the library does not have");
+    }
+    String c_type = new String(json_text(json_path(ref node, "type.qualType")));
+    mut bool imported = false;
+    ref JsonValue inner = json_get(ref node, "inner");
+    for (int i in 0..json_len(ref inner)) {
+        if json_text(json_get(json_item(ref inner, copy i), "kind")) == "DLLImportAttr" {
+            imported = true;
+        }
+    }
+    (borrow b.variables).push(new CVariable(new String(ref name), copy ty, move c_type, new String(ref file), move skip, new String(""), copy imported));
+}
+
+// Whether an item of this kind is read at all: what declares types is read wherever
+// it is, since a bound declaration may need it; functions and variables only where
+// they are bound.
+bool wanted_kind(ref str kind, copy bool own) {
+    if kind == "RecordDecl" || kind == "EnumDecl" || kind == "TypedefDecl" {
+        return true;
+    }
+    return own && (kind == "FunctionDecl" || kind == "VarDecl");
+}

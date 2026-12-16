@@ -1,0 +1,6 @@
+check: 0
+tests/cases/number_param_hides_constant.hkl: ok, 4 declarations
+--- messages
+--- run: 0
+[1, 2, 3] 1000 7 33
+--- messages

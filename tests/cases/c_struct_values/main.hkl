@@ -1,0 +1,4559 @@
+// Structs passed by value between hkl and C, as the C of the system passes them.
+// Every shape has the same tests, written by a script: hkl calls C (c_echo_...),
+// with so many arguments that the registers run out (c_many1_..., c_many2_...); C
+// calls hkl through a pointer, by a name that `as` gives, and with many arguments;
+// and hkl calls C through a pointer that C gives. Both sides check every value.
+
+import std::io;
+import std::string;
+
+enum Mode: int32 { Zero = 0, One = 1, Two = 2, Seven = 7 }
+
+mut int failures = 0;
+
+void fail(ref str what) {
+    println(ref format "FAIL hkl {what}");
+    failures += 1;
+}
+
+extern "C" {
+    int32 c_failures();
+}
+
+type SI8 {
+    int8 f0;
+}
+
+type SU8x3 {
+    uint8 f0;
+    uint8 f1;
+    uint8 f2;
+}
+
+type SI16x3 {
+    int16 f0;
+    int16 f1;
+    int16 f2;
+}
+
+type SI32x2 {
+    int32 f0;
+    int32 f1;
+}
+
+type SU32x5 {
+    uint32 f0;
+    uint32 f1;
+    uint32 f2;
+    uint32 f3;
+    uint32 f4;
+}
+
+type SI64x2 {
+    int64 f0;
+    int64 f1;
+}
+
+type SI8I64 {
+    int8 f0;
+    int64 f1;
+}
+
+type SU16x5 {
+    uint16 f0;
+    uint16 f1;
+    uint16 f2;
+    uint16 f3;
+    uint16 f4;
+}
+
+type SU8x17 {
+    uint8 f0;
+    uint8 f1;
+    uint8 f2;
+    uint8 f3;
+    uint8 f4;
+    uint8 f5;
+    uint8 f6;
+    uint8 f7;
+    uint8 f8;
+    uint8 f9;
+    uint8 f10;
+    uint8 f11;
+    uint8 f12;
+    uint8 f13;
+    uint8 f14;
+    uint8 f15;
+    uint8 f16;
+}
+
+type SU64x8 {
+    uint64 f0;
+    uint64 f1;
+    uint64 f2;
+    uint64 f3;
+    uint64 f4;
+    uint64 f5;
+    uint64 f6;
+    uint64 f7;
+}
+
+type SF32 {
+    float32 f0;
+}
+
+type SF32x2 {
+    float32 f0;
+    float32 f1;
+}
+
+type SF32x3 {
+    float32 f0;
+    float32 f1;
+    float32 f2;
+}
+
+type SF32x4 {
+    float32 f0;
+    float32 f1;
+    float32 f2;
+    float32 f3;
+}
+
+type SF32x5 {
+    float32 f0;
+    float32 f1;
+    float32 f2;
+    float32 f3;
+    float32 f4;
+}
+
+type SF64x2 {
+    float64 f0;
+    float64 f1;
+}
+
+type SF64x4 {
+    float64 f0;
+    float64 f1;
+    float64 f2;
+    float64 f3;
+}
+
+type SF32F64 {
+    float32 f0;
+    float64 f1;
+}
+
+type SV2V2 {
+    SF32x2 f0;
+    SF32x2 f1;
+}
+
+type SI32F32 {
+    int32 f0;
+    float32 f1;
+}
+
+type SF64I32 {
+    float64 f0;
+    int32 f1;
+}
+
+type SPI32 {
+    ptr<uint8> f0;
+    int32 f1;
+}
+
+type SBP {
+    bool f0;
+    ptr<uint8> f1;
+}
+
+type SB3 {
+    bool f0;
+    bool f1;
+    bool f2;
+}
+
+type SEI32 {
+    Mode f0;
+    int32 f1;
+}
+
+type SVector3 {
+    float32 f0;
+    float32 f1;
+    float32 f2;
+}
+
+type SColor {
+    uint8 f0;
+    uint8 f1;
+    uint8 f2;
+    uint8 f3;
+}
+
+type SMatrix {
+    float32 f0;
+    float32 f1;
+    float32 f2;
+    float32 f3;
+    float32 f4;
+    float32 f5;
+    float32 f6;
+    float32 f7;
+    float32 f8;
+    float32 f9;
+    float32 f10;
+    float32 f11;
+    float32 f12;
+    float32 f13;
+    float32 f14;
+    float32 f15;
+}
+
+type STexture {
+    uint32 f0;
+    int32 f1;
+    int32 f2;
+    int32 f3;
+    int32 f4;
+}
+
+type SCamera3D {
+    SVector3 f0;
+    SVector3 f1;
+    SVector3 f2;
+    float32 f3;
+    int32 f4;
+}
+
+type SP1I8I32 pack 1 {
+    int8 f0;
+    int32 f1;
+}
+
+type SP1I8F32x2 pack 1 {
+    int8 f0;
+    float32 f1;
+    float32 f2;
+}
+
+type SP2I8I32I16 pack 2 align 8 {
+    int8 f0;
+    int32 f1;
+    int16 f2;
+}
+
+type SA16F32x2 align 16 {
+    float32 f0;
+    float32 f1;
+}
+
+type SA16F32x4 align 16 {
+    float32 f0;
+    float32 f1;
+    float32 f2;
+    float32 f3;
+}
+
+type SHoldsA16 {
+    int8 f0;
+    SA16F32x2 f1;
+}
+
+SI8 make_I8_1() {
+    return unsafe { new SI8(6); };
+}
+
+SI8 make_I8_2() {
+    return unsafe { new SI8(9); };
+}
+
+SI8 make_I8_3() {
+    return unsafe { new SI8(-12); };
+}
+
+SI8 make_I8_4() {
+    return unsafe { new SI8(15); };
+}
+
+SI8 make_I8_5() {
+    return unsafe { new SI8(18); };
+}
+
+SI8 make_I8_6() {
+    return unsafe { new SI8(-21); };
+}
+
+SI8 make_I8_7() {
+    return unsafe { new SI8(24); };
+}
+
+SI8 make_I8_8() {
+    return unsafe { new SI8(27); };
+}
+
+SI8 make_I8_9() {
+    return unsafe { new SI8(-30); };
+}
+
+SI8 make_I8_10() {
+    return unsafe { new SI8(33); };
+}
+
+SI8 make_I8_11() {
+    return unsafe { new SI8(36); };
+}
+
+bool same_I8(ref SI8 a, ref SI8 b) {
+    return a.f0 == b.f0;
+}
+
+extern "C" {
+
+    SI8 c_echo_I8(copy SI8 a, copy int32 k);
+
+    SI8 c_many1_I8(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI8 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI8 y, copy int32 z);
+
+    SI8 c_many2_I8(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SI8 x, copy SI8 y);
+
+    int32 c_call_I8(copy extern function<SI8(copy SI8, copy int32)> f);
+
+    int32 c_call_many_I8(copy extern function<SI8(copy int64, copy int64, copy int64, copy int64, copy int64, copy SI8, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SI8, copy int32)> f);
+
+    extern function<SI8(copy SI8, copy int32)> c_get_echo_I8();
+
+    int32 c_named_I8();
+
+}
+
+extern "C" SI8 hkl_echo_I8(copy SI8 a, copy int32 k) as "hkl_named_I8" {
+    if k != 3 || !same_I8(ref a, ref make_I8_9()) {
+        fail("hkl_echo I8 argument");
+    }
+    return make_I8_10();
+}
+
+extern "C" SI8 hkl_many_I8(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI8 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI8 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many I8 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many I8 fractions");
+    }
+
+    if !same_I8(ref x, ref make_I8_3()) {
+        fail("hkl_many I8 x");
+    }
+    if !same_I8(ref y, ref make_I8_4()) {
+        fail("hkl_many I8 y");
+    }
+    return make_I8_11();
+}
+
+void test_I8() {
+
+    SI8 r1 = unsafe { c_echo_I8(make_I8_1(), 2); };
+    if !same_I8(ref r1, ref make_I8_2()) {
+        fail("echo I8 result");
+    }
+
+    SI8 r2 = unsafe { c_many1_I8(11, 12, 13, 14, 15, make_I8_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_I8_4(), 16); };
+    if !same_I8(ref r2, ref make_I8_5()) {
+        fail("many1 I8 result");
+    }
+
+    SI8 r3 = unsafe { c_many2_I8(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_I8_6(), make_I8_7()); };
+    if !same_I8(ref r3, ref make_I8_8()) {
+        fail("many2 I8 result");
+    }
+
+    unsafe {
+        c_call_I8(hkl_echo_I8);
+        c_call_many_I8(hkl_many_I8);
+        c_named_I8();
+    }
+
+    extern function<SI8(copy SI8, copy int32)> echo = unsafe { c_get_echo_I8(); };
+
+    SI8 r4 = unsafe { echo(make_I8_1(), 2); };
+    if !same_I8(ref r4, ref make_I8_2()) {
+        fail("pointer I8 result");
+    }
+
+}
+
+SU8x3 make_U8x3_1() {
+    return unsafe { new SU8x3(166, 103, 40); };
+}
+
+SU8x3 make_U8x3_2() {
+    return unsafe { new SU8x3(57, 250, 187); };
+}
+
+SU8x3 make_U8x3_3() {
+    return unsafe { new SU8x3(204, 141, 78); };
+}
+
+SU8x3 make_U8x3_4() {
+    return unsafe { new SU8x3(95, 32, 225); };
+}
+
+SU8x3 make_U8x3_5() {
+    return unsafe { new SU8x3(242, 179, 116); };
+}
+
+SU8x3 make_U8x3_6() {
+    return unsafe { new SU8x3(133, 70, 7); };
+}
+
+SU8x3 make_U8x3_7() {
+    return unsafe { new SU8x3(24, 217, 154); };
+}
+
+SU8x3 make_U8x3_8() {
+    return unsafe { new SU8x3(171, 108, 45); };
+}
+
+SU8x3 make_U8x3_9() {
+    return unsafe { new SU8x3(62, 255, 192); };
+}
+
+SU8x3 make_U8x3_10() {
+    return unsafe { new SU8x3(209, 146, 83); };
+}
+
+SU8x3 make_U8x3_11() {
+    return unsafe { new SU8x3(100, 37, 230); };
+}
+
+bool same_U8x3(ref SU8x3 a, ref SU8x3 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2;
+}
+
+extern "C" {
+
+    SU8x3 c_echo_U8x3(copy SU8x3 a, copy int32 k);
+
+    SU8x3 c_many1_U8x3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SU8x3 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SU8x3 y, copy int32 z);
+
+    SU8x3 c_many2_U8x3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SU8x3 x, copy SU8x3 y);
+
+    int32 c_call_U8x3(copy extern function<SU8x3(copy SU8x3, copy int32)> f);
+
+    int32 c_call_many_U8x3(copy extern function<SU8x3(copy int64, copy int64, copy int64, copy int64, copy int64, copy SU8x3, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SU8x3, copy int32)> f);
+
+    extern function<SU8x3(copy SU8x3, copy int32)> c_get_echo_U8x3();
+
+    int32 c_named_U8x3();
+
+}
+
+extern "C" SU8x3 hkl_echo_U8x3(copy SU8x3 a, copy int32 k) as "hkl_named_U8x3" {
+    if k != 3 || !same_U8x3(ref a, ref make_U8x3_9()) {
+        fail("hkl_echo U8x3 argument");
+    }
+    return make_U8x3_10();
+}
+
+extern "C" SU8x3 hkl_many_U8x3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SU8x3 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SU8x3 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many U8x3 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many U8x3 fractions");
+    }
+
+    if !same_U8x3(ref x, ref make_U8x3_3()) {
+        fail("hkl_many U8x3 x");
+    }
+    if !same_U8x3(ref y, ref make_U8x3_4()) {
+        fail("hkl_many U8x3 y");
+    }
+    return make_U8x3_11();
+}
+
+void test_U8x3() {
+
+    SU8x3 r1 = unsafe { c_echo_U8x3(make_U8x3_1(), 2); };
+    if !same_U8x3(ref r1, ref make_U8x3_2()) {
+        fail("echo U8x3 result");
+    }
+
+    SU8x3 r2 = unsafe { c_many1_U8x3(11, 12, 13, 14, 15, make_U8x3_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_U8x3_4(), 16); };
+    if !same_U8x3(ref r2, ref make_U8x3_5()) {
+        fail("many1 U8x3 result");
+    }
+
+    SU8x3 r3 = unsafe { c_many2_U8x3(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_U8x3_6(), make_U8x3_7()); };
+    if !same_U8x3(ref r3, ref make_U8x3_8()) {
+        fail("many2 U8x3 result");
+    }
+
+    unsafe {
+        c_call_U8x3(hkl_echo_U8x3);
+        c_call_many_U8x3(hkl_many_U8x3);
+        c_named_U8x3();
+    }
+
+    extern function<SU8x3(copy SU8x3, copy int32)> echo = unsafe { c_get_echo_U8x3(); };
+
+    SU8x3 r4 = unsafe { echo(make_U8x3_1(), 2); };
+    if !same_U8x3(ref r4, ref make_U8x3_2()) {
+        fail("pointer U8x3 result");
+    }
+
+}
+
+SI16x3 make_I16x3_1() {
+    return unsafe { new SI16x3(134, 151, -168); };
+}
+
+SI16x3 make_I16x3_2() {
+    return unsafe { new SI16x3(265, -282, 299); };
+}
+
+SI16x3 make_I16x3_3() {
+    return unsafe { new SI16x3(-396, 413, 430); };
+}
+
+SI16x3 make_I16x3_4() {
+    return unsafe { new SI16x3(527, 544, -561); };
+}
+
+SI16x3 make_I16x3_5() {
+    return unsafe { new SI16x3(658, -675, 692); };
+}
+
+SI16x3 make_I16x3_6() {
+    return unsafe { new SI16x3(-789, 806, 823); };
+}
+
+SI16x3 make_I16x3_7() {
+    return unsafe { new SI16x3(920, 937, -954); };
+}
+
+SI16x3 make_I16x3_8() {
+    return unsafe { new SI16x3(1051, -1068, 1085); };
+}
+
+SI16x3 make_I16x3_9() {
+    return unsafe { new SI16x3(-1182, 1199, 1216); };
+}
+
+SI16x3 make_I16x3_10() {
+    return unsafe { new SI16x3(1313, 1330, -1347); };
+}
+
+SI16x3 make_I16x3_11() {
+    return unsafe { new SI16x3(1444, -1461, 1478); };
+}
+
+bool same_I16x3(ref SI16x3 a, ref SI16x3 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2;
+}
+
+extern "C" {
+
+    SI16x3 c_echo_I16x3(copy SI16x3 a, copy int32 k);
+
+    SI16x3 c_many1_I16x3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI16x3 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI16x3 y, copy int32 z);
+
+    SI16x3 c_many2_I16x3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SI16x3 x, copy SI16x3 y);
+
+    int32 c_call_I16x3(copy extern function<SI16x3(copy SI16x3, copy int32)> f);
+
+    int32 c_call_many_I16x3(copy extern function<SI16x3(copy int64, copy int64, copy int64, copy int64, copy int64, copy SI16x3, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SI16x3, copy int32)> f);
+
+    extern function<SI16x3(copy SI16x3, copy int32)> c_get_echo_I16x3();
+
+    int32 c_named_I16x3();
+
+}
+
+extern "C" SI16x3 hkl_echo_I16x3(copy SI16x3 a, copy int32 k) as "hkl_named_I16x3" {
+    if k != 3 || !same_I16x3(ref a, ref make_I16x3_9()) {
+        fail("hkl_echo I16x3 argument");
+    }
+    return make_I16x3_10();
+}
+
+extern "C" SI16x3 hkl_many_I16x3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI16x3 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI16x3 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many I16x3 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many I16x3 fractions");
+    }
+
+    if !same_I16x3(ref x, ref make_I16x3_3()) {
+        fail("hkl_many I16x3 x");
+    }
+    if !same_I16x3(ref y, ref make_I16x3_4()) {
+        fail("hkl_many I16x3 y");
+    }
+    return make_I16x3_11();
+}
+
+void test_I16x3() {
+
+    SI16x3 r1 = unsafe { c_echo_I16x3(make_I16x3_1(), 2); };
+    if !same_I16x3(ref r1, ref make_I16x3_2()) {
+        fail("echo I16x3 result");
+    }
+
+    SI16x3 r2 = unsafe { c_many1_I16x3(11, 12, 13, 14, 15, make_I16x3_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_I16x3_4(), 16); };
+    if !same_I16x3(ref r2, ref make_I16x3_5()) {
+        fail("many1 I16x3 result");
+    }
+
+    SI16x3 r3 = unsafe { c_many2_I16x3(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_I16x3_6(), make_I16x3_7()); };
+    if !same_I16x3(ref r3, ref make_I16x3_8()) {
+        fail("many2 I16x3 result");
+    }
+
+    unsafe {
+        c_call_I16x3(hkl_echo_I16x3);
+        c_call_many_I16x3(hkl_many_I16x3);
+        c_named_I16x3();
+    }
+
+    extern function<SI16x3(copy SI16x3, copy int32)> echo = unsafe { c_get_echo_I16x3(); };
+
+    SI16x3 r4 = unsafe { echo(make_I16x3_1(), 2); };
+    if !same_I16x3(ref r4, ref make_I16x3_2()) {
+        fail("pointer I16x3 result");
+    }
+
+}
+
+SI32x2 make_I32x2_1() {
+    return unsafe { new SI32x2(134, 151); };
+}
+
+SI32x2 make_I32x2_2() {
+    return unsafe { new SI32x2(265, -282); };
+}
+
+SI32x2 make_I32x2_3() {
+    return unsafe { new SI32x2(-396, 413); };
+}
+
+SI32x2 make_I32x2_4() {
+    return unsafe { new SI32x2(527, 544); };
+}
+
+SI32x2 make_I32x2_5() {
+    return unsafe { new SI32x2(658, -675); };
+}
+
+SI32x2 make_I32x2_6() {
+    return unsafe { new SI32x2(-789, 806); };
+}
+
+SI32x2 make_I32x2_7() {
+    return unsafe { new SI32x2(920, 937); };
+}
+
+SI32x2 make_I32x2_8() {
+    return unsafe { new SI32x2(1051, -1068); };
+}
+
+SI32x2 make_I32x2_9() {
+    return unsafe { new SI32x2(-1182, 1199); };
+}
+
+SI32x2 make_I32x2_10() {
+    return unsafe { new SI32x2(1313, 1330); };
+}
+
+SI32x2 make_I32x2_11() {
+    return unsafe { new SI32x2(1444, -1461); };
+}
+
+bool same_I32x2(ref SI32x2 a, ref SI32x2 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SI32x2 c_echo_I32x2(copy SI32x2 a, copy int32 k);
+
+    SI32x2 c_many1_I32x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI32x2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI32x2 y, copy int32 z);
+
+    SI32x2 c_many2_I32x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SI32x2 x, copy SI32x2 y);
+
+    int32 c_call_I32x2(copy extern function<SI32x2(copy SI32x2, copy int32)> f);
+
+    int32 c_call_many_I32x2(copy extern function<SI32x2(copy int64, copy int64, copy int64, copy int64, copy int64, copy SI32x2, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SI32x2, copy int32)> f);
+
+    extern function<SI32x2(copy SI32x2, copy int32)> c_get_echo_I32x2();
+
+    int32 c_named_I32x2();
+
+}
+
+extern "C" SI32x2 hkl_echo_I32x2(copy SI32x2 a, copy int32 k) as "hkl_named_I32x2" {
+    if k != 3 || !same_I32x2(ref a, ref make_I32x2_9()) {
+        fail("hkl_echo I32x2 argument");
+    }
+    return make_I32x2_10();
+}
+
+extern "C" SI32x2 hkl_many_I32x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI32x2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI32x2 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many I32x2 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many I32x2 fractions");
+    }
+
+    if !same_I32x2(ref x, ref make_I32x2_3()) {
+        fail("hkl_many I32x2 x");
+    }
+    if !same_I32x2(ref y, ref make_I32x2_4()) {
+        fail("hkl_many I32x2 y");
+    }
+    return make_I32x2_11();
+}
+
+void test_I32x2() {
+
+    SI32x2 r1 = unsafe { c_echo_I32x2(make_I32x2_1(), 2); };
+    if !same_I32x2(ref r1, ref make_I32x2_2()) {
+        fail("echo I32x2 result");
+    }
+
+    SI32x2 r2 = unsafe { c_many1_I32x2(11, 12, 13, 14, 15, make_I32x2_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_I32x2_4(), 16); };
+    if !same_I32x2(ref r2, ref make_I32x2_5()) {
+        fail("many1 I32x2 result");
+    }
+
+    SI32x2 r3 = unsafe { c_many2_I32x2(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_I32x2_6(), make_I32x2_7()); };
+    if !same_I32x2(ref r3, ref make_I32x2_8()) {
+        fail("many2 I32x2 result");
+    }
+
+    unsafe {
+        c_call_I32x2(hkl_echo_I32x2);
+        c_call_many_I32x2(hkl_many_I32x2);
+        c_named_I32x2();
+    }
+
+    extern function<SI32x2(copy SI32x2, copy int32)> echo = unsafe { c_get_echo_I32x2(); };
+
+    SI32x2 r4 = unsafe { echo(make_I32x2_1(), 2); };
+    if !same_I32x2(ref r4, ref make_I32x2_2()) {
+        fail("pointer I32x2 result");
+    }
+
+}
+
+SU32x5 make_U32x5_1() {
+    return unsafe { new SU32x5(3507073702, 1387841383, 3563576360, 1444344041, 3620079018); };
+}
+
+SU32x5 make_U32x5_2() {
+    return unsafe { new SU32x5(3345807417, 1226575098, 3402310075, 1283077756, 3458812733); };
+}
+
+SU32x5 make_U32x5_3() {
+    return unsafe { new SU32x5(3184541132, 1065308813, 3241043790, 1121811471, 3297546448); };
+}
+
+SU32x5 make_U32x5_4() {
+    return unsafe { new SU32x5(3023274847, 904042528, 3079777505, 960545186, 3136280163); };
+}
+
+SU32x5 make_U32x5_5() {
+    return unsafe { new SU32x5(2862008562, 742776243, 2918511220, 799278901, 2975013878); };
+}
+
+SU32x5 make_U32x5_6() {
+    return unsafe { new SU32x5(2700742277, 581509958, 2757244935, 638012616, 2813747593); };
+}
+
+SU32x5 make_U32x5_7() {
+    return unsafe { new SU32x5(2539475992, 420243673, 2595978650, 476746331, 2652481308); };
+}
+
+SU32x5 make_U32x5_8() {
+    return unsafe { new SU32x5(2378209707, 258977388, 2434712365, 315480046, 2491215023); };
+}
+
+SU32x5 make_U32x5_9() {
+    return unsafe { new SU32x5(2216943422, 97711103, 2273446080, 154213761, 2329948738); };
+}
+
+SU32x5 make_U32x5_10() {
+    return unsafe { new SU32x5(2055677137, 4231412114, 2112179795, 4287914772, 2168682453); };
+}
+
+SU32x5 make_U32x5_11() {
+    return unsafe { new SU32x5(1894410852, 4070145829, 1950913510, 4126648487, 2007416168); };
+}
+
+bool same_U32x5(ref SU32x5 a, ref SU32x5 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2 && a.f3 == b.f3 && a.f4 == b.f4;
+}
+
+extern "C" {
+
+    SU32x5 c_echo_U32x5(copy SU32x5 a, copy int32 k);
+
+    SU32x5 c_many1_U32x5(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SU32x5 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SU32x5 y, copy int32 z);
+
+    SU32x5 c_many2_U32x5(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SU32x5 x, copy SU32x5 y);
+
+    int32 c_call_U32x5(copy extern function<SU32x5(copy SU32x5, copy int32)> f);
+
+    int32 c_call_many_U32x5(copy extern function<SU32x5(copy int64, copy int64, copy int64, copy int64, copy int64, copy SU32x5, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SU32x5, copy int32)> f);
+
+    extern function<SU32x5(copy SU32x5, copy int32)> c_get_echo_U32x5();
+
+    int32 c_named_U32x5();
+
+}
+
+extern "C" SU32x5 hkl_echo_U32x5(copy SU32x5 a, copy int32 k) as "hkl_named_U32x5" {
+    if k != 3 || !same_U32x5(ref a, ref make_U32x5_9()) {
+        fail("hkl_echo U32x5 argument");
+    }
+    return make_U32x5_10();
+}
+
+extern "C" SU32x5 hkl_many_U32x5(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SU32x5 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SU32x5 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many U32x5 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many U32x5 fractions");
+    }
+
+    if !same_U32x5(ref x, ref make_U32x5_3()) {
+        fail("hkl_many U32x5 x");
+    }
+    if !same_U32x5(ref y, ref make_U32x5_4()) {
+        fail("hkl_many U32x5 y");
+    }
+    return make_U32x5_11();
+}
+
+void test_U32x5() {
+
+    SU32x5 r1 = unsafe { c_echo_U32x5(make_U32x5_1(), 2); };
+    if !same_U32x5(ref r1, ref make_U32x5_2()) {
+        fail("echo U32x5 result");
+    }
+
+    SU32x5 r2 = unsafe { c_many1_U32x5(11, 12, 13, 14, 15, make_U32x5_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_U32x5_4(), 16); };
+    if !same_U32x5(ref r2, ref make_U32x5_5()) {
+        fail("many1 U32x5 result");
+    }
+
+    SU32x5 r3 = unsafe { c_many2_U32x5(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_U32x5_6(), make_U32x5_7()); };
+    if !same_U32x5(ref r3, ref make_U32x5_8()) {
+        fail("many2 U32x5 result");
+    }
+
+    unsafe {
+        c_call_U32x5(hkl_echo_U32x5);
+        c_call_many_U32x5(hkl_many_U32x5);
+        c_named_U32x5();
+    }
+
+    extern function<SU32x5(copy SU32x5, copy int32)> echo = unsafe { c_get_echo_U32x5(); };
+
+    SU32x5 r4 = unsafe { echo(make_U32x5_1(), 2); };
+    if !same_U32x5(ref r4, ref make_U32x5_2()) {
+        fail("pointer U32x5 result");
+    }
+
+}
+
+SI64x2 make_I64x2_1() {
+    return unsafe { new SI64x2(134, 151); };
+}
+
+SI64x2 make_I64x2_2() {
+    return unsafe { new SI64x2(265, -282); };
+}
+
+SI64x2 make_I64x2_3() {
+    return unsafe { new SI64x2(-396, 413); };
+}
+
+SI64x2 make_I64x2_4() {
+    return unsafe { new SI64x2(527, 544); };
+}
+
+SI64x2 make_I64x2_5() {
+    return unsafe { new SI64x2(658, -675); };
+}
+
+SI64x2 make_I64x2_6() {
+    return unsafe { new SI64x2(-789, 806); };
+}
+
+SI64x2 make_I64x2_7() {
+    return unsafe { new SI64x2(920, 937); };
+}
+
+SI64x2 make_I64x2_8() {
+    return unsafe { new SI64x2(1051, -1068); };
+}
+
+SI64x2 make_I64x2_9() {
+    return unsafe { new SI64x2(-1182, 1199); };
+}
+
+SI64x2 make_I64x2_10() {
+    return unsafe { new SI64x2(1313, 1330); };
+}
+
+SI64x2 make_I64x2_11() {
+    return unsafe { new SI64x2(1444, -1461); };
+}
+
+bool same_I64x2(ref SI64x2 a, ref SI64x2 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SI64x2 c_echo_I64x2(copy SI64x2 a, copy int32 k);
+
+    SI64x2 c_many1_I64x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI64x2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI64x2 y, copy int32 z);
+
+    SI64x2 c_many2_I64x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SI64x2 x, copy SI64x2 y);
+
+    int32 c_call_I64x2(copy extern function<SI64x2(copy SI64x2, copy int32)> f);
+
+    int32 c_call_many_I64x2(copy extern function<SI64x2(copy int64, copy int64, copy int64, copy int64, copy int64, copy SI64x2, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SI64x2, copy int32)> f);
+
+    extern function<SI64x2(copy SI64x2, copy int32)> c_get_echo_I64x2();
+
+    int32 c_named_I64x2();
+
+}
+
+extern "C" SI64x2 hkl_echo_I64x2(copy SI64x2 a, copy int32 k) as "hkl_named_I64x2" {
+    if k != 3 || !same_I64x2(ref a, ref make_I64x2_9()) {
+        fail("hkl_echo I64x2 argument");
+    }
+    return make_I64x2_10();
+}
+
+extern "C" SI64x2 hkl_many_I64x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI64x2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI64x2 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many I64x2 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many I64x2 fractions");
+    }
+
+    if !same_I64x2(ref x, ref make_I64x2_3()) {
+        fail("hkl_many I64x2 x");
+    }
+    if !same_I64x2(ref y, ref make_I64x2_4()) {
+        fail("hkl_many I64x2 y");
+    }
+    return make_I64x2_11();
+}
+
+void test_I64x2() {
+
+    SI64x2 r1 = unsafe { c_echo_I64x2(make_I64x2_1(), 2); };
+    if !same_I64x2(ref r1, ref make_I64x2_2()) {
+        fail("echo I64x2 result");
+    }
+
+    SI64x2 r2 = unsafe { c_many1_I64x2(11, 12, 13, 14, 15, make_I64x2_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_I64x2_4(), 16); };
+    if !same_I64x2(ref r2, ref make_I64x2_5()) {
+        fail("many1 I64x2 result");
+    }
+
+    SI64x2 r3 = unsafe { c_many2_I64x2(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_I64x2_6(), make_I64x2_7()); };
+    if !same_I64x2(ref r3, ref make_I64x2_8()) {
+        fail("many2 I64x2 result");
+    }
+
+    unsafe {
+        c_call_I64x2(hkl_echo_I64x2);
+        c_call_many_I64x2(hkl_many_I64x2);
+        c_named_I64x2();
+    }
+
+    extern function<SI64x2(copy SI64x2, copy int32)> echo = unsafe { c_get_echo_I64x2(); };
+
+    SI64x2 r4 = unsafe { echo(make_I64x2_1(), 2); };
+    if !same_I64x2(ref r4, ref make_I64x2_2()) {
+        fail("pointer I64x2 result");
+    }
+
+}
+
+SI8I64 make_I8I64_1() {
+    return unsafe { new SI8I64(6, 151); };
+}
+
+SI8I64 make_I8I64_2() {
+    return unsafe { new SI8I64(9, -282); };
+}
+
+SI8I64 make_I8I64_3() {
+    return unsafe { new SI8I64(-12, 413); };
+}
+
+SI8I64 make_I8I64_4() {
+    return unsafe { new SI8I64(15, 544); };
+}
+
+SI8I64 make_I8I64_5() {
+    return unsafe { new SI8I64(18, -675); };
+}
+
+SI8I64 make_I8I64_6() {
+    return unsafe { new SI8I64(-21, 806); };
+}
+
+SI8I64 make_I8I64_7() {
+    return unsafe { new SI8I64(24, 937); };
+}
+
+SI8I64 make_I8I64_8() {
+    return unsafe { new SI8I64(27, -1068); };
+}
+
+SI8I64 make_I8I64_9() {
+    return unsafe { new SI8I64(-30, 1199); };
+}
+
+SI8I64 make_I8I64_10() {
+    return unsafe { new SI8I64(33, 1330); };
+}
+
+SI8I64 make_I8I64_11() {
+    return unsafe { new SI8I64(36, -1461); };
+}
+
+bool same_I8I64(ref SI8I64 a, ref SI8I64 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SI8I64 c_echo_I8I64(copy SI8I64 a, copy int32 k);
+
+    SI8I64 c_many1_I8I64(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI8I64 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI8I64 y, copy int32 z);
+
+    SI8I64 c_many2_I8I64(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SI8I64 x, copy SI8I64 y);
+
+    int32 c_call_I8I64(copy extern function<SI8I64(copy SI8I64, copy int32)> f);
+
+    int32 c_call_many_I8I64(copy extern function<SI8I64(copy int64, copy int64, copy int64, copy int64, copy int64, copy SI8I64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SI8I64, copy int32)> f);
+
+    extern function<SI8I64(copy SI8I64, copy int32)> c_get_echo_I8I64();
+
+    int32 c_named_I8I64();
+
+}
+
+extern "C" SI8I64 hkl_echo_I8I64(copy SI8I64 a, copy int32 k) as "hkl_named_I8I64" {
+    if k != 3 || !same_I8I64(ref a, ref make_I8I64_9()) {
+        fail("hkl_echo I8I64 argument");
+    }
+    return make_I8I64_10();
+}
+
+extern "C" SI8I64 hkl_many_I8I64(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI8I64 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI8I64 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many I8I64 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many I8I64 fractions");
+    }
+
+    if !same_I8I64(ref x, ref make_I8I64_3()) {
+        fail("hkl_many I8I64 x");
+    }
+    if !same_I8I64(ref y, ref make_I8I64_4()) {
+        fail("hkl_many I8I64 y");
+    }
+    return make_I8I64_11();
+}
+
+void test_I8I64() {
+
+    SI8I64 r1 = unsafe { c_echo_I8I64(make_I8I64_1(), 2); };
+    if !same_I8I64(ref r1, ref make_I8I64_2()) {
+        fail("echo I8I64 result");
+    }
+
+    SI8I64 r2 = unsafe { c_many1_I8I64(11, 12, 13, 14, 15, make_I8I64_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_I8I64_4(), 16); };
+    if !same_I8I64(ref r2, ref make_I8I64_5()) {
+        fail("many1 I8I64 result");
+    }
+
+    SI8I64 r3 = unsafe { c_many2_I8I64(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_I8I64_6(), make_I8I64_7()); };
+    if !same_I8I64(ref r3, ref make_I8I64_8()) {
+        fail("many2 I8I64 result");
+    }
+
+    unsafe {
+        c_call_I8I64(hkl_echo_I8I64);
+        c_call_many_I8I64(hkl_many_I8I64);
+        c_named_I8I64();
+    }
+
+    extern function<SI8I64(copy SI8I64, copy int32)> echo = unsafe { c_get_echo_I8I64(); };
+
+    SI8I64 r4 = unsafe { echo(make_I8I64_1(), 2); };
+    if !same_I8I64(ref r4, ref make_I8I64_2()) {
+        fail("pointer I8I64 result");
+    }
+
+}
+
+SU16x5 make_U16x5_1() {
+    return unsafe { new SU16x5(45734, 51047, 56360, 61673, 1450); };
+}
+
+SU16x5 make_U16x5_2() {
+    return unsafe { new SU16x5(63545, 3322, 8635, 13948, 19261); };
+}
+
+SU16x5 make_U16x5_3() {
+    return unsafe { new SU16x5(15820, 21133, 26446, 31759, 37072); };
+}
+
+SU16x5 make_U16x5_4() {
+    return unsafe { new SU16x5(33631, 38944, 44257, 49570, 54883); };
+}
+
+SU16x5 make_U16x5_5() {
+    return unsafe { new SU16x5(51442, 56755, 62068, 1845, 7158); };
+}
+
+SU16x5 make_U16x5_6() {
+    return unsafe { new SU16x5(3717, 9030, 14343, 19656, 24969); };
+}
+
+SU16x5 make_U16x5_7() {
+    return unsafe { new SU16x5(21528, 26841, 32154, 37467, 42780); };
+}
+
+SU16x5 make_U16x5_8() {
+    return unsafe { new SU16x5(39339, 44652, 49965, 55278, 60591); };
+}
+
+SU16x5 make_U16x5_9() {
+    return unsafe { new SU16x5(57150, 62463, 2240, 7553, 12866); };
+}
+
+SU16x5 make_U16x5_10() {
+    return unsafe { new SU16x5(9425, 14738, 20051, 25364, 30677); };
+}
+
+SU16x5 make_U16x5_11() {
+    return unsafe { new SU16x5(27236, 32549, 37862, 43175, 48488); };
+}
+
+bool same_U16x5(ref SU16x5 a, ref SU16x5 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2 && a.f3 == b.f3 && a.f4 == b.f4;
+}
+
+extern "C" {
+
+    SU16x5 c_echo_U16x5(copy SU16x5 a, copy int32 k);
+
+    SU16x5 c_many1_U16x5(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SU16x5 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SU16x5 y, copy int32 z);
+
+    SU16x5 c_many2_U16x5(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SU16x5 x, copy SU16x5 y);
+
+    int32 c_call_U16x5(copy extern function<SU16x5(copy SU16x5, copy int32)> f);
+
+    int32 c_call_many_U16x5(copy extern function<SU16x5(copy int64, copy int64, copy int64, copy int64, copy int64, copy SU16x5, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SU16x5, copy int32)> f);
+
+    extern function<SU16x5(copy SU16x5, copy int32)> c_get_echo_U16x5();
+
+    int32 c_named_U16x5();
+
+}
+
+extern "C" SU16x5 hkl_echo_U16x5(copy SU16x5 a, copy int32 k) as "hkl_named_U16x5" {
+    if k != 3 || !same_U16x5(ref a, ref make_U16x5_9()) {
+        fail("hkl_echo U16x5 argument");
+    }
+    return make_U16x5_10();
+}
+
+extern "C" SU16x5 hkl_many_U16x5(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SU16x5 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SU16x5 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many U16x5 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many U16x5 fractions");
+    }
+
+    if !same_U16x5(ref x, ref make_U16x5_3()) {
+        fail("hkl_many U16x5 x");
+    }
+    if !same_U16x5(ref y, ref make_U16x5_4()) {
+        fail("hkl_many U16x5 y");
+    }
+    return make_U16x5_11();
+}
+
+void test_U16x5() {
+
+    SU16x5 r1 = unsafe { c_echo_U16x5(make_U16x5_1(), 2); };
+    if !same_U16x5(ref r1, ref make_U16x5_2()) {
+        fail("echo U16x5 result");
+    }
+
+    SU16x5 r2 = unsafe { c_many1_U16x5(11, 12, 13, 14, 15, make_U16x5_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_U16x5_4(), 16); };
+    if !same_U16x5(ref r2, ref make_U16x5_5()) {
+        fail("many1 U16x5 result");
+    }
+
+    SU16x5 r3 = unsafe { c_many2_U16x5(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_U16x5_6(), make_U16x5_7()); };
+    if !same_U16x5(ref r3, ref make_U16x5_8()) {
+        fail("many2 U16x5 result");
+    }
+
+    unsafe {
+        c_call_U16x5(hkl_echo_U16x5);
+        c_call_many_U16x5(hkl_many_U16x5);
+        c_named_U16x5();
+    }
+
+    extern function<SU16x5(copy SU16x5, copy int32)> echo = unsafe { c_get_echo_U16x5(); };
+
+    SU16x5 r4 = unsafe { echo(make_U16x5_1(), 2); };
+    if !same_U16x5(ref r4, ref make_U16x5_2()) {
+        fail("pointer U16x5 result");
+    }
+
+}
+
+SU8x17 make_U8x17_1() {
+    return unsafe { new SU8x17(166, 103, 40, 233, 170, 107, 44, 237, 174, 111, 48, 241, 178, 115, 52, 245, 182); };
+}
+
+SU8x17 make_U8x17_2() {
+    return unsafe { new SU8x17(57, 250, 187, 124, 61, 254, 191, 128, 65, 2, 195, 132, 69, 6, 199, 136, 73); };
+}
+
+SU8x17 make_U8x17_3() {
+    return unsafe { new SU8x17(204, 141, 78, 15, 208, 145, 82, 19, 212, 149, 86, 23, 216, 153, 90, 27, 220); };
+}
+
+SU8x17 make_U8x17_4() {
+    return unsafe { new SU8x17(95, 32, 225, 162, 99, 36, 229, 166, 103, 40, 233, 170, 107, 44, 237, 174, 111); };
+}
+
+SU8x17 make_U8x17_5() {
+    return unsafe { new SU8x17(242, 179, 116, 53, 246, 183, 120, 57, 250, 187, 124, 61, 254, 191, 128, 65, 2); };
+}
+
+SU8x17 make_U8x17_6() {
+    return unsafe { new SU8x17(133, 70, 7, 200, 137, 74, 11, 204, 141, 78, 15, 208, 145, 82, 19, 212, 149); };
+}
+
+SU8x17 make_U8x17_7() {
+    return unsafe { new SU8x17(24, 217, 154, 91, 28, 221, 158, 95, 32, 225, 162, 99, 36, 229, 166, 103, 40); };
+}
+
+SU8x17 make_U8x17_8() {
+    return unsafe { new SU8x17(171, 108, 45, 238, 175, 112, 49, 242, 179, 116, 53, 246, 183, 120, 57, 250, 187); };
+}
+
+SU8x17 make_U8x17_9() {
+    return unsafe { new SU8x17(62, 255, 192, 129, 66, 3, 196, 133, 70, 7, 200, 137, 74, 11, 204, 141, 78); };
+}
+
+SU8x17 make_U8x17_10() {
+    return unsafe { new SU8x17(209, 146, 83, 20, 213, 150, 87, 24, 217, 154, 91, 28, 221, 158, 95, 32, 225); };
+}
+
+SU8x17 make_U8x17_11() {
+    return unsafe { new SU8x17(100, 37, 230, 167, 104, 41, 234, 171, 108, 45, 238, 175, 112, 49, 242, 179, 116); };
+}
+
+bool same_U8x17(ref SU8x17 a, ref SU8x17 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2 && a.f3 == b.f3 && a.f4 == b.f4 && a.f5 == b.f5 && a.f6 == b.f6 && a.f7 == b.f7 && a.f8 == b.f8 && a.f9 == b.f9 && a.f10 == b.f10 && a.f11 == b.f11 && a.f12 == b.f12 && a.f13 == b.f13 && a.f14 == b.f14 && a.f15 == b.f15 && a.f16 == b.f16;
+}
+
+extern "C" {
+
+    SU8x17 c_echo_U8x17(copy SU8x17 a, copy int32 k);
+
+    SU8x17 c_many1_U8x17(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SU8x17 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SU8x17 y, copy int32 z);
+
+    SU8x17 c_many2_U8x17(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SU8x17 x, copy SU8x17 y);
+
+    int32 c_call_U8x17(copy extern function<SU8x17(copy SU8x17, copy int32)> f);
+
+    int32 c_call_many_U8x17(copy extern function<SU8x17(copy int64, copy int64, copy int64, copy int64, copy int64, copy SU8x17, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SU8x17, copy int32)> f);
+
+    extern function<SU8x17(copy SU8x17, copy int32)> c_get_echo_U8x17();
+
+    int32 c_named_U8x17();
+
+}
+
+extern "C" SU8x17 hkl_echo_U8x17(copy SU8x17 a, copy int32 k) as "hkl_named_U8x17" {
+    if k != 3 || !same_U8x17(ref a, ref make_U8x17_9()) {
+        fail("hkl_echo U8x17 argument");
+    }
+    return make_U8x17_10();
+}
+
+extern "C" SU8x17 hkl_many_U8x17(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SU8x17 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SU8x17 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many U8x17 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many U8x17 fractions");
+    }
+
+    if !same_U8x17(ref x, ref make_U8x17_3()) {
+        fail("hkl_many U8x17 x");
+    }
+    if !same_U8x17(ref y, ref make_U8x17_4()) {
+        fail("hkl_many U8x17 y");
+    }
+    return make_U8x17_11();
+}
+
+void test_U8x17() {
+
+    SU8x17 r1 = unsafe { c_echo_U8x17(make_U8x17_1(), 2); };
+    if !same_U8x17(ref r1, ref make_U8x17_2()) {
+        fail("echo U8x17 result");
+    }
+
+    SU8x17 r2 = unsafe { c_many1_U8x17(11, 12, 13, 14, 15, make_U8x17_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_U8x17_4(), 16); };
+    if !same_U8x17(ref r2, ref make_U8x17_5()) {
+        fail("many1 U8x17 result");
+    }
+
+    SU8x17 r3 = unsafe { c_many2_U8x17(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_U8x17_6(), make_U8x17_7()); };
+    if !same_U8x17(ref r3, ref make_U8x17_8()) {
+        fail("many2 U8x17 result");
+    }
+
+    unsafe {
+        c_call_U8x17(hkl_echo_U8x17);
+        c_call_many_U8x17(hkl_many_U8x17);
+        c_named_U8x17();
+    }
+
+    extern function<SU8x17(copy SU8x17, copy int32)> echo = unsafe { c_get_echo_U8x17(); };
+
+    SU8x17 r4 = unsafe { echo(make_U8x17_1(), 2); };
+    if !same_U8x17(ref r4, ref make_U8x17_2()) {
+        fail("pointer U8x17 result");
+    }
+
+}
+
+SU64x8 make_U64x8_1() {
+    return unsafe { new SU64x8(355694391974, 400819799911, 445945207848, 491070615785, 536196023722, 581321431659, 626446839596, 671572247533); };
+}
+
+SU64x8 make_U64x8_2() {
+    return unsafe { new SU64x8(703425476665, 748550884602, 793676292539, 838801700476, 883927108413, 929052516350, 974177924287, 1019303332224); };
+}
+
+SU64x8 make_U64x8_3() {
+    return unsafe { new SU64x8(1051156561356, 1096281969293, 1141407377230, 1186532785167, 1231658193104, 1276783601041, 1321909008978, 1367034416915); };
+}
+
+SU64x8 make_U64x8_4() {
+    return unsafe { new SU64x8(1398887646047, 1444013053984, 1489138461921, 1534263869858, 1579389277795, 1624514685732, 1669640093669, 1714765501606); };
+}
+
+SU64x8 make_U64x8_5() {
+    return unsafe { new SU64x8(1746618730738, 1791744138675, 1836869546612, 1881994954549, 1927120362486, 1972245770423, 2017371178360, 2062496586297); };
+}
+
+SU64x8 make_U64x8_6() {
+    return unsafe { new SU64x8(2094349815429, 2139475223366, 2184600631303, 2229726039240, 2274851447177, 2319976855114, 2365102263051, 2410227670988); };
+}
+
+SU64x8 make_U64x8_7() {
+    return unsafe { new SU64x8(2442080900120, 2487206308057, 2532331715994, 2577457123931, 2622582531868, 2667707939805, 2712833347742, 2757958755679); };
+}
+
+SU64x8 make_U64x8_8() {
+    return unsafe { new SU64x8(2789811984811, 2834937392748, 2880062800685, 2925188208622, 2970313616559, 3015439024496, 3060564432433, 3105689840370); };
+}
+
+SU64x8 make_U64x8_9() {
+    return unsafe { new SU64x8(3137543069502, 3182668477439, 3227793885376, 3272919293313, 3318044701250, 3363170109187, 3408295517124, 3453420925061); };
+}
+
+SU64x8 make_U64x8_10() {
+    return unsafe { new SU64x8(3485274154193, 3530399562130, 3575524970067, 3620650378004, 3665775785941, 3710901193878, 3756026601815, 3801152009752); };
+}
+
+SU64x8 make_U64x8_11() {
+    return unsafe { new SU64x8(3833005238884, 3878130646821, 3923256054758, 3968381462695, 4013506870632, 4058632278569, 4103757686506, 4148883094443); };
+}
+
+bool same_U64x8(ref SU64x8 a, ref SU64x8 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2 && a.f3 == b.f3 && a.f4 == b.f4 && a.f5 == b.f5 && a.f6 == b.f6 && a.f7 == b.f7;
+}
+
+extern "C" {
+
+    SU64x8 c_echo_U64x8(copy SU64x8 a, copy int32 k);
+
+    SU64x8 c_many1_U64x8(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SU64x8 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SU64x8 y, copy int32 z);
+
+    SU64x8 c_many2_U64x8(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SU64x8 x, copy SU64x8 y);
+
+    int32 c_call_U64x8(copy extern function<SU64x8(copy SU64x8, copy int32)> f);
+
+    int32 c_call_many_U64x8(copy extern function<SU64x8(copy int64, copy int64, copy int64, copy int64, copy int64, copy SU64x8, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SU64x8, copy int32)> f);
+
+    extern function<SU64x8(copy SU64x8, copy int32)> c_get_echo_U64x8();
+
+    int32 c_named_U64x8();
+
+}
+
+extern "C" SU64x8 hkl_echo_U64x8(copy SU64x8 a, copy int32 k) as "hkl_named_U64x8" {
+    if k != 3 || !same_U64x8(ref a, ref make_U64x8_9()) {
+        fail("hkl_echo U64x8 argument");
+    }
+    return make_U64x8_10();
+}
+
+extern "C" SU64x8 hkl_many_U64x8(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SU64x8 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SU64x8 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many U64x8 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many U64x8 fractions");
+    }
+
+    if !same_U64x8(ref x, ref make_U64x8_3()) {
+        fail("hkl_many U64x8 x");
+    }
+    if !same_U64x8(ref y, ref make_U64x8_4()) {
+        fail("hkl_many U64x8 y");
+    }
+    return make_U64x8_11();
+}
+
+void test_U64x8() {
+
+    SU64x8 r1 = unsafe { c_echo_U64x8(make_U64x8_1(), 2); };
+    if !same_U64x8(ref r1, ref make_U64x8_2()) {
+        fail("echo U64x8 result");
+    }
+
+    SU64x8 r2 = unsafe { c_many1_U64x8(11, 12, 13, 14, 15, make_U64x8_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_U64x8_4(), 16); };
+    if !same_U64x8(ref r2, ref make_U64x8_5()) {
+        fail("many1 U64x8 result");
+    }
+
+    SU64x8 r3 = unsafe { c_many2_U64x8(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_U64x8_6(), make_U64x8_7()); };
+    if !same_U64x8(ref r3, ref make_U64x8_8()) {
+        fail("many2 U64x8 result");
+    }
+
+    unsafe {
+        c_call_U64x8(hkl_echo_U64x8);
+        c_call_many_U64x8(hkl_many_U64x8);
+        c_named_U64x8();
+    }
+
+    extern function<SU64x8(copy SU64x8, copy int32)> echo = unsafe { c_get_echo_U64x8(); };
+
+    SU64x8 r4 = unsafe { echo(make_U64x8_1(), 2); };
+    if !same_U64x8(ref r4, ref make_U64x8_2()) {
+        fail("pointer U64x8 result");
+    }
+
+}
+
+SF32 make_F32_1() {
+    return unsafe { new SF32(34.0); };
+}
+
+SF32 make_F32_2() {
+    return unsafe { new SF32(-933.75); };
+}
+
+SF32 make_F32_3() {
+    return unsafe { new SF32(99.5); };
+}
+
+SF32 make_F32_4() {
+    return unsafe { new SF32(-868.25); };
+}
+
+SF32 make_F32_5() {
+    return unsafe { new SF32(165.0); };
+}
+
+SF32 make_F32_6() {
+    return unsafe { new SF32(-802.75); };
+}
+
+SF32 make_F32_7() {
+    return unsafe { new SF32(230.5); };
+}
+
+SF32 make_F32_8() {
+    return unsafe { new SF32(-737.25); };
+}
+
+SF32 make_F32_9() {
+    return unsafe { new SF32(296.0); };
+}
+
+SF32 make_F32_10() {
+    return unsafe { new SF32(-671.75); };
+}
+
+SF32 make_F32_11() {
+    return unsafe { new SF32(361.5); };
+}
+
+bool same_F32(ref SF32 a, ref SF32 b) {
+    return a.f0 == b.f0;
+}
+
+extern "C" {
+
+    SF32 c_echo_F32(copy SF32 a, copy int32 k);
+
+    SF32 c_many1_F32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF32 y, copy int32 z);
+
+    SF32 c_many2_F32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SF32 x, copy SF32 y);
+
+    int32 c_call_F32(copy extern function<SF32(copy SF32, copy int32)> f);
+
+    int32 c_call_many_F32(copy extern function<SF32(copy int64, copy int64, copy int64, copy int64, copy int64, copy SF32, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SF32, copy int32)> f);
+
+    extern function<SF32(copy SF32, copy int32)> c_get_echo_F32();
+
+    int32 c_named_F32();
+
+}
+
+extern "C" SF32 hkl_echo_F32(copy SF32 a, copy int32 k) as "hkl_named_F32" {
+    if k != 3 || !same_F32(ref a, ref make_F32_9()) {
+        fail("hkl_echo F32 argument");
+    }
+    return make_F32_10();
+}
+
+extern "C" SF32 hkl_many_F32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF32 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many F32 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many F32 fractions");
+    }
+
+    if !same_F32(ref x, ref make_F32_3()) {
+        fail("hkl_many F32 x");
+    }
+    if !same_F32(ref y, ref make_F32_4()) {
+        fail("hkl_many F32 y");
+    }
+    return make_F32_11();
+}
+
+void test_F32() {
+
+    SF32 r1 = unsafe { c_echo_F32(make_F32_1(), 2); };
+    if !same_F32(ref r1, ref make_F32_2()) {
+        fail("echo F32 result");
+    }
+
+    SF32 r2 = unsafe { c_many1_F32(11, 12, 13, 14, 15, make_F32_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_F32_4(), 16); };
+    if !same_F32(ref r2, ref make_F32_5()) {
+        fail("many1 F32 result");
+    }
+
+    SF32 r3 = unsafe { c_many2_F32(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_F32_6(), make_F32_7()); };
+    if !same_F32(ref r3, ref make_F32_8()) {
+        fail("many2 F32 result");
+    }
+
+    unsafe {
+        c_call_F32(hkl_echo_F32);
+        c_call_many_F32(hkl_many_F32);
+        c_named_F32();
+    }
+
+    extern function<SF32(copy SF32, copy int32)> echo = unsafe { c_get_echo_F32(); };
+
+    SF32 r4 = unsafe { echo(make_F32_1(), 2); };
+    if !same_F32(ref r4, ref make_F32_2()) {
+        fail("pointer F32 result");
+    }
+
+}
+
+SF32x3 make_F32x3_1() {
+    return unsafe { new SF32x3(34.0, -962.25, 42.5); };
+}
+
+SF32x3 make_F32x3_2() {
+    return unsafe { new SF32x3(-933.75, 71.0, -925.25); };
+}
+
+SF32x3 make_F32x3_3() {
+    return unsafe { new SF32x3(99.5, -896.75, 108.0); };
+}
+
+SF32x3 make_F32x3_4() {
+    return unsafe { new SF32x3(-868.25, 136.5, -859.75); };
+}
+
+SF32x3 make_F32x3_5() {
+    return unsafe { new SF32x3(165.0, -831.25, 173.5); };
+}
+
+SF32x3 make_F32x3_6() {
+    return unsafe { new SF32x3(-802.75, 202.0, -794.25); };
+}
+
+SF32x3 make_F32x3_7() {
+    return unsafe { new SF32x3(230.5, -765.75, 239.0); };
+}
+
+SF32x3 make_F32x3_8() {
+    return unsafe { new SF32x3(-737.25, 267.5, -728.75); };
+}
+
+SF32x3 make_F32x3_9() {
+    return unsafe { new SF32x3(296.0, -700.25, 304.5); };
+}
+
+SF32x3 make_F32x3_10() {
+    return unsafe { new SF32x3(-671.75, 333.0, -663.25); };
+}
+
+SF32x3 make_F32x3_11() {
+    return unsafe { new SF32x3(361.5, -634.75, 370.0); };
+}
+
+bool same_F32x3(ref SF32x3 a, ref SF32x3 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2;
+}
+
+extern "C" {
+
+    SF32x3 c_echo_F32x3(copy SF32x3 a, copy int32 k);
+
+    SF32x3 c_many1_F32x3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF32x3 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF32x3 y, copy int32 z);
+
+    SF32x3 c_many2_F32x3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SF32x3 x, copy SF32x3 y);
+
+    int32 c_call_F32x3(copy extern function<SF32x3(copy SF32x3, copy int32)> f);
+
+    int32 c_call_many_F32x3(copy extern function<SF32x3(copy int64, copy int64, copy int64, copy int64, copy int64, copy SF32x3, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SF32x3, copy int32)> f);
+
+    extern function<SF32x3(copy SF32x3, copy int32)> c_get_echo_F32x3();
+
+    int32 c_named_F32x3();
+
+}
+
+extern "C" SF32x3 hkl_echo_F32x3(copy SF32x3 a, copy int32 k) as "hkl_named_F32x3" {
+    if k != 3 || !same_F32x3(ref a, ref make_F32x3_9()) {
+        fail("hkl_echo F32x3 argument");
+    }
+    return make_F32x3_10();
+}
+
+extern "C" SF32x3 hkl_many_F32x3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF32x3 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF32x3 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many F32x3 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many F32x3 fractions");
+    }
+
+    if !same_F32x3(ref x, ref make_F32x3_3()) {
+        fail("hkl_many F32x3 x");
+    }
+    if !same_F32x3(ref y, ref make_F32x3_4()) {
+        fail("hkl_many F32x3 y");
+    }
+    return make_F32x3_11();
+}
+
+void test_F32x3() {
+
+    SF32x3 r1 = unsafe { c_echo_F32x3(make_F32x3_1(), 2); };
+    if !same_F32x3(ref r1, ref make_F32x3_2()) {
+        fail("echo F32x3 result");
+    }
+
+    SF32x3 r2 = unsafe { c_many1_F32x3(11, 12, 13, 14, 15, make_F32x3_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_F32x3_4(), 16); };
+    if !same_F32x3(ref r2, ref make_F32x3_5()) {
+        fail("many1 F32x3 result");
+    }
+
+    SF32x3 r3 = unsafe { c_many2_F32x3(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_F32x3_6(), make_F32x3_7()); };
+    if !same_F32x3(ref r3, ref make_F32x3_8()) {
+        fail("many2 F32x3 result");
+    }
+
+    unsafe {
+        c_call_F32x3(hkl_echo_F32x3);
+        c_call_many_F32x3(hkl_many_F32x3);
+        c_named_F32x3();
+    }
+
+    extern function<SF32x3(copy SF32x3, copy int32)> echo = unsafe { c_get_echo_F32x3(); };
+
+    SF32x3 r4 = unsafe { echo(make_F32x3_1(), 2); };
+    if !same_F32x3(ref r4, ref make_F32x3_2()) {
+        fail("pointer F32x3 result");
+    }
+
+}
+
+SF32x4 make_F32x4_1() {
+    return unsafe { new SF32x4(34.0, -962.25, 42.5, -953.75); };
+}
+
+SF32x4 make_F32x4_2() {
+    return unsafe { new SF32x4(-933.75, 71.0, -925.25, 79.5); };
+}
+
+SF32x4 make_F32x4_3() {
+    return unsafe { new SF32x4(99.5, -896.75, 108.0, -888.25); };
+}
+
+SF32x4 make_F32x4_4() {
+    return unsafe { new SF32x4(-868.25, 136.5, -859.75, 145.0); };
+}
+
+SF32x4 make_F32x4_5() {
+    return unsafe { new SF32x4(165.0, -831.25, 173.5, -822.75); };
+}
+
+SF32x4 make_F32x4_6() {
+    return unsafe { new SF32x4(-802.75, 202.0, -794.25, 210.5); };
+}
+
+SF32x4 make_F32x4_7() {
+    return unsafe { new SF32x4(230.5, -765.75, 239.0, -757.25); };
+}
+
+SF32x4 make_F32x4_8() {
+    return unsafe { new SF32x4(-737.25, 267.5, -728.75, 276.0); };
+}
+
+SF32x4 make_F32x4_9() {
+    return unsafe { new SF32x4(296.0, -700.25, 304.5, -691.75); };
+}
+
+SF32x4 make_F32x4_10() {
+    return unsafe { new SF32x4(-671.75, 333.0, -663.25, 341.5); };
+}
+
+SF32x4 make_F32x4_11() {
+    return unsafe { new SF32x4(361.5, -634.75, 370.0, -626.25); };
+}
+
+bool same_F32x4(ref SF32x4 a, ref SF32x4 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2 && a.f3 == b.f3;
+}
+
+extern "C" {
+
+    SF32x4 c_echo_F32x4(copy SF32x4 a, copy int32 k);
+
+    SF32x4 c_many1_F32x4(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF32x4 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF32x4 y, copy int32 z);
+
+    SF32x4 c_many2_F32x4(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SF32x4 x, copy SF32x4 y);
+
+    int32 c_call_F32x4(copy extern function<SF32x4(copy SF32x4, copy int32)> f);
+
+    int32 c_call_many_F32x4(copy extern function<SF32x4(copy int64, copy int64, copy int64, copy int64, copy int64, copy SF32x4, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SF32x4, copy int32)> f);
+
+    extern function<SF32x4(copy SF32x4, copy int32)> c_get_echo_F32x4();
+
+    int32 c_named_F32x4();
+
+}
+
+extern "C" SF32x4 hkl_echo_F32x4(copy SF32x4 a, copy int32 k) as "hkl_named_F32x4" {
+    if k != 3 || !same_F32x4(ref a, ref make_F32x4_9()) {
+        fail("hkl_echo F32x4 argument");
+    }
+    return make_F32x4_10();
+}
+
+extern "C" SF32x4 hkl_many_F32x4(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF32x4 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF32x4 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many F32x4 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many F32x4 fractions");
+    }
+
+    if !same_F32x4(ref x, ref make_F32x4_3()) {
+        fail("hkl_many F32x4 x");
+    }
+    if !same_F32x4(ref y, ref make_F32x4_4()) {
+        fail("hkl_many F32x4 y");
+    }
+    return make_F32x4_11();
+}
+
+void test_F32x4() {
+
+    SF32x4 r1 = unsafe { c_echo_F32x4(make_F32x4_1(), 2); };
+    if !same_F32x4(ref r1, ref make_F32x4_2()) {
+        fail("echo F32x4 result");
+    }
+
+    SF32x4 r2 = unsafe { c_many1_F32x4(11, 12, 13, 14, 15, make_F32x4_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_F32x4_4(), 16); };
+    if !same_F32x4(ref r2, ref make_F32x4_5()) {
+        fail("many1 F32x4 result");
+    }
+
+    SF32x4 r3 = unsafe { c_many2_F32x4(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_F32x4_6(), make_F32x4_7()); };
+    if !same_F32x4(ref r3, ref make_F32x4_8()) {
+        fail("many2 F32x4 result");
+    }
+
+    unsafe {
+        c_call_F32x4(hkl_echo_F32x4);
+        c_call_many_F32x4(hkl_many_F32x4);
+        c_named_F32x4();
+    }
+
+    extern function<SF32x4(copy SF32x4, copy int32)> echo = unsafe { c_get_echo_F32x4(); };
+
+    SF32x4 r4 = unsafe { echo(make_F32x4_1(), 2); };
+    if !same_F32x4(ref r4, ref make_F32x4_2()) {
+        fail("pointer F32x4 result");
+    }
+
+}
+
+SF32x5 make_F32x5_1() {
+    return unsafe { new SF32x5(34.0, -962.25, 42.5, -953.75, 51.0); };
+}
+
+SF32x5 make_F32x5_2() {
+    return unsafe { new SF32x5(-933.75, 71.0, -925.25, 79.5, -916.75); };
+}
+
+SF32x5 make_F32x5_3() {
+    return unsafe { new SF32x5(99.5, -896.75, 108.0, -888.25, 116.5); };
+}
+
+SF32x5 make_F32x5_4() {
+    return unsafe { new SF32x5(-868.25, 136.5, -859.75, 145.0, -851.25); };
+}
+
+SF32x5 make_F32x5_5() {
+    return unsafe { new SF32x5(165.0, -831.25, 173.5, -822.75, 182.0); };
+}
+
+SF32x5 make_F32x5_6() {
+    return unsafe { new SF32x5(-802.75, 202.0, -794.25, 210.5, -785.75); };
+}
+
+SF32x5 make_F32x5_7() {
+    return unsafe { new SF32x5(230.5, -765.75, 239.0, -757.25, 247.5); };
+}
+
+SF32x5 make_F32x5_8() {
+    return unsafe { new SF32x5(-737.25, 267.5, -728.75, 276.0, -720.25); };
+}
+
+SF32x5 make_F32x5_9() {
+    return unsafe { new SF32x5(296.0, -700.25, 304.5, -691.75, 313.0); };
+}
+
+SF32x5 make_F32x5_10() {
+    return unsafe { new SF32x5(-671.75, 333.0, -663.25, 341.5, -654.75); };
+}
+
+SF32x5 make_F32x5_11() {
+    return unsafe { new SF32x5(361.5, -634.75, 370.0, -626.25, 378.5); };
+}
+
+bool same_F32x5(ref SF32x5 a, ref SF32x5 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2 && a.f3 == b.f3 && a.f4 == b.f4;
+}
+
+extern "C" {
+
+    SF32x5 c_echo_F32x5(copy SF32x5 a, copy int32 k);
+
+    SF32x5 c_many1_F32x5(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF32x5 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF32x5 y, copy int32 z);
+
+    SF32x5 c_many2_F32x5(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SF32x5 x, copy SF32x5 y);
+
+    int32 c_call_F32x5(copy extern function<SF32x5(copy SF32x5, copy int32)> f);
+
+    int32 c_call_many_F32x5(copy extern function<SF32x5(copy int64, copy int64, copy int64, copy int64, copy int64, copy SF32x5, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SF32x5, copy int32)> f);
+
+    extern function<SF32x5(copy SF32x5, copy int32)> c_get_echo_F32x5();
+
+    int32 c_named_F32x5();
+
+}
+
+extern "C" SF32x5 hkl_echo_F32x5(copy SF32x5 a, copy int32 k) as "hkl_named_F32x5" {
+    if k != 3 || !same_F32x5(ref a, ref make_F32x5_9()) {
+        fail("hkl_echo F32x5 argument");
+    }
+    return make_F32x5_10();
+}
+
+extern "C" SF32x5 hkl_many_F32x5(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF32x5 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF32x5 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many F32x5 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many F32x5 fractions");
+    }
+
+    if !same_F32x5(ref x, ref make_F32x5_3()) {
+        fail("hkl_many F32x5 x");
+    }
+    if !same_F32x5(ref y, ref make_F32x5_4()) {
+        fail("hkl_many F32x5 y");
+    }
+    return make_F32x5_11();
+}
+
+void test_F32x5() {
+
+    SF32x5 r1 = unsafe { c_echo_F32x5(make_F32x5_1(), 2); };
+    if !same_F32x5(ref r1, ref make_F32x5_2()) {
+        fail("echo F32x5 result");
+    }
+
+    SF32x5 r2 = unsafe { c_many1_F32x5(11, 12, 13, 14, 15, make_F32x5_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_F32x5_4(), 16); };
+    if !same_F32x5(ref r2, ref make_F32x5_5()) {
+        fail("many1 F32x5 result");
+    }
+
+    SF32x5 r3 = unsafe { c_many2_F32x5(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_F32x5_6(), make_F32x5_7()); };
+    if !same_F32x5(ref r3, ref make_F32x5_8()) {
+        fail("many2 F32x5 result");
+    }
+
+    unsafe {
+        c_call_F32x5(hkl_echo_F32x5);
+        c_call_many_F32x5(hkl_many_F32x5);
+        c_named_F32x5();
+    }
+
+    extern function<SF32x5(copy SF32x5, copy int32)> echo = unsafe { c_get_echo_F32x5(); };
+
+    SF32x5 r4 = unsafe { echo(make_F32x5_1(), 2); };
+    if !same_F32x5(ref r4, ref make_F32x5_2()) {
+        fail("pointer F32x5 result");
+    }
+
+}
+
+SF64x2 make_F64x2_1() {
+    return unsafe { new SF64x2(34.0, -962.25); };
+}
+
+SF64x2 make_F64x2_2() {
+    return unsafe { new SF64x2(-933.75, 71.0); };
+}
+
+SF64x2 make_F64x2_3() {
+    return unsafe { new SF64x2(99.5, -896.75); };
+}
+
+SF64x2 make_F64x2_4() {
+    return unsafe { new SF64x2(-868.25, 136.5); };
+}
+
+SF64x2 make_F64x2_5() {
+    return unsafe { new SF64x2(165.0, -831.25); };
+}
+
+SF64x2 make_F64x2_6() {
+    return unsafe { new SF64x2(-802.75, 202.0); };
+}
+
+SF64x2 make_F64x2_7() {
+    return unsafe { new SF64x2(230.5, -765.75); };
+}
+
+SF64x2 make_F64x2_8() {
+    return unsafe { new SF64x2(-737.25, 267.5); };
+}
+
+SF64x2 make_F64x2_9() {
+    return unsafe { new SF64x2(296.0, -700.25); };
+}
+
+SF64x2 make_F64x2_10() {
+    return unsafe { new SF64x2(-671.75, 333.0); };
+}
+
+SF64x2 make_F64x2_11() {
+    return unsafe { new SF64x2(361.5, -634.75); };
+}
+
+bool same_F64x2(ref SF64x2 a, ref SF64x2 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SF64x2 c_echo_F64x2(copy SF64x2 a, copy int32 k);
+
+    SF64x2 c_many1_F64x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF64x2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF64x2 y, copy int32 z);
+
+    SF64x2 c_many2_F64x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SF64x2 x, copy SF64x2 y);
+
+    int32 c_call_F64x2(copy extern function<SF64x2(copy SF64x2, copy int32)> f);
+
+    int32 c_call_many_F64x2(copy extern function<SF64x2(copy int64, copy int64, copy int64, copy int64, copy int64, copy SF64x2, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SF64x2, copy int32)> f);
+
+    extern function<SF64x2(copy SF64x2, copy int32)> c_get_echo_F64x2();
+
+    int32 c_named_F64x2();
+
+}
+
+extern "C" SF64x2 hkl_echo_F64x2(copy SF64x2 a, copy int32 k) as "hkl_named_F64x2" {
+    if k != 3 || !same_F64x2(ref a, ref make_F64x2_9()) {
+        fail("hkl_echo F64x2 argument");
+    }
+    return make_F64x2_10();
+}
+
+extern "C" SF64x2 hkl_many_F64x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF64x2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF64x2 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many F64x2 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many F64x2 fractions");
+    }
+
+    if !same_F64x2(ref x, ref make_F64x2_3()) {
+        fail("hkl_many F64x2 x");
+    }
+    if !same_F64x2(ref y, ref make_F64x2_4()) {
+        fail("hkl_many F64x2 y");
+    }
+    return make_F64x2_11();
+}
+
+void test_F64x2() {
+
+    SF64x2 r1 = unsafe { c_echo_F64x2(make_F64x2_1(), 2); };
+    if !same_F64x2(ref r1, ref make_F64x2_2()) {
+        fail("echo F64x2 result");
+    }
+
+    SF64x2 r2 = unsafe { c_many1_F64x2(11, 12, 13, 14, 15, make_F64x2_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_F64x2_4(), 16); };
+    if !same_F64x2(ref r2, ref make_F64x2_5()) {
+        fail("many1 F64x2 result");
+    }
+
+    SF64x2 r3 = unsafe { c_many2_F64x2(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_F64x2_6(), make_F64x2_7()); };
+    if !same_F64x2(ref r3, ref make_F64x2_8()) {
+        fail("many2 F64x2 result");
+    }
+
+    unsafe {
+        c_call_F64x2(hkl_echo_F64x2);
+        c_call_many_F64x2(hkl_many_F64x2);
+        c_named_F64x2();
+    }
+
+    extern function<SF64x2(copy SF64x2, copy int32)> echo = unsafe { c_get_echo_F64x2(); };
+
+    SF64x2 r4 = unsafe { echo(make_F64x2_1(), 2); };
+    if !same_F64x2(ref r4, ref make_F64x2_2()) {
+        fail("pointer F64x2 result");
+    }
+
+}
+
+SF64x4 make_F64x4_1() {
+    return unsafe { new SF64x4(34.0, -962.25, 42.5, -953.75); };
+}
+
+SF64x4 make_F64x4_2() {
+    return unsafe { new SF64x4(-933.75, 71.0, -925.25, 79.5); };
+}
+
+SF64x4 make_F64x4_3() {
+    return unsafe { new SF64x4(99.5, -896.75, 108.0, -888.25); };
+}
+
+SF64x4 make_F64x4_4() {
+    return unsafe { new SF64x4(-868.25, 136.5, -859.75, 145.0); };
+}
+
+SF64x4 make_F64x4_5() {
+    return unsafe { new SF64x4(165.0, -831.25, 173.5, -822.75); };
+}
+
+SF64x4 make_F64x4_6() {
+    return unsafe { new SF64x4(-802.75, 202.0, -794.25, 210.5); };
+}
+
+SF64x4 make_F64x4_7() {
+    return unsafe { new SF64x4(230.5, -765.75, 239.0, -757.25); };
+}
+
+SF64x4 make_F64x4_8() {
+    return unsafe { new SF64x4(-737.25, 267.5, -728.75, 276.0); };
+}
+
+SF64x4 make_F64x4_9() {
+    return unsafe { new SF64x4(296.0, -700.25, 304.5, -691.75); };
+}
+
+SF64x4 make_F64x4_10() {
+    return unsafe { new SF64x4(-671.75, 333.0, -663.25, 341.5); };
+}
+
+SF64x4 make_F64x4_11() {
+    return unsafe { new SF64x4(361.5, -634.75, 370.0, -626.25); };
+}
+
+bool same_F64x4(ref SF64x4 a, ref SF64x4 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2 && a.f3 == b.f3;
+}
+
+extern "C" {
+
+    SF64x4 c_echo_F64x4(copy SF64x4 a, copy int32 k);
+
+    SF64x4 c_many1_F64x4(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF64x4 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF64x4 y, copy int32 z);
+
+    SF64x4 c_many2_F64x4(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SF64x4 x, copy SF64x4 y);
+
+    int32 c_call_F64x4(copy extern function<SF64x4(copy SF64x4, copy int32)> f);
+
+    int32 c_call_many_F64x4(copy extern function<SF64x4(copy int64, copy int64, copy int64, copy int64, copy int64, copy SF64x4, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SF64x4, copy int32)> f);
+
+    extern function<SF64x4(copy SF64x4, copy int32)> c_get_echo_F64x4();
+
+    int32 c_named_F64x4();
+
+}
+
+extern "C" SF64x4 hkl_echo_F64x4(copy SF64x4 a, copy int32 k) as "hkl_named_F64x4" {
+    if k != 3 || !same_F64x4(ref a, ref make_F64x4_9()) {
+        fail("hkl_echo F64x4 argument");
+    }
+    return make_F64x4_10();
+}
+
+extern "C" SF64x4 hkl_many_F64x4(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF64x4 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF64x4 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many F64x4 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many F64x4 fractions");
+    }
+
+    if !same_F64x4(ref x, ref make_F64x4_3()) {
+        fail("hkl_many F64x4 x");
+    }
+    if !same_F64x4(ref y, ref make_F64x4_4()) {
+        fail("hkl_many F64x4 y");
+    }
+    return make_F64x4_11();
+}
+
+void test_F64x4() {
+
+    SF64x4 r1 = unsafe { c_echo_F64x4(make_F64x4_1(), 2); };
+    if !same_F64x4(ref r1, ref make_F64x4_2()) {
+        fail("echo F64x4 result");
+    }
+
+    SF64x4 r2 = unsafe { c_many1_F64x4(11, 12, 13, 14, 15, make_F64x4_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_F64x4_4(), 16); };
+    if !same_F64x4(ref r2, ref make_F64x4_5()) {
+        fail("many1 F64x4 result");
+    }
+
+    SF64x4 r3 = unsafe { c_many2_F64x4(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_F64x4_6(), make_F64x4_7()); };
+    if !same_F64x4(ref r3, ref make_F64x4_8()) {
+        fail("many2 F64x4 result");
+    }
+
+    unsafe {
+        c_call_F64x4(hkl_echo_F64x4);
+        c_call_many_F64x4(hkl_many_F64x4);
+        c_named_F64x4();
+    }
+
+    extern function<SF64x4(copy SF64x4, copy int32)> echo = unsafe { c_get_echo_F64x4(); };
+
+    SF64x4 r4 = unsafe { echo(make_F64x4_1(), 2); };
+    if !same_F64x4(ref r4, ref make_F64x4_2()) {
+        fail("pointer F64x4 result");
+    }
+
+}
+
+SF32F64 make_F32F64_1() {
+    return unsafe { new SF32F64(34.0, -962.25); };
+}
+
+SF32F64 make_F32F64_2() {
+    return unsafe { new SF32F64(-933.75, 71.0); };
+}
+
+SF32F64 make_F32F64_3() {
+    return unsafe { new SF32F64(99.5, -896.75); };
+}
+
+SF32F64 make_F32F64_4() {
+    return unsafe { new SF32F64(-868.25, 136.5); };
+}
+
+SF32F64 make_F32F64_5() {
+    return unsafe { new SF32F64(165.0, -831.25); };
+}
+
+SF32F64 make_F32F64_6() {
+    return unsafe { new SF32F64(-802.75, 202.0); };
+}
+
+SF32F64 make_F32F64_7() {
+    return unsafe { new SF32F64(230.5, -765.75); };
+}
+
+SF32F64 make_F32F64_8() {
+    return unsafe { new SF32F64(-737.25, 267.5); };
+}
+
+SF32F64 make_F32F64_9() {
+    return unsafe { new SF32F64(296.0, -700.25); };
+}
+
+SF32F64 make_F32F64_10() {
+    return unsafe { new SF32F64(-671.75, 333.0); };
+}
+
+SF32F64 make_F32F64_11() {
+    return unsafe { new SF32F64(361.5, -634.75); };
+}
+
+bool same_F32F64(ref SF32F64 a, ref SF32F64 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SF32F64 c_echo_F32F64(copy SF32F64 a, copy int32 k);
+
+    SF32F64 c_many1_F32F64(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF32F64 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF32F64 y, copy int32 z);
+
+    SF32F64 c_many2_F32F64(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SF32F64 x, copy SF32F64 y);
+
+    int32 c_call_F32F64(copy extern function<SF32F64(copy SF32F64, copy int32)> f);
+
+    int32 c_call_many_F32F64(copy extern function<SF32F64(copy int64, copy int64, copy int64, copy int64, copy int64, copy SF32F64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SF32F64, copy int32)> f);
+
+    extern function<SF32F64(copy SF32F64, copy int32)> c_get_echo_F32F64();
+
+    int32 c_named_F32F64();
+
+}
+
+extern "C" SF32F64 hkl_echo_F32F64(copy SF32F64 a, copy int32 k) as "hkl_named_F32F64" {
+    if k != 3 || !same_F32F64(ref a, ref make_F32F64_9()) {
+        fail("hkl_echo F32F64 argument");
+    }
+    return make_F32F64_10();
+}
+
+extern "C" SF32F64 hkl_many_F32F64(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF32F64 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF32F64 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many F32F64 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many F32F64 fractions");
+    }
+
+    if !same_F32F64(ref x, ref make_F32F64_3()) {
+        fail("hkl_many F32F64 x");
+    }
+    if !same_F32F64(ref y, ref make_F32F64_4()) {
+        fail("hkl_many F32F64 y");
+    }
+    return make_F32F64_11();
+}
+
+void test_F32F64() {
+
+    SF32F64 r1 = unsafe { c_echo_F32F64(make_F32F64_1(), 2); };
+    if !same_F32F64(ref r1, ref make_F32F64_2()) {
+        fail("echo F32F64 result");
+    }
+
+    SF32F64 r2 = unsafe { c_many1_F32F64(11, 12, 13, 14, 15, make_F32F64_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_F32F64_4(), 16); };
+    if !same_F32F64(ref r2, ref make_F32F64_5()) {
+        fail("many1 F32F64 result");
+    }
+
+    SF32F64 r3 = unsafe { c_many2_F32F64(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_F32F64_6(), make_F32F64_7()); };
+    if !same_F32F64(ref r3, ref make_F32F64_8()) {
+        fail("many2 F32F64 result");
+    }
+
+    unsafe {
+        c_call_F32F64(hkl_echo_F32F64);
+        c_call_many_F32F64(hkl_many_F32F64);
+        c_named_F32F64();
+    }
+
+    extern function<SF32F64(copy SF32F64, copy int32)> echo = unsafe { c_get_echo_F32F64(); };
+
+    SF32F64 r4 = unsafe { echo(make_F32F64_1(), 2); };
+    if !same_F32F64(ref r4, ref make_F32F64_2()) {
+        fail("pointer F32F64 result");
+    }
+
+}
+
+SV2V2 make_V2V2_1() {
+    return unsafe { new SV2V2(new SF32x2(34.0, -962.25), new SF32x2(42.5, -953.75)); };
+}
+
+SV2V2 make_V2V2_2() {
+    return unsafe { new SV2V2(new SF32x2(-933.75, 71.0), new SF32x2(-925.25, 79.5)); };
+}
+
+SV2V2 make_V2V2_3() {
+    return unsafe { new SV2V2(new SF32x2(99.5, -896.75), new SF32x2(108.0, -888.25)); };
+}
+
+SV2V2 make_V2V2_4() {
+    return unsafe { new SV2V2(new SF32x2(-868.25, 136.5), new SF32x2(-859.75, 145.0)); };
+}
+
+SV2V2 make_V2V2_5() {
+    return unsafe { new SV2V2(new SF32x2(165.0, -831.25), new SF32x2(173.5, -822.75)); };
+}
+
+SV2V2 make_V2V2_6() {
+    return unsafe { new SV2V2(new SF32x2(-802.75, 202.0), new SF32x2(-794.25, 210.5)); };
+}
+
+SV2V2 make_V2V2_7() {
+    return unsafe { new SV2V2(new SF32x2(230.5, -765.75), new SF32x2(239.0, -757.25)); };
+}
+
+SV2V2 make_V2V2_8() {
+    return unsafe { new SV2V2(new SF32x2(-737.25, 267.5), new SF32x2(-728.75, 276.0)); };
+}
+
+SV2V2 make_V2V2_9() {
+    return unsafe { new SV2V2(new SF32x2(296.0, -700.25), new SF32x2(304.5, -691.75)); };
+}
+
+SV2V2 make_V2V2_10() {
+    return unsafe { new SV2V2(new SF32x2(-671.75, 333.0), new SF32x2(-663.25, 341.5)); };
+}
+
+SV2V2 make_V2V2_11() {
+    return unsafe { new SV2V2(new SF32x2(361.5, -634.75), new SF32x2(370.0, -626.25)); };
+}
+
+bool same_V2V2(ref SV2V2 a, ref SV2V2 b) {
+    return a.f0.f0 == b.f0.f0 && a.f0.f1 == b.f0.f1 && a.f1.f0 == b.f1.f0 && a.f1.f1 == b.f1.f1;
+}
+
+extern "C" {
+
+    SV2V2 c_echo_V2V2(copy SV2V2 a, copy int32 k);
+
+    SV2V2 c_many1_V2V2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SV2V2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SV2V2 y, copy int32 z);
+
+    SV2V2 c_many2_V2V2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SV2V2 x, copy SV2V2 y);
+
+    int32 c_call_V2V2(copy extern function<SV2V2(copy SV2V2, copy int32)> f);
+
+    int32 c_call_many_V2V2(copy extern function<SV2V2(copy int64, copy int64, copy int64, copy int64, copy int64, copy SV2V2, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SV2V2, copy int32)> f);
+
+    extern function<SV2V2(copy SV2V2, copy int32)> c_get_echo_V2V2();
+
+    int32 c_named_V2V2();
+
+}
+
+extern "C" SV2V2 hkl_echo_V2V2(copy SV2V2 a, copy int32 k) as "hkl_named_V2V2" {
+    if k != 3 || !same_V2V2(ref a, ref make_V2V2_9()) {
+        fail("hkl_echo V2V2 argument");
+    }
+    return make_V2V2_10();
+}
+
+extern "C" SV2V2 hkl_many_V2V2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SV2V2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SV2V2 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many V2V2 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many V2V2 fractions");
+    }
+
+    if !same_V2V2(ref x, ref make_V2V2_3()) {
+        fail("hkl_many V2V2 x");
+    }
+    if !same_V2V2(ref y, ref make_V2V2_4()) {
+        fail("hkl_many V2V2 y");
+    }
+    return make_V2V2_11();
+}
+
+void test_V2V2() {
+
+    SV2V2 r1 = unsafe { c_echo_V2V2(make_V2V2_1(), 2); };
+    if !same_V2V2(ref r1, ref make_V2V2_2()) {
+        fail("echo V2V2 result");
+    }
+
+    SV2V2 r2 = unsafe { c_many1_V2V2(11, 12, 13, 14, 15, make_V2V2_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_V2V2_4(), 16); };
+    if !same_V2V2(ref r2, ref make_V2V2_5()) {
+        fail("many1 V2V2 result");
+    }
+
+    SV2V2 r3 = unsafe { c_many2_V2V2(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_V2V2_6(), make_V2V2_7()); };
+    if !same_V2V2(ref r3, ref make_V2V2_8()) {
+        fail("many2 V2V2 result");
+    }
+
+    unsafe {
+        c_call_V2V2(hkl_echo_V2V2);
+        c_call_many_V2V2(hkl_many_V2V2);
+        c_named_V2V2();
+    }
+
+    extern function<SV2V2(copy SV2V2, copy int32)> echo = unsafe { c_get_echo_V2V2(); };
+
+    SV2V2 r4 = unsafe { echo(make_V2V2_1(), 2); };
+    if !same_V2V2(ref r4, ref make_V2V2_2()) {
+        fail("pointer V2V2 result");
+    }
+
+}
+
+SI32F32 make_I32F32_1() {
+    return unsafe { new SI32F32(134, -962.25); };
+}
+
+SI32F32 make_I32F32_2() {
+    return unsafe { new SI32F32(265, 71.0); };
+}
+
+SI32F32 make_I32F32_3() {
+    return unsafe { new SI32F32(-396, -896.75); };
+}
+
+SI32F32 make_I32F32_4() {
+    return unsafe { new SI32F32(527, 136.5); };
+}
+
+SI32F32 make_I32F32_5() {
+    return unsafe { new SI32F32(658, -831.25); };
+}
+
+SI32F32 make_I32F32_6() {
+    return unsafe { new SI32F32(-789, 202.0); };
+}
+
+SI32F32 make_I32F32_7() {
+    return unsafe { new SI32F32(920, -765.75); };
+}
+
+SI32F32 make_I32F32_8() {
+    return unsafe { new SI32F32(1051, 267.5); };
+}
+
+SI32F32 make_I32F32_9() {
+    return unsafe { new SI32F32(-1182, -700.25); };
+}
+
+SI32F32 make_I32F32_10() {
+    return unsafe { new SI32F32(1313, 333.0); };
+}
+
+SI32F32 make_I32F32_11() {
+    return unsafe { new SI32F32(1444, -634.75); };
+}
+
+bool same_I32F32(ref SI32F32 a, ref SI32F32 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SI32F32 c_echo_I32F32(copy SI32F32 a, copy int32 k);
+
+    SI32F32 c_many1_I32F32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI32F32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI32F32 y, copy int32 z);
+
+    SI32F32 c_many2_I32F32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SI32F32 x, copy SI32F32 y);
+
+    int32 c_call_I32F32(copy extern function<SI32F32(copy SI32F32, copy int32)> f);
+
+    int32 c_call_many_I32F32(copy extern function<SI32F32(copy int64, copy int64, copy int64, copy int64, copy int64, copy SI32F32, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SI32F32, copy int32)> f);
+
+    extern function<SI32F32(copy SI32F32, copy int32)> c_get_echo_I32F32();
+
+    int32 c_named_I32F32();
+
+}
+
+extern "C" SI32F32 hkl_echo_I32F32(copy SI32F32 a, copy int32 k) as "hkl_named_I32F32" {
+    if k != 3 || !same_I32F32(ref a, ref make_I32F32_9()) {
+        fail("hkl_echo I32F32 argument");
+    }
+    return make_I32F32_10();
+}
+
+extern "C" SI32F32 hkl_many_I32F32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SI32F32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SI32F32 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many I32F32 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many I32F32 fractions");
+    }
+
+    if !same_I32F32(ref x, ref make_I32F32_3()) {
+        fail("hkl_many I32F32 x");
+    }
+    if !same_I32F32(ref y, ref make_I32F32_4()) {
+        fail("hkl_many I32F32 y");
+    }
+    return make_I32F32_11();
+}
+
+void test_I32F32() {
+
+    SI32F32 r1 = unsafe { c_echo_I32F32(make_I32F32_1(), 2); };
+    if !same_I32F32(ref r1, ref make_I32F32_2()) {
+        fail("echo I32F32 result");
+    }
+
+    SI32F32 r2 = unsafe { c_many1_I32F32(11, 12, 13, 14, 15, make_I32F32_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_I32F32_4(), 16); };
+    if !same_I32F32(ref r2, ref make_I32F32_5()) {
+        fail("many1 I32F32 result");
+    }
+
+    SI32F32 r3 = unsafe { c_many2_I32F32(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_I32F32_6(), make_I32F32_7()); };
+    if !same_I32F32(ref r3, ref make_I32F32_8()) {
+        fail("many2 I32F32 result");
+    }
+
+    unsafe {
+        c_call_I32F32(hkl_echo_I32F32);
+        c_call_many_I32F32(hkl_many_I32F32);
+        c_named_I32F32();
+    }
+
+    extern function<SI32F32(copy SI32F32, copy int32)> echo = unsafe { c_get_echo_I32F32(); };
+
+    SI32F32 r4 = unsafe { echo(make_I32F32_1(), 2); };
+    if !same_I32F32(ref r4, ref make_I32F32_2()) {
+        fail("pointer I32F32 result");
+    }
+
+}
+
+SF64I32 make_F64I32_1() {
+    return unsafe { new SF64I32(34.0, 151); };
+}
+
+SF64I32 make_F64I32_2() {
+    return unsafe { new SF64I32(-933.75, -282); };
+}
+
+SF64I32 make_F64I32_3() {
+    return unsafe { new SF64I32(99.5, 413); };
+}
+
+SF64I32 make_F64I32_4() {
+    return unsafe { new SF64I32(-868.25, 544); };
+}
+
+SF64I32 make_F64I32_5() {
+    return unsafe { new SF64I32(165.0, -675); };
+}
+
+SF64I32 make_F64I32_6() {
+    return unsafe { new SF64I32(-802.75, 806); };
+}
+
+SF64I32 make_F64I32_7() {
+    return unsafe { new SF64I32(230.5, 937); };
+}
+
+SF64I32 make_F64I32_8() {
+    return unsafe { new SF64I32(-737.25, -1068); };
+}
+
+SF64I32 make_F64I32_9() {
+    return unsafe { new SF64I32(296.0, 1199); };
+}
+
+SF64I32 make_F64I32_10() {
+    return unsafe { new SF64I32(-671.75, 1330); };
+}
+
+SF64I32 make_F64I32_11() {
+    return unsafe { new SF64I32(361.5, -1461); };
+}
+
+bool same_F64I32(ref SF64I32 a, ref SF64I32 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SF64I32 c_echo_F64I32(copy SF64I32 a, copy int32 k);
+
+    SF64I32 c_many1_F64I32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF64I32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF64I32 y, copy int32 z);
+
+    SF64I32 c_many2_F64I32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SF64I32 x, copy SF64I32 y);
+
+    int32 c_call_F64I32(copy extern function<SF64I32(copy SF64I32, copy int32)> f);
+
+    int32 c_call_many_F64I32(copy extern function<SF64I32(copy int64, copy int64, copy int64, copy int64, copy int64, copy SF64I32, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SF64I32, copy int32)> f);
+
+    extern function<SF64I32(copy SF64I32, copy int32)> c_get_echo_F64I32();
+
+    int32 c_named_F64I32();
+
+}
+
+extern "C" SF64I32 hkl_echo_F64I32(copy SF64I32 a, copy int32 k) as "hkl_named_F64I32" {
+    if k != 3 || !same_F64I32(ref a, ref make_F64I32_9()) {
+        fail("hkl_echo F64I32 argument");
+    }
+    return make_F64I32_10();
+}
+
+extern "C" SF64I32 hkl_many_F64I32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SF64I32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SF64I32 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many F64I32 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many F64I32 fractions");
+    }
+
+    if !same_F64I32(ref x, ref make_F64I32_3()) {
+        fail("hkl_many F64I32 x");
+    }
+    if !same_F64I32(ref y, ref make_F64I32_4()) {
+        fail("hkl_many F64I32 y");
+    }
+    return make_F64I32_11();
+}
+
+void test_F64I32() {
+
+    SF64I32 r1 = unsafe { c_echo_F64I32(make_F64I32_1(), 2); };
+    if !same_F64I32(ref r1, ref make_F64I32_2()) {
+        fail("echo F64I32 result");
+    }
+
+    SF64I32 r2 = unsafe { c_many1_F64I32(11, 12, 13, 14, 15, make_F64I32_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_F64I32_4(), 16); };
+    if !same_F64I32(ref r2, ref make_F64I32_5()) {
+        fail("many1 F64I32 result");
+    }
+
+    SF64I32 r3 = unsafe { c_many2_F64I32(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_F64I32_6(), make_F64I32_7()); };
+    if !same_F64I32(ref r3, ref make_F64I32_8()) {
+        fail("many2 F64I32 result");
+    }
+
+    unsafe {
+        c_call_F64I32(hkl_echo_F64I32);
+        c_call_many_F64I32(hkl_many_F64I32);
+        c_named_F64I32();
+    }
+
+    extern function<SF64I32(copy SF64I32, copy int32)> echo = unsafe { c_get_echo_F64I32(); };
+
+    SF64I32 r4 = unsafe { echo(make_F64I32_1(), 2); };
+    if !same_F64I32(ref r4, ref make_F64I32_2()) {
+        fail("pointer F64I32 result");
+    }
+
+}
+
+SPI32 make_PI32_1() {
+    return unsafe { new SPI32((548864 as ptr<uint8>), 151); };
+}
+
+SPI32 make_PI32_2() {
+    return unsafe { new SPI32((1085440 as ptr<uint8>), -282); };
+}
+
+SPI32 make_PI32_3() {
+    return unsafe { new SPI32((1622016 as ptr<uint8>), 413); };
+}
+
+SPI32 make_PI32_4() {
+    return unsafe { new SPI32((2158592 as ptr<uint8>), 544); };
+}
+
+SPI32 make_PI32_5() {
+    return unsafe { new SPI32((2695168 as ptr<uint8>), -675); };
+}
+
+SPI32 make_PI32_6() {
+    return unsafe { new SPI32((3231744 as ptr<uint8>), 806); };
+}
+
+SPI32 make_PI32_7() {
+    return unsafe { new SPI32((3768320 as ptr<uint8>), 937); };
+}
+
+SPI32 make_PI32_8() {
+    return unsafe { new SPI32((4304896 as ptr<uint8>), -1068); };
+}
+
+SPI32 make_PI32_9() {
+    return unsafe { new SPI32((4841472 as ptr<uint8>), 1199); };
+}
+
+SPI32 make_PI32_10() {
+    return unsafe { new SPI32((5378048 as ptr<uint8>), 1330); };
+}
+
+SPI32 make_PI32_11() {
+    return unsafe { new SPI32((5914624 as ptr<uint8>), -1461); };
+}
+
+bool same_PI32(ref SPI32 a, ref SPI32 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SPI32 c_echo_PI32(copy SPI32 a, copy int32 k);
+
+    SPI32 c_many1_PI32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SPI32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SPI32 y, copy int32 z);
+
+    SPI32 c_many2_PI32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SPI32 x, copy SPI32 y);
+
+    int32 c_call_PI32(copy extern function<SPI32(copy SPI32, copy int32)> f);
+
+    int32 c_call_many_PI32(copy extern function<SPI32(copy int64, copy int64, copy int64, copy int64, copy int64, copy SPI32, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SPI32, copy int32)> f);
+
+    extern function<SPI32(copy SPI32, copy int32)> c_get_echo_PI32();
+
+    int32 c_named_PI32();
+
+}
+
+extern "C" SPI32 hkl_echo_PI32(copy SPI32 a, copy int32 k) as "hkl_named_PI32" {
+    if k != 3 || !same_PI32(ref a, ref make_PI32_9()) {
+        fail("hkl_echo PI32 argument");
+    }
+    return make_PI32_10();
+}
+
+extern "C" SPI32 hkl_many_PI32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SPI32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SPI32 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many PI32 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many PI32 fractions");
+    }
+
+    if !same_PI32(ref x, ref make_PI32_3()) {
+        fail("hkl_many PI32 x");
+    }
+    if !same_PI32(ref y, ref make_PI32_4()) {
+        fail("hkl_many PI32 y");
+    }
+    return make_PI32_11();
+}
+
+void test_PI32() {
+
+    SPI32 r1 = unsafe { c_echo_PI32(make_PI32_1(), 2); };
+    if !same_PI32(ref r1, ref make_PI32_2()) {
+        fail("echo PI32 result");
+    }
+
+    SPI32 r2 = unsafe { c_many1_PI32(11, 12, 13, 14, 15, make_PI32_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_PI32_4(), 16); };
+    if !same_PI32(ref r2, ref make_PI32_5()) {
+        fail("many1 PI32 result");
+    }
+
+    SPI32 r3 = unsafe { c_many2_PI32(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_PI32_6(), make_PI32_7()); };
+    if !same_PI32(ref r3, ref make_PI32_8()) {
+        fail("many2 PI32 result");
+    }
+
+    unsafe {
+        c_call_PI32(hkl_echo_PI32);
+        c_call_many_PI32(hkl_many_PI32);
+        c_named_PI32();
+    }
+
+    extern function<SPI32(copy SPI32, copy int32)> echo = unsafe { c_get_echo_PI32(); };
+
+    SPI32 r4 = unsafe { echo(make_PI32_1(), 2); };
+    if !same_PI32(ref r4, ref make_PI32_2()) {
+        fail("pointer PI32 result");
+    }
+
+}
+
+SBP make_BP_1() {
+    return unsafe { new SBP(true, (618504 as ptr<uint8>)); };
+}
+
+SBP make_BP_2() {
+    return unsafe { new SBP(false, (1155080 as ptr<uint8>)); };
+}
+
+SBP make_BP_3() {
+    return unsafe { new SBP(true, (1691656 as ptr<uint8>)); };
+}
+
+SBP make_BP_4() {
+    return unsafe { new SBP(false, (2228232 as ptr<uint8>)); };
+}
+
+SBP make_BP_5() {
+    return unsafe { new SBP(true, (2764808 as ptr<uint8>)); };
+}
+
+SBP make_BP_6() {
+    return unsafe { new SBP(false, (3301384 as ptr<uint8>)); };
+}
+
+SBP make_BP_7() {
+    return unsafe { new SBP(true, (3837960 as ptr<uint8>)); };
+}
+
+SBP make_BP_8() {
+    return unsafe { new SBP(false, (4374536 as ptr<uint8>)); };
+}
+
+SBP make_BP_9() {
+    return unsafe { new SBP(true, (4911112 as ptr<uint8>)); };
+}
+
+SBP make_BP_10() {
+    return unsafe { new SBP(false, (5447688 as ptr<uint8>)); };
+}
+
+SBP make_BP_11() {
+    return unsafe { new SBP(true, (5984264 as ptr<uint8>)); };
+}
+
+bool same_BP(ref SBP a, ref SBP b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SBP c_echo_BP(copy SBP a, copy int32 k);
+
+    SBP c_many1_BP(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SBP x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SBP y, copy int32 z);
+
+    SBP c_many2_BP(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SBP x, copy SBP y);
+
+    int32 c_call_BP(copy extern function<SBP(copy SBP, copy int32)> f);
+
+    int32 c_call_many_BP(copy extern function<SBP(copy int64, copy int64, copy int64, copy int64, copy int64, copy SBP, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SBP, copy int32)> f);
+
+    extern function<SBP(copy SBP, copy int32)> c_get_echo_BP();
+
+    int32 c_named_BP();
+
+}
+
+extern "C" SBP hkl_echo_BP(copy SBP a, copy int32 k) as "hkl_named_BP" {
+    if k != 3 || !same_BP(ref a, ref make_BP_9()) {
+        fail("hkl_echo BP argument");
+    }
+    return make_BP_10();
+}
+
+extern "C" SBP hkl_many_BP(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SBP x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SBP y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many BP numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many BP fractions");
+    }
+
+    if !same_BP(ref x, ref make_BP_3()) {
+        fail("hkl_many BP x");
+    }
+    if !same_BP(ref y, ref make_BP_4()) {
+        fail("hkl_many BP y");
+    }
+    return make_BP_11();
+}
+
+void test_BP() {
+
+    SBP r1 = unsafe { c_echo_BP(make_BP_1(), 2); };
+    if !same_BP(ref r1, ref make_BP_2()) {
+        fail("echo BP result");
+    }
+
+    SBP r2 = unsafe { c_many1_BP(11, 12, 13, 14, 15, make_BP_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_BP_4(), 16); };
+    if !same_BP(ref r2, ref make_BP_5()) {
+        fail("many1 BP result");
+    }
+
+    SBP r3 = unsafe { c_many2_BP(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_BP_6(), make_BP_7()); };
+    if !same_BP(ref r3, ref make_BP_8()) {
+        fail("many2 BP result");
+    }
+
+    unsafe {
+        c_call_BP(hkl_echo_BP);
+        c_call_many_BP(hkl_many_BP);
+        c_named_BP();
+    }
+
+    extern function<SBP(copy SBP, copy int32)> echo = unsafe { c_get_echo_BP(); };
+
+    SBP r4 = unsafe { echo(make_BP_1(), 2); };
+    if !same_BP(ref r4, ref make_BP_2()) {
+        fail("pointer BP result");
+    }
+
+}
+
+SB3 make_B3_1() {
+    return unsafe { new SB3(true, false, true); };
+}
+
+SB3 make_B3_2() {
+    return unsafe { new SB3(false, true, false); };
+}
+
+SB3 make_B3_3() {
+    return unsafe { new SB3(true, false, true); };
+}
+
+SB3 make_B3_4() {
+    return unsafe { new SB3(false, true, false); };
+}
+
+SB3 make_B3_5() {
+    return unsafe { new SB3(true, false, true); };
+}
+
+SB3 make_B3_6() {
+    return unsafe { new SB3(false, true, false); };
+}
+
+SB3 make_B3_7() {
+    return unsafe { new SB3(true, false, true); };
+}
+
+SB3 make_B3_8() {
+    return unsafe { new SB3(false, true, false); };
+}
+
+SB3 make_B3_9() {
+    return unsafe { new SB3(true, false, true); };
+}
+
+SB3 make_B3_10() {
+    return unsafe { new SB3(false, true, false); };
+}
+
+SB3 make_B3_11() {
+    return unsafe { new SB3(true, false, true); };
+}
+
+bool same_B3(ref SB3 a, ref SB3 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2;
+}
+
+extern "C" {
+
+    SB3 c_echo_B3(copy SB3 a, copy int32 k);
+
+    SB3 c_many1_B3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SB3 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SB3 y, copy int32 z);
+
+    SB3 c_many2_B3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SB3 x, copy SB3 y);
+
+    int32 c_call_B3(copy extern function<SB3(copy SB3, copy int32)> f);
+
+    int32 c_call_many_B3(copy extern function<SB3(copy int64, copy int64, copy int64, copy int64, copy int64, copy SB3, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SB3, copy int32)> f);
+
+    extern function<SB3(copy SB3, copy int32)> c_get_echo_B3();
+
+    int32 c_named_B3();
+
+}
+
+extern "C" SB3 hkl_echo_B3(copy SB3 a, copy int32 k) as "hkl_named_B3" {
+    if k != 3 || !same_B3(ref a, ref make_B3_9()) {
+        fail("hkl_echo B3 argument");
+    }
+    return make_B3_10();
+}
+
+extern "C" SB3 hkl_many_B3(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SB3 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SB3 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many B3 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many B3 fractions");
+    }
+
+    if !same_B3(ref x, ref make_B3_3()) {
+        fail("hkl_many B3 x");
+    }
+    if !same_B3(ref y, ref make_B3_4()) {
+        fail("hkl_many B3 y");
+    }
+    return make_B3_11();
+}
+
+void test_B3() {
+
+    SB3 r1 = unsafe { c_echo_B3(make_B3_1(), 2); };
+    if !same_B3(ref r1, ref make_B3_2()) {
+        fail("echo B3 result");
+    }
+
+    SB3 r2 = unsafe { c_many1_B3(11, 12, 13, 14, 15, make_B3_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_B3_4(), 16); };
+    if !same_B3(ref r2, ref make_B3_5()) {
+        fail("many1 B3 result");
+    }
+
+    SB3 r3 = unsafe { c_many2_B3(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_B3_6(), make_B3_7()); };
+    if !same_B3(ref r3, ref make_B3_8()) {
+        fail("many2 B3 result");
+    }
+
+    unsafe {
+        c_call_B3(hkl_echo_B3);
+        c_call_many_B3(hkl_many_B3);
+        c_named_B3();
+    }
+
+    extern function<SB3(copy SB3, copy int32)> echo = unsafe { c_get_echo_B3(); };
+
+    SB3 r4 = unsafe { echo(make_B3_1(), 2); };
+    if !same_B3(ref r4, ref make_B3_2()) {
+        fail("pointer B3 result");
+    }
+
+}
+
+SEI32 make_EI32_1() {
+    return unsafe { new SEI32(Mode::Two, 151); };
+}
+
+SEI32 make_EI32_2() {
+    return unsafe { new SEI32(Mode::Seven, -282); };
+}
+
+SEI32 make_EI32_3() {
+    return unsafe { new SEI32(Mode::One, 413); };
+}
+
+SEI32 make_EI32_4() {
+    return unsafe { new SEI32(Mode::Two, 544); };
+}
+
+SEI32 make_EI32_5() {
+    return unsafe { new SEI32(Mode::Seven, -675); };
+}
+
+SEI32 make_EI32_6() {
+    return unsafe { new SEI32(Mode::One, 806); };
+}
+
+SEI32 make_EI32_7() {
+    return unsafe { new SEI32(Mode::Two, 937); };
+}
+
+SEI32 make_EI32_8() {
+    return unsafe { new SEI32(Mode::Seven, -1068); };
+}
+
+SEI32 make_EI32_9() {
+    return unsafe { new SEI32(Mode::One, 1199); };
+}
+
+SEI32 make_EI32_10() {
+    return unsafe { new SEI32(Mode::Two, 1330); };
+}
+
+SEI32 make_EI32_11() {
+    return unsafe { new SEI32(Mode::Seven, -1461); };
+}
+
+bool same_EI32(ref SEI32 a, ref SEI32 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SEI32 c_echo_EI32(copy SEI32 a, copy int32 k);
+
+    SEI32 c_many1_EI32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SEI32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SEI32 y, copy int32 z);
+
+    SEI32 c_many2_EI32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SEI32 x, copy SEI32 y);
+
+    int32 c_call_EI32(copy extern function<SEI32(copy SEI32, copy int32)> f);
+
+    int32 c_call_many_EI32(copy extern function<SEI32(copy int64, copy int64, copy int64, copy int64, copy int64, copy SEI32, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SEI32, copy int32)> f);
+
+    extern function<SEI32(copy SEI32, copy int32)> c_get_echo_EI32();
+
+    int32 c_named_EI32();
+
+}
+
+extern "C" SEI32 hkl_echo_EI32(copy SEI32 a, copy int32 k) as "hkl_named_EI32" {
+    if k != 3 || !same_EI32(ref a, ref make_EI32_9()) {
+        fail("hkl_echo EI32 argument");
+    }
+    return make_EI32_10();
+}
+
+extern "C" SEI32 hkl_many_EI32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SEI32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SEI32 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many EI32 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many EI32 fractions");
+    }
+
+    if !same_EI32(ref x, ref make_EI32_3()) {
+        fail("hkl_many EI32 x");
+    }
+    if !same_EI32(ref y, ref make_EI32_4()) {
+        fail("hkl_many EI32 y");
+    }
+    return make_EI32_11();
+}
+
+void test_EI32() {
+
+    SEI32 r1 = unsafe { c_echo_EI32(make_EI32_1(), 2); };
+    if !same_EI32(ref r1, ref make_EI32_2()) {
+        fail("echo EI32 result");
+    }
+
+    SEI32 r2 = unsafe { c_many1_EI32(11, 12, 13, 14, 15, make_EI32_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_EI32_4(), 16); };
+    if !same_EI32(ref r2, ref make_EI32_5()) {
+        fail("many1 EI32 result");
+    }
+
+    SEI32 r3 = unsafe { c_many2_EI32(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_EI32_6(), make_EI32_7()); };
+    if !same_EI32(ref r3, ref make_EI32_8()) {
+        fail("many2 EI32 result");
+    }
+
+    unsafe {
+        c_call_EI32(hkl_echo_EI32);
+        c_call_many_EI32(hkl_many_EI32);
+        c_named_EI32();
+    }
+
+    extern function<SEI32(copy SEI32, copy int32)> echo = unsafe { c_get_echo_EI32(); };
+
+    SEI32 r4 = unsafe { echo(make_EI32_1(), 2); };
+    if !same_EI32(ref r4, ref make_EI32_2()) {
+        fail("pointer EI32 result");
+    }
+
+}
+
+SColor make_Color_1() {
+    return unsafe { new SColor(166, 103, 40, 233); };
+}
+
+SColor make_Color_2() {
+    return unsafe { new SColor(57, 250, 187, 124); };
+}
+
+SColor make_Color_3() {
+    return unsafe { new SColor(204, 141, 78, 15); };
+}
+
+SColor make_Color_4() {
+    return unsafe { new SColor(95, 32, 225, 162); };
+}
+
+SColor make_Color_5() {
+    return unsafe { new SColor(242, 179, 116, 53); };
+}
+
+SColor make_Color_6() {
+    return unsafe { new SColor(133, 70, 7, 200); };
+}
+
+SColor make_Color_7() {
+    return unsafe { new SColor(24, 217, 154, 91); };
+}
+
+SColor make_Color_8() {
+    return unsafe { new SColor(171, 108, 45, 238); };
+}
+
+SColor make_Color_9() {
+    return unsafe { new SColor(62, 255, 192, 129); };
+}
+
+SColor make_Color_10() {
+    return unsafe { new SColor(209, 146, 83, 20); };
+}
+
+SColor make_Color_11() {
+    return unsafe { new SColor(100, 37, 230, 167); };
+}
+
+bool same_Color(ref SColor a, ref SColor b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2 && a.f3 == b.f3;
+}
+
+extern "C" {
+
+    SColor c_echo_Color(copy SColor a, copy int32 k);
+
+    SColor c_many1_Color(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SColor x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SColor y, copy int32 z);
+
+    SColor c_many2_Color(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SColor x, copy SColor y);
+
+    int32 c_call_Color(copy extern function<SColor(copy SColor, copy int32)> f);
+
+    int32 c_call_many_Color(copy extern function<SColor(copy int64, copy int64, copy int64, copy int64, copy int64, copy SColor, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SColor, copy int32)> f);
+
+    extern function<SColor(copy SColor, copy int32)> c_get_echo_Color();
+
+    int32 c_named_Color();
+
+}
+
+extern "C" SColor hkl_echo_Color(copy SColor a, copy int32 k) as "hkl_named_Color" {
+    if k != 3 || !same_Color(ref a, ref make_Color_9()) {
+        fail("hkl_echo Color argument");
+    }
+    return make_Color_10();
+}
+
+extern "C" SColor hkl_many_Color(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SColor x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SColor y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many Color numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many Color fractions");
+    }
+
+    if !same_Color(ref x, ref make_Color_3()) {
+        fail("hkl_many Color x");
+    }
+    if !same_Color(ref y, ref make_Color_4()) {
+        fail("hkl_many Color y");
+    }
+    return make_Color_11();
+}
+
+void test_Color() {
+
+    SColor r1 = unsafe { c_echo_Color(make_Color_1(), 2); };
+    if !same_Color(ref r1, ref make_Color_2()) {
+        fail("echo Color result");
+    }
+
+    SColor r2 = unsafe { c_many1_Color(11, 12, 13, 14, 15, make_Color_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_Color_4(), 16); };
+    if !same_Color(ref r2, ref make_Color_5()) {
+        fail("many1 Color result");
+    }
+
+    SColor r3 = unsafe { c_many2_Color(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_Color_6(), make_Color_7()); };
+    if !same_Color(ref r3, ref make_Color_8()) {
+        fail("many2 Color result");
+    }
+
+    unsafe {
+        c_call_Color(hkl_echo_Color);
+        c_call_many_Color(hkl_many_Color);
+        c_named_Color();
+    }
+
+    extern function<SColor(copy SColor, copy int32)> echo = unsafe { c_get_echo_Color(); };
+
+    SColor r4 = unsafe { echo(make_Color_1(), 2); };
+    if !same_Color(ref r4, ref make_Color_2()) {
+        fail("pointer Color result");
+    }
+
+}
+
+SMatrix make_Matrix_1() {
+    return unsafe { new SMatrix(34.0, -962.25, 42.5, -953.75, 51.0, -945.25, 59.5, -936.75, 68.0, -928.25, 76.5, -919.75, 85.0, -911.25, 93.5, -902.75); };
+}
+
+SMatrix make_Matrix_2() {
+    return unsafe { new SMatrix(-933.75, 71.0, -925.25, 79.5, -916.75, 88.0, -908.25, 96.5, -899.75, 105.0, -891.25, 113.5, -882.75, 122.0, -874.25, 130.5); };
+}
+
+SMatrix make_Matrix_3() {
+    return unsafe { new SMatrix(99.5, -896.75, 108.0, -888.25, 116.5, -879.75, 125.0, -871.25, 133.5, -862.75, 142.0, -854.25, 150.5, -845.75, 159.0, -837.25); };
+}
+
+SMatrix make_Matrix_4() {
+    return unsafe { new SMatrix(-868.25, 136.5, -859.75, 145.0, -851.25, 153.5, -842.75, 162.0, -834.25, 170.5, -825.75, 179.0, -817.25, 187.5, -808.75, 196.0); };
+}
+
+SMatrix make_Matrix_5() {
+    return unsafe { new SMatrix(165.0, -831.25, 173.5, -822.75, 182.0, -814.25, 190.5, -805.75, 199.0, -797.25, 207.5, -788.75, 216.0, -780.25, 224.5, -771.75); };
+}
+
+SMatrix make_Matrix_6() {
+    return unsafe { new SMatrix(-802.75, 202.0, -794.25, 210.5, -785.75, 219.0, -777.25, 227.5, -768.75, 236.0, -760.25, 244.5, -751.75, 253.0, -743.25, 261.5); };
+}
+
+SMatrix make_Matrix_7() {
+    return unsafe { new SMatrix(230.5, -765.75, 239.0, -757.25, 247.5, -748.75, 256.0, -740.25, 264.5, -731.75, 273.0, -723.25, 281.5, -714.75, 290.0, -706.25); };
+}
+
+SMatrix make_Matrix_8() {
+    return unsafe { new SMatrix(-737.25, 267.5, -728.75, 276.0, -720.25, 284.5, -711.75, 293.0, -703.25, 301.5, -694.75, 310.0, -686.25, 318.5, -677.75, 327.0); };
+}
+
+SMatrix make_Matrix_9() {
+    return unsafe { new SMatrix(296.0, -700.25, 304.5, -691.75, 313.0, -683.25, 321.5, -674.75, 330.0, -666.25, 338.5, -657.75, 347.0, -649.25, 355.5, -640.75); };
+}
+
+SMatrix make_Matrix_10() {
+    return unsafe { new SMatrix(-671.75, 333.0, -663.25, 341.5, -654.75, 350.0, -646.25, 358.5, -637.75, 367.0, -629.25, 375.5, -620.75, 384.0, -612.25, 392.5); };
+}
+
+SMatrix make_Matrix_11() {
+    return unsafe { new SMatrix(361.5, -634.75, 370.0, -626.25, 378.5, -617.75, 387.0, -609.25, 395.5, -600.75, 404.0, -592.25, 412.5, -583.75, 421.0, -575.25); };
+}
+
+bool same_Matrix(ref SMatrix a, ref SMatrix b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2 && a.f3 == b.f3 && a.f4 == b.f4 && a.f5 == b.f5 && a.f6 == b.f6 && a.f7 == b.f7 && a.f8 == b.f8 && a.f9 == b.f9 && a.f10 == b.f10 && a.f11 == b.f11 && a.f12 == b.f12 && a.f13 == b.f13 && a.f14 == b.f14 && a.f15 == b.f15;
+}
+
+extern "C" {
+
+    SMatrix c_echo_Matrix(copy SMatrix a, copy int32 k);
+
+    SMatrix c_many1_Matrix(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SMatrix x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SMatrix y, copy int32 z);
+
+    SMatrix c_many2_Matrix(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SMatrix x, copy SMatrix y);
+
+    int32 c_call_Matrix(copy extern function<SMatrix(copy SMatrix, copy int32)> f);
+
+    int32 c_call_many_Matrix(copy extern function<SMatrix(copy int64, copy int64, copy int64, copy int64, copy int64, copy SMatrix, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SMatrix, copy int32)> f);
+
+    extern function<SMatrix(copy SMatrix, copy int32)> c_get_echo_Matrix();
+
+    int32 c_named_Matrix();
+
+}
+
+extern "C" SMatrix hkl_echo_Matrix(copy SMatrix a, copy int32 k) as "hkl_named_Matrix" {
+    if k != 3 || !same_Matrix(ref a, ref make_Matrix_9()) {
+        fail("hkl_echo Matrix argument");
+    }
+    return make_Matrix_10();
+}
+
+extern "C" SMatrix hkl_many_Matrix(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SMatrix x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SMatrix y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many Matrix numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many Matrix fractions");
+    }
+
+    if !same_Matrix(ref x, ref make_Matrix_3()) {
+        fail("hkl_many Matrix x");
+    }
+    if !same_Matrix(ref y, ref make_Matrix_4()) {
+        fail("hkl_many Matrix y");
+    }
+    return make_Matrix_11();
+}
+
+void test_Matrix() {
+
+    SMatrix r1 = unsafe { c_echo_Matrix(make_Matrix_1(), 2); };
+    if !same_Matrix(ref r1, ref make_Matrix_2()) {
+        fail("echo Matrix result");
+    }
+
+    SMatrix r2 = unsafe { c_many1_Matrix(11, 12, 13, 14, 15, make_Matrix_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_Matrix_4(), 16); };
+    if !same_Matrix(ref r2, ref make_Matrix_5()) {
+        fail("many1 Matrix result");
+    }
+
+    SMatrix r3 = unsafe { c_many2_Matrix(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_Matrix_6(), make_Matrix_7()); };
+    if !same_Matrix(ref r3, ref make_Matrix_8()) {
+        fail("many2 Matrix result");
+    }
+
+    unsafe {
+        c_call_Matrix(hkl_echo_Matrix);
+        c_call_many_Matrix(hkl_many_Matrix);
+        c_named_Matrix();
+    }
+
+    extern function<SMatrix(copy SMatrix, copy int32)> echo = unsafe { c_get_echo_Matrix(); };
+
+    SMatrix r4 = unsafe { echo(make_Matrix_1(), 2); };
+    if !same_Matrix(ref r4, ref make_Matrix_2()) {
+        fail("pointer Matrix result");
+    }
+
+}
+
+STexture make_Texture_1() {
+    return unsafe { new STexture(3507073702, 151, -168, 185, 202); };
+}
+
+STexture make_Texture_2() {
+    return unsafe { new STexture(3345807417, -282, 299, 316, -333); };
+}
+
+STexture make_Texture_3() {
+    return unsafe { new STexture(3184541132, 413, 430, -447, 464); };
+}
+
+STexture make_Texture_4() {
+    return unsafe { new STexture(3023274847, 544, -561, 578, 595); };
+}
+
+STexture make_Texture_5() {
+    return unsafe { new STexture(2862008562, -675, 692, 709, -726); };
+}
+
+STexture make_Texture_6() {
+    return unsafe { new STexture(2700742277, 806, 823, -840, 857); };
+}
+
+STexture make_Texture_7() {
+    return unsafe { new STexture(2539475992, 937, -954, 971, 988); };
+}
+
+STexture make_Texture_8() {
+    return unsafe { new STexture(2378209707, -1068, 1085, 1102, -1119); };
+}
+
+STexture make_Texture_9() {
+    return unsafe { new STexture(2216943422, 1199, 1216, -1233, 1250); };
+}
+
+STexture make_Texture_10() {
+    return unsafe { new STexture(2055677137, 1330, -1347, 1364, 1381); };
+}
+
+STexture make_Texture_11() {
+    return unsafe { new STexture(1894410852, -1461, 1478, 1495, -1512); };
+}
+
+bool same_Texture(ref STexture a, ref STexture b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2 && a.f3 == b.f3 && a.f4 == b.f4;
+}
+
+extern "C" {
+
+    STexture c_echo_Texture(copy STexture a, copy int32 k);
+
+    STexture c_many1_Texture(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy STexture x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy STexture y, copy int32 z);
+
+    STexture c_many2_Texture(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy STexture x, copy STexture y);
+
+    int32 c_call_Texture(copy extern function<STexture(copy STexture, copy int32)> f);
+
+    int32 c_call_many_Texture(copy extern function<STexture(copy int64, copy int64, copy int64, copy int64, copy int64, copy STexture, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy STexture, copy int32)> f);
+
+    extern function<STexture(copy STexture, copy int32)> c_get_echo_Texture();
+
+    int32 c_named_Texture();
+
+}
+
+extern "C" STexture hkl_echo_Texture(copy STexture a, copy int32 k) as "hkl_named_Texture" {
+    if k != 3 || !same_Texture(ref a, ref make_Texture_9()) {
+        fail("hkl_echo Texture argument");
+    }
+    return make_Texture_10();
+}
+
+extern "C" STexture hkl_many_Texture(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy STexture x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy STexture y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many Texture numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many Texture fractions");
+    }
+
+    if !same_Texture(ref x, ref make_Texture_3()) {
+        fail("hkl_many Texture x");
+    }
+    if !same_Texture(ref y, ref make_Texture_4()) {
+        fail("hkl_many Texture y");
+    }
+    return make_Texture_11();
+}
+
+void test_Texture() {
+
+    STexture r1 = unsafe { c_echo_Texture(make_Texture_1(), 2); };
+    if !same_Texture(ref r1, ref make_Texture_2()) {
+        fail("echo Texture result");
+    }
+
+    STexture r2 = unsafe { c_many1_Texture(11, 12, 13, 14, 15, make_Texture_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_Texture_4(), 16); };
+    if !same_Texture(ref r2, ref make_Texture_5()) {
+        fail("many1 Texture result");
+    }
+
+    STexture r3 = unsafe { c_many2_Texture(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_Texture_6(), make_Texture_7()); };
+    if !same_Texture(ref r3, ref make_Texture_8()) {
+        fail("many2 Texture result");
+    }
+
+    unsafe {
+        c_call_Texture(hkl_echo_Texture);
+        c_call_many_Texture(hkl_many_Texture);
+        c_named_Texture();
+    }
+
+    extern function<STexture(copy STexture, copy int32)> echo = unsafe { c_get_echo_Texture(); };
+
+    STexture r4 = unsafe { echo(make_Texture_1(), 2); };
+    if !same_Texture(ref r4, ref make_Texture_2()) {
+        fail("pointer Texture result");
+    }
+
+}
+
+SCamera3D make_Camera3D_1() {
+    return unsafe { new SCamera3D(new SVector3(34.0, -962.25, 42.5), new SVector3(-953.75, 51.0, -945.25), new SVector3(59.5, -936.75, 68.0), -928.25, 304); };
+}
+
+SCamera3D make_Camera3D_2() {
+    return unsafe { new SCamera3D(new SVector3(-933.75, 71.0, -925.25), new SVector3(79.5, -916.75, 88.0), new SVector3(-908.25, 96.5, -899.75), 105.0, -435); };
+}
+
+SCamera3D make_Camera3D_3() {
+    return unsafe { new SCamera3D(new SVector3(99.5, -896.75, 108.0), new SVector3(-888.25, 116.5, -879.75), new SVector3(125.0, -871.25, 133.5), -862.75, 566); };
+}
+
+SCamera3D make_Camera3D_4() {
+    return unsafe { new SCamera3D(new SVector3(-868.25, 136.5, -859.75), new SVector3(145.0, -851.25, 153.5), new SVector3(-842.75, 162.0, -834.25), 170.5, 697); };
+}
+
+SCamera3D make_Camera3D_5() {
+    return unsafe { new SCamera3D(new SVector3(165.0, -831.25, 173.5), new SVector3(-822.75, 182.0, -814.25), new SVector3(190.5, -805.75, 199.0), -797.25, -828); };
+}
+
+SCamera3D make_Camera3D_6() {
+    return unsafe { new SCamera3D(new SVector3(-802.75, 202.0, -794.25), new SVector3(210.5, -785.75, 219.0), new SVector3(-777.25, 227.5, -768.75), 236.0, 959); };
+}
+
+SCamera3D make_Camera3D_7() {
+    return unsafe { new SCamera3D(new SVector3(230.5, -765.75, 239.0), new SVector3(-757.25, 247.5, -748.75), new SVector3(256.0, -740.25, 264.5), -731.75, 1090); };
+}
+
+SCamera3D make_Camera3D_8() {
+    return unsafe { new SCamera3D(new SVector3(-737.25, 267.5, -728.75), new SVector3(276.0, -720.25, 284.5), new SVector3(-711.75, 293.0, -703.25), 301.5, -1221); };
+}
+
+SCamera3D make_Camera3D_9() {
+    return unsafe { new SCamera3D(new SVector3(296.0, -700.25, 304.5), new SVector3(-691.75, 313.0, -683.25), new SVector3(321.5, -674.75, 330.0), -666.25, 1352); };
+}
+
+SCamera3D make_Camera3D_10() {
+    return unsafe { new SCamera3D(new SVector3(-671.75, 333.0, -663.25), new SVector3(341.5, -654.75, 350.0), new SVector3(-646.25, 358.5, -637.75), 367.0, 1483); };
+}
+
+SCamera3D make_Camera3D_11() {
+    return unsafe { new SCamera3D(new SVector3(361.5, -634.75, 370.0), new SVector3(-626.25, 378.5, -617.75), new SVector3(387.0, -609.25, 395.5), -600.75, -1614); };
+}
+
+bool same_Camera3D(ref SCamera3D a, ref SCamera3D b) {
+    return a.f0.f0 == b.f0.f0 && a.f0.f1 == b.f0.f1 && a.f0.f2 == b.f0.f2 && a.f1.f0 == b.f1.f0 && a.f1.f1 == b.f1.f1 && a.f1.f2 == b.f1.f2 && a.f2.f0 == b.f2.f0 && a.f2.f1 == b.f2.f1 && a.f2.f2 == b.f2.f2 && a.f3 == b.f3 && a.f4 == b.f4;
+}
+
+extern "C" {
+
+    SCamera3D c_echo_Camera3D(copy SCamera3D a, copy int32 k);
+
+    SCamera3D c_many1_Camera3D(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SCamera3D x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SCamera3D y, copy int32 z);
+
+    SCamera3D c_many2_Camera3D(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SCamera3D x, copy SCamera3D y);
+
+    int32 c_call_Camera3D(copy extern function<SCamera3D(copy SCamera3D, copy int32)> f);
+
+    int32 c_call_many_Camera3D(copy extern function<SCamera3D(copy int64, copy int64, copy int64, copy int64, copy int64, copy SCamera3D, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SCamera3D, copy int32)> f);
+
+    extern function<SCamera3D(copy SCamera3D, copy int32)> c_get_echo_Camera3D();
+
+    int32 c_named_Camera3D();
+
+}
+
+extern "C" SCamera3D hkl_echo_Camera3D(copy SCamera3D a, copy int32 k) as "hkl_named_Camera3D" {
+    if k != 3 || !same_Camera3D(ref a, ref make_Camera3D_9()) {
+        fail("hkl_echo Camera3D argument");
+    }
+    return make_Camera3D_10();
+}
+
+extern "C" SCamera3D hkl_many_Camera3D(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SCamera3D x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SCamera3D y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many Camera3D numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many Camera3D fractions");
+    }
+
+    if !same_Camera3D(ref x, ref make_Camera3D_3()) {
+        fail("hkl_many Camera3D x");
+    }
+    if !same_Camera3D(ref y, ref make_Camera3D_4()) {
+        fail("hkl_many Camera3D y");
+    }
+    return make_Camera3D_11();
+}
+
+void test_Camera3D() {
+
+    SCamera3D r1 = unsafe { c_echo_Camera3D(make_Camera3D_1(), 2); };
+    if !same_Camera3D(ref r1, ref make_Camera3D_2()) {
+        fail("echo Camera3D result");
+    }
+
+    SCamera3D r2 = unsafe { c_many1_Camera3D(11, 12, 13, 14, 15, make_Camera3D_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_Camera3D_4(), 16); };
+    if !same_Camera3D(ref r2, ref make_Camera3D_5()) {
+        fail("many1 Camera3D result");
+    }
+
+    SCamera3D r3 = unsafe { c_many2_Camera3D(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_Camera3D_6(), make_Camera3D_7()); };
+    if !same_Camera3D(ref r3, ref make_Camera3D_8()) {
+        fail("many2 Camera3D result");
+    }
+
+    unsafe {
+        c_call_Camera3D(hkl_echo_Camera3D);
+        c_call_many_Camera3D(hkl_many_Camera3D);
+        c_named_Camera3D();
+    }
+
+    extern function<SCamera3D(copy SCamera3D, copy int32)> echo = unsafe { c_get_echo_Camera3D(); };
+
+    SCamera3D r4 = unsafe { echo(make_Camera3D_1(), 2); };
+    if !same_Camera3D(ref r4, ref make_Camera3D_2()) {
+        fail("pointer Camera3D result");
+    }
+
+}
+
+SP1I8I32 make_P1I8I32_1() {
+    return unsafe { new SP1I8I32(6, 151); };
+}
+
+SP1I8I32 make_P1I8I32_2() {
+    return unsafe { new SP1I8I32(9, -282); };
+}
+
+SP1I8I32 make_P1I8I32_3() {
+    return unsafe { new SP1I8I32(-12, 413); };
+}
+
+SP1I8I32 make_P1I8I32_4() {
+    return unsafe { new SP1I8I32(15, 544); };
+}
+
+SP1I8I32 make_P1I8I32_5() {
+    return unsafe { new SP1I8I32(18, -675); };
+}
+
+SP1I8I32 make_P1I8I32_6() {
+    return unsafe { new SP1I8I32(-21, 806); };
+}
+
+SP1I8I32 make_P1I8I32_7() {
+    return unsafe { new SP1I8I32(24, 937); };
+}
+
+SP1I8I32 make_P1I8I32_8() {
+    return unsafe { new SP1I8I32(27, -1068); };
+}
+
+SP1I8I32 make_P1I8I32_9() {
+    return unsafe { new SP1I8I32(-30, 1199); };
+}
+
+SP1I8I32 make_P1I8I32_10() {
+    return unsafe { new SP1I8I32(33, 1330); };
+}
+
+SP1I8I32 make_P1I8I32_11() {
+    return unsafe { new SP1I8I32(36, -1461); };
+}
+
+bool same_P1I8I32(ref SP1I8I32 a, ref SP1I8I32 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SP1I8I32 c_echo_P1I8I32(copy SP1I8I32 a, copy int32 k);
+
+    SP1I8I32 c_many1_P1I8I32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SP1I8I32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SP1I8I32 y, copy int32 z);
+
+    SP1I8I32 c_many2_P1I8I32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SP1I8I32 x, copy SP1I8I32 y);
+
+    int32 c_call_P1I8I32(copy extern function<SP1I8I32(copy SP1I8I32, copy int32)> f);
+
+    int32 c_call_many_P1I8I32(copy extern function<SP1I8I32(copy int64, copy int64, copy int64, copy int64, copy int64, copy SP1I8I32, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SP1I8I32, copy int32)> f);
+
+    extern function<SP1I8I32(copy SP1I8I32, copy int32)> c_get_echo_P1I8I32();
+
+    int32 c_named_P1I8I32();
+
+}
+
+extern "C" SP1I8I32 hkl_echo_P1I8I32(copy SP1I8I32 a, copy int32 k) as "hkl_named_P1I8I32" {
+    if k != 3 || !same_P1I8I32(ref a, ref make_P1I8I32_9()) {
+        fail("hkl_echo P1I8I32 argument");
+    }
+    return make_P1I8I32_10();
+}
+
+extern "C" SP1I8I32 hkl_many_P1I8I32(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SP1I8I32 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SP1I8I32 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many P1I8I32 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many P1I8I32 fractions");
+    }
+
+    if !same_P1I8I32(ref x, ref make_P1I8I32_3()) {
+        fail("hkl_many P1I8I32 x");
+    }
+    if !same_P1I8I32(ref y, ref make_P1I8I32_4()) {
+        fail("hkl_many P1I8I32 y");
+    }
+    return make_P1I8I32_11();
+}
+
+void test_P1I8I32() {
+
+    SP1I8I32 r1 = unsafe { c_echo_P1I8I32(make_P1I8I32_1(), 2); };
+    if !same_P1I8I32(ref r1, ref make_P1I8I32_2()) {
+        fail("echo P1I8I32 result");
+    }
+
+    SP1I8I32 r2 = unsafe { c_many1_P1I8I32(11, 12, 13, 14, 15, make_P1I8I32_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_P1I8I32_4(), 16); };
+    if !same_P1I8I32(ref r2, ref make_P1I8I32_5()) {
+        fail("many1 P1I8I32 result");
+    }
+
+    SP1I8I32 r3 = unsafe { c_many2_P1I8I32(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_P1I8I32_6(), make_P1I8I32_7()); };
+    if !same_P1I8I32(ref r3, ref make_P1I8I32_8()) {
+        fail("many2 P1I8I32 result");
+    }
+
+    unsafe {
+        c_call_P1I8I32(hkl_echo_P1I8I32);
+        c_call_many_P1I8I32(hkl_many_P1I8I32);
+        c_named_P1I8I32();
+    }
+
+    extern function<SP1I8I32(copy SP1I8I32, copy int32)> echo = unsafe { c_get_echo_P1I8I32(); };
+
+    SP1I8I32 r4 = unsafe { echo(make_P1I8I32_1(), 2); };
+    if !same_P1I8I32(ref r4, ref make_P1I8I32_2()) {
+        fail("pointer P1I8I32 result");
+    }
+
+}
+
+SP1I8F32x2 make_P1I8F32x2_1() {
+    return unsafe { new SP1I8F32x2(6, -962.25, 42.5); };
+}
+
+SP1I8F32x2 make_P1I8F32x2_2() {
+    return unsafe { new SP1I8F32x2(9, 71.0, -925.25); };
+}
+
+SP1I8F32x2 make_P1I8F32x2_3() {
+    return unsafe { new SP1I8F32x2(-12, -896.75, 108.0); };
+}
+
+SP1I8F32x2 make_P1I8F32x2_4() {
+    return unsafe { new SP1I8F32x2(15, 136.5, -859.75); };
+}
+
+SP1I8F32x2 make_P1I8F32x2_5() {
+    return unsafe { new SP1I8F32x2(18, -831.25, 173.5); };
+}
+
+SP1I8F32x2 make_P1I8F32x2_6() {
+    return unsafe { new SP1I8F32x2(-21, 202.0, -794.25); };
+}
+
+SP1I8F32x2 make_P1I8F32x2_7() {
+    return unsafe { new SP1I8F32x2(24, -765.75, 239.0); };
+}
+
+SP1I8F32x2 make_P1I8F32x2_8() {
+    return unsafe { new SP1I8F32x2(27, 267.5, -728.75); };
+}
+
+SP1I8F32x2 make_P1I8F32x2_9() {
+    return unsafe { new SP1I8F32x2(-30, -700.25, 304.5); };
+}
+
+SP1I8F32x2 make_P1I8F32x2_10() {
+    return unsafe { new SP1I8F32x2(33, 333.0, -663.25); };
+}
+
+SP1I8F32x2 make_P1I8F32x2_11() {
+    return unsafe { new SP1I8F32x2(36, -634.75, 370.0); };
+}
+
+bool same_P1I8F32x2(ref SP1I8F32x2 a, ref SP1I8F32x2 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2;
+}
+
+extern "C" {
+
+    SP1I8F32x2 c_echo_P1I8F32x2(copy SP1I8F32x2 a, copy int32 k);
+
+    SP1I8F32x2 c_many1_P1I8F32x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SP1I8F32x2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SP1I8F32x2 y, copy int32 z);
+
+    SP1I8F32x2 c_many2_P1I8F32x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SP1I8F32x2 x, copy SP1I8F32x2 y);
+
+    int32 c_call_P1I8F32x2(copy extern function<SP1I8F32x2(copy SP1I8F32x2, copy int32)> f);
+
+    int32 c_call_many_P1I8F32x2(copy extern function<SP1I8F32x2(copy int64, copy int64, copy int64, copy int64, copy int64, copy SP1I8F32x2, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SP1I8F32x2, copy int32)> f);
+
+    extern function<SP1I8F32x2(copy SP1I8F32x2, copy int32)> c_get_echo_P1I8F32x2();
+
+    int32 c_named_P1I8F32x2();
+
+}
+
+extern "C" SP1I8F32x2 hkl_echo_P1I8F32x2(copy SP1I8F32x2 a, copy int32 k) as "hkl_named_P1I8F32x2" {
+    if k != 3 || !same_P1I8F32x2(ref a, ref make_P1I8F32x2_9()) {
+        fail("hkl_echo P1I8F32x2 argument");
+    }
+    return make_P1I8F32x2_10();
+}
+
+extern "C" SP1I8F32x2 hkl_many_P1I8F32x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SP1I8F32x2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SP1I8F32x2 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many P1I8F32x2 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many P1I8F32x2 fractions");
+    }
+
+    if !same_P1I8F32x2(ref x, ref make_P1I8F32x2_3()) {
+        fail("hkl_many P1I8F32x2 x");
+    }
+    if !same_P1I8F32x2(ref y, ref make_P1I8F32x2_4()) {
+        fail("hkl_many P1I8F32x2 y");
+    }
+    return make_P1I8F32x2_11();
+}
+
+void test_P1I8F32x2() {
+
+    SP1I8F32x2 r1 = unsafe { c_echo_P1I8F32x2(make_P1I8F32x2_1(), 2); };
+    if !same_P1I8F32x2(ref r1, ref make_P1I8F32x2_2()) {
+        fail("echo P1I8F32x2 result");
+    }
+
+    SP1I8F32x2 r2 = unsafe { c_many1_P1I8F32x2(11, 12, 13, 14, 15, make_P1I8F32x2_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_P1I8F32x2_4(), 16); };
+    if !same_P1I8F32x2(ref r2, ref make_P1I8F32x2_5()) {
+        fail("many1 P1I8F32x2 result");
+    }
+
+    SP1I8F32x2 r3 = unsafe { c_many2_P1I8F32x2(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_P1I8F32x2_6(), make_P1I8F32x2_7()); };
+    if !same_P1I8F32x2(ref r3, ref make_P1I8F32x2_8()) {
+        fail("many2 P1I8F32x2 result");
+    }
+
+    unsafe {
+        c_call_P1I8F32x2(hkl_echo_P1I8F32x2);
+        c_call_many_P1I8F32x2(hkl_many_P1I8F32x2);
+        c_named_P1I8F32x2();
+    }
+
+    extern function<SP1I8F32x2(copy SP1I8F32x2, copy int32)> echo = unsafe { c_get_echo_P1I8F32x2(); };
+
+    SP1I8F32x2 r4 = unsafe { echo(make_P1I8F32x2_1(), 2); };
+    if !same_P1I8F32x2(ref r4, ref make_P1I8F32x2_2()) {
+        fail("pointer P1I8F32x2 result");
+    }
+
+}
+
+SP2I8I32I16 make_P2I8I32I16_1() {
+    return unsafe { new SP2I8I32I16(6, 151, -168); };
+}
+
+SP2I8I32I16 make_P2I8I32I16_2() {
+    return unsafe { new SP2I8I32I16(9, -282, 299); };
+}
+
+SP2I8I32I16 make_P2I8I32I16_3() {
+    return unsafe { new SP2I8I32I16(-12, 413, 430); };
+}
+
+SP2I8I32I16 make_P2I8I32I16_4() {
+    return unsafe { new SP2I8I32I16(15, 544, -561); };
+}
+
+SP2I8I32I16 make_P2I8I32I16_5() {
+    return unsafe { new SP2I8I32I16(18, -675, 692); };
+}
+
+SP2I8I32I16 make_P2I8I32I16_6() {
+    return unsafe { new SP2I8I32I16(-21, 806, 823); };
+}
+
+SP2I8I32I16 make_P2I8I32I16_7() {
+    return unsafe { new SP2I8I32I16(24, 937, -954); };
+}
+
+SP2I8I32I16 make_P2I8I32I16_8() {
+    return unsafe { new SP2I8I32I16(27, -1068, 1085); };
+}
+
+SP2I8I32I16 make_P2I8I32I16_9() {
+    return unsafe { new SP2I8I32I16(-30, 1199, 1216); };
+}
+
+SP2I8I32I16 make_P2I8I32I16_10() {
+    return unsafe { new SP2I8I32I16(33, 1330, -1347); };
+}
+
+SP2I8I32I16 make_P2I8I32I16_11() {
+    return unsafe { new SP2I8I32I16(36, -1461, 1478); };
+}
+
+bool same_P2I8I32I16(ref SP2I8I32I16 a, ref SP2I8I32I16 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2;
+}
+
+extern "C" {
+
+    SP2I8I32I16 c_echo_P2I8I32I16(copy SP2I8I32I16 a, copy int32 k);
+
+    SP2I8I32I16 c_many1_P2I8I32I16(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SP2I8I32I16 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SP2I8I32I16 y, copy int32 z);
+
+    SP2I8I32I16 c_many2_P2I8I32I16(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SP2I8I32I16 x, copy SP2I8I32I16 y);
+
+    int32 c_call_P2I8I32I16(copy extern function<SP2I8I32I16(copy SP2I8I32I16, copy int32)> f);
+
+    int32 c_call_many_P2I8I32I16(copy extern function<SP2I8I32I16(copy int64, copy int64, copy int64, copy int64, copy int64, copy SP2I8I32I16, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SP2I8I32I16, copy int32)> f);
+
+    extern function<SP2I8I32I16(copy SP2I8I32I16, copy int32)> c_get_echo_P2I8I32I16();
+
+    int32 c_named_P2I8I32I16();
+
+}
+
+extern "C" SP2I8I32I16 hkl_echo_P2I8I32I16(copy SP2I8I32I16 a, copy int32 k) as "hkl_named_P2I8I32I16" {
+    if k != 3 || !same_P2I8I32I16(ref a, ref make_P2I8I32I16_9()) {
+        fail("hkl_echo P2I8I32I16 argument");
+    }
+    return make_P2I8I32I16_10();
+}
+
+extern "C" SP2I8I32I16 hkl_many_P2I8I32I16(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SP2I8I32I16 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SP2I8I32I16 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many P2I8I32I16 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many P2I8I32I16 fractions");
+    }
+
+    if !same_P2I8I32I16(ref x, ref make_P2I8I32I16_3()) {
+        fail("hkl_many P2I8I32I16 x");
+    }
+    if !same_P2I8I32I16(ref y, ref make_P2I8I32I16_4()) {
+        fail("hkl_many P2I8I32I16 y");
+    }
+    return make_P2I8I32I16_11();
+}
+
+void test_P2I8I32I16() {
+
+    SP2I8I32I16 r1 = unsafe { c_echo_P2I8I32I16(make_P2I8I32I16_1(), 2); };
+    if !same_P2I8I32I16(ref r1, ref make_P2I8I32I16_2()) {
+        fail("echo P2I8I32I16 result");
+    }
+
+    SP2I8I32I16 r2 = unsafe { c_many1_P2I8I32I16(11, 12, 13, 14, 15, make_P2I8I32I16_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_P2I8I32I16_4(), 16); };
+    if !same_P2I8I32I16(ref r2, ref make_P2I8I32I16_5()) {
+        fail("many1 P2I8I32I16 result");
+    }
+
+    SP2I8I32I16 r3 = unsafe { c_many2_P2I8I32I16(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_P2I8I32I16_6(), make_P2I8I32I16_7()); };
+    if !same_P2I8I32I16(ref r3, ref make_P2I8I32I16_8()) {
+        fail("many2 P2I8I32I16 result");
+    }
+
+    unsafe {
+        c_call_P2I8I32I16(hkl_echo_P2I8I32I16);
+        c_call_many_P2I8I32I16(hkl_many_P2I8I32I16);
+        c_named_P2I8I32I16();
+    }
+
+    extern function<SP2I8I32I16(copy SP2I8I32I16, copy int32)> echo = unsafe { c_get_echo_P2I8I32I16(); };
+
+    SP2I8I32I16 r4 = unsafe { echo(make_P2I8I32I16_1(), 2); };
+    if !same_P2I8I32I16(ref r4, ref make_P2I8I32I16_2()) {
+        fail("pointer P2I8I32I16 result");
+    }
+
+}
+
+SA16F32x2 make_A16F32x2_1() {
+    return unsafe { new SA16F32x2(34.0, -962.25); };
+}
+
+SA16F32x2 make_A16F32x2_2() {
+    return unsafe { new SA16F32x2(-933.75, 71.0); };
+}
+
+SA16F32x2 make_A16F32x2_3() {
+    return unsafe { new SA16F32x2(99.5, -896.75); };
+}
+
+SA16F32x2 make_A16F32x2_4() {
+    return unsafe { new SA16F32x2(-868.25, 136.5); };
+}
+
+SA16F32x2 make_A16F32x2_5() {
+    return unsafe { new SA16F32x2(165.0, -831.25); };
+}
+
+SA16F32x2 make_A16F32x2_6() {
+    return unsafe { new SA16F32x2(-802.75, 202.0); };
+}
+
+SA16F32x2 make_A16F32x2_7() {
+    return unsafe { new SA16F32x2(230.5, -765.75); };
+}
+
+SA16F32x2 make_A16F32x2_8() {
+    return unsafe { new SA16F32x2(-737.25, 267.5); };
+}
+
+SA16F32x2 make_A16F32x2_9() {
+    return unsafe { new SA16F32x2(296.0, -700.25); };
+}
+
+SA16F32x2 make_A16F32x2_10() {
+    return unsafe { new SA16F32x2(-671.75, 333.0); };
+}
+
+SA16F32x2 make_A16F32x2_11() {
+    return unsafe { new SA16F32x2(361.5, -634.75); };
+}
+
+bool same_A16F32x2(ref SA16F32x2 a, ref SA16F32x2 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1;
+}
+
+extern "C" {
+
+    SA16F32x2 c_echo_A16F32x2(copy SA16F32x2 a, copy int32 k);
+
+    SA16F32x2 c_many1_A16F32x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SA16F32x2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SA16F32x2 y, copy int32 z);
+
+    SA16F32x2 c_many2_A16F32x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SA16F32x2 x, copy SA16F32x2 y);
+
+    int32 c_call_A16F32x2(copy extern function<SA16F32x2(copy SA16F32x2, copy int32)> f);
+
+    int32 c_call_many_A16F32x2(copy extern function<SA16F32x2(copy int64, copy int64, copy int64, copy int64, copy int64, copy SA16F32x2, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SA16F32x2, copy int32)> f);
+
+    extern function<SA16F32x2(copy SA16F32x2, copy int32)> c_get_echo_A16F32x2();
+
+    int32 c_named_A16F32x2();
+
+}
+
+extern "C" SA16F32x2 hkl_echo_A16F32x2(copy SA16F32x2 a, copy int32 k) as "hkl_named_A16F32x2" {
+    if k != 3 || !same_A16F32x2(ref a, ref make_A16F32x2_9()) {
+        fail("hkl_echo A16F32x2 argument");
+    }
+    return make_A16F32x2_10();
+}
+
+extern "C" SA16F32x2 hkl_many_A16F32x2(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SA16F32x2 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SA16F32x2 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many A16F32x2 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many A16F32x2 fractions");
+    }
+
+    if !same_A16F32x2(ref x, ref make_A16F32x2_3()) {
+        fail("hkl_many A16F32x2 x");
+    }
+    if !same_A16F32x2(ref y, ref make_A16F32x2_4()) {
+        fail("hkl_many A16F32x2 y");
+    }
+    return make_A16F32x2_11();
+}
+
+void test_A16F32x2() {
+
+    SA16F32x2 r1 = unsafe { c_echo_A16F32x2(make_A16F32x2_1(), 2); };
+    if !same_A16F32x2(ref r1, ref make_A16F32x2_2()) {
+        fail("echo A16F32x2 result");
+    }
+
+    SA16F32x2 r2 = unsafe { c_many1_A16F32x2(11, 12, 13, 14, 15, make_A16F32x2_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_A16F32x2_4(), 16); };
+    if !same_A16F32x2(ref r2, ref make_A16F32x2_5()) {
+        fail("many1 A16F32x2 result");
+    }
+
+    SA16F32x2 r3 = unsafe { c_many2_A16F32x2(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_A16F32x2_6(), make_A16F32x2_7()); };
+    if !same_A16F32x2(ref r3, ref make_A16F32x2_8()) {
+        fail("many2 A16F32x2 result");
+    }
+
+    unsafe {
+        c_call_A16F32x2(hkl_echo_A16F32x2);
+        c_call_many_A16F32x2(hkl_many_A16F32x2);
+        c_named_A16F32x2();
+    }
+
+    extern function<SA16F32x2(copy SA16F32x2, copy int32)> echo = unsafe { c_get_echo_A16F32x2(); };
+
+    SA16F32x2 r4 = unsafe { echo(make_A16F32x2_1(), 2); };
+    if !same_A16F32x2(ref r4, ref make_A16F32x2_2()) {
+        fail("pointer A16F32x2 result");
+    }
+
+}
+
+SA16F32x4 make_A16F32x4_1() {
+    return unsafe { new SA16F32x4(34.0, -962.25, 42.5, -953.75); };
+}
+
+SA16F32x4 make_A16F32x4_2() {
+    return unsafe { new SA16F32x4(-933.75, 71.0, -925.25, 79.5); };
+}
+
+SA16F32x4 make_A16F32x4_3() {
+    return unsafe { new SA16F32x4(99.5, -896.75, 108.0, -888.25); };
+}
+
+SA16F32x4 make_A16F32x4_4() {
+    return unsafe { new SA16F32x4(-868.25, 136.5, -859.75, 145.0); };
+}
+
+SA16F32x4 make_A16F32x4_5() {
+    return unsafe { new SA16F32x4(165.0, -831.25, 173.5, -822.75); };
+}
+
+SA16F32x4 make_A16F32x4_6() {
+    return unsafe { new SA16F32x4(-802.75, 202.0, -794.25, 210.5); };
+}
+
+SA16F32x4 make_A16F32x4_7() {
+    return unsafe { new SA16F32x4(230.5, -765.75, 239.0, -757.25); };
+}
+
+SA16F32x4 make_A16F32x4_8() {
+    return unsafe { new SA16F32x4(-737.25, 267.5, -728.75, 276.0); };
+}
+
+SA16F32x4 make_A16F32x4_9() {
+    return unsafe { new SA16F32x4(296.0, -700.25, 304.5, -691.75); };
+}
+
+SA16F32x4 make_A16F32x4_10() {
+    return unsafe { new SA16F32x4(-671.75, 333.0, -663.25, 341.5); };
+}
+
+SA16F32x4 make_A16F32x4_11() {
+    return unsafe { new SA16F32x4(361.5, -634.75, 370.0, -626.25); };
+}
+
+bool same_A16F32x4(ref SA16F32x4 a, ref SA16F32x4 b) {
+    return a.f0 == b.f0 && a.f1 == b.f1 && a.f2 == b.f2 && a.f3 == b.f3;
+}
+
+extern "C" {
+
+    SA16F32x4 c_echo_A16F32x4(copy SA16F32x4 a, copy int32 k);
+
+    SA16F32x4 c_many1_A16F32x4(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SA16F32x4 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SA16F32x4 y, copy int32 z);
+
+    SA16F32x4 c_many2_A16F32x4(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SA16F32x4 x, copy SA16F32x4 y);
+
+    int32 c_call_A16F32x4(copy extern function<SA16F32x4(copy SA16F32x4, copy int32)> f);
+
+    int32 c_call_many_A16F32x4(copy extern function<SA16F32x4(copy int64, copy int64, copy int64, copy int64, copy int64, copy SA16F32x4, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SA16F32x4, copy int32)> f);
+
+    extern function<SA16F32x4(copy SA16F32x4, copy int32)> c_get_echo_A16F32x4();
+
+    int32 c_named_A16F32x4();
+
+}
+
+extern "C" SA16F32x4 hkl_echo_A16F32x4(copy SA16F32x4 a, copy int32 k) as "hkl_named_A16F32x4" {
+    if k != 3 || !same_A16F32x4(ref a, ref make_A16F32x4_9()) {
+        fail("hkl_echo A16F32x4 argument");
+    }
+    return make_A16F32x4_10();
+}
+
+extern "C" SA16F32x4 hkl_many_A16F32x4(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SA16F32x4 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SA16F32x4 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many A16F32x4 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many A16F32x4 fractions");
+    }
+
+    if !same_A16F32x4(ref x, ref make_A16F32x4_3()) {
+        fail("hkl_many A16F32x4 x");
+    }
+    if !same_A16F32x4(ref y, ref make_A16F32x4_4()) {
+        fail("hkl_many A16F32x4 y");
+    }
+    return make_A16F32x4_11();
+}
+
+void test_A16F32x4() {
+
+    SA16F32x4 r1 = unsafe { c_echo_A16F32x4(make_A16F32x4_1(), 2); };
+    if !same_A16F32x4(ref r1, ref make_A16F32x4_2()) {
+        fail("echo A16F32x4 result");
+    }
+
+    SA16F32x4 r2 = unsafe { c_many1_A16F32x4(11, 12, 13, 14, 15, make_A16F32x4_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_A16F32x4_4(), 16); };
+    if !same_A16F32x4(ref r2, ref make_A16F32x4_5()) {
+        fail("many1 A16F32x4 result");
+    }
+
+    SA16F32x4 r3 = unsafe { c_many2_A16F32x4(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_A16F32x4_6(), make_A16F32x4_7()); };
+    if !same_A16F32x4(ref r3, ref make_A16F32x4_8()) {
+        fail("many2 A16F32x4 result");
+    }
+
+    unsafe {
+        c_call_A16F32x4(hkl_echo_A16F32x4);
+        c_call_many_A16F32x4(hkl_many_A16F32x4);
+        c_named_A16F32x4();
+    }
+
+    extern function<SA16F32x4(copy SA16F32x4, copy int32)> echo = unsafe { c_get_echo_A16F32x4(); };
+
+    SA16F32x4 r4 = unsafe { echo(make_A16F32x4_1(), 2); };
+    if !same_A16F32x4(ref r4, ref make_A16F32x4_2()) {
+        fail("pointer A16F32x4 result");
+    }
+
+}
+
+SHoldsA16 make_HoldsA16_1() {
+    return unsafe { new SHoldsA16(6, new SA16F32x2(-962.25, 42.5)); };
+}
+
+SHoldsA16 make_HoldsA16_2() {
+    return unsafe { new SHoldsA16(9, new SA16F32x2(71.0, -925.25)); };
+}
+
+SHoldsA16 make_HoldsA16_3() {
+    return unsafe { new SHoldsA16(-12, new SA16F32x2(-896.75, 108.0)); };
+}
+
+SHoldsA16 make_HoldsA16_4() {
+    return unsafe { new SHoldsA16(15, new SA16F32x2(136.5, -859.75)); };
+}
+
+SHoldsA16 make_HoldsA16_5() {
+    return unsafe { new SHoldsA16(18, new SA16F32x2(-831.25, 173.5)); };
+}
+
+SHoldsA16 make_HoldsA16_6() {
+    return unsafe { new SHoldsA16(-21, new SA16F32x2(202.0, -794.25)); };
+}
+
+SHoldsA16 make_HoldsA16_7() {
+    return unsafe { new SHoldsA16(24, new SA16F32x2(-765.75, 239.0)); };
+}
+
+SHoldsA16 make_HoldsA16_8() {
+    return unsafe { new SHoldsA16(27, new SA16F32x2(267.5, -728.75)); };
+}
+
+SHoldsA16 make_HoldsA16_9() {
+    return unsafe { new SHoldsA16(-30, new SA16F32x2(-700.25, 304.5)); };
+}
+
+SHoldsA16 make_HoldsA16_10() {
+    return unsafe { new SHoldsA16(33, new SA16F32x2(333.0, -663.25)); };
+}
+
+SHoldsA16 make_HoldsA16_11() {
+    return unsafe { new SHoldsA16(36, new SA16F32x2(-634.75, 370.0)); };
+}
+
+bool same_HoldsA16(ref SHoldsA16 a, ref SHoldsA16 b) {
+    return a.f0 == b.f0 && a.f1.f0 == b.f1.f0 && a.f1.f1 == b.f1.f1;
+}
+
+extern "C" {
+
+    SHoldsA16 c_echo_HoldsA16(copy SHoldsA16 a, copy int32 k);
+
+    SHoldsA16 c_many1_HoldsA16(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SHoldsA16 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SHoldsA16 y, copy int32 z);
+
+    SHoldsA16 c_many2_HoldsA16(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy int64 a6, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy float64 d8, copy SHoldsA16 x, copy SHoldsA16 y);
+
+    int32 c_call_HoldsA16(copy extern function<SHoldsA16(copy SHoldsA16, copy int32)> f);
+
+    int32 c_call_many_HoldsA16(copy extern function<SHoldsA16(copy int64, copy int64, copy int64, copy int64, copy int64, copy SHoldsA16, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy float64, copy SHoldsA16, copy int32)> f);
+
+    extern function<SHoldsA16(copy SHoldsA16, copy int32)> c_get_echo_HoldsA16();
+
+    int32 c_named_HoldsA16();
+
+}
+
+extern "C" SHoldsA16 hkl_echo_HoldsA16(copy SHoldsA16 a, copy int32 k) as "hkl_named_HoldsA16" {
+    if k != 3 || !same_HoldsA16(ref a, ref make_HoldsA16_9()) {
+        fail("hkl_echo HoldsA16 argument");
+    }
+    return make_HoldsA16_10();
+}
+
+extern "C" SHoldsA16 hkl_many_HoldsA16(copy int64 a1, copy int64 a2, copy int64 a3, copy int64 a4, copy int64 a5, copy SHoldsA16 x, copy float64 d1, copy float64 d2, copy float64 d3, copy float64 d4, copy float64 d5, copy float64 d6, copy float64 d7, copy SHoldsA16 y, copy int32 z) {
+
+    if a1 != 31 || a2 != 32 || a3 != 33 || a4 != 34 || a5 != 35 || z != 36 {
+        fail("hkl_many HoldsA16 numbers");
+    }
+
+    if d1 != 0.5 || d2 != 1.5 || d3 != 2.5 || d4 != 3.5 || d5 != 4.5 || d6 != 5.5 || d7 != 6.5 {
+        fail("hkl_many HoldsA16 fractions");
+    }
+
+    if !same_HoldsA16(ref x, ref make_HoldsA16_3()) {
+        fail("hkl_many HoldsA16 x");
+    }
+    if !same_HoldsA16(ref y, ref make_HoldsA16_4()) {
+        fail("hkl_many HoldsA16 y");
+    }
+    return make_HoldsA16_11();
+}
+
+void test_HoldsA16() {
+
+    SHoldsA16 r1 = unsafe { c_echo_HoldsA16(make_HoldsA16_1(), 2); };
+    if !same_HoldsA16(ref r1, ref make_HoldsA16_2()) {
+        fail("echo HoldsA16 result");
+    }
+
+    SHoldsA16 r2 = unsafe { c_many1_HoldsA16(11, 12, 13, 14, 15, make_HoldsA16_3(), 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, make_HoldsA16_4(), 16); };
+    if !same_HoldsA16(ref r2, ref make_HoldsA16_5()) {
+        fail("many1 HoldsA16 result");
+    }
+
+    SHoldsA16 r3 = unsafe { c_many2_HoldsA16(21, 22, 23, 24, 25, 26, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, make_HoldsA16_6(), make_HoldsA16_7()); };
+    if !same_HoldsA16(ref r3, ref make_HoldsA16_8()) {
+        fail("many2 HoldsA16 result");
+    }
+
+    unsafe {
+        c_call_HoldsA16(hkl_echo_HoldsA16);
+        c_call_many_HoldsA16(hkl_many_HoldsA16);
+        c_named_HoldsA16();
+    }
+
+    extern function<SHoldsA16(copy SHoldsA16, copy int32)> echo = unsafe { c_get_echo_HoldsA16(); };
+
+    SHoldsA16 r4 = unsafe { echo(make_HoldsA16_1(), 2); };
+    if !same_HoldsA16(ref r4, ref make_HoldsA16_2()) {
+        fail("pointer HoldsA16 result");
+    }
+
+}
+
+int main() {
+
+    test_I8();
+
+    test_U8x3();
+
+    test_I16x3();
+
+    test_I32x2();
+
+    test_U32x5();
+
+    test_I64x2();
+
+    test_I8I64();
+
+    test_U16x5();
+
+    test_U8x17();
+
+    test_U64x8();
+
+    test_F32();
+
+    test_F32x3();
+
+    test_F32x4();
+
+    test_F32x5();
+
+    test_F64x2();
+
+    test_F64x4();
+
+    test_F32F64();
+
+    test_V2V2();
+
+    test_I32F32();
+
+    test_F64I32();
+
+    test_PI32();
+
+    test_BP();
+
+    test_B3();
+
+    test_EI32();
+
+    test_Color();
+
+    test_Matrix();
+
+    test_Texture();
+
+    test_Camera3D();
+
+    test_P1I8I32();
+
+    test_P1I8F32x2();
+
+    test_P2I8I32I16();
+
+    test_A16F32x2();
+
+    test_A16F32x4();
+
+    test_HoldsA16();
+
+    int32 c_side = unsafe { c_failures(); };
+
+    int total = failures + (c_side as int);
+
+    println(ref format "done {total} failures, 34 shapes");
+
+    return if total == 0 { 0; } else { 1; };
+}

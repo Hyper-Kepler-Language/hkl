@@ -21,17 +21,20 @@
 // - Every variable and every temporary that owns something lives in a stack slot
 //   (`alloca`), all of them made at the start of the function. Plain intermediate
 //   values are SSA values. clang's optimiser turns the slots into registers.
-// - A `type` is an LLVM struct. An `enum` is `{ i32 tag, [n x i64] }`: the second part
-//   is room for the largest variant, read through a pointer to that variant's struct.
+// - A `type` is an LLVM struct; one with `pack` or `align` is laid out as C lays it out
+//   (see "how a type is laid out"). An `enum` is `{ i32 tag, [n x i64] }`: the second
+//   part is room for the largest variant, read through a pointer to that variant's
+//   struct, and `[n x <2 x i64>]` where a variant carries something aligned to 16.
 //   An enum whose variants are numbers is `{ iN }`: the number of its variant, of the
 //   type of number it names (`int32` if none), and goes to C as that number.
 // - `ref`, `borrow`, `ptr<T>` and `heap<T>` are pointers. `T?` is `{ i1, T }`, `T!` is
 //   `{ i1, T, E }`, a slice and a `str` are `{ pointer, i64 }`, a function value is
 //   `{ captured values, code }`.
-// - hkl functions pass and return all of these by value. Across `extern "C"` only
-//   numbers and pointers go by value: anything else is handed over as a pointer to a
-//   copy, and a result that is not a number or pointer is written through a pointer
-//   passed in front of the other arguments.
+// - hkl functions pass and return all of these by value. Across `extern "C"` numbers
+//   and pointers go by value, and a struct of C as the calling convention of C says
+//   (cabi.hkl): anything else is handed over as a pointer to a copy, and a result that
+//   is not one of these is written through a pointer passed in front of the other
+//   arguments.
 //
 // The text is written for one of two LLVM dialects: with `ptr` for every pointer (LLVM
 // 15 and later) or with `i8*` and casts where a pointer is used (before that).
@@ -40,6 +43,7 @@ import std::list;
 import std::map;
 import std::string;
 import ast;
+import cabi;
 import expand;
 import resolve;
 import digest;
@@ -90,6 +94,44 @@ public type GenOptions {
     // The exports of a library: for each function by its name inside the compiler,
     // the name C calls it by.
     public Map<String, String> exports;
+    // The sanitizer that checks the program while it runs (`--sanitize`): every
+    // function is marked for it, and clang puts the checks in.
+    public Sanitizer sanitizer;
+}
+
+// A sanitizer of clang, which checks a program while it runs: `--sanitize address`
+// finds memory that is used after it is freed, outside what was allocated, or on a
+// stack that is gone; `--sanitize thread` finds tasks that use the same memory at
+// the same time, one of them writing.
+public enum Sanitizer {
+    None,
+    Address,
+    Thread,
+}
+
+extend Sanitizer with Deepcopy auto;
+
+// The name of a sanitizer as `--sanitize` and clang's `-fsanitize=` write it; empty
+// for none.
+public str sanitizer_name(copy Sanitizer sanitizer) {
+    if sanitizer == Sanitizer::Address {
+        return "address";
+    }
+    if sanitizer == Sanitizer::Thread {
+        return "thread";
+    }
+    return "";
+}
+
+// The sanitizer that `--sanitize` names, or nothing if there is none of that name.
+public Sanitizer? sanitizer_named(ref str name) {
+    if name == "address" {
+        return Sanitizer::Address;
+    }
+    if name == "thread" {
+        return Sanitizer::Thread;
+    }
+    return none;
 }
 
 // The LLVM IR of one unit of the program.
@@ -181,12 +223,17 @@ private type Val {
     String base;
     List<String> steps;
     bool arrow;
+    // With `mem`: 0 if the value is where its type needs it to be, else the alignment
+    // its place is known to have, which is less. That is a part of a packed type
+    // (see "how a type is laid out"): it is read and written with that alignment, and
+    // copied into a slot of its own where a pointer to it is needed.
+    int align;
 }
 
 extend Val with Deepcopy auto;
 
 private Val val(ref str op, move Ty ty, copy bool mem, copy bool lvalue) {
-    return new Val(new String(ref op), move ty, copy mem, copy lvalue, false, new String(""), new List<String>(), false);
+    return new Val(new String(ref op), move ty, copy mem, copy lvalue, false, new String(""), new List<String>(), false, 0);
 }
 
 private Val nothing() {
@@ -501,6 +548,15 @@ private type Gen {
     // The constants, by the name of the variable that each would have: none is made,
     // since every use of a constant is its value.
     Map<String, Span> constants;
+    // What works out the types of the functions whose checks came from the cache of
+    // checked units, when they are generated.
+    Later later;
+    // The calls whose generic arguments are not all known. Once there is one, the
+    // functions such calls would call are not generated, and what is said of the
+    // parts of such a call is left out: it would be about the same mistake.
+    List<Span> unknown_calls;
+    // The variables of C, by their names inside the compiler: the name each has in C.
+    Map<String, String> c_variables;
 }
 
 // What kind of number a type is.
@@ -840,12 +896,16 @@ private Layout named_layout(ref Gen g, ref Module module, ref Ty ty, ref str nam
     switch by ty {
         Ty::Named (written, args) => {
             if is_vector_ty(ref g, ref ty) {
-                return new Layout(lane_bytes(ref ty) * (lane_count(ref ty) as int), 1);
+                return new Layout(lane_bytes(ref ty) * (lane_count(ref ty) as int), lane_bytes(ref ty));
             }
             switch by fields_of(ref g, ref module, ref ty) {
                 some fields => {
                     if (ref fields).len() == 0 {
                         return new Layout(1, 1);
+                    }
+                    if laid_item(ref g, ref module, ref ty) >= 0 {
+                        LaidOut shape = laid_out(ref g, ref module, ref ty);
+                        return new Layout(copy shape.size, copy shape.align);
                     }
                     return struct_layout(ref g, ref module, ref part_types(ref fields));
                 }
@@ -859,6 +919,9 @@ private Layout named_layout(ref Gen g, ref Module module, ref Ty ty, ref str nam
                 int words = enum_words(ref g, ref module, ref ty);
                 if words == 0 {
                     return new Layout(4, 4);
+                }
+                if enum_room_align(ref g, ref module, ref ty) == 16 {
+                    return new Layout(16 + 16 * ((words + 1) / 2), 16);
                 }
                 return new Layout(8 + 8 * words, 8);
             }
@@ -888,6 +951,217 @@ private Layout struct_layout(ref Gen g, ref Module module, ref List<Ty> parts) {
         }
     }
     return new Layout(round_up(copy size, copy align), copy align);
+}
+
+// ----- how a type is laid out -----
+//
+// A `type` without `pack` and `align` is a plain LLVM struct, which LLVM lays out as C
+// does. One with them is laid out here, by C's rules: every field at the next offset
+// that is a multiple of its alignment, which `pack` caps; the whole aligned to its
+// largest field or to `align`, and as large as a multiple of that. Its LLVM type is a
+// packed struct of the fields with room put in where C has it, behind a part of no
+// size that gives the alignment: `type Pair pack 2 align 4 { uint8 tag; uint32 size; }`
+// is `{ [0 x i32], <{ i8, [1 x i8], i32, [2 x i8] }> }`. Field `i` is then part `1, m`
+// of it, where `m` counts the room before it too.
+//
+// A field of a packed type may be at an address its type cannot be at. Such a place
+// is a `Val` with `align` set: it is loaded and stored with that alignment, and the
+// checker lets no `ref` or `borrow` point at it.
+
+private type LaidOut {
+    // Where each field starts, and its part in the packed struct.
+    List<int> offsets;
+    List<int> members;
+    // The parts of the packed struct: an empty text for each field, which is of the
+    // type of the field, and `[n x i8]` for the room between them.
+    List<String> parts;
+    int size;
+    int align;
+}
+
+// The declaration of a `type` that has `pack` or `align`, or -1.
+private int laid_item(ref Gen g, ref Module module, ref Ty ty) {
+    switch by ty {
+        Ty::Named (name, args) => {
+            int item = gen_index(ref g.structs, ref name);
+            if item < 0 {
+                return -1;
+            }
+            ref TypeDecl decl = struct_at(ref module, copy item);
+            if decl.pack > 0 || decl.align > 0 {
+                return item;
+            }
+        }
+        default => {}
+    }
+    return -1;
+}
+
+// The bytes that make an LLVM struct aligned to `align`, without taking room.
+private str aligner_ll(copy int align) {
+    if align >= 16 {
+        return "[0 x <4 x i32>]";
+    }
+    if align == 8 {
+        return "[0 x i64]";
+    }
+    if align == 4 {
+        return "[0 x i32]";
+    }
+    if align == 2 {
+        return "[0 x i16]";
+    }
+    return "[0 x i8]";
+}
+
+// How a `type` with `pack` or `align` is laid out.
+private LaidOut laid_out(ref Gen g, ref Module module, ref Ty ty) {
+    int item = laid_item(ref g, ref module, ref ty);
+    mut List<int> offsets = new List<int>();
+    mut List<int> members = new List<int>();
+    mut List<String> texts = new List<String>();
+    mut int offset = 0;
+    mut int align = 1;
+    mut int pack = 0;
+    mut int raise = 0;
+    if item >= 0 {
+        ref TypeDecl decl = struct_at(ref module, copy item);
+        pack = copy decl.pack;
+        raise = copy decl.align;
+    }
+    switch by fields_of(ref g, ref module, ref ty) {
+        some fields => {
+            for (int i in 0..(ref fields).len()) {
+                Layout part = layout(ref g, ref module, ref fields[i].ty);
+                int part_align = if pack > 0 && part.align > pack { copy pack; } else { copy part.align; };
+                int start = round_up(copy offset, copy part_align);
+                if start > offset {
+                    int room = start - offset;
+                    (borrow texts).push(format "[{room} x i8]");
+                }
+                (borrow offsets).push(copy start);
+                (borrow members).push((ref texts).len());
+                (borrow texts).push(new String(""));
+                offset = start + part.size;
+                if part_align > align {
+                    align = copy part_align;
+                }
+            }
+        }
+        none => {}
+    }
+    if raise > align {
+        align = copy raise;
+    }
+    int size = round_up(copy offset, copy align);
+    if size > offset {
+        int room = size - offset;
+        (borrow texts).push(format "[{room} x i8]");
+    }
+    return new LaidOut(move offsets, move members, move texts, copy size, copy align);
+}
+
+// Where part `index` of a struct of type `ty` is, for `getelementptr`, `extractvalue`
+// and `insertvalue`: `3`, or `1, 4` in a `type` with `pack` or `align`.
+private String member_path(ref Gen g, ref Module module, ref Ty ty, copy int index) {
+    if laid_item(ref g, ref module, ref ty) >= 0 {
+        LaidOut shape = laid_out(ref g, ref module, ref ty);
+        if index >= 0 && index < (ref shape.members).len() {
+            int member = copy shape.members[index];
+            return format "1, {member}";
+        }
+    }
+    return format "{index}";
+}
+
+// Where each part of a struct of type `ty` starts, in bytes.
+private List<int> part_offsets(ref Gen g, ref Module module, ref Ty ty, ref List<Ty> parts) {
+    if laid_item(ref g, ref module, ref ty) >= 0 {
+        LaidOut shape = laid_out(ref g, ref module, ref ty);
+        return deep shape.offsets;
+    }
+    mut List<int> out = new List<int>();
+    mut int offset = 0;
+    for (int i in 0..(ref parts).len()) {
+        Layout part = layout(ref g, ref module, ref parts[i]);
+        offset = round_up(copy offset, copy part.align);
+        (borrow out).push(copy offset);
+        offset += part.size;
+    }
+    return out;
+}
+
+// The alignment of part `index` of the struct of type `ty` in a place that is aligned
+// to `whole` (0: to what `ty` needs): 0 if the part is where its type needs it, else
+// the alignment it is known to have.
+private int part_align(ref Gen g, ref Module module, ref Ty ty, copy int whole, copy int index) {
+    bool laid = laid_item(ref g, ref module, ref ty) >= 0;
+    if whole == 0 && !laid {
+        return 0;
+    }
+    mut List<Ty> parts = new List<Ty>();
+    switch by parts_of(ref g, ref module, ref ty) {
+        some found => { parts = move found; }
+        none => {}
+    }
+    if index < 0 || index >= (ref parts).len() {
+        return 0;
+    }
+    int base = if whole > 0 { copy whole; } else { layout(ref g, ref module, ref ty).align; };
+    List<int> offsets = part_offsets(ref g, ref module, ref ty, ref parts);
+    int known = lowest_power(copy base, copy offsets[index]);
+    int needed = layout(ref g, ref module, ref parts[index]).align;
+    return if known < needed { known; } else { 0; };
+}
+
+// The alignment of an element of `element` in an array in a place aligned to `whole`,
+// as `part_align` gives it.
+private int element_align(ref Gen g, ref Module module, ref Ty element, copy int whole) {
+    if whole == 0 {
+        return 0;
+    }
+    Layout one = layout(ref g, ref module, ref element);
+    int known = lowest_power(copy whole, copy one.size);
+    return if known < one.align { known; } else { 0; };
+}
+
+// The alignment of a place `offset` bytes after one that is aligned to `base`.
+private int lowest_power(copy int base, copy int offset) {
+    mut int known = copy base;
+    while known > 1 && offset % known != 0 {
+        known = known / 2;
+    }
+    return known;
+}
+
+// The room of an enum for what its variants carry is aligned to 8, or to 16 if one
+// of them carries something that is aligned to 16.
+private int enum_room_align(ref Gen g, ref Module module, ref Ty ty) {
+    mut int most = 8;
+    switch by variants_of(ref g, ref module, ref ty) {
+        some variants => {
+            for (int i in 0..(ref variants).len()) {
+                for (int k in 0..(ref variants[i].payload).len()) {
+                    int part = layout(ref g, ref module, ref variants[i].payload[k]).align;
+                    if part > most {
+                        most = copy part;
+                    }
+                }
+            }
+        }
+        none => {}
+    }
+    return most;
+}
+
+// The LLVM type of that room: `[n x i64]`, or `[n x <2 x i64>]` aligned to 16.
+private String room_ll(ref Gen g, ref Module module, ref Ty ty) {
+    int words = enum_words(ref g, ref module, ref ty);
+    if enum_room_align(ref g, ref module, ref ty) == 16 {
+        int pairs = (words + 1) / 2;
+        return format "[{pairs} x <2 x i64>]";
+    }
+    return format "[{words} x i64]";
 }
 
 // How many 8-byte words the largest variant of an enum needs for what it carries.
@@ -941,8 +1215,10 @@ private String ll(borrow Gen g, ref Module module, ref Ty ty, copy Span span) {
             if prim == Prim::Str {
                 return format "{{ {pointer}, i64 }}";
             }
+            // `float128` and `float256`: their names are kept for later, and no
+            // program uses them.
             str word = prim_word(copy prim);
-            unsupported(borrow g, ref format "the type `{word}`", copy span);
+            (borrow g.diags).push(problem(ref format "`{word}` is a reserved name, not a type a program can use", copy span));
             return new String("double");
         }
         Ty::Named (name, args) => {
@@ -958,7 +1234,7 @@ private String ll(borrow Gen g, ref Module module, ref Ty ty, copy Span span) {
                 return new String("i64");
             }
             if !is_concrete(ref ty) {
-                unsupported(borrow g, ref format "the type `{ty}`, whose generic arguments are not all known: write them out", copy span);
+                (borrow g.diags).push(problem(ref format "the generic arguments of `{ty}` are not all known here: write them out", copy span));
                 return new String("i64");
             }
             define_named(borrow g, ref module, ref ty, copy span);
@@ -1052,6 +1328,29 @@ private String struct_ll(borrow Gen g, ref Module module, ref List<Ty> parts, co
     return format "{{ {inside} }}";
 }
 
+// The LLVM type of a `type` with these fields: a plain struct, or for one with `pack`
+// or `align` a packed struct behind the part that aligns it (see "how a type is laid
+// out").
+private String laid_ll(borrow Gen g, ref Module module, ref Ty ty, ref List<Part> fields, copy Span span) {
+    if laid_item(ref g, ref module, ref ty) < 0 {
+        return struct_ll(borrow g, ref module, ref part_types(ref fields), copy span);
+    }
+    LaidOut shape = laid_out(ref g, ref module, ref ty);
+    mut List<String> texts = new List<String>();
+    mut int next_field = 0;
+    for (int i in 0..(ref shape.parts).len()) {
+        if (ref shape.parts[i]).len() > 0 {
+            (borrow texts).push(deep shape.parts[i]);
+        } else {
+            (borrow texts).push(ll(borrow g, ref module, ref fields[next_field].ty, copy span));
+            next_field += 1;
+        }
+    }
+    String inside = join_texts(ref texts, ", ");
+    str aligner = aligner_ll(copy shape.align);
+    return format "{{ {aligner}, <{{ {inside} }}> }}";
+}
+
 // Writes the definition of a `type` or `enum` instance.
 private void define_named(borrow Gen g, ref Module module, ref Ty ty, copy Span span) {
     String mangled = mangle(ref ty);
@@ -1065,7 +1364,7 @@ private void define_named(borrow Gen g, ref Module module, ref Ty ty, copy Span 
             if (ref fields).len() == 0 {
                 body = new String("{ i8 }");
             } else {
-                body = struct_ll(borrow g, ref module, ref part_types(ref fields), copy span);
+                body = laid_ll(borrow g, ref module, ref ty, ref fields, copy span);
             }
         }
         none => {
@@ -1085,7 +1384,8 @@ private void define_named(borrow Gen g, ref Module module, ref Ty ty, copy Span 
                 String tag_type = tag_ll(ref g, ref module, ref ty);
                 body = format "{{ {tag_type} }}";
             } else {
-                body = format "{{ i32, [{words} x i64] }}";
+                String room = room_ll(ref g, ref module, ref ty);
+                body = format "{{ i32, {room} }}";
             }
         }
     }
@@ -1140,13 +1440,42 @@ private String convert(borrow Gen g, ref str op, ref Ty from, ref Ty to) {
             how = "zext";
         }
     } else if !a.is_float && b.is_float {
-        how = if a.signed { "sitofp"; } else { "uitofp"; };
+        // A whole number written out that is larger than every `int64` is a `uint64`.
+        bool unsigned_literal = is_int_lit(strip(ref from)) && above_int64(ref op);
+        how = if a.signed && !unsigned_literal { "sitofp"; } else { "uitofp"; };
     } else if a.is_float && !b.is_float {
         return float_to_whole(borrow g, ref op, ref from_ll, ref to_ll, 0, copy b.signed);
     } else {
         how = if a.bits > b.bits { "fptrunc"; } else { "fpext"; };
     }
     return def(borrow g, ref format "{how} {from_ll} {op} to {to_ll}");
+}
+
+// Whether a value is a whole number written out in decimal digits that is larger
+// than the largest `int64`, 9223372036854775807.
+private bool above_int64(ref str op) {
+    int count = (ref op).len();
+    if count < 19 || count > 20 {
+        return false;
+    }
+    for (int i in 0..count) {
+        uint8 b = (ref op).byte(copy i);
+        if b < '0' || b > '9' {
+            return false;
+        }
+    }
+    if count == 20 {
+        return true;
+    }
+    str largest = "9223372036854775807";
+    for (int i in 0..count) {
+        uint8 digit = (ref op).byte(copy i);
+        uint8 limit = (ref largest).byte(copy i);
+        if digit != limit {
+            return digit > limit;
+        }
+    }
+    return false;
 }
 
 // How an LLVM intrinsic names a number type: `i32`, `f64`.
@@ -1364,6 +1693,47 @@ private String field(borrow Gen g, ref str ll_type, ref str at, copy int index, 
     return untyped(borrow g, ref found, ref part);
 }
 
+// A pointer to the part at `path` of the struct of type `ll_type` at `at`: `3`, or
+// `1, 4` inside a `type` with `pack` or `align` (see `member_path`).
+private String field_at(borrow Gen g, ref str ll_type, ref str at, ref str path, ref str part) {
+    String from = as_pointer_to(borrow g, ref at, ref ll_type);
+    String pointer = pointer_to(ref g, ref ll_type);
+    // `1, 4` is `i32 1, i32 4` here.
+    mut String indexes = new String("i32 ");
+    for (int i in 0..(ref path).len()) {
+        uint8 b = (ref path).byte(copy i);
+        if b == ',' {
+            (borrow indexes).push_str(", i32");
+        } else {
+            (borrow indexes).push_byte(copy b);
+        }
+    }
+    String found = def(borrow g, ref format "getelementptr {ll_type}, {pointer} {from}, i32 0, {indexes}");
+    return untyped(borrow g, ref found, ref part);
+}
+
+// `load`, for a place that is aligned only to `align`; 0 is the alignment of its type.
+private String load_aligned(borrow Gen g, ref str ll_type, ref str at, copy int align) {
+    if align == 0 {
+        return load(borrow g, ref ll_type, ref at);
+    }
+    String from = as_pointer_to(borrow g, ref at, ref ll_type);
+    String pointer = pointer_to(ref g, ref ll_type);
+    return def(borrow g, ref format "load {ll_type}, {pointer} {from}, align {align}");
+}
+
+// `store`, for a place that is aligned only to `align`; 0 is the alignment of its type.
+private void store_aligned(borrow Gen g, ref str ll_type, ref str value, ref str at, copy int align) {
+    bool aggregate = (ref ll_type).len() > 0 && ((ref ll_type).byte(0) == '%' || (ref ll_type).byte(0) == '[');
+    if align == 0 || (aggregate && value == "zeroinitializer") {
+        store(borrow g, ref ll_type, ref value, ref at);
+        return;
+    }
+    String to = as_pointer_to(borrow g, ref at, ref ll_type);
+    String pointer = pointer_to(ref g, ref ll_type);
+    ins(borrow g, ref format "store {ll_type} {value}, {pointer} {to}, align {align}");
+}
+
 // A pointer to element `index` (an `i64`, as text) of the elements of type `ll_type`
 // that start at `at`.
 private String element(borrow Gen g, ref str ll_type, ref str at, ref str index) {
@@ -1439,6 +1809,18 @@ private String global_pointer(ref Gen g, ref str name, ref str ll_type) {
         return format "@{name}";
     }
     return format "bitcast ({ll_type}* @{name} to i8*)";
+}
+
+// The module-level variable `name` of the program, of type `ll_type`, as a pointer
+// value: a variable of C by its name in C.
+private String variable_pointer(ref Gen g, ref str name, ref str ll_type) {
+    String key = new String(ref name);
+    if (ref g.c_variables).contains(ref key) {
+        String c_name = new String((ref g.c_variables).at(ref key));
+        return global_pointer(ref g, ref c_name, ref ll_type);
+    }
+    String global_symbol = sym(ref name);
+    return global_pointer(ref g, ref format "hkl_g_{global_symbol}", ref ll_type);
 }
 
 private void push_hex_upper(borrow String out, copy int digit) {
@@ -2195,6 +2577,10 @@ private void collect(borrow Gen g, ref Module module) {
             }
             ItemKind::Global decl => {
                 (borrow g.globals).insert(new String(ref decl.name), lower(ref decl.ty, ref no_self, ref nothing_bound));
+                switch by decl.c_name {
+                    some c_name => { (borrow g.c_variables).insert(new String(ref decl.name), new String(ref c_name)); }
+                    none => {}
+                }
             }
             default => {}
         }
@@ -2331,11 +2717,35 @@ private String suffix(borrow Gen g, ref List<String> names, ref TyMap map, copy 
             String mangled = mangle(ref map.types[at]);
             (borrow out).push_str(ref format "__{mangled}");
         } else {
-            unsupported(borrow g, ref format "a call where the generic argument `{name}` does not follow from the arguments: write it out, as in `name::<int>(...)`", copy span);
+            // Not a limit of the code generator: nothing says what the argument is.
+            (borrow g.diags).push(problem(ref format "the generic argument `{name}` of this call does not follow from its arguments or from what its result is wanted as: write it out, as in `name::<int>(...)`", copy span));
             (borrow out).push_str("__unknown");
+            (borrow g.unknown_calls).push(copy span);
         }
     }
     return out;
+}
+
+// Whether a place is inside a call whose generic arguments are not all known, and is
+// not that call itself.
+private bool inside_unknown_call(ref Gen g, ref Span span) {
+    for (int i in 0..(ref g.unknown_calls).len()) {
+        ref Span call = ref g.unknown_calls[i];
+        if span.start >= call.start && span.end <= call.end && (span.start != call.start || span.end != call.end) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether every type of a map is known.
+private bool map_known(ref TyMap map) {
+    for (int i in 0..(ref map.types).len()) {
+        if !is_concrete(ref map.types[i]) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The interface that the compiler means when it calls the function `name` itself,
@@ -3100,6 +3510,15 @@ private type ExternTypes {
     String ret_ll;
     List<String> list;
     bool through;
+    // `list` without what is written after the types (`zeroext`, `byval(...)`), as
+    // the type of the function is written.
+    List<String> bare;
+    // For each parameter: whether it is a struct of C, and how it goes (see cabi.hkl).
+    List<bool> structs;
+    List<CPass> passes;
+    // The result is a struct of C: it comes back in registers, as `ret_ll`, or, with
+    // `through`, it is written where the pointer passed first says (`sret`).
+    bool ret_struct;
 }
 
 // Starts code that runs only if `cond` holds, and returns the label where it ends:
@@ -3229,7 +3648,8 @@ private PartAt part_ptr(borrow Gen g, ref Module module, ref Ty ty, ref str at, 
     Ty part_ty = deep parts[index];
     String whole_ll = ll(borrow g, ref module, ref ty, copy span);
     String part_ll = ll(borrow g, ref module, ref part_ty, copy span);
-    String found_at = field(borrow g, ref whole_ll, ref at, copy index, ref part_ll);
+    String path = member_path(ref g, ref module, ref ty, copy index);
+    String found_at = field_at(borrow g, ref whole_ll, ref at, ref path, ref part_ll);
     return new PartAt(move found_at, move part_ty);
 }
 
@@ -3401,8 +3821,7 @@ private String char_of_number(borrow Gen g, ref Module module, ref str op, ref T
 // A pointer to part `index` of what a variant carries, in the enum value at `at`.
 private String payload_ptr(borrow Gen g, ref Module module, ref Ty ty, ref str at, ref List<Ty> payload, copy int index, copy Span span) {
     String whole_ll = ll(borrow g, ref module, ref ty, copy span);
-    int words = enum_words(ref g, ref module, ref whole(ref ty));
-    String room = field(borrow g, ref whole_ll, ref at, 1, ref format "[{words} x i64]");
+    String room = field(borrow g, ref whole_ll, ref at, 1, ref room_ll(ref g, ref module, ref whole(ref ty)));
     String variant = struct_ll(borrow g, ref module, ref payload, copy span);
     String part_ll = ll(borrow g, ref module, ref payload[index], copy span);
     return field(borrow g, ref variant, ref room, copy index, ref part_ll);
@@ -3671,7 +4090,20 @@ private String deep_fn(borrow Gen g, ref Module module, ref Ty ty, copy Span spa
                         if is_named_ty(ref fields[i].ty) || droppable(ref g, ref module, ref fields[i].ty) {
                             PartAt from = part_ptr(borrow g, ref module, ref ty, ref v, copy i, copy span);
                             PartAt to = part_ptr(borrow g, ref module, ref ty, ref result, copy i, copy span);
-                            glue_copy_part(borrow g, ref module, ref fields[i].ty, ref from.at, ref to.at, ref pt, copy span);
+                            int part_at = part_align(ref g, ref module, ref ty, 0, copy i);
+                            if part_at == 0 {
+                                glue_copy_part(borrow g, ref module, ref fields[i].ty, ref from.at, ref to.at, ref pt, copy span);
+                            } else {
+                                // A field of a packed type that is not where its type needs it
+                                // is copied through slots that are.
+                                String part_ll = ll(borrow g, ref module, ref fields[i].ty, copy span);
+                                String held = load_aligned(borrow g, ref part_ll, ref from.at, copy part_at);
+                                String from_slot = temp(borrow g, ref module, ref held, ref fields[i].ty, copy span);
+                                String to_slot = alloca(borrow g, ref part_ll);
+                                glue_copy_part(borrow g, ref module, ref fields[i].ty, ref from_slot, ref to_slot, ref pt, copy span);
+                                String copied = load(borrow g, ref part_ll, ref to_slot);
+                                store_aligned(borrow g, ref part_ll, ref copied, ref to.at, copy part_at);
+                            }
                         }
                     }
                 }
@@ -3780,6 +4212,19 @@ private void glue_need(borrow Gen g, ref str same_flag, ref str differ) {
 private void glue_eq_part(borrow Gen g, ref Module module, ref Ty ty, copy int index, ref str differ, copy Span span) {
     PartAt x = part_ptr(borrow g, ref module, ref ty, "%a", copy index, copy span);
     PartAt y = part_ptr(borrow g, ref module, ref ty, "%b", copy index, copy span);
+    int part_at = part_align(ref g, ref module, ref ty, 0, copy index);
+    if part_at > 0 {
+        // A field of a packed type that is not where its type needs it is compared
+        // in slots that are.
+        String part_ll = ll(borrow g, ref module, ref x.ty, copy span);
+        String left = load_aligned(borrow g, ref part_ll, ref x.at, copy part_at);
+        String right = load_aligned(borrow g, ref part_ll, ref y.at, copy part_at);
+        String left_slot = temp(borrow g, ref module, ref left, ref x.ty, copy span);
+        String right_slot = temp(borrow g, ref module, ref right, ref x.ty, copy span);
+        String same_in_slots = eq_at(borrow g, ref module, ref left_slot, ref right_slot, ref x.ty, copy span);
+        glue_need(borrow g, ref same_in_slots, ref differ);
+        return;
+    }
     String same_flag = eq_at(borrow g, ref module, ref x.at, ref y.at, ref x.ty, copy span);
     glue_need(borrow g, ref same_flag, ref differ);
 }
@@ -4089,40 +4534,369 @@ private List<Ty> c_types(ref Gen g, ref Module module, ref List<Ty> types) {
 // The result and parameter types of a C function as they are written in a
 // declaration or a call, and whether the result is written through a pointer that
 // is passed first.
-private ExternTypes extern_types(borrow Gen g, ref Module module, ref List<Ty> given_params, ref Ty given_ret, copy Span span) {
+// `report`: say here what cannot be done, once for each function: where it is declared,
+// not at every call.
+private ExternTypes extern_types(borrow Gen g, ref Module module, ref List<Ty> given_params, ref Ty given_ret, copy Span span, copy bool report) {
     String pt = p(ref g);
     // An enum whose variants are numbers goes to C as its number.
     List<Ty> params = c_types(ref g, ref module, ref given_params);
     Ty ret = c_type(ref g, ref module, ref given_ret);
-    mut List<String> list = new List<String>();
+    // A struct of C goes as the convention of C says; it is worked out only where
+    // there is one.
+    mut List<CValue> values = new List<CValue>();
+    mut List<bool> structs = new List<bool>();
+    mut bool any_struct = false;
     for (int i in 0..(ref params).len()) {
-        if is_scalar(ref params[i]) {
+        bool is_struct = is_c_struct(ref g, ref module, ref params[i]);
+        (borrow structs).push(copy is_struct);
+        if is_struct {
+            any_struct = true;
+        }
+        (borrow values).push(c_value(borrow g, ref module, ref params[i], copy span));
+    }
+    bool ret_struct = !no_value(ref ret) && is_c_struct(ref g, ref module, ref ret);
+    CValue result = if ret_struct { c_value(borrow g, ref module, ref ret, copy span); } else { c_plain(false); };
+    mut List<CPass> passes = new List<CPass>();
+    mut CGive given = new CGive(give_plain, new String(""), 0);
+    if any_struct || ret_struct {
+        CPlan plan = c_plan(c_convention(target_system(), target_processor()), ref result, ref values, ref pt);
+        if (ref plan.problem).len() > 0 && report {
+            ref String problem = ref plan.problem;
+            if problem == "the processor is not known" {
+                unsupported(borrow g, "a struct that goes to C or comes from C as a value, for a target that names no processor: the processor decides how C passes a struct, so `--target` names it, as in `x86_64-linux-gnu` or `aarch64-macos`", copy span);
+            } else {
+                unsupported(borrow g, ref format "a struct that goes to C or comes from C as a value: {problem}", copy span);
+            }
+        } else if (ref plan.problem).len() == 0 {
+            passes = deep plan.params;
+            given = deep plan.result;
+        }
+    }
+    mut List<String> list = new List<String>();
+    mut List<String> bare = new List<String>();
+    for (int i in 0..(ref params).len()) {
+        if structs[i] && i < (ref passes).len() {
+            ref CPass pass = ref passes[i];
+            String param_ll = ll(borrow g, ref module, ref params[i], copy span);
+            if pass.how == pass_parts {
+                for (int k in 0..(ref pass.parts).len()) {
+                    ref String part = ref pass.parts[k];
+                    if (ref pass.attribute).len() > 0 {
+                        ref String attribute = ref pass.attribute;
+                        (borrow list).push(format "{part} {attribute}");
+                    } else {
+                        (borrow list).push(new String(ref part));
+                    }
+                    (borrow bare).push(new String(ref part));
+                }
+            } else if pass.how == pass_stack {
+                String typed = pointer_to(ref g, ref param_ll);
+                int align = copy pass.align;
+                (borrow list).push(format "{typed} byval({param_ll}) align {align}");
+                (borrow bare).push(move typed);
+            } else {
+                // A pointer to a copy that the caller makes.
+                (borrow list).push(new String(ref pt));
+                (borrow bare).push(new String(ref pt));
+            }
+        } else if is_scalar(ref params[i]) {
             String param_ll = ll(borrow g, ref module, ref params[i], copy span);
             String wide = glue_widening(ref params[i]);
             if (ref wide).len() == 0 {
-                (borrow list).push(move param_ll);
+                (borrow list).push(new String(ref param_ll));
             } else {
                 (borrow list).push(format "{param_ll} {wide}");
             }
+            (borrow bare).push(move param_ll);
         } else {
             // A function goes to C as a plain function pointer; everything else as
             // a pointer to a copy.
             (borrow list).push(new String(ref pt));
+            (borrow bare).push(new String(ref pt));
         }
     }
     if no_value(ref ret) {
-        return new ExternTypes(new String("void"), move list, false);
+        return new ExternTypes(new String("void"), move list, false, move bare, move structs, move passes, false);
+    }
+    if ret_struct && given.how == give_parts {
+        String parts_ll = new String(ref given.ll);
+        return new ExternTypes(move parts_ll, move list, false, move bare, move structs, move passes, true);
+    }
+    if ret_struct && given.how == give_memory {
+        String ret_ll = ll(borrow g, ref module, ref ret, copy span);
+        String typed = pointer_to(ref g, ref ret_ll);
+        int align = copy given.align;
+        (borrow list).insert(0, format "{typed} sret({ret_ll}) align {align}");
+        (borrow bare).insert(0, move typed);
+        return new ExternTypes(new String("void"), move list, true, move bare, move structs, move passes, true);
     }
     if is_scalar(ref ret) {
         String ret_ll = ll(borrow g, ref module, ref ret, copy span);
         String wide = glue_widening(ref ret);
         if (ref wide).len() == 0 {
-            return new ExternTypes(move ret_ll, move list, false);
+            return new ExternTypes(move ret_ll, move list, false, move bare, move structs, move passes, false);
         }
-        return new ExternTypes(format "{wide} {ret_ll}", move list, false);
+        return new ExternTypes(format "{wide} {ret_ll}", move list, false, move bare, move structs, move passes, false);
     }
     (borrow list).insert(0, new String(ref pt));
-    return new ExternTypes(new String("void"), move list, true);
+    (borrow bare).insert(0, new String(ref pt));
+    return new ExternTypes(new String("void"), move list, true, move bare, move structs, move passes, false);
+}
+
+// The type of the result as the function's type writes it: without `zeroext` or
+// `signext` in front.
+private String bare_ret(ref ExternTypes types) {
+    str text = (ref types.ret_ll).as_str();
+    if (ref text).len() > 8 && (text[0..8] == "zeroext " || text[0..8] == "signext ") {
+        return new String(ref text[8..(ref text).len()]);
+    }
+    return new String(ref text);
+}
+
+// ----- structs of C as values -----
+
+// Whether a value of this type goes to and from C as a struct of C: a `type`. The type
+// checker has made sure that its fields are what C has.
+private bool is_c_struct(ref Gen g, ref Module module, ref Ty ty) {
+    if is_scalar(ref ty) || numbered_item(ref g, ref module, ref ty) >= 0 || is_vector_ty(ref g, ref ty) {
+        return false;
+    }
+    return switch by fields_of(ref g, ref module, ref ty) {
+        some fields => true,
+        none => false,
+    };
+}
+
+// Whether any parameter or the result of a function is a struct of C.
+private bool has_c_struct(ref Gen g, ref Module module, ref List<Ty> params, ref Ty ret) {
+    for (int i in 0..(ref params).len()) {
+        if is_c_struct(ref g, ref module, ref params[i]) {
+            return true;
+        }
+    }
+    return !no_value(ref ret) && is_c_struct(ref g, ref module, ref ret);
+}
+
+// A value as the convention of C needs to know it.
+private CValue c_value(borrow Gen g, ref Module module, ref Ty ty, copy Span span) {
+    if !is_c_struct(ref g, ref module, ref ty) {
+        return c_plain(is_float_num(ref ty));
+    }
+    mut List<CLeaf> leaves = new List<CLeaf>();
+    if !c_leaves(ref g, ref module, ref ty, 0, borrow leaves) {
+        unsupported(borrow g, ref format "`{ty}` as a value of C: it holds something that C has no struct for", copy span);
+    }
+    Layout whole = layout(ref g, ref module, ref ty);
+    return c_struct(new CShape(move leaves, copy whole.size, copy whole.align, natural_align(ref g, ref module, ref ty)));
+}
+
+// The alignment that the fields of a `type` give it, without what `align` asks for:
+// arm64 Linux passes a small struct by that (`pack` still caps it).
+private int natural_align(ref Gen g, ref Module module, ref Ty ty) {
+    int item = laid_item(ref g, ref module, ref ty);
+    if item < 0 {
+        return layout(ref g, ref module, ref ty).align;
+    }
+    int pack = copy struct_at(ref module, copy item).pack;
+    mut int most = 1;
+    switch by fields_of(ref g, ref module, ref ty) {
+        some fields => {
+            for (int i in 0..(ref fields).len()) {
+                mut int one = layout(ref g, ref module, ref fields[i].ty).align;
+                if pack > 0 && one > pack {
+                    one = copy pack;
+                }
+                if one > most {
+                    most = copy one;
+                }
+            }
+        }
+        none => {}
+    }
+    return most;
+}
+
+// Adds the numbers and pointers of a value of C at `at` to `leaves`, in the order of
+// their places. False if it holds something C has no struct for.
+private bool c_leaves(ref Gen g, ref Module module, ref Ty ty, copy int at, borrow List<CLeaf> leaves) {
+    if is_extern_function(ref ty) {
+        (borrow leaves).push(new CLeaf(copy at, 8, leaf_pointer));
+        return true;
+    }
+    if numbered_item(ref g, ref module, ref ty) >= 0 {
+        Ty number = numbered_ty(ref g, ref module, ref ty);
+        return c_leaves(ref g, ref module, ref number, copy at, borrow leaves);
+    }
+    Num n = num(ref ty);
+    if n.is_num {
+        if n.is_float {
+            if n.bits == 16 {
+                return false;
+            }
+            (borrow leaves).push(new CLeaf(copy at, n.bits / 8, leaf_fraction));
+            return true;
+        }
+        // A `bool` takes a byte.
+        int bytes = if n.bits < 8 { 1; } else { n.bits / 8; };
+        (borrow leaves).push(new CLeaf(copy at, copy bytes, leaf_whole));
+        return true;
+    }
+    switch by ty {
+        Ty::Ptr inner => {
+            (borrow leaves).push(new CLeaf(copy at, 8, leaf_pointer));
+            return true;
+        }
+        Ty::Array (inner, length) => {
+            if length == 0 {
+                return false;
+            }
+            Layout one = layout(ref g, ref module, ref inner);
+            for (int k in 0..(length as int)) {
+                if !c_leaves(ref g, ref module, ref inner, at + k * one.size, borrow leaves) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        default => {}
+    }
+    if is_vector_ty(ref g, ref ty) {
+        return false;
+    }
+    switch by fields_of(ref g, ref module, ref ty) {
+        some fields => {
+            if (ref fields).len() == 0 {
+                return false;
+            }
+            List<int> places = if laid_item(ref g, ref module, ref ty) >= 0 { laid_out(ref g, ref module, ref ty).offsets; } else { field_places(ref g, ref module, ref fields); };
+            for (int i in 0..(ref fields).len()) {
+                if !c_leaves(ref g, ref module, ref fields[i].ty, at + places[i], borrow leaves) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        none => {}
+    }
+    return false;
+}
+
+// Where each field of a `type` starts, as `struct_layout` lays them out.
+private List<int> field_places(ref Gen g, ref Module module, ref List<Part> fields) {
+    mut List<int> places = new List<int>();
+    mut int size = 0;
+    for (int i in 0..(ref fields).len()) {
+        Layout part = layout(ref g, ref module, ref fields[i].ty);
+        int place = round_up(copy size, copy part.align);
+        (borrow places).push(copy place);
+        size = place + part.size;
+    }
+    return places;
+}
+
+// A place on the stack for a struct of C on its way in or out of registers: as large
+// as the struct, and at least 16 bytes, since the registers it goes in may hold more
+// than the struct has; aligned as the struct is, and to 8 bytes at least.
+private String c_buffer(borrow Gen g, ref Module module, ref Ty ty) {
+    Layout whole = layout(ref g, ref module, ref ty);
+    mut int size = round_up(copy whole.size, 8);
+    if size < 16 {
+        size = 16;
+    }
+    int align = if whole.align > 8 { copy whole.align; } else { 8; };
+    String id = fresh(borrow g, "slot");
+    String slot = format "%{id}";
+    (borrow g.allocas).push_str(ref format "  {slot} = alloca [{size} x i8], align {align}\n");
+    if g.options.opaque_pointers {
+        return slot;
+    }
+    String plain_id = fresh(borrow g, "slot");
+    String plain = format "%{plain_id}";
+    (borrow g.allocas).push_str(ref format "  {plain} = bitcast [{size} x i8]* {slot} to i8*\n");
+    return plain;
+}
+
+// The place `offset` bytes after `at`.
+private String bytes_after(borrow Gen g, ref str at, copy int offset) {
+    if offset == 0 {
+        return new String(ref at);
+    }
+    String pt = p(ref g);
+    return def(borrow g, ref format "getelementptr i8, {pt} {at}, i64 {offset}");
+}
+
+// The arguments of a call of a C function, made of the values `ops` of the
+// parameters: an enum with numbers as its number, a struct of C as the convention
+// says, a number or a pointer as it is, and anything else as a pointer to a copy. The
+// place for a result written through a pointer is not among them.
+private List<Arg> c_args(borrow Gen g, ref Module module, ref ExternTypes types, ref List<Ty> params, ref List<String> ops, copy Span span) {
+    String pointer = p(ref g);
+    mut List<Arg> args = new List<Arg>();
+    mut int at = if types.through { 1; } else { 0; };
+    for (int i in 0..(ref params).len()) {
+        if i >= (ref ops).len() || at >= (ref types.list).len() {
+            break;
+        }
+        if numbered_item(ref g, ref module, ref params[i]) >= 0 {
+            String enum_type = ll(borrow g, ref module, ref params[i], copy span);
+            ref String op = ref ops[i];
+            String number = def(borrow g, ref format "extractvalue {enum_type} {op}, 0");
+            (borrow args).push(arg(ref types.list[at], ref number));
+            at += 1;
+        } else if i < (ref types.structs).len() && types.structs[i] && i < (ref types.passes).len() {
+            ref CPass pass = ref types.passes[i];
+            String param_ll = ll(borrow g, ref module, ref params[i], copy span);
+            if pass.how == pass_parts {
+                String buffer = c_buffer(borrow g, ref module, ref params[i]);
+                store(borrow g, ref param_ll, ref ops[i], ref buffer);
+                for (int k in 0..(ref pass.parts).len()) {
+                    String from = bytes_after(borrow g, ref buffer, copy pass.offsets[k]);
+                    String value = load(borrow g, ref pass.parts[k], ref from);
+                    (borrow args).push(arg(ref types.list[at], ref value));
+                    at += 1;
+                }
+            } else if pass.how == pass_stack {
+                String held = temp(borrow g, ref module, ref ops[i], ref params[i], copy span);
+                String typed = as_pointer_to(borrow g, ref held, ref param_ll);
+                (borrow args).push(arg(ref types.list[at], ref typed));
+                at += 1;
+            } else {
+                String held = temp(borrow g, ref module, ref ops[i], ref params[i], copy span);
+                (borrow args).push(arg(ref pointer, ref held));
+                at += 1;
+            }
+        } else if is_scalar(ref params[i]) || is_function(ref params[i]) {
+            (borrow args).push(arg(ref types.list[at], ref ops[i]));
+            at += 1;
+        } else {
+            String held = temp(borrow g, ref module, ref ops[i], ref params[i], copy span);
+            (borrow args).push(arg(ref pointer, ref held));
+            at += 1;
+        }
+    }
+    return args;
+}
+
+// Calls a C function, `callee`, with the arguments `args` that `c_args` made, and
+// gives the result as hkl has it.
+private String c_call(borrow Gen g, ref Module module, ref ExternTypes types, ref str callee, move List<Arg> given, ref Ty ret, copy Span span) {
+    mut List<Arg> args = move given;
+    if types.through {
+        String ll_type = ll(borrow g, ref module, ref ret, copy span);
+        String out = alloca(borrow g, ref ll_type);
+        String typed = if types.ret_struct { as_pointer_to(borrow g, ref out, ref ll_type); } else { new String(ref out); };
+        (borrow args).insert(0, arg(ref types.list[0], ref typed));
+        call(borrow g, "void", ref callee, ref args);
+        return load(borrow g, ref ll_type, ref out);
+    }
+    if types.ret_struct {
+        String parts = call(borrow g, ref types.ret_ll, ref callee, ref args);
+        String buffer = c_buffer(borrow g, ref module, ref ret);
+        store(borrow g, ref types.ret_ll, ref parts, ref buffer);
+        String ll_type = ll(borrow g, ref module, ref ret, copy span);
+        return load(borrow g, ref ll_type, ref buffer);
+    }
+    return call(borrow g, ref types.ret_ll, ref callee, ref args);
 }
 
 // Declares a C function, as the declaration in the unit `unit` says. Several units
@@ -4130,7 +4904,7 @@ private ExternTypes extern_types(borrow Gen g, ref Module module, ref List<Ty> g
 private void glue_declare_extern(borrow Gen g, ref Module module, ref FnDecl f, ref str c_name, copy int unit) {
     Ty no_self = Ty::Unknown;
     GenSig sig = signature(ref f, ref no_self, ref no_types());
-    mut ExternTypes types = extern_types(borrow g, ref module, ref sig.params, ref sig.ret, copy f.span);
+    mut ExternTypes types = extern_types(borrow g, ref module, ref sig.params, ref sig.ret, copy f.span, true);
     if f.variadic {
         (borrow types.list).push(new String("..."));
     }
@@ -4138,6 +4912,24 @@ private void glue_declare_extern(borrow Gen g, ref Module module, ref FnDecl f, 
     String joined = join_texts(ref types.list, ", ");
     int first = gen_index(ref g.piece_at, ref c_name);
     int added = add_piece(borrow g, ref c_name, PieceKind::Extern, -1, "", ref format "declare {ret_ll} @{c_name}({joined})\n");
+    g.pieces[added].unit = copy unit;
+    if first >= 0 && first != added {
+        mut int last = copy first;
+        while g.pieces[last].next >= 0 {
+            last = copy g.pieces[last].next;
+        }
+        g.pieces[last].next = copy added;
+    }
+}
+
+// Declares a variable of C, of the LLVM type `ty`. One that a dynamic library has
+// (`dynamic`) is reached on Windows through `__imp_name`, as `__declspec(dllimport)`
+// does: the import library of a DLL has nothing else for it. Elsewhere the dynamic
+// linker finds it by its name.
+private void glue_declare_variable(borrow Gen g, ref str c_name, ref str ty, copy int unit, copy bool imported) {
+    str import_word = if imported && target_windows() { "dllimport "; } else { ""; };
+    int first = gen_index(ref g.piece_at, ref c_name);
+    int added = add_piece(borrow g, ref c_name, PieceKind::Extern, -1, "", ref format "@{c_name} = external {import_word}global {ty}\n");
     g.pieces[added].unit = copy unit;
     if first >= 0 && first != added {
         mut int last = copy first;
@@ -4314,6 +5106,16 @@ private void gen_module(borrow Gen g, ref Module module) {
                 }
                 Ty ty = lower(ref v.ty, ref no_self, ref nothing_bound);
                 String global_ll = ll(borrow g, ref module, ref ty, copy v.span);
+                // A variable of C is declared where it is used; C defines it.
+                switch by v.c_name {
+                    some c_name => {
+                        if mark_emitted(borrow g, ref format "extern {c_name} {unit}") {
+                            glue_declare_variable(borrow g, ref c_name, ref global_ll, copy unit, copy v.c_dynamic);
+                        }
+                        continue;
+                    }
+                    none => {}
+                }
                 String global_symbol = sym(ref v.name);
                 // A `mut` one exists once for every task.
                 int at = add_piece(borrow g, ref format "hkl_g_{global_symbol}", PieceKind::Global, copy unit, ref global_ll, "");
@@ -4373,7 +5175,9 @@ private void gen_module(borrow Gen g, ref Module module) {
             }
         }
         if !fits {
-            unsupported(borrow g, "this `main`: it takes no parameters, or the arguments of the program as `copy str[] args`", copy main_decl.span);
+            // What `main` may take is a rule of the language, not a limit of the code
+            // generator.
+            (borrow g.diags).push(problem("`main` takes no parameters, or the arguments of the program as `copy str[] args`", copy main_decl.span));
         } else {
             switch by ret {
                 Ty::Errorable (value, wrong) => {
@@ -4413,7 +5217,7 @@ private void gen_module(borrow Gen g, ref Module module) {
                         String converted = convert(borrow g, ref code, ref ret, ref int32_ty);
                         ret_ins(borrow g, ref format "i32 {converted}");
                     } else {
-                        unsupported(borrow g, ref format "a `main` function that returns `{ret}`", copy main_decl.span);
+                        (borrow g.diags).push(problem(ref format "`main` hands back nothing, a number (the exit code) or a `T!`, not a `{ret}`", copy main_decl.span));
                     }
                 }
             }
@@ -4462,7 +5266,8 @@ private void glue_globals(borrow Gen g, ref Module module) {
         int unit = copy g.item_units[i];
         switch by module.items[i].kind {
             ItemKind::Global v => {
-                if v.constant {
+                // C gives a variable of C its value, and it owns nothing.
+                if v.constant || is_c_variable(ref v) {
                     continue;
                 }
                 g.self_ty = Ty::Unknown;
@@ -4532,6 +5337,120 @@ private String glue_export(ref Gen g, ref str name, ref str callee, ref str head
         (borrow out).push_str(ref format "  %result = call {ret_ll} @{callee}({params})\n  call void @hkl_f_hkl_library_leave()\n  ret {ret_ll} %result\n}}\n\n");
     }
     return out;
+}
+
+// The function that C calls for a function of hkl that takes or gives a struct of C.
+private type CEntry {
+    // Its name, without the `@`.
+    String name;
+    // Its result as its first line writes it, and as a `ret` writes it.
+    String head_ret;
+    String ret;
+    // Its parameters with their names, as its first line writes them, and their types
+    // alone.
+    String params;
+    List<String> bare;
+}
+
+// Writes the function that C calls instead of the function `c` of hkl, which takes or
+// gives a struct of C: it takes the parameters as the convention of C passes them,
+// puts each struct together, calls `c`, and gives the result back as C expects it.
+// Named `{c}.from_c`, in the unit of `c`.
+private CEntry glue_c_entry(borrow Gen g, ref Module module, ref str c, ref GenSig sig, copy int home, copy Span span) {
+    String name = format "{c}.from_c";
+    ExternTypes types = extern_types(borrow g, ref module, ref sig.params, ref sig.ret, copy span, true);
+    String ret_bare = bare_ret(ref types);
+    FnState saved = enter_fn(borrow g, deep sig.ret);
+    g.fn_name = new String(ref name);
+    g.cur_home = copy home;
+    mut List<String> heads = new List<String>();
+    mut int at = 0;
+    mut String out = new String("");
+    if types.through {
+        String id = fresh(borrow g, "arg");
+        out = format "%{id}";
+        ref String first = ref types.list[0];
+        (borrow heads).push(format "{first} {out}");
+        at = 1;
+    }
+    mut List<Arg> args = new List<Arg>();
+    for (int i in 0..(ref sig.params).len()) {
+        ref Ty param = ref sig.params[i];
+        String param_ll = ll(borrow g, ref module, ref param, copy span);
+        if at >= (ref types.list).len() {
+            break;
+        }
+        if numbered_item(ref g, ref module, ref param) >= 0 {
+            // An enum whose variants are numbers comes as its number.
+            String id = fresh(borrow g, "arg");
+            String number = format "%{id}";
+            ref String c_ll = ref types.list[at];
+            (borrow heads).push(format "{c_ll} {number}");
+            String number_ll = tag_ll(ref g, ref module, ref param);
+            String made = def(borrow g, ref format "insertvalue {param_ll} zeroinitializer, {number_ll} {number}, 0");
+            (borrow args).push(arg(ref param_ll, ref made));
+            at += 1;
+        } else if i < (ref types.structs).len() && types.structs[i] && i < (ref types.passes).len() {
+            ref CPass pass = ref types.passes[i];
+            if pass.how == pass_parts {
+                String buffer = c_buffer(borrow g, ref module, ref param);
+                for (int k in 0..(ref pass.parts).len()) {
+                    String id = fresh(borrow g, "arg");
+                    String part_name = format "%{id}";
+                    ref String c_ll = ref types.list[at];
+                    (borrow heads).push(format "{c_ll} {part_name}");
+                    String to = bytes_after(borrow g, ref buffer, copy pass.offsets[k]);
+                    store(borrow g, ref pass.parts[k], ref part_name, ref to);
+                    at += 1;
+                }
+                String value = load(borrow g, ref param_ll, ref buffer);
+                (borrow args).push(arg(ref param_ll, ref value));
+            } else {
+                // A pointer: to a copy that the caller made, or to the copy on the
+                // stack (`byval`).
+                String id = fresh(borrow g, "arg");
+                String given = format "%{id}";
+                ref String c_ll = ref types.list[at];
+                (borrow heads).push(format "{c_ll} {given}");
+                String plain_at = if pass.how == pass_stack { untyped(borrow g, ref given, ref param_ll); } else { new String(ref given); };
+                String value = load(borrow g, ref param_ll, ref plain_at);
+                (borrow args).push(arg(ref param_ll, ref value));
+                at += 1;
+            }
+        } else {
+            String id = fresh(borrow g, "arg");
+            String given = format "%{id}";
+            ref String c_ll = ref types.list[at];
+            (borrow heads).push(format "{c_ll} {given}");
+            (borrow args).push(arg(ref param_ll, ref given));
+            at += 1;
+        }
+    }
+    String hkl_ret = ll(borrow g, ref module, ref sig.ret, copy span);
+    String result = call(borrow g, ref hkl_ret, ref format "@{c}", ref args);
+    if types.through {
+        String plain_out = untyped(borrow g, ref out, ref hkl_ret);
+        store(borrow g, ref hkl_ret, ref result, ref plain_out);
+        ret_ins(borrow g, "void");
+    } else if types.ret_struct {
+        String buffer = c_buffer(borrow g, ref module, ref sig.ret);
+        store(borrow g, ref hkl_ret, ref result, ref buffer);
+        String parts = load(borrow g, ref ret_bare, ref buffer);
+        ret_ins(borrow g, ref format "{ret_bare} {parts}");
+    } else if ret_bare == "void" {
+        ret_ins(borrow g, "void");
+    } else if numbered_item(ref g, ref module, ref sig.ret) >= 0 {
+        String number = def(borrow g, ref format "extractvalue {hkl_ret} {result}, 0");
+        ret_ins(borrow g, ref format "{ret_bare} {number}");
+    } else {
+        ret_ins(borrow g, ref format "{ret_bare} {result}");
+    }
+    String params = join_texts(ref heads, ", ");
+    String head_ret = new String(ref types.ret_ll);
+    String head = format "define internal {head_ret} @{name}({params})";
+    String text = leave_fn(borrow g, move saved, ref head, ref ret_bare);
+    add_function(borrow g, ref name, copy home, ref head, ref text);
+    return new CEntry(move name, move head_ret, move ret_bare, move params, deep types.bare);
 }
 
 // How a library starts and ends. There is no `main`: the first call of an export
@@ -4609,6 +5528,10 @@ private int instance_home(ref Gen g, ref Module module, ref Instance instance) {
 
 // Writes one function or method, for the types it is used with.
 private void glue_function(borrow Gen g, ref Module module, ref Instance instance) {
+    if (ref g.unknown_calls).len() > 0 && !map_known(ref instance.map) {
+        return;
+    }
+    fill_types(borrow g.later, ref module, copy instance.item, borrow g.info, false);
     ref FnDecl f = gen_fn_at(ref module, copy instance.item, copy instance.index);
     switch by f.body {
         some body => {
@@ -4690,23 +5613,38 @@ private void glue_function(borrow Gen g, ref Module module, ref Instance instanc
             // export's name and sets the library up first.
             String export_key = new String(ref f.name);
             bool exported = f.c_callable && g.options.library > 0 && (ref g.options.exports).contains(ref export_key);
+            // C reaches the function itself, or, when it takes or gives a struct of C,
+            // a function of its own that takes and gives the structs as C passes them.
+            mut String entry = new String(ref c);
+            mut String entry_head_ret = new String(ref head_ret);
+            mut String entry_ret = new String(ref ret_ll);
+            mut String entry_params = new String(ref joined);
+            mut List<String> plain = new List<String>();
+            if f.c_callable && has_c_struct(ref g, ref module, ref sig.params, ref sig.ret) {
+                CEntry made = glue_c_entry(borrow g, ref module, ref c, ref sig, copy home, copy f.span);
+                entry = deep made.name;
+                entry_head_ret = deep made.head_ret;
+                entry_ret = deep made.ret;
+                entry_params = deep made.params;
+                plain = deep made.bare;
+            } else if f.c_callable {
+                for (int i in 0..(ref sig.params).len()) {
+                    (borrow plain).push(ll(borrow g, ref module, ref sig.params[i], copy f.span));
+                }
+            }
             if exported {
                 String export_name = new String((ref g.options.exports).at(ref export_key));
-                (borrow text).push_str(ref glue_export(ref g, ref export_name, ref c, ref head_ret, ref ret_ll, ref joined));
+                (borrow text).push_str(ref glue_export(ref g, ref export_name, ref entry, ref entry_head_ret, ref entry_ret, ref entry_params));
             }
             if f.c_callable && !exported {
                 switch by f.c_name {
                     some c_name => {
-                        mut List<String> plain = new List<String>();
-                        for (int i in 0..(ref sig.params).len()) {
-                            (borrow plain).push(ll(borrow g, ref module, ref sig.params[i], copy f.span));
-                        }
-                        String type_text = fn_ll(ref ret_ll, ref plain);
+                        String type_text = fn_ll(ref entry_ret, ref plain);
                         String target = if g.options.opaque_pointers { new String("ptr"); } else { format "{type_text}*"; };
                         // Inside a library the name is for its own C code, not for
                         // the programs that use the library.
                         str linkage = if g.options.library > 0 { "hidden "; } else { ""; };
-                        (borrow text).push_str(ref format "@{c_name} = {linkage}alias {type_text}, {target} @{c}\n\n");
+                        (borrow text).push_str(ref format "@{c_name} = {linkage}alias {type_text}, {target} @{entry}\n\n");
                     }
                     none => {}
                 }
@@ -4840,13 +5778,18 @@ private String operand(borrow Gen g, ref Module module, ref Val value, copy Span
         return new String(ref value.op);
     }
     String ll_type = ll(borrow g, ref module, ref value.ty, copy span);
-    return load(borrow g, ref ll_type, ref value.op);
+    return load_aligned(borrow g, ref ll_type, ref value.op, copy value.align);
 }
 
 // A pointer to the value: where it is, or a new slot that holds it.
 private String address(borrow Gen g, ref Module module, ref Val value, copy Span span) {
-    if value.mem {
+    if value.mem && value.align == 0 {
         return new String(ref value.op);
+    }
+    if value.mem {
+        // A part of a packed type that may not be where its type needs it: a copy.
+        String loaded = operand(borrow g, ref module, ref value, copy span);
+        return temp(borrow g, ref module, ref loaded, ref value.ty, copy span);
     }
     return temp(borrow g, ref module, ref value.op, ref value.ty, copy span);
 }
@@ -4863,7 +5806,9 @@ private String temp(borrow Gen g, ref Module module, ref str op, ref Ty ty, copy
 private Val part(borrow Gen g, ref Module module, ref Val value, copy int index, copy Span span) {
     if value.mem {
         PartAt found = part_ptr(borrow g, ref module, ref value.ty, ref value.op, copy index, copy span);
-        return val(ref found.at, deep found.ty, true, copy value.lvalue);
+        mut Val made = val(ref found.at, deep found.ty, true, copy value.lvalue);
+        made.align = part_align(ref g, ref module, ref value.ty, copy value.align, copy index);
+        return made;
     }
     mut bool known = false;
     mut Ty part_ty = Ty::Unknown;
@@ -4883,7 +5828,8 @@ private Val part(borrow Gen g, ref Module module, ref Val value, copy int index,
     }
     String ll_type = ll(borrow g, ref module, ref value.ty, copy span);
     ref String op = ref value.op;
-    String made = def(borrow g, ref format "extractvalue {ll_type} {op}, {index}");
+    String path = member_path(ref g, ref module, ref value.ty, copy index);
+    String made = def(borrow g, ref format "extractvalue {ll_type} {op}, {path}");
     return immediate(ref made, move part_ty);
 }
 
@@ -5384,6 +6330,13 @@ private int stmt_platform_test(ref Gen g, ref Expr cond) {
 }
 
 private void stmt_switch(borrow Gen g, ref Module module, ref Expr subject, ref List<Arm> arms, ref Dest dest) {
+    switch by subject.kind {
+        ExprKind::Tuple items => {
+            stmt_switch_parts(borrow g, ref module, ref items, ref arms, ref dest);
+            return;
+        }
+        default => {}
+    }
     Val subject_val = gen_expr(borrow g, ref module, ref subject, true);
     mut Ty subject_ty = stripped(ref subject_val.ty);
     // Arms that name a type ask what is behind a value of an interface: the value
@@ -5460,29 +6413,113 @@ private void stmt_switch(borrow Gen g, ref Module module, ref Expr subject, ref 
         stmt_pattern(borrow g, ref module, ref arm.pattern, ref handle, ref subject_ty, ref next, borrow names);
         open_scope(borrow g);
         for (int n in 0..(ref names).len()) {
-            ref StmtName named_at = ref names[n];
-            if naming != Naming::Own {
-                // The name is a reference to the value inside the subject, which
-                // keeps owning it.
-                Ty ty = if naming == Naming::Change { ty_borrow(ref named_at.ty); } else { ty_ref(ref named_at.ty); };
-                String slot = temp(borrow g, ref module, ref named_at.source, ref ty, copy arm.pattern.span);
-                dbg_variable(borrow g, ref module, ref named_at.name, ref slot, ref ty, copy arm.pattern.span);
-                declare_local(borrow g, gen_local(ref named_at.name, ref slot, move ty, ""));
-                continue;
-            }
-            String ll_type = ll(borrow g, ref module, ref named_at.ty, copy arm.pattern.span);
-            String seen = load(borrow g, ref ll_type, ref named_at.source);
-            String slot = temp(borrow g, ref module, ref seen, ref named_at.ty, copy arm.pattern.span);
-            dbg_variable(borrow g, ref module, ref named_at.name, ref slot, ref named_at.ty, copy arm.pattern.span);
-            // The subject was handed over: the name owns the value.
-            mut String alive = new String("");
-            if droppable(ref g, ref module, ref named_at.ty) {
-                alive = flag(borrow g, true);
-            }
-            declare_local(borrow g, gen_local(ref named_at.name, ref slot, deep named_at.ty, ref alive));
+            stmt_declare_name(borrow g, ref module, ref names[n], copy naming, copy arm.pattern.span);
         }
         if naming == Naming::Own {
             stmt_release_rest(borrow g, ref module, ref arm.pattern, ref handle, ref subject_ty);
+        }
+        into(borrow g, ref module, ref arm.body, ref dest);
+        close_scope(borrow g, ref module);
+        br(borrow g, ref end);
+        start(borrow g, ref next);
+    }
+    start(borrow g, ref end);
+}
+
+// Declares a name of an arm. Unless the value was handed over to the `switch by`,
+// the name is a reference to the value inside the subject, which keeps owning it.
+private void stmt_declare_name(borrow Gen g, ref Module module, ref StmtName named_at, copy Naming naming, copy Span span) {
+    if naming != Naming::Own {
+        Ty ty = if naming == Naming::Change { ty_borrow(ref named_at.ty); } else { ty_ref(ref named_at.ty); };
+        String slot = temp(borrow g, ref module, ref named_at.source, ref ty, copy span);
+        dbg_variable(borrow g, ref module, ref named_at.name, ref slot, ref ty, copy span);
+        declare_local(borrow g, gen_local(ref named_at.name, ref slot, move ty, ""));
+        return;
+    }
+    String ll_type = ll(borrow g, ref module, ref named_at.ty, copy span);
+    String seen = load(borrow g, ref ll_type, ref named_at.source);
+    String slot = temp(borrow g, ref module, ref seen, ref named_at.ty, copy span);
+    dbg_variable(borrow g, ref module, ref named_at.name, ref slot, ref named_at.ty, copy span);
+    // The subject was handed over: the name owns the value.
+    mut String alive = new String("");
+    if droppable(ref g, ref module, ref named_at.ty) {
+        alive = flag(borrow g, true);
+    }
+    declare_local(borrow g, gen_local(ref named_at.name, ref slot, deep named_at.ty, ref alive));
+}
+
+// `switch by (a, borrow b)`: the tuple is not made. Each part is looked at where it
+// is, through a pointer, as the value of a `switch by` of its own would be, and the
+// names in its patterns have what they name as that part is given.
+private void stmt_switch_parts(borrow Gen g, ref Module module, ref List<Expr> items, ref List<Arm> arms, ref Dest dest) {
+    mut List<String> handles = new List<String>();
+    mut List<Ty> types = new List<Ty>();
+    mut List<Naming> namings = new List<Naming>();
+    for (int i in 0..(ref items).len()) {
+        Val part_val = gen_expr(borrow g, ref module, ref items[i], true);
+        Ty part_ty = stripped(ref part_val.ty);
+        Ty handle_ty = ty_ref(ref part_ty);
+        String handle = coerce(borrow g, ref module, move part_val, ref handle_ty, copy items[i].span);
+        Naming naming = stmt_naming(ref g, copy items[i].span);
+        if naming == Naming::Own && is_owned(ref g, ref handle) {
+            String handed = owned_flag(ref g, ref handle);
+            store(borrow g, "i1", "false", ref handed);
+        }
+        (borrow handles).push(move handle);
+        (borrow types).push(move part_ty);
+        (borrow namings).push(copy naming);
+    }
+    // Arms are tried in the order they are written; the one that takes everything
+    // else goes last.
+    mut List<int> ordered = new List<int>();
+    for (int i in 0..(ref arms).len()) {
+        if !stmt_takes_rest(ref arms[i]) {
+            (borrow ordered).push(copy i);
+        }
+    }
+    for (int i in 0..(ref arms).len()) {
+        if stmt_takes_rest(ref arms[i]) {
+            (borrow ordered).push(copy i);
+        }
+    }
+    String end = fresh(borrow g, "end");
+    for (int k in 0..(ref ordered).len()) {
+        ref Arm arm = ref arms[ordered[k]];
+        String next = fresh(borrow g, "arm");
+        mut List<StmtName> names = new List<StmtName>();
+        mut List<Naming> name_namings = new List<Naming>();
+        mut bool by_parts = false;
+        switch by arm.pattern.kind {
+            PatternKind::Tuple parts => {
+                if (ref parts).len() == (ref handles).len() {
+                    by_parts = true;
+                    for (int i in 0..(ref parts).len()) {
+                        stmt_pattern(borrow g, ref module, ref parts[i], ref handles[i], ref types[i], ref next, borrow names);
+                        while (ref name_namings).len() < (ref names).len() {
+                            (borrow name_namings).push(copy namings[i]);
+                        }
+                    }
+                }
+            }
+            default => {}
+        }
+        open_scope(borrow g);
+        for (int n in 0..(ref names).len()) {
+            stmt_declare_name(borrow g, ref module, ref names[n], copy name_namings[n], copy arm.pattern.span);
+        }
+        // A part that was handed over gives the arm what no name takes, to release.
+        for (int i in 0..(ref handles).len()) {
+            if namings[i] != Naming::Own {
+                continue;
+            }
+            if by_parts {
+                switch by arm.pattern.kind {
+                    PatternKind::Tuple parts => { stmt_release_rest(borrow g, ref module, ref parts[i], ref handles[i], ref types[i]); }
+                    default => {}
+                }
+            } else {
+                stmt_release_at(borrow g, ref module, ref handles[i], ref types[i], copy arm.pattern.span);
+            }
         }
         into(borrow g, ref module, ref arm.body, ref dest);
         close_scope(borrow g, ref module);
@@ -5527,6 +6564,12 @@ private void stmt_release_rest(borrow Gen g, ref Module module, ref Pattern patt
         }
         PatternKind::Default => { stmt_release_at(borrow g, ref module, ref at, ref ty, copy span); }
         PatternKind::Literal literal => { stmt_release_at(borrow g, ref module, ref at, ref ty, copy span); }
+        PatternKind::Tuple parts => {
+            for (int k in 0..(ref parts).len()) {
+                PartAt found = part_ptr(borrow g, ref module, ref ty, ref at, copy k, copy span);
+                stmt_release_rest(borrow g, ref module, ref parts[k], ref found.at, ref found.ty);
+            }
+        }
         PatternKind::Variant (path, parts) => {
             // A value behind a `heap<T>` is taken out of its allocation, which goes.
             mut String inner_at = new String(ref at);
@@ -5602,6 +6645,12 @@ private void stmt_need(borrow Gen g, ref str holds, ref str miss) {
 private void stmt_pattern(borrow Gen g, ref Module module, ref Pattern pattern, ref str at, ref Ty ty, ref str miss, borrow List<StmtName> names) {
     switch by pattern.kind {
         PatternKind::Default => {}
+        PatternKind::Tuple parts => {
+            for (int k in 0..(ref parts).len()) {
+                PartAt found = part_ptr(borrow g, ref module, ref ty, ref at, copy k, copy pattern.span);
+                stmt_pattern(borrow g, ref module, ref parts[k], ref found.at, ref found.ty, ref miss, borrow names);
+            }
+        }
         PatternKind::Binding name => {
             if !(ref name).equals("_") {
                 (borrow names).push(new StmtName(new String(ref name), deep ty, new String(ref at)));
@@ -5861,7 +6910,10 @@ private String coerce(borrow Gen g, ref Module module, move Val value, ref Ty to
             if stmt_is_errorable(ref held.ty) {
                 return operand(borrow g, ref module, ref held, copy span);
             }
-            if !no_value(ref value_ty) && assignable(ref value_ty, ref held.ty) {
+            // A value of the error type itself is the error, also where it would fit
+            // the value by widening: `int!int32` takes an `int32` as its error.
+            bool is_error = held.ty == *wrong && held.ty != *value_ty;
+            if !no_value(ref value_ty) && assignable(ref value_ty, ref held.ty) && !is_error {
                 String op = coerce(borrow g, ref module, move held, ref value_ty, copy span);
                 String value_ll = ll(borrow g, ref module, ref value_ty, copy span);
                 String good = def(borrow g, ref format "insertvalue {ll_type} zeroinitializer, i1 true, 0");
@@ -5879,7 +6931,13 @@ private String coerce(borrow Gen g, ref Module module, move Val value, ref Ty to
                 Ty::Array (element_ty, length) => {
                     String ll_type = ll(borrow g, ref module, ref to, copy span);
                     String pointer = p(ref g);
-                    String source = address(borrow g, ref module, ref held, copy span);
+                    mut String source = new String("");
+                    if numbers_differ(ref held.ty, ref inner) {
+                        Val numbers = numbers_place(borrow g, ref module, deep held, ref inner, copy span);
+                        source = new String(ref numbers.op);
+                    } else {
+                        source = address(borrow g, ref module, ref held, copy span);
+                    }
                     String view = def(borrow g, ref format "insertvalue {ll_type} zeroinitializer, {pointer} {source}, 0");
                     uint64 count = copy length;
                     return def(borrow g, ref format "insertvalue {ll_type} {view}, i64 {count}, 1");
@@ -5892,11 +6950,176 @@ private String coerce(borrow Gen g, ref Module module, move Val value, ref Ty to
     }
     Val held = deref(borrow g, ref module, move current);
     String op = operand(borrow g, ref module, ref held, copy span);
+    Ty wanted_element = numbers_element(ref to);
+    if numbers_differ(ref held.ty, ref wanted_element) {
+        return numbers_as(borrow g, ref module, ref op, ref held.ty, ref wanted_element, copy span);
+    }
+    if tuple_numbers_differ(ref held.ty, ref to) {
+        return tuple_numbers_as(borrow g, ref module, ref op, ref held.ty, ref to, copy span);
+    }
     return convert(borrow g, ref op, ref held.ty, ref to);
+}
+
+// The type of the elements of an array or a slice, if they are numbers or tuples;
+// else `Ty::Unknown`.
+private Ty numbers_element(ref Ty ty) {
+    switch by strip(ref ty) {
+        Ty::Array (element, length) => {
+            if is_number(ref element) || is_tuple_ty(ref element) {
+                return same(ref element);
+            }
+        }
+        Ty::Slice element => {
+            if is_number(ref element) || is_tuple_ty(ref element) {
+                return same(ref element);
+            }
+        }
+        default => {}
+    }
+    return Ty::Unknown;
+}
+
+private bool is_tuple_ty(ref Ty ty) {
+    return switch by ty {
+        Ty::Tuple parts => true,
+        default => false,
+    };
+}
+
+// Whether `ty` is an array of numbers of another type than `element`. That is an
+// array of numbers written out whose type was decided after it was worked out, as
+// `List<uint8> b = List::of([7, 8]);` or `push_bytes(ref [99, 100])`: each number
+// takes the type it is wanted as. Arrays of numbers of two types meet nowhere else.
+private bool numbers_differ(ref Ty ty, ref Ty element) {
+    if is_tuple_ty(ref element) {
+        switch by strip(ref ty) {
+            Ty::Array (inner, length) => { return tuple_numbers_differ(ref inner, ref element); }
+            default => {}
+        }
+        return false;
+    }
+    if !is_number(ref element) {
+        return false;
+    }
+    switch by strip(ref ty) {
+        Ty::Array (inner, length) => { return is_number(ref inner) && same(ref inner) != element; }
+        default => {}
+    }
+    return false;
+}
+
+// The array of numbers `op` of type `from` as an array of `element`s.
+private String numbers_as(borrow Gen g, ref Module module, ref str op, ref Ty from, ref Ty element, copy Span span) {
+    mut Ty element_from = Ty::Unknown;
+    mut uint64 count = 0;
+    switch by strip(ref from) {
+        Ty::Array (inner, length) => {
+            element_from = same(ref inner);
+            count = copy length;
+        }
+        default => {}
+    }
+    Ty to = Ty::Array(heap deep element, copy count);
+    String from_ll = ll(borrow g, ref module, strip(ref from), copy span);
+    String to_ll = ll(borrow g, ref module, ref to, copy span);
+    String element_ll = ll(borrow g, ref module, ref element, copy span);
+    mut String out = new String("zeroinitializer");
+    for (uint64 k in 0..count) {
+        String number = def(borrow g, ref format "extractvalue {from_ll} {op}, {k}");
+        String converted = if is_tuple_ty(ref element) { tuple_numbers_as(borrow g, ref module, ref number, ref element_from, ref element, copy span); } else { convert(borrow g, ref number, ref element_from, ref element); };
+        String next = def(borrow g, ref format "insertvalue {to_ll} {out}, {element_ll} {converted}, {k}");
+        out = move next;
+    }
+    return out;
+}
+
+// An array of numbers written out as a place that holds it with numbers of another
+// type: see `numbers_differ`.
+private Val numbers_place(borrow Gen g, ref Module module, move Val value, ref Ty element, copy Span span) {
+    Val held = deref(borrow g, ref module, move value);
+    String op = operand(borrow g, ref module, ref held, copy span);
+    String converted = numbers_as(borrow g, ref module, ref op, ref held.ty, ref element, copy span);
+    mut uint64 count = 0;
+    switch by strip(ref held.ty) {
+        Ty::Array (inner, length) => { count = copy length; }
+        default => {}
+    }
+    Ty made = Ty::Array(heap deep element, copy count);
+    String slot = temp(borrow g, ref module, ref converted, ref made, copy span);
+    return place(ref slot, move made);
+}
+
+// Whether a tuple of type `from` has numbers where `to` has numbers of another type,
+// also in a tuple or an array of numbers inside it. That is a tuple written out in an
+// array written out, `(uint8, Plain)[2] pairs = [(1, new Plain(2)), (3, new Plain(4))];`:
+// the array takes the type it is wanted as, and each tuple in it keeps the types of
+// its literals until it is stored. Tuples of numbers of two types meet nowhere else.
+private bool tuple_numbers_differ(ref Ty from, ref Ty to) {
+    switch by strip(ref from) {
+        Ty::Tuple parts => {
+            switch by strip(ref to) {
+                Ty::Tuple wanted => {
+                    if (ref parts).len() != (ref wanted).len() {
+                        return false;
+                    }
+                    for (int i in 0..(ref parts).len()) {
+                        if is_number(ref parts[i]) && is_number(ref wanted[i]) && same(ref parts[i]) != same(ref wanted[i]) {
+                            return true;
+                        }
+                        Ty element = numbers_element(ref wanted[i]);
+                        if tuple_numbers_differ(ref parts[i], ref wanted[i]) || numbers_differ(ref parts[i], ref element) {
+                            return true;
+                        }
+                    }
+                }
+                default => {}
+            }
+        }
+        default => {}
+    }
+    return false;
+}
+
+// The tuple `op` of type `from` as a `to`, part by part: see `tuple_numbers_differ`.
+private String tuple_numbers_as(borrow Gen g, ref Module module, ref str op, ref Ty from, ref Ty to, copy Span span) {
+    List<Ty> parts = switch by strip(ref from) {
+        Ty::Tuple found => deep found,
+        default => new List<Ty>(),
+    };
+    List<Ty> wanted = switch by strip(ref to) {
+        Ty::Tuple found => deep found,
+        default => new List<Ty>(),
+    };
+    String from_ll = ll(borrow g, ref module, strip(ref from), copy span);
+    String to_ll = ll(borrow g, ref module, strip(ref to), copy span);
+    mut String out = new String("zeroinitializer");
+    for (int i in 0..(ref parts).len()) {
+        String part = def(borrow g, ref format "extractvalue {from_ll} {op}, {i}");
+        Ty element = numbers_element(ref wanted[i]);
+        mut String converted = new String("");
+        if tuple_numbers_differ(ref parts[i], ref wanted[i]) {
+            converted = tuple_numbers_as(borrow g, ref module, ref part, ref parts[i], ref wanted[i], copy span);
+        } else if numbers_differ(ref parts[i], ref element) {
+            converted = numbers_as(borrow g, ref module, ref part, ref parts[i], ref element, copy span);
+        } else {
+            converted = convert(borrow g, ref part, ref parts[i], ref wanted[i]);
+        }
+        String part_ll = ll(borrow g, ref module, ref wanted[i], copy span);
+        String next = def(borrow g, ref format "insertvalue {to_ll} {out}, {part_ll} {converted}, {i}");
+        out = move next;
+    }
+    return out;
 }
 
 // `coerce` to a `ref` or `borrow` of `inner`.
 private String stmt_coerce_ref(borrow Gen g, ref Module module, move Val value, ref Ty inner, copy Span span) {
+    // `ref [99, 100]` for a `ref uint8[]`: the numbers take the type they are wanted
+    // as, in an array of their own.
+    Ty wanted_element = numbers_element(ref inner);
+    if numbers_differ(stripped(ref value.ty), ref wanted_element) {
+        Val numbers = numbers_place(borrow g, ref module, move value, ref wanted_element, copy span);
+        return stmt_coerce_ref(borrow g, ref module, move numbers, ref inner, copy span);
+    }
     // A reference to a `String` used as a reference to its text: the view
     // gets a slot of its own.
     Ty text = str_ty();
@@ -5932,7 +7155,10 @@ private String stmt_coerce_ref(borrow Gen g, ref Module module, move Val value, 
     bool wraps_result = stmt_is_errorable(strip(ref inner)) && !stmt_is_errorable(ref current.ty);
     // An array passed as a slice is converted, not pointed at.
     bool wraps = wraps_option || wraps_result || (stmt_is_slice(strip(ref inner)) && stmt_is_array(ref current.ty));
-    if current.lvalue && current.mem && !wraps {
+    // A part of a packed type that may not be where its type needs it is copied into
+    // a slot first; the checker lets no `ref` or `borrow` that is written out point
+    // at it, so this is only a value that is looked at.
+    if current.lvalue && current.mem && !wraps && current.align == 0 {
         return new String(ref current.op);
     }
     // A temporary needs a slot before its address can be taken.
@@ -5948,6 +7174,12 @@ private String stmt_coerce_ref(borrow Gen g, ref Module module, move Val value, 
 // Applies a passing mode to a value.
 private Val apply_mode(borrow Gen g, ref Module module, copy Mode passing, move Val value, ref Expr at, copy Span span) {
     if passing == Mode::Ref || passing == Mode::Borrow {
+        // The checker refuses it: a reference would point where its type cannot be. Only
+        // `format` shows such a part with a `ref` of its own, at no width: a copy.
+        bool shown = passing == Mode::Ref && span.start == span.end;
+        if value.mem && value.align > 0 && !shown {
+            unsupported(borrow g, "a `ref` or `borrow` of a part of a packed type that may not be where its type needs it", copy span);
+        }
         Ty target = stripped(ref value.ty);
         Ty ty = if passing == Mode::Ref { ty_ref(ref target); } else { ty_borrow(ref target); };
         Ty target_ref = ty_ref(ref target);
@@ -5955,7 +7187,13 @@ private Val apply_mode(borrow Gen g, ref Module module, copy Mode passing, move 
         return immediate(ref pointer, move ty);
     }
     if passing == Mode::Copy {
-        return deref(borrow g, ref module, move value);
+        Val copied = deref(borrow g, ref module, move value);
+        // A part of a packed type is read into a value of its own here.
+        if copied.mem && copied.align > 0 {
+            String loaded = operand(borrow g, ref module, ref copied, copy span);
+            return immediate(ref loaded, deep copied.ty);
+        }
+        return copied;
     }
     if passing == Mode::Deep {
         Val held = deref(borrow g, ref module, move value);
@@ -6150,6 +7388,19 @@ private List<Arg> typed(borrow Gen g, ref Module module, ref List<Ty> params, re
     return out;
 }
 
+// A value of the `type` `ty` built from its fields, in order.
+private String build_fields(borrow Gen g, ref Module module, ref Ty ty, ref str ll_type, ref List<Arg> parts) {
+    mut String value = new String("zeroinitializer");
+    for (int index in 0..(ref parts).len()) {
+        ref String part_ll = ref parts[index].ll;
+        ref String op = ref parts[index].op;
+        String path = member_path(ref g, ref module, ref ty, copy index);
+        String made = def(borrow g, ref format "insertvalue {ll_type} {value}, {part_ll} {op}, {path}");
+        value = move made;
+    }
+    return value;
+}
+
 // A struct value built from its parts, in order.
 private String build(borrow Gen g, ref str ll_type, ref List<Arg> parts) {
     mut String value = new String("zeroinitializer");
@@ -6208,7 +7459,12 @@ private Val expr1_expr_inner(borrow Gen g, ref Module module, ref Expr expr, cop
         ExprKind::Path segments => { return path_value(borrow g, ref module, ref segments, ref expr); }
         ExprKind::New (ty, args) => { return new_value(borrow g, ref module, ref ty, ref args, ref expr, copy want); }
         ExprKind::Init (ty, fields) => {
-            Ty made = lower_here(ref g, ref ty);
+            mut Ty made = lower_here(ref g, ref ty);
+            // `Box { value = 3; }`: the generic arguments follow from the values.
+            Ty found_ty = ty_of(ref g, ref expr);
+            if expr2_fills_args(ref made, ref found_ty) {
+                made = deep found_ty;
+            }
             String ll_type = ll(borrow g, ref module, ref made, copy span);
             mut List<Part> declared = new List<Part>();
             switch by fields_of(ref g, ref module, ref made) {
@@ -6226,7 +7482,8 @@ private Val expr1_expr_inner(borrow Gen g, ref Module module, ref Expr expr, cop
                 Ty field_ty = deep declared[index].ty;
                 String op = coerce(borrow g, ref module, move given, ref field_ty, copy init.span);
                 String field_ll = ll(borrow g, ref module, ref field_ty, copy init.span);
-                String next_value = def(borrow g, ref format "insertvalue {ll_type} {value}, {field_ll} {op}, {index}");
+                String path = member_path(ref g, ref module, ref made, copy index);
+                String next_value = def(borrow g, ref format "insertvalue {ll_type} {value}, {field_ll} {op}, {path}");
                 value = move next_value;
             }
             return immediate(ref value, move made);
@@ -6272,9 +7529,30 @@ private Val expr1_expr_inner(borrow Gen g, ref Module module, ref Expr expr, cop
                 default => false,
             };
             if to_ptr && by_reference {
-                Val reference = gen_expr(borrow g, ref module, ref inner, true);
-                String address_op = operand(borrow g, ref module, ref reference, copy span);
-                return immediate(ref address_op, move to);
+                // The place itself, also a part of a packed type that is not where its
+                // type needs it: only its address is taken.
+                switch by inner.kind {
+                    ExprKind::Passed (passing, place_expr) => {
+                        bool literal = switch by place_expr.kind {
+                            ExprKind::Array items => true,
+                            ExprKind::Tuple items => true,
+                            default => false,
+                        };
+                        if literal {
+                            Val shown = gen_expr(borrow g, ref module, ref inner, true);
+                            String shown_op = operand(borrow g, ref module, ref shown, copy span);
+                            return immediate(ref shown_op, move to);
+                        }
+                        Val placed = gen_expr(borrow g, ref module, ref place_expr, true);
+                        if placed.mem && placed.align > 0 {
+                            return immediate(ref placed.op, move to);
+                        }
+                        Val reference = apply_mode(borrow g, ref module, copy passing, move placed, ref place_expr, copy span);
+                        String address_op = operand(borrow g, ref module, ref reference, copy span);
+                        return immediate(ref address_op, move to);
+                    }
+                    default => {}
+                }
             }
             Val value = value_of(borrow g, ref module, ref inner);
             String op = operand(borrow g, ref module, ref value, copy span);
@@ -6288,6 +7566,19 @@ private Val expr1_expr_inner(borrow Gen g, ref Module module, ref Expr expr, cop
         ExprKind::Passed (passing, inner) => {
             if passing == Mode::Ref || passing == Mode::Borrow {
                 switch by inner.kind {
+                    // `ref none`: a `none` of the type the parameter refers to, as the
+                    // type checker found it.
+                    ExprKind::None => {
+                        Ty wanted = ty_of(ref g, ref inner);
+                        bool optional = switch by wanted {
+                            Ty::Failable held => true,
+                            default => false,
+                        };
+                        if optional {
+                            Val made = immediate("zeroinitializer", move wanted);
+                            return apply_mode(borrow g, ref module, copy passing, move made, ref inner, copy span);
+                        }
+                    }
                     ExprKind::Array items => {
                         Val shown = expr1_viewed_literal(borrow g, ref module, ref items, ref inner, true);
                         return apply_mode(borrow g, ref module, copy passing, move shown, ref inner, copy span);
@@ -7029,8 +8320,12 @@ private String checked_op(copy BinOp op, ref Ty ty) {
 //
 // A `Vector<T, N>` of `std::simd` is an LLVM vector `<N x T>`, which clang turns into
 // the vector instructions of the processor. In memory it is wrapped in a packed
-// struct, `<{ <N x T> }>`: that gives it alignment 1 and a size of exactly N lanes, so
-// it may be anywhere, also in memory from `malloc`, which is only aligned for 16 bytes.
+// struct, behind a part of no size that aligns it as one lane, as a packed `type` is
+// (see "how a type is laid out"): `{ [0 x i32], <{ <4 x float> }> }`. That gives it
+// the alignment of a lane and a size of exactly N lanes, so it may be anywhere a lane
+// may be: in memory from `malloc`, which is only aligned for 16 bytes, and at any
+// element of a slice of its lanes, which `std::simd` loads it from. Every lane is then
+// where its type needs it, also in a `type`, so a `ref` may point at one.
 // A `bool` lane is kept as an `i8` that is 0 or 1, because the size of an `<N x i1>`
 // in memory differs between versions of LLVM.
 
@@ -7069,20 +8364,21 @@ private String raw_ll(ref Ty vector) {
 
 private String vector_ll(ref Ty vector) {
     String raw = raw_ll(ref vector);
-    return format "<{{ {raw} }}>";
+    str aligner = aligner_ll(lane_bytes(ref vector));
+    return format "{{ {aligner}, <{{ {raw} }}> }}";
 }
 
 // The vector inside a value of type `vector`.
 private String unwrap_vector(borrow Gen g, ref Ty vector, ref str op) {
     String whole = vector_ll(ref vector);
-    return def(borrow g, ref format "extractvalue {whole} {op}, 0");
+    return def(borrow g, ref format "extractvalue {whole} {op}, 1, 0");
 }
 
 // A value of type `vector` around a vector.
 private String wrap_vector(borrow Gen g, ref Ty vector, ref str raw) {
     String whole = vector_ll(ref vector);
     String inner = raw_ll(ref vector);
-    return def(borrow g, ref format "insertvalue {whole} undef, {inner} {raw}, 0");
+    return def(borrow g, ref format "insertvalue {whole} undef, {inner} {raw}, 1, 0");
 }
 
 // Whether a `Vector` can be compiled: lanes of a kind it allows, and a count of lanes
@@ -7628,7 +8924,7 @@ private Val expr1_slice_of(borrow Gen g, ref Module module, move Val recv_given,
 // slot, and is released with the statement.
 private Val in_place(borrow Gen g, ref Module module, move Val value, copy Span span) {
     Val v = deref(borrow g, ref module, move value);
-    if v.lvalue && v.mem {
+    if v.lvalue && v.mem && v.align == 0 {
         return v;
     }
     String slot = address(borrow g, ref module, ref v, copy span);
@@ -7786,7 +9082,11 @@ private Val expr1_index(borrow Gen g, ref Module module, ref Expr recv, ref Expr
             }
         }
         Ty::Array (inner, length) => {
-            Val r = in_place(borrow g, ref module, move recv_val, copy span);
+            // An array in a packed type is indexed where it is, not in a copy: an
+            // element of it may be set.
+            Val whole_array = deref(borrow g, ref module, move recv_val);
+            int whole_align = copy whole_array.align;
+            Val r = if whole_array.mem && whole_array.lvalue && whole_align > 0 { move whole_array; } else { in_place(borrow g, ref module, move whole_array, copy span); };
             String i = expr1_number(borrow g, ref module, ref index_val, copy span);
             uint64 count = copy length;
             String len_text = format "{count}";
@@ -7797,7 +9097,9 @@ private Val expr1_index(borrow Gen g, ref Module module, ref Expr recv, ref Expr
             if is_owned(ref g, ref r.op) && droppable(ref g, ref module, ref inner) {
                 return expr1_element_of_temporary(borrow g, ref module, ref r.op, ref inner, copy count, ref checked, ref at, copy span);
             }
-            return place(ref at, same(ref inner));
+            mut Val found = place(ref at, same(ref inner));
+            found.align = element_align(ref g, ref module, ref inner, copy r.align);
+            return found;
         }
         Ty::Ptr inner => {
             Val r = deref(borrow g, ref module, move recv_val);
@@ -7809,8 +9111,11 @@ private Val expr1_index(borrow Gen g, ref Module module, ref Expr recv, ref Expr
         }
         Ty::Named (name, targs) => {
             if is_vector_ty(ref g, ref recv_ty) {
-                // One lane, checked like an element of an array.
-                Val r = in_place(borrow g, ref module, move recv_val, copy span);
+                // One lane, checked like an element of an array. A vector in a packed
+                // type is indexed where it is, not in a copy: a lane of it may be set.
+                Val whole_vector = deref(borrow g, ref module, move recv_val);
+                bool packed = whole_vector.mem && whole_vector.lvalue && whole_vector.align > 0;
+                Val r = if packed { move whole_vector; } else { in_place(borrow g, ref module, move whole_vector, copy span); };
                 String i = expr1_number(borrow g, ref module, ref index_val, copy span);
                 uint64 count = lane_count(ref recv_ty);
                 String len_text = format "{count}";
@@ -7818,7 +9123,13 @@ private Val expr1_index(borrow Gen g, ref Module module, ref Expr recv, ref Expr
                 String checked = call(borrow g, "i64", "@hkl_f_hkl_index", ref checks);
                 String lane = lane_ll(ref recv_ty);
                 String at = element(borrow g, ref lane, ref r.op, ref checked);
-                return place(ref at, lane_type(ref recv_ty));
+                // A vector is aligned as a lane (see "SIMD vectors"), so a lane is
+                // where its type needs it, unless the vector is a field of a packed
+                // type that is not: then the lane is read and written as such.
+                int whole = if r.align > 0 { copy r.align; } else { layout(ref g, ref module, ref recv_ty).align; };
+                mut Val found = place(ref at, lane_type(ref recv_ty));
+                found.align = element_align(ref g, ref module, ref found.ty, copy whole);
+                return found;
             }
             switch by find_method(borrow g, ref module, ref recv_ty, "at", no_types(), copy span) {
                 some at_method => {
@@ -8217,8 +9528,7 @@ private Val path_value(borrow Gen g, ref Module module, ref List<PathSegment> se
         if (ref g.globals).contains(ref global_key) {
             Ty ty = expr2_global_ty(ref g, ref first);
             String ll_type = ll(borrow g, ref module, ref ty, copy span);
-            String global_symbol = sym(ref first);
-            String at = global_pointer(ref g, ref format "hkl_g_{global_symbol}", ref ll_type);
+            String at = variable_pointer(ref g, ref first, ref ll_type);
             return place(ref at, move ty);
         }
         // The name of a function, without a call: the function as a value.
@@ -8235,12 +9545,21 @@ private Val path_value(borrow Gen g, ref Module module, ref List<PathSegment> se
                         Ty code_ty = extern_code_ty(ref whole);
                         List<Ty> c_params = expr2_fn_params(ref code_ty);
                         Ty c_ret = expr2_fn_ret(ref code_ty);
-                        String c_ret_ll = ll(borrow g, ref module, ref c_ret, copy span);
-                        mut List<String> c_types = new List<String>();
-                        for (int i in 0..(ref c_params).len()) {
-                            (borrow c_types).push(ll(borrow g, ref module, ref c_params[i], copy span));
+                        mut String code = new String("");
+                        if has_c_struct(ref g, ref module, ref c_params, ref c_ret) {
+                            // C calls the function that takes and gives structs as C
+                            // passes them (see `glue_c_entry`).
+                            ExternTypes types = extern_types(borrow g, ref module, ref c_params, ref c_ret, copy span, false);
+                            String entry_ret = bare_ret(ref types);
+                            code = fn_pointer(ref g, ref format "{c}.from_c", ref entry_ret, ref types.bare);
+                        } else {
+                            String c_ret_ll = ll(borrow g, ref module, ref c_ret, copy span);
+                            mut List<String> c_types = new List<String>();
+                            for (int i in 0..(ref c_params).len()) {
+                                (borrow c_types).push(ll(borrow g, ref module, ref c_params[i], copy span));
+                            }
+                            code = fn_pointer(ref g, ref c, ref c_ret_ll, ref c_types);
                         }
-                        String code = fn_pointer(ref g, ref c, ref c_ret_ll, ref c_types);
                         String whole_ll = ll(borrow g, ref module, ref whole, copy span);
                         String pointer = p(ref g);
                         String made = def(borrow g, ref format "insertvalue {whole_ll} zeroinitializer, {pointer} {code}, 0");
@@ -8305,6 +9624,8 @@ private Val path_value(borrow Gen g, ref Module module, ref List<PathSegment> se
                         // With live values: the code an `invoke` that names them uses.
                         if live_values > 0 {
                             String shown = routine_shown_code(borrow g, ref first, ref c, ref types, ref ret_ll, copy live_values);
+                            // The starting values are written in the routine's declaration.
+                            fill_types(borrow g.later, ref module, copy at.item, borrow g.info, false);
                             String starts = routine_starts_code(borrow g, ref module, ref decl, ref first, copy span);
                             String with_shown = def(borrow g, ref format "insertvalue {whole_ll} {made}, {pointer} {shown}, 2");
                             made = def(borrow g, ref format "insertvalue {whole_ll} {with_shown}, {pointer} {starts}, 3");
@@ -8701,7 +10022,11 @@ private String expr2_extern_cast(borrow Gen g, ref Module module, ref str op, re
     }
     String from_ll = ll(borrow g, ref module, ref from, copy span);
     mut String code = new String(ref op);
-    if !(ref from_ll).equals(ref pointer) {
+    if is_num(ref from) {
+        // `-1 as extern function<...>`: the address with that number.
+        String wide = convert(borrow g, ref op, ref from, int_ty());
+        code = def(borrow g, ref format "inttoptr i64 {wide} to {pointer}");
+    } else if !(ref from_ll).equals(ref pointer) {
         code = def(borrow g, ref format "bitcast {from_ll} {op} to {pointer}");
     }
     String to_ll = ll(borrow g, ref module, ref to, copy span);
@@ -8713,37 +10038,19 @@ private String expr2_extern_cast(borrow Gen g, ref Module module, ref str op, re
 // variable or the field, if there is one.
 private Val expr2_extern_value_call(borrow Gen g, ref Module module, ref str code, ref List<Ty> params, move Ty ret, move List<String> ops, copy bool want, copy Span span, ref str called) {
     flush_consumes(borrow g);
-    ExternTypes types = extern_types(borrow g, ref module, ref params, ref ret, copy span);
+    ExternTypes types = extern_types(borrow g, ref module, ref params, ref ret, copy span, true);
     String pointer = p(ref g);
     String called_text = str_const(borrow g, ref called);
     String called_at = temp(borrow g, ref module, ref called_text, str_ty(), copy span);
     String checked = call(borrow g, ref pointer, "@hkl_f_hkl_extern_code", ref two_args(ref pointer, ref code, ref pointer, ref called_at));
-    mut List<Arg> args = new List<Arg>();
-    for (int i in 0..(ref params).len()) {
-        if i >= (ref ops).len() || i >= (ref types.list).len() {
-            break;
-        }
-        if numbered_item(ref g, ref module, ref params[i]) >= 0 {
-            // An enum whose variants are numbers goes as its number.
-            String enum_type = ll(borrow g, ref module, ref params[i], copy span);
-            ref String op = ref ops[i];
-            String number = def(borrow g, ref format "extractvalue {enum_type} {op}, 0");
-            (borrow args).push(arg(ref types.list[i], ref number));
-        } else {
-            (borrow args).push(arg(ref types.list[i], ref ops[i]));
-        }
-    }
+    List<Arg> args = c_args(borrow g, ref module, ref types, ref params, ref ops, copy span);
     mut String callee = new String(ref checked);
     if !g.options.opaque_pointers {
-        mut List<String> plain = new List<String>();
-        for (int i in 0..(ref params).len()) {
-            (borrow plain).push(ll(borrow g, ref module, ref c_type(ref g, ref module, ref params[i]), copy span));
-        }
-        String ret_ll = if no_value(ref ret) { new String("void"); } else { ll(borrow g, ref module, ref c_type(ref g, ref module, ref ret), copy span); };
-        String type_text = fn_ll(ref ret_ll, ref plain);
+        String ret_ll = bare_ret(ref types);
+        String type_text = fn_ll(ref ret_ll, ref types.bare);
         callee = def(borrow g, ref format "bitcast i8* {checked} to {type_text}*");
     }
-    mut String result = call(borrow g, ref types.ret_ll, ref callee, ref args);
+    mut String result = c_call(borrow g, ref module, ref types, ref callee, move args, ref ret, copy span);
     // An enum whose variants are numbers comes back as its number.
     if numbered_item(ref g, ref module, ref ret) >= 0 {
         String enum_type = ll(borrow g, ref module, ref ret, copy span);
@@ -8758,41 +10065,17 @@ private Val expr2_extern_value_call(borrow Gen g, ref Module module, ref str cod
 // `has_more` with `more`: the arguments after the declared parameters.
 private Val expr2_extern_call(borrow Gen g, ref Module module, ref str name, ref List<Ty> params, move Ty ret, move List<String> ops, copy bool has_more, move List<Arg> more, copy bool want, copy Span span) {
     flush_consumes(borrow g);
-    ExternTypes types = extern_types(borrow g, ref module, ref params, ref ret, copy span);
-    String pointer = p(ref g);
-    mut List<Arg> args = new List<Arg>();
-    int skip = if types.through { 1; } else { 0; };
-    int written = (ref types.list).len() - skip;
-    for (int i in 0..(ref params).len()) {
-        if i >= (ref ops).len() || i >= written {
-            break;
-        }
-        if numbered_item(ref g, ref module, ref params[i]) >= 0 {
-            // An enum whose variants are numbers goes as its number.
-            String enum_type = ll(borrow g, ref module, ref params[i], copy span);
-            ref String op = ref ops[i];
-            String number = def(borrow g, ref format "extractvalue {enum_type} {op}, 0");
-            (borrow args).push(arg(ref types.list[i + skip], ref number));
-        } else if is_scalar(ref params[i]) || is_function(ref params[i]) {
-            (borrow args).push(arg(ref types.list[i + skip], ref ops[i]));
-        } else {
-            String held = temp(borrow g, ref module, ref ops[i], ref params[i], copy span);
-            (borrow args).push(arg(ref pointer, ref held));
-        }
-    }
+    ExternTypes types = extern_types(borrow g, ref module, ref params, ref ret, copy span, false);
+    mut List<Arg> args = c_args(borrow g, ref module, ref types, ref params, ref ops, copy span);
     String ret_ll = new String(ref types.ret_ll);
     mut String result = new String("");
     // An enum whose variants are numbers comes back as its number.
     bool numbered_ret = numbered_item(ref g, ref module, ref ret) >= 0;
-    if types.through {
-        String ll_type = ll(borrow g, ref module, ref ret, copy span);
-        String out = alloca(borrow g, ref ll_type);
-        (borrow args).insert(0, arg(ref pointer, ref out));
-        call(borrow g, "void", ref format "@{name}", ref args);
-        result = load(borrow g, ref ll_type, ref out);
-    } else if has_more {
+    if types.through || types.ret_struct || !has_more {
+        result = c_call(borrow g, ref module, ref types, ref format "@{name}", move args, ref ret, copy span);
+    } else {
         // A function like `printf`: the call says what the declared parameters are.
-        mut List<String> declared = deep types.list;
+        mut List<String> declared = deep types.bare;
         (borrow declared).push(new String("..."));
         for (int i in 0..(ref more).len()) {
             (borrow args).push(deep more[i]);
@@ -8806,8 +10089,6 @@ private Val expr2_extern_call(borrow Gen g, ref Module module, ref str name, ref
         } else {
             result = def(borrow g, ref call_text);
         }
-    } else {
-        result = call(borrow g, ref ret_ll, ref format "@{name}", ref args);
     }
     if numbered_ret {
         String enum_type = ll(borrow g, ref module, ref ret, copy span);
@@ -8833,8 +10114,7 @@ private Val call_path(borrow Gen g, ref Module module, ref List<PathSegment> seg
             if (ref g.globals).contains(ref global_key) {
                 Ty ty = expr2_global_ty(ref g, ref first);
                 String ll_type = ll(borrow g, ref module, ref ty, copy span);
-                String global_symbol = sym(ref first);
-            String at = global_pointer(ref g, ref format "hkl_g_{global_symbol}", ref ll_type);
+                String at = variable_pointer(ref g, ref first, ref ll_type);
                 return call_value(borrow g, ref module, place(ref at, move ty), ref args, copy want, copy span, ref first);
             }
         }
@@ -9169,7 +10449,7 @@ private Val new_value(borrow Gen g, ref Module module, ref Type ty, ref List<Exp
             List<String> ops = gen_args(borrow g, ref module, ref args, ref expected);
             flush_consumes(borrow g);
             List<Arg> parts = typed(borrow g, ref module, ref expected, ref ops, copy span);
-            String built = build(borrow g, ref ll_type, ref parts);
+            String built = build_fields(borrow g, ref module, ref made, ref ll_type, ref parts);
             return immediate(ref built, deep made);
         }
         none => {}
@@ -9463,9 +10743,9 @@ private void assign(borrow Gen g, ref Module module, ref BinOp? op, ref Expr tar
             String ll_type = ll(borrow g, ref module, ref target_val.ty, copy span);
             String right_op = operand(borrow g, ref module, ref right_now, copy span);
             String right = convert(borrow g, ref right_op, ref right_now.ty, ref target_val.ty);
-            String left = load(borrow g, ref ll_type, ref target_val.op);
+            String left = load_aligned(borrow g, ref ll_type, ref target_val.op, copy target_val.align);
             String result = arithmetic(borrow g, ref module, copy found, ref target_val.ty, ref left, ref right, copy span);
-            store(borrow g, ref ll_type, ref result, ref target_val.op);
+            store_aligned(borrow g, ref ll_type, ref result, ref target_val.op, copy target_val.align);
             publish(borrow g, ref module, ref target_val.op, copy span);
             return;
         }
@@ -9550,7 +10830,7 @@ private Ty assigned_ty(ref Gen g, ref Expr target) {
 private void expr2_replace(borrow Gen g, ref Module module, ref Expr target, ref Val target_val, ref str new_value, copy Span span) {
     String ll_type = ll(borrow g, ref module, ref target_val.ty, copy span);
     if !droppable(ref g, ref module, ref target_val.ty) || gen_through_ptr(ref g, ref target) {
-        store(borrow g, ref ll_type, ref new_value, ref target_val.op);
+        store_aligned(borrow g, ref ll_type, ref new_value, ref target_val.op, copy target_val.align);
         return;
     }
 
@@ -9829,9 +11109,14 @@ private String dbg_type(borrow Gen g, ref Module module, ref Ty ty) {
             List<Part> members = dbg_members(ref g, ref module, ref ty);
             mut List<String> nodes = new List<String>();
             mut int offset = 0;
+            // A `type` with `pack` or `align` has its fields where it lays them out.
+            List<int> laid_offsets = if laid_item(ref g, ref module, ref ty) >= 0 { laid_out(ref g, ref module, ref ty).offsets; } else { new List<int>(); };
             for (int i in 0..(ref members).len()) {
                 Layout room = layout(ref g, ref module, ref members[i].ty);
                 offset = round_up(copy offset, copy room.align);
+                if i < (ref laid_offsets).len() {
+                    offset = copy laid_offsets[i];
+                }
                 String described = dbg_type(borrow g, ref module, ref members[i].ty);
                 ref String name = ref members[i].name;
                 int size_bits = room.size * 8;
@@ -9984,12 +11269,18 @@ private String place_text(ref Gen g, copy Span span) {
 
 // The options of a plain build: checks in, no debugger, only what `main` reaches.
 public GenOptions plain_options() {
-    return new GenOptions(true, false, new List<DebugFile>(), false, no_units(), false, true, new List<DebugFile>(), 0, new Map<String, String>());
+    return new GenOptions(true, false, new List<DebugFile>(), false, no_units(), false, true, new List<DebugFile>(), 0, new Map<String, String>(), Sanitizer::None);
 }
 
 // Turns a checked module into LLVM IR: the whole program as one text, the text of
 // every unit, or both, as the options ask.
 public Generated generate(ref Module module, move TypeInfo info, ref List<BlockMode> block_modes, move GenOptions options) {
+    return generate_later(ref module, move info, ref block_modes, move options, no_later());
+}
+
+// The same for a program some of whose checks came from the cache of checked units:
+// `later` works out the types of a function of those when it is generated.
+public Generated generate_later(ref Module module, move TypeInfo info, ref List<BlockMode> block_modes, move GenOptions options, move Later later) {
     mut Map<Span, Mode> modes = new Map<Span, Mode>();
     for (int i in 0..(ref block_modes).len()) {
         (borrow modes).insert(copy block_modes[i].span, copy block_modes[i].passing);
@@ -10037,7 +11328,7 @@ public Generated generate(ref Module module, move TypeInfo info, ref List<BlockM
         new List<String>(), new Map<int, String>(), new Map<String, String>(), new String(""), new String(""), 0,
         new Cell<Map<String, bool>>(new Map<String, bool>()),
         new Cell<Map<String, Layout>>(new Map<String, Layout>()), new Cell<Map<String, int>>(new Map<String, int>()),
-        new Map<String, Instance>(), 0, new List<bool>(), false, new Map<String, Span>());
+        new Map<String, Instance>(), 0, new List<bool>(), false, new Map<String, Span>(), move later, new List<Span>(), new Map<String, String>());
     collect(borrow g, ref module);
     gen_module(borrow g, ref module);
     if (ref g.diags).len() > 0 {
@@ -10056,6 +11347,9 @@ public Generated generate(ref Module module, move TypeInfo info, ref List<BlockM
             Diag next = (borrow found).remove((ref found).len() - 1);
             int count = (ref diags).len();
             if count > 0 && diags[count - 1].message == next.message && diags[count - 1].span.start == next.span.start && diags[count - 1].span.end == next.span.end && diags[count - 1].is_warning == next.is_warning {
+                continue;
+            }
+            if inside_unknown_call(ref g, ref next.span) {
                 continue;
             }
             (borrow diags).push(move next);
@@ -10111,6 +11405,9 @@ public Generated generate(ref Module module, move TypeInfo info, ref List<BlockM
         List<int> marks = unit_marks(ref g, ref module, ref refs, ref head_refs, copy program, true, ref roots);
         whole_text = unit_text(ref g, ref marks, copy program, true, "; Generated by hklc.\n");
         (borrow whole_text).push_str(ref meta_text);
+        if g.options.sanitizer != Sanitizer::None {
+            whole_text = sanitized(ref whole_text, copy g.options.sanitizer, g.options.library == 0, copy g.options.opaque_pointers);
+        }
     }
     mut List<GenUnit> units = new List<GenUnit>();
     if g.options.split {
@@ -10130,11 +11427,119 @@ public Generated generate(ref Module module, move TypeInfo info, ref List<BlockM
                 name = new String(ref g.options.units.names[u]);
             }
             List<int> marks = unit_marks(ref g, ref module, ref refs, ref head_refs, copy u, false, ref roots);
-            String text = unit_text(ref g, ref marks, copy u, false, ref format "; Generated by hklc: the unit {name}.\n");
+            mut String text = unit_text(ref g, ref marks, copy u, false, ref format "; Generated by hklc: the unit {name}.\n");
+            if g.options.sanitizer != Sanitizer::None {
+                text = sanitized(ref text, copy g.options.sanitizer, u == g.program_unit && g.options.library == 0, copy g.options.opaque_pointers);
+            }
             (borrow units).push(new GenUnit(move name, move text));
         }
     }
     return new Generated(move whole_text, move units, new List<Diag>());
+}
+
+// The text with every function of it marked for the sanitizer, so that clang puts
+// its checks in: what clang is told with `-fsanitize=` checks only the functions that
+// carry the mark. The attribute goes right after the parameters, before anything else
+// the line has (`comdat`, `!dbg`). With `program`, the text is the one with the start
+// of the program, and it gets the settings the sanitizer starts with as well.
+private String sanitized(ref str text, copy Sanitizer sanitizer, copy bool program, copy bool opaque) {
+    str attribute = if sanitizer == Sanitizer::Thread { " sanitize_thread"; } else { " sanitize_address"; };
+    mut String out = new String("");
+    int size = (ref text).len();
+    mut int start = 0;
+    while start < size {
+        mut int end = copy start;
+        while end < size && (ref text).byte(copy end) != '\n' {
+            end += 1;
+        }
+        if end < size {
+            end += 1;
+        }
+        str line = text[start..end];
+        int after = parameters_end(ref line);
+        if after > 0 {
+            (borrow out).push_str(ref line[0..after]);
+            (borrow out).push_str(ref attribute);
+            (borrow out).push_str(ref line[after..(ref line).len()]);
+        } else {
+            (borrow out).push_str(ref line);
+        }
+        start = copy end;
+    }
+    if program && sanitizer == Sanitizer::Address {
+        (borrow out).push_str(ref sanitizer_settings("__asan_default_options", ref sanitizer_defaults(copy sanitizer), copy opaque));
+    }
+    return out;
+}
+
+// Where the parameters of a line `define ... @name(...)` end, just after the `)`; 0 if
+// the line defines no function.
+private int parameters_end(ref str line) {
+    str define = "define ";
+    int size = (ref line).len();
+    if size < (ref define).len() || line[0..(ref define).len()] != define {
+        return 0;
+    }
+    mut int at = copy (ref define).len();
+    while at < size && (ref line).byte(copy at) != '@' {
+        at += 1;
+    }
+    at += 1;
+    // A name in quotes may hold anything but a quote.
+    if at < size && (ref line).byte(copy at) == '"' {
+        at += 1;
+        while at < size && (ref line).byte(copy at) != '"' {
+            at += 1;
+        }
+        at += 1;
+    }
+    while at < size && (ref line).byte(copy at) != '(' {
+        at += 1;
+    }
+    mut int depth = 0;
+    while at < size {
+        uint8 b = (ref line).byte(copy at);
+        if b == '(' {
+            depth += 1;
+        } else if b == ')' {
+            depth -= 1;
+            if depth == 0 {
+                return at + 1;
+            }
+        }
+        at += 1;
+    }
+    return 0;
+}
+
+// What a sanitizer is set to when the program starts, in the form of
+// `ASAN_OPTIONS`, which can change each of them. For AddressSanitizer: the leak check
+// of LeakSanitizer is off, since the program's own leak check (`HKL_LEAK_CHECK`) knows
+// what hkl allocates on every system, and a program that stops with `panic` or `exit`
+// leaves what it holds on purpose; and a reference to the stack of a function that
+// returned is found, for which the stack of a function is kept elsewhere while the
+// program runs. On Windows the runtime does not ask the program for these, so `hklc
+// run` and `hklc test` hand them over in `ASAN_OPTIONS`.
+public str sanitizer_defaults(copy Sanitizer sanitizer) {
+    if sanitizer == Sanitizer::Address {
+        return "detect_leaks=0:detect_stack_use_after_return=1";
+    }
+    return "";
+}
+
+// The function the sanitizer's runtime calls for its settings when the program
+// starts, and the text of the settings. It is not marked for the sanitizer: it runs
+// before the sanitizer is ready.
+private String sanitizer_settings(ref str starter, ref str settings, copy bool opaque) {
+    int length = (ref settings).len() + 1;
+    String array = format "[{length} x i8]";
+    mut String out = format "\n@hkl_sanitizer_settings = private unnamed_addr constant {array} c\"{settings}\\00\"\n";
+    if opaque {
+        (borrow out).push_str(ref format "define ptr @{starter}() {{\n  ret ptr @hkl_sanitizer_settings\n}}\n");
+    } else {
+        (borrow out).push_str(ref format "define i8* @{starter}() {{\n  ret i8* getelementptr inbounds ({array}, {array}* @hkl_sanitizer_settings, i64 0, i64 0)\n}}\n");
+    }
+    return out;
 }
 
 // ----- putting the output together -----
@@ -10258,6 +11663,14 @@ private List<int> unit_marks(ref Gen g, ref Module module, ref List<List<int>> r
                 }
                 // The others are not taken, whatever is asked later.
                 marks[used] = if chosen == used { 2; } else { 3; };
+                // The types the declaration names, as that of a variable of C.
+                for (int t in 0..(ref refs[chosen]).len()) {
+                    int named = copy refs[chosen][t];
+                    if marks[named] == 0 && g.pieces[named].kind == PieceKind::Type {
+                        marks[named] = 1;
+                        (borrow work).push(copy named);
+                    }
+                }
                 continue;
             }
             if kind == PieceKind::Intrinsic {
@@ -10751,6 +12164,12 @@ private bool task_has_instance(ref Gen g, ref str callee) {
 }
 
 // The declaration behind the function with this name in the output; there must be one.
+private int task_instance_item(ref Gen g, ref str callee) {
+    String key = task_callee_key(ref callee);
+    FnRef at = copy (ref g.instances).at(ref key);
+    return at.item;
+}
+
 private ref FnDecl task_instance_decl(ref Gen g, ref Module module, ref str callee) {
     String key = task_callee_key(ref callee);
     FnRef at = copy (ref g.instances).at(ref key);
@@ -10833,6 +12252,11 @@ private Val task_start(borrow Gen g, ref Module module, ref Captured captured, r
     // for nothing.
     mut List<String> shown = new List<String>();
     mut List<Ty> shown_tys = new List<Ty>();
+    if task_has_instance(ref g, ref captured.callee) {
+        // The starting values are written in the routine's declaration.
+        int callee_item = task_instance_item(ref g, ref captured.callee);
+        fill_types(borrow g.later, ref module, copy callee_item, borrow g.info, false);
+    }
     if task_has_instance(ref g, ref captured.callee) {
         ref FnDecl callee_decl = task_instance_decl(ref g, ref module, ref captured.callee);
         switch by callee_decl.as_routine {
@@ -11043,7 +12467,8 @@ private Val task_start(borrow Gen g, ref Module module, ref Captured captured, r
             String target_ll = ll(borrow g, ref module, ref target_ty, copy span);
             store(borrow g, ref target_ll, ref op, ref goal);
         } else if kind == InvokeKind::Handle {
-            String at = element(borrow g, "i8", ref goal, "8");
+            // After the mark, 16 bytes from the start (see `hkl_task_block`).
+            String at = element(borrow g, "i8", ref goal, "16");
             store(borrow g, ref ret_ll, ref result, ref at);
             call(borrow g, "void", "@hkl_f_hkl_task_done", ref one_arg(ref pointer, ref goal));
         } else {

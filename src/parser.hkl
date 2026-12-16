@@ -30,6 +30,9 @@ private type Parser {
     // True inside what a variant or a case carries. There `some`, `ok` and `error`
     // are plain names unless a pattern follows them.
     bool in_parts;
+    // Declarations read along with the one before them, each an item of its own: the
+    // variables of an `extern` block.
+    List<Item> extra;
 }
 
 public Parsed parse(ref str src) {
@@ -63,7 +66,7 @@ public void parse_in(ref str src, copy int base, ref str dir, copy bool has_dir,
             return;
         }
     }
-    mut Parser p = new Parser(move toks, 0, false, new List<Diag>(), false);
+    mut Parser p = new Parser(move toks, 0, false, new List<Diag>(), false, new List<Item>());
     while !at_eof(ref p) {
         int before = copy p.pos;
         switch by item_into(borrow p, borrow items) {
@@ -80,8 +83,13 @@ public void parse_in(ref str src, copy int base, ref str dir, copy bool has_dir,
 }
 
 private void!Diag item_into(borrow Parser p, borrow List<Item> items) {
+    // What a broken declaration read along with it is left out with it.
+    p.extra = new List<Item>();
     Item item = parse_item(borrow p)?;
     (borrow items).push(move item);
+    while (ref p.extra).len() > 0 {
+        (borrow items).push((borrow p.extra).remove(0));
+    }
     return;
 }
 
@@ -557,6 +565,11 @@ private ItemKind!Diag parse_item_kind(borrow Parser p, copy Span start, copy Vis
         }
     }
     if at_kw(ref p, Kw::Import) {
+        // An import is the file's own; `public import` passes it on to the files
+        // that import this one.
+        if visibility == Visibility::Private {
+            return problem("an `import` is this file's own already: leave out `private`, or write `public import` to pass it on to the files that import this one", copy start);
+        }
         return parse_import(borrow p);
     }
     if at_kw(ref p, Kw::Namespace) {
@@ -753,7 +766,27 @@ private ItemKind!Diag parse_type_decl(borrow Parser p) {
         expect(borrow p, Punct::Semi)?;
         return ItemKind::Alias(new AliasDecl(move name, move generics, move target));
     }
+    // `pack 1`, `align 16`: how C lays the type out. Words of their own only here.
+    Span layout_at = span(ref p);
+    int pack = layout_word(borrow p, "pack")?;
+    int align = layout_word(borrow p, "align")?;
+    if pack > 0 || align > 0 {
+        str word = if pack > 0 { "pack"; } else { "align"; };
+        if (ref generics).len() > 0 {
+            return problem(ref format "`{word}` is for a type without generic parameters: what its fields are, and so how it is laid out, would depend on them", copy layout_at);
+        }
+        if layout_word(borrow p, "pack")? > 0 {
+            return problem("`pack` comes before `align`: `type Name pack 1 align 16 { ... }`", copy layout_at);
+        }
+        if at(ref p, Punct::Eq) {
+            return problem(ref format "`{word}` is for a type with fields: an alias is laid out as the type it names", copy layout_at);
+        }
+    }
     expect(borrow p, Punct::LBrace)?;
+    if (pack > 0 || align > 0) && at(ref p, Punct::RBrace) {
+        str word = if pack > 0 { "pack"; } else { "align"; };
+        return problem(ref format "`{word}` is for a type with fields: this one has none to lay out", copy layout_at);
+    }
     mut List<Field> fields = new List<Field>();
     while !at(ref p, Punct::RBrace) {
         Span start = span(ref p);
@@ -764,7 +797,28 @@ private ItemKind!Diag parse_type_decl(borrow Parser p) {
         (borrow fields).push(new Field(copy visibility, move ty, move field_name, since(ref p, copy start)));
     }
     expect(borrow p, Punct::RBrace)?;
-    return ItemKind::Type(new TypeDecl(move name, move generics, move fields));
+    return ItemKind::Type(new TypeDecl(move name, move generics, move fields, copy align, copy pack));
+}
+
+// `pack 4` or `align 16` after the name of a type, if the word is there: the number,
+// which is 1, 2, 4, 8 or 16. 0 if the word is not there.
+private int!Diag layout_word(borrow Parser p, ref str word) {
+    if !is_ident(ref p, 0) || name_ahead(ref p, 0) != word {
+        return 0;
+    }
+    bump(borrow p);
+    if !at_int(ref p) {
+        return expected(ref p, ref format "the number of bytes after `{word}`, like `{word} 4`");
+    }
+    uint64 bytes = int_here(ref p);
+    if bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8 && bytes != 16 {
+        if word == "align" && bytes > 16 && (bytes & (bytes - 1)) == 0 {
+            return fail(ref p, ref format "`align {bytes}`: hkl aligns a type to at most 16 bytes, which is what memory from `malloc` is aligned to");
+        }
+        return fail(ref p, ref format "`{word} {bytes}`: the number of bytes is 1, 2, 4, 8 or 16");
+    }
+    bump(borrow p);
+    return bytes as int;
 }
 
 private ItemKind!Diag parse_enum_decl(borrow Parser p) {
@@ -786,6 +840,10 @@ private ItemKind!Diag parse_enum_decl(borrow Parser p) {
             return expected(ref p, "the type of number the variants are, like `uint32`");
         }
         bump(borrow p);
+    }
+    if is_ident(ref p, 0) && (name_ahead(ref p, 0) == "pack" || name_ahead(ref p, 0) == "align") {
+        String word = name_ahead(ref p, 0);
+        return fail(ref p, ref format "`{word}` is for a `type` with fields, as C lays out a struct: an enum is laid out as its number, or as a tag and room for its variants");
     }
     expect(borrow p, Punct::LBrace)?;
     bool outer = copy p.no_init;
@@ -930,9 +988,31 @@ private ItemKind!Diag parse_extern_block(borrow Parser p, copy Visibility visibi
         return expected(ref p, "the calling convention, like `\"C\"`");
     }
     String abi = take_str(borrow p);
+    bool c = (ref abi).equals("C");
     mut List<FnDecl> fns = new List<FnDecl>();
     if at(ref p, Punct::LBrace) {
-        fns = parse_method_list(borrow p, true)?;
+        // Functions and variables of C, in any order.
+        bump(borrow p);
+        while !at(ref p, Punct::RBrace) {
+            if c_variable_ahead(borrow p) {
+                if !c {
+                    return fail(ref p, "a variable is declared only of C: `extern \"C\" { int32 counter; }`");
+                }
+                parse_c_variable(borrow p, copy visibility)?;
+            } else {
+                (borrow fns).push(parse_method(borrow p, true)?);
+            }
+        }
+        expect(borrow p, Punct::RBrace)?;
+    } else if c_variable_ahead(borrow p) {
+        if !c {
+            return fail(ref p, "a variable is declared only of C: `extern \"C\" int32 counter;`");
+        }
+        if is_unsafe {
+            (borrow p.diags).push(fail(ref p, "a variable of C is always used in an `unsafe` block, so it is not declared `unsafe`"));
+        }
+        parse_c_variable(borrow p, copy visibility)?;
+        return ItemKind::Extern(new ExternBlock(move abi, move fns));
     } else {
         mut FnDecl one = parse_method(borrow p, true)?;
         // `extern "C" int compare(...) { ... }`: a function written here, with a
@@ -1096,46 +1176,10 @@ private FnDecl!Diag fn_rest(borrow Parser p, copy Span start, copy Visibility vi
         }
     }
     expect(borrow p, Punct::RParen)?;
-    // `as "name"`: what the function is called in C, if not the same. A name may be
-    // given for one system only: `as "write" windows "_write"`, or for one processor of
-    // a system: `as "stat" macos x64 "stat$INODE64"`, which comes first where it fits.
+    // `as "name"`: what the function is called in C, if not the same.
     mut String? c_name = none;
     if allow_no_body && eat_kw(borrow p, Kw::As) {
-        if !at_str(ref p) {
-            return expected(ref p, "the name the function has in C, as a text");
-        }
-        c_name = take_str(borrow p);
-        mut bool for_processor = false;
-        while is_ident(ref p, 0) {
-            Span system_at = span(ref p);
-            String system = take_name(borrow p);
-            if !(ref system).equals("windows") && !(ref system).equals("linux") && !(ref system).equals("macos") {
-                return problem(ref format "`{system}` is not a system this knows: `windows`, `linux` or `macos`", copy system_at);
-            }
-            mut String processor = new String("");
-            if is_ident(ref p, 0) {
-                Span processor_at = span(ref p);
-                processor = take_name(borrow p);
-                if !(ref processor).equals("x64") && !(ref processor).equals("arm64") {
-                    return problem(ref format "`{processor}` is not a processor this knows: `x64` or `arm64`", copy processor_at);
-                }
-            }
-            if !at_str(ref p) {
-                return expected(ref p, "the name the function has on that system, as a text");
-            }
-            String special = take_str(borrow p);
-            bool has_processor = (ref processor).len() > 0;
-            if (ref system).equals(target_system()) {
-                if has_processor {
-                    if (ref processor).equals(target_processor()) {
-                        c_name = move special;
-                        for_processor = true;
-                    }
-                } else if !for_processor {
-                    c_name = move special;
-                }
-            }
-        }
+        c_name = parse_c_name(borrow p, "function")?;
     }
     mut Block? body = none;
     mut bool has_body = false;
@@ -1152,6 +1196,102 @@ private FnDecl!Diag fn_rest(borrow Parser p, copy Span start, copy Visibility vi
         return problem("only a C function, declared in `extern`, takes more arguments with `...`", since(ref p, copy start));
     }
     return new FnDecl(copy visibility, move ret, move name, move generics, move params, move body, move c_name, since(ref p, copy start), copy variadic, none, false, copy is_unsafe);
+}
+
+// What follows `as` in a declaration of C: the name the function or the variable
+// (`what`) has in C. A name may be given for one system only: `as "write" windows
+// "_write"`, or for one processor of a system: `as "stat" macos x64 "stat$INODE64"`,
+// which comes first where it fits.
+private String!Diag parse_c_name(borrow Parser p, ref str what) {
+    if !at_str(ref p) {
+        return expected(ref p, ref format "the name the {what} has in C, as a text");
+    }
+    mut String c_name = take_str(borrow p);
+    mut bool for_processor = false;
+    while is_ident(ref p, 0) {
+        Span system_at = span(ref p);
+        String system = take_name(borrow p);
+        if !(ref system).equals("windows") && !(ref system).equals("linux") && !(ref system).equals("macos") {
+            return problem(ref format "`{system}` is not a system this knows: `windows`, `linux` or `macos`", copy system_at);
+        }
+        mut String processor = new String("");
+        if is_ident(ref p, 0) {
+            Span processor_at = span(ref p);
+            processor = take_name(borrow p);
+            if !(ref processor).equals("x64") && !(ref processor).equals("arm64") {
+                return problem(ref format "`{processor}` is not a processor this knows: `x64` or `arm64`", copy processor_at);
+            }
+        }
+        if !at_str(ref p) {
+            return expected(ref p, ref format "the name the {what} has on that system, as a text");
+        }
+        String special = take_str(borrow p);
+        bool has_processor = (ref processor).len() > 0;
+        if (ref system).equals(target_system()) {
+            if has_processor {
+                if (ref processor).equals(target_processor()) {
+                    c_name = move special;
+                    for_processor = true;
+                }
+            } else if !for_processor {
+                c_name = move special;
+            }
+        }
+    }
+    return c_name;
+}
+
+// At a variable of C in an `extern` block: `dynamic`, or a type and a name, then `;`,
+// `as` or `=`. Anything else there is a function.
+private bool c_variable_ahead(borrow Parser p) {
+    if at_dynamic_word(ref p) {
+        return true;
+    }
+    if !can_start_type(ref p) || at_kw(ref p, Kw::Ref) || at_kw(ref p, Kw::Borrow) {
+        return false;
+    }
+    int saved = copy p.pos;
+    bool typed = switch by parse_type(borrow p) {
+        ok => true,
+        error => false,
+    };
+    bool found = typed && is_ident(ref p, 0) && (at_ahead(ref p, 1, Punct::Semi) || at_ahead(ref p, 1, Punct::Eq) || kw_ahead(ref p, 1, Kw::As));
+    p.pos = copy saved;
+    return found;
+}
+
+// At `dynamic` in front of a variable of C, not the type `dynamic<...>`.
+private bool at_dynamic_word(ref Parser p) {
+    return at_kw(ref p, Kw::Dynamic) && !at_ahead(ref p, 1, Punct::Lt);
+}
+
+// `int32 counter;` or `uint8[0] version as "lib_version";` in an `extern` block: a
+// variable that C defines. It is a module-level variable of its own, with the
+// visibility of the block. `dynamic` in front says that a dynamic library has it.
+private void!Diag parse_c_variable(borrow Parser p, copy Visibility visibility) {
+    Span start = span(ref p);
+    bool imported = at_dynamic_word(ref p);
+    if imported {
+        bump(borrow p);
+        if at_dynamic_word(ref p) || !c_variable_ahead(borrow p) {
+            return fail(ref p, "`dynamic` is written in front of a variable of C that a dynamic library has: `dynamic int32 counter;`. A function of one is declared as any other");
+        }
+    }
+    Type ty = parse_type(borrow p)?;
+    String name = ident(borrow p, "a name for the variable")?;
+    mut String c_name = new String(ref name);
+    if eat_kw(borrow p, Kw::As) {
+        c_name = parse_c_name(borrow p, "variable")?;
+    }
+    if at(ref p, Punct::Eq) {
+        return fail(ref p, "a variable of C is given its value by C: it has no `=` here");
+    }
+    expect(borrow p, Punct::Semi)?;
+    Span whole = since(ref p, copy start);
+    mut VarDecl decl = new VarDecl(false, false, Storage::Auto, move ty, move name, none, copy whole, none, copy imported);
+    decl.c_name = move c_name;
+    (borrow p.extra).push(new Item(copy visibility, ItemKind::Global(move decl), copy whole));
+    return;
 }
 
 private bool at_mode(ref Parser p) {
@@ -1218,6 +1358,16 @@ private String?!Diag parse_lifetime_arg(borrow Parser p) {
     return found;
 }
 
+// Whether the type of an error starts right after the `!` of `T!E`. Not `(`: in
+// `function<int!(copy int)>` that starts the parameters of a function whose result
+// is an `int!`; nor `ref` or `borrow`, which are no type of a value.
+private bool starts_error_type(ref Parser p) {
+    if at(ref p, Punct::LParen) || at_kw(ref p, Kw::Ref) || at_kw(ref p, Kw::Borrow) {
+        return false;
+    }
+    return can_start_type(ref p);
+}
+
 private bool can_start_type(ref Parser p) {
     if at_prim(ref p) || is_type_ident(ref p, 0) || at(ref p, Punct::LParen) {
         return true;
@@ -1265,10 +1415,12 @@ private Type!Diag parse_type(borrow Parser p) {
             ty = new Type(TypeKind::Failable(heap move ty), since(ref p, copy start));
         } else if at(ref p, Punct::Bang) {
             bump(borrow p);
-            // `int!ParseError`: an uppercase name right after `!` is the error type.
+            // `int!ParseError`, `List<uint8>!int32`: a type right after `!` is the
+            // error type. It is read without suffixes, which belong to the whole
+            // type: `int!ParseError?` is a `(int!ParseError)?`.
             mut heap<Type>? wrong = none;
-            if is_type_ident(ref p, 0) {
-                wrong = heap parse_path_type(borrow p)?;
+            if starts_error_type(ref p) {
+                wrong = heap parse_base_type(borrow p)?;
             }
             ty = new Type(TypeKind::Errorable(heap move ty, move wrong), since(ref p, copy start));
         } else if at(ref p, Punct::LBracket) {
@@ -1333,7 +1485,7 @@ private Type!Diag parse_base_type(borrow Parser p) {
         bump(borrow p);
         mut List<String> segments = new List<String>();
         (borrow segments).push(new String("Group"));
-        return new Type(TypeKind::Path(new TypePath(move segments, new List<Type>())), since(ref p, copy start));
+        return new Type(TypeKind::Path(new TypePath(move segments, new List<Type>(), true)), since(ref p, copy start));
     }
     // `extern function<int32(copy ptr<uint8>)>`: a function of C as a value.
     if at_kw(ref p, Kw::Extern) {
@@ -1350,13 +1502,13 @@ private Type!Diag parse_base_type(borrow Parser p) {
             Span name_start = span(ref p);
             mut List<String> param_segments = new List<String>();
             (borrow param_segments).push(take_name(borrow p));
-            Type param = new Type(TypeKind::Path(new TypePath(move param_segments, new List<Type>())), since(ref p, copy name_start));
+            Type param = new Type(TypeKind::Path(new TypePath(move param_segments, new List<Type>(), false)), since(ref p, copy name_start));
             expect(borrow p, Punct::Gt)?;
             mut List<String> segments = new List<String>();
             (borrow segments).push(new String("ExternFunction"));
             mut List<Type> generics = new List<Type>();
             (borrow generics).push(move param);
-            return new Type(TypeKind::Path(new TypePath(move segments, move generics)), since(ref p, copy start));
+            return new Type(TypeKind::Path(new TypePath(move segments, move generics, true)), since(ref p, copy start));
         }
         Type fn_type = parse_base_type(borrow p)?;
         bool is_function_type = switch by fn_type.kind {
@@ -1370,7 +1522,7 @@ private Type!Diag parse_base_type(borrow Parser p) {
         (borrow segments).push(new String("ExternFunction"));
         mut List<Type> generics = new List<Type>();
         (borrow generics).push(move fn_type);
-        return new Type(TypeKind::Path(new TypePath(move segments, move generics)), since(ref p, copy start));
+        return new Type(TypeKind::Path(new TypePath(move segments, move generics, true)), since(ref p, copy start));
     }
     // `routine function<int(copy char)>`: a routine as a value. With the types of its
     // live values: `routine<float, int> function<int(copy char)>`.
@@ -1401,7 +1553,7 @@ private Type!Diag parse_base_type(borrow Parser p) {
         mut List<Type> generics = new List<Type>();
         (borrow generics).push(move fn_type);
         (borrow generics).push(move lives_type);
-        return new Type(TypeKind::Path(new TypePath(move segments, move generics)), since(ref p, copy start));
+        return new Type(TypeKind::Path(new TypePath(move segments, move generics, true)), since(ref p, copy start));
     }
     // `live<float>` keeps a live value of a task; `live<float, int>` keeps a pair.
     if at_kw(ref p, Kw::Live) {
@@ -1417,7 +1569,7 @@ private Type!Diag parse_base_type(borrow Parser p) {
         (borrow segments).push(new String("Live"));
         mut List<Type> generics = new List<Type>();
         (borrow generics).push(move inner);
-        return new Type(TypeKind::Path(new TypePath(move segments, move generics)), since(ref p, copy start));
+        return new Type(TypeKind::Path(new TypePath(move segments, move generics, true)), since(ref p, copy start));
     }
     if at_kw(ref p, Kw::Failable) || at_kw(ref p, Kw::Heap) || at_kw(ref p, Kw::Ptr) {
         bool is_failable = at_kw(ref p, Kw::Failable);
@@ -1520,7 +1672,7 @@ private TypePath!Diag parse_type_path(borrow Parser p) {
     if at(ref p, Punct::Lt) {
         generics = parse_generic_args(borrow p)?;
     }
-    return new TypePath(move segments, move generics);
+    return new TypePath(move segments, move generics, false);
 }
 
 // At `geo::size` or `geo::inner::size`: lowercase names with `::` between them, the last
@@ -1707,7 +1859,7 @@ private VarDecl!Diag var_decl_rest(borrow Parser p, copy Span start, copy bool c
         init = new Expr(ExprKind::Unsafe(new Block(move calls, copy ty.span)), copy ty.span);
     }
     expect(borrow p, Punct::Semi)?;
-    return new VarDecl(copy constant, copy mutable, copy storage, move ty, move name, move init, since(ref p, copy start));
+    return new VarDecl(copy constant, copy mutable, copy storage, move ty, move name, move init, since(ref p, copy start), none, false);
 }
 
 // Whether the type is `Group`, as `group` is read: the type of a group of tasks.
@@ -2201,7 +2353,7 @@ private bool starts_upper(ref str text) {
 
 // What is between the braces of a `format` text: an expression.
 private Expr!Diag parse_format_value(borrow Parser p, ref List<Token> code) {
-    mut Parser inner = new Parser(deep code, 0, false, new List<Diag>(), false);
+    mut Parser inner = new Parser(deep code, 0, false, new List<Diag>(), false, new List<Item>());
     Expr value = parse_expr(borrow inner)?;
     if !at_eof(ref inner) {
         return expected(ref inner, "`}`");
@@ -2668,11 +2820,29 @@ private Arm!Diag parse_arm(borrow Parser p) {
 // Whether a pattern starts `ahead` tokens further on. Decides whether
 // `Shape::Circle` or `some` is followed by a pattern for what it carries.
 private bool pattern_ahead(ref Parser p, copy int ahead) {
-    return is_ident(ref p, copy ahead) || is_type_ident(ref p, copy ahead) || is_literal(ref p, copy ahead) || at_ahead(ref p, copy ahead, Punct::Minus) || kw_ahead(ref p, copy ahead, Kw::True) || kw_ahead(ref p, copy ahead, Kw::False) || kw_ahead(ref p, copy ahead, Kw::NoneValue);
+    return is_ident(ref p, copy ahead) || is_type_ident(ref p, copy ahead) || is_literal(ref p, copy ahead) || at_ahead(ref p, copy ahead, Punct::Minus) || at_ahead(ref p, copy ahead, Punct::LParen) || kw_ahead(ref p, copy ahead, Kw::True) || kw_ahead(ref p, copy ahead, Kw::False) || kw_ahead(ref p, copy ahead, Kw::NoneValue);
 }
 
 private Pattern!Diag parse_pattern(borrow Parser p) {
     Span start = span(ref p);
+    // `(some x, none)`: a pattern for each part of a tuple.
+    if eat(borrow p, Punct::LParen) {
+        bool outer = copy p.no_init;
+        p.no_init = false;
+        mut List<Pattern> parts = new List<Pattern>();
+        while !at(ref p, Punct::RParen) {
+            (borrow parts).push(parse_sub_pattern(borrow p)?);
+            if !eat(borrow p, Punct::Comma) {
+                break;
+            }
+        }
+        expect(borrow p, Punct::RParen)?;
+        p.no_init = copy outer;
+        if (ref parts).len() < 2 {
+            return problem("a tuple has two parts or more, so its pattern has a pattern for each: `(x, y)`", since(ref p, copy start));
+        }
+        return new Pattern(PatternKind::Tuple(move parts), since(ref p, copy start));
+    }
     if at_kw(ref p, Kw::Default) {
         bump(borrow p);
         return new Pattern(PatternKind::Default, since(ref p, copy start));

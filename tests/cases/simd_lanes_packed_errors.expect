@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/simd_lanes_packed_errors.hkl:21:10: error: a `borrow` cannot point at `p.lanes[..]`: it is a part of a packed type, so its address is only known to be a multiple of 1, and a `float32` is at a multiple of 4. Copy it into a variable first; such a part is read and set with `=` where it is
+    |
+ 21 |     grow(borrow p.lanes[1]);
+    |          ^^^^^^^^^^^^^^^^^
+
+tests/cases/simd_lanes_packed_errors.hkl:22:25: error: a `ref` cannot point at `p.lanes[..]`: it is a part of a packed type, so its address is only known to be a multiple of 1, and a `float32` is at a multiple of 4. Copy it into a variable first; such a part is read and set with `=` where it is
+    |
+ 22 |     float32 seen = read(ref p.lanes[2]);
+    |                         ^^^^^^^^^^^^^^
+
+2 errors

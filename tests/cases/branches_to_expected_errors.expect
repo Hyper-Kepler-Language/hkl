@@ -5,7 +5,7 @@ tests/cases/branches_to_expected_errors.hkl:16:14: error: expected `int!Problem`
  16 |         1 => Other::Wrong,
     |              ^^^^^^^^^^^^
 
-tests/cases/branches_to_expected_errors.hkl:24:22: error: expected `int!Problem`, found `void`
+tests/cases/branches_to_expected_errors.hkl:24:22: error: this gives no value, and a `int!Problem` is wanted here
     |
  24 |         default => { println("nothing"); }
     |                      ^^^^^^^^^^^^^^^^^^

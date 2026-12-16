@@ -1,0 +1,29 @@
+// A struct that an export takes or gives as a value is written into the header with
+// its fields: one whose fields are not all `public`, or one with generic arguments,
+// is refused.
+
+public type Point {
+    public float64 x;
+    public float64 y;
+}
+
+type Hidden {
+    float64 x;
+}
+
+public type Pair<T> {
+    public T first;
+    public T second;
+}
+
+public extern "C" Point mirrored(copy Point point) {
+    return new Point(copy point.y, copy point.x);
+}
+
+public extern "C" Hidden hidden(copy float64 x) {
+    return new Hidden(copy x);
+}
+
+public extern "C" int32 first_of(copy Pair<int32> pair) {
+    return pair.first;
+}

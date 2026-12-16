@@ -1,0 +1,15 @@
+check: 0
+tests/cases/constant_hidden.hkl: ok, 14 declarations
+--- messages
+--- run: 0
+20 7 5
+inside 100
+3 3
+9
+1 50
+34206
+10
+5 hi
+5 5
+3 true
+--- messages

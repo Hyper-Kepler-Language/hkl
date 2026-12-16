@@ -1,7 +1,7 @@
 // The tests of the compiler.
 //
 //   build/hklc run tests/runner.hkl          (from the root of the repository)
-//   runner <hklc> [--accept] [part of a name]
+//   runner <hklc> [--accept] [--sanitize address|thread] [part of a name]
 //
 // Every case in `tests/cases` is a program: a file `name.hkl`, or a directory `name`
 // with a `main.hkl`. Next to it, `name.expect` says what the compiler must do with it:
@@ -19,6 +19,10 @@
 // instead. With `--accept`, what the compiler does now is written to the `.expect`
 // files: look at the changes with `git diff` before committing them. A new case gets
 // its `.expect` that way; a program without a `main` is only checked.
+//
+// With `--sanitize address` (or `thread`), every program that is run is built with
+// that sanitizer and must still do what its expectation says; a report of the
+// sanitizer fails the case whatever else it does.
 //
 // Several cases are done at the same time, each by a task.
 
@@ -130,8 +134,21 @@ String difference(ref str expected, ref str actual) {
     return format "line {shown}\n    expected: {first}\n    found:    {second}";
 }
 
+// The first line of a report of a sanitizer in what a program said on its error
+// output, or an empty text if there is none.
+String sanitizer_report(ref str said) {
+    List<str> lines = split(ref said, 10);
+    for (int i in 0..(ref lines).len()) {
+        str line = copy lines[i];
+        if contains(ref line, "ERROR: AddressSanitizer") || contains(ref line, "ERROR: LeakSanitizer") || contains(ref line, "WARNING: ThreadSanitizer") {
+            return new String(ref trim(ref line));
+        }
+    }
+    return new String("");
+}
+
 // Does one case and says what became of it.
-Outcome do_case(ref str hklc, ref str name, copy bool accept, copy int worker, ref str tag) {
+Outcome do_case(ref str hklc, ref str name, copy bool accept, ref str sanitizer, copy int worker, ref str tag) {
     mut String base = format "{cases_dir}/{name}";
     mut String main_file = format "{cases_dir}/{name}/main.hkl";
     if ends_with(ref name, ".hkl") {
@@ -159,7 +176,8 @@ Outcome do_case(ref str hklc, ref str name, copy bool accept, copy int worker, r
     bool wants_run = section(ref expected, "--- run: ") >= 0 || section(ref expected, "--- build: ") >= 0;
     bool is_new = !known && contains(ref content(ref main_file), " main(");
     if checked == 0 && (wants_run || (accept && is_new)) {
-        int built = shell(ref format "\"{hklc}\" build \"{main_file}\" -o \"{exe_file}\" > \"{out_file}\" 2> \"{err_file}\"");
+        String sanitizing = if (ref sanitizer).len() > 0 { format " --sanitize {sanitizer}"; } else { new String(""); };
+        int built = shell(ref format "\"{hklc}\" build \"{main_file}\" -o \"{exe_file}\"{sanitizing} > \"{out_file}\" 2> \"{err_file}\"");
         if built != 0 {
             String build_err = content(ref err_file);
             actual = format "{actual}--- build: {built}\n{build_err}";
@@ -169,11 +187,29 @@ Outcome do_case(ref str hklc, ref str name, copy bool accept, copy int worker, r
             if on_windows() {
                 line = format "set HKL_LEAK_CHECK=1&& \"{exe_file}\" < NUL > \"{out_file}\" 2> \"{err_file}\"";
             }
+            if sanitizer == "address" {
+                // The settings `hklc run` gives a sanitized program: no LeakSanitizer
+                // (the leak check above is the program's own), and the stack of a
+                // function that returned is checked. The runtime on Windows only
+                // reads them from here.
+                str settings = "detect_leaks=0:detect_stack_use_after_return=1";
+                if on_windows() {
+                    line = format "set ASAN_OPTIONS={settings}&& {line}";
+                } else {
+                    line = format "ASAN_OPTIONS={settings} {line}";
+                }
+            }
             int code = shell(ref line);
             String run_out = content(ref out_file);
             String run_err = content(ref err_file);
             actual = format "{actual}--- run: {code}\n{run_out}--- messages\n{run_err}";
             remove_file(ref exe_file);
+            String report = sanitizer_report(ref run_err);
+            if (ref report).len() > 0 {
+                remove_file(ref out_file);
+                remove_file(ref err_file);
+                return new Outcome(new String(ref name), false, false, format "the sanitizer found something: {report}");
+            }
         }
     }
     remove_file(ref out_file);
@@ -198,10 +234,10 @@ Outcome do_case(ref str hklc, ref str name, copy bool accept, copy int worker, r
 }
 
 // Takes cases until there are no more.
-routine void work(move Receiver<String> names, move Sender<Outcome> done, ref str hklc, copy bool accept, copy int worker, ref str tag) {
+routine void work(move Receiver<String> names, move Sender<Outcome> done, ref str hklc, copy bool accept, ref str sanitizer, copy int worker, ref str tag) {
     mut Receiver<String> mine = move names;
     for (String name in borrow mine) {
-        switch by (ref done).send(do_case(ref hklc, ref name, copy accept, copy worker, ref tag)) {
+        switch by (ref done).send(do_case(ref hklc, ref name, copy accept, ref sanitizer, copy worker, ref tag)) {
             ok => {}
             error problem => { return; }
         }
@@ -241,11 +277,18 @@ List<String> case_names(ref str filter, ref str tag) {
 
 int main(copy str[] args) {
     mut bool accept = false;
+    mut String sanitizer = new String("");
+    mut bool wants_sanitizer = false;
     mut String hklc = new String("");
     mut String filter = new String("");
     for (int i in 1..(ref args).len()) {
-        if args[i] == "--accept" {
+        if wants_sanitizer {
+            sanitizer = new String(ref args[i]);
+            wants_sanitizer = false;
+        } else if args[i] == "--accept" {
             accept = true;
+        } else if args[i] == "--sanitize" {
+            wants_sanitizer = true;
         } else if (ref hklc).len() == 0 {
             hklc = new String(ref args[i]);
         } else {
@@ -253,7 +296,15 @@ int main(copy str[] args) {
         }
     }
     if (ref hklc).len() == 0 {
-        eprintln("usage: runner <hklc> [--accept] [part of a name]");
+        eprintln("usage: runner <hklc> [--accept] [--sanitize address|thread] [part of a name]");
+        return 2;
+    }
+    if wants_sanitizer || ((ref sanitizer).len() > 0 && sanitizer != "address" && sanitizer != "thread") {
+        eprintln("--sanitize needs the sanitizer after it: address or thread");
+        return 2;
+    }
+    if accept && (ref sanitizer).len() > 0 {
+        eprintln("--accept writes what a plain build does: leave out --sanitize");
         return 2;
     }
 
@@ -276,7 +327,7 @@ int main(copy str[] args) {
         }
     }
     for (int i in 0..workers) {
-        invoke work((ref todo).receiver(), (ref finished).sender(), ref hklc, copy accept, copy i, ref tag) in tasks;
+        invoke work((ref todo).receiver(), (ref finished).sender(), ref hklc, copy accept, ref sanitizer, copy i, ref tag) in tasks;
     }
 
     mut int failed = 0;

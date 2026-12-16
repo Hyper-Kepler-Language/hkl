@@ -1,0 +1,9 @@
+// A module of a dependency that is not imported: the hint names it the way this
+// package imports it, after the name `hkl.toml` gives the dependency, not after the
+// directory it is in.
+import geometry;
+
+int main() {
+    int a = area(3);
+    return a + unit();
+}

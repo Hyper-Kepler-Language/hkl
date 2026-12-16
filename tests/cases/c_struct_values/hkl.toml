@@ -1,0 +1,5 @@
+[package]
+name = "c_struct_values"
+
+[link]
+sources = ["cabi.c"]

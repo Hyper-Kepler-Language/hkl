@@ -1,0 +1,10 @@
+check: 0
+tests/cases/simd_lanes_unaligned.hkl: ok, 5 declarations
+--- messages
+--- run: 0
+size 40, lanes at 4, wide at 24
+1 20 3.5 14 28 5 42 1 2
+9.5 11 2
+0.25 8
+size 21: 7 3.5 -101 14
+--- messages

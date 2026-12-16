@@ -1,0 +1,48 @@
+// A value of a generic parameter keeps what it refers to until it is released: once
+// it is moved away, or its block has ended, that is free again. What it does not
+// refer to is free all along.
+import std::io;
+import std::list;
+import std::string;
+
+type Watch { str seen; }
+
+extend Watch with Drop {
+    void drop(borrow self) { println(ref self.seen); }
+}
+
+Watch watch_of(copy str text) { return new Watch(copy text); }
+
+void let_go<T>(move T value) {}
+
+void moved_away<T>(copy function<T(copy str)> make) {
+    mut String text = new String("moved away");
+    T value = make((ref text).as_str());
+    let_go(move value);
+    (borrow text).push_str(" and grown");
+    println(ref text);
+}
+
+void in_a_block<T>(copy function<T(copy str)> make) {
+    mut String text = new String("in a block");
+    {
+        T value = make((ref text).as_str());
+    }
+    text = new String("another");
+    println(ref text);
+}
+
+void unrelated<T>(move T value, borrow String text) {
+    T mine = move value;
+    (borrow text).push_str(" grown");
+}
+
+int main() {
+    moved_away(watch_of);
+    in_a_block(watch_of);
+    String seen = new String("seen");
+    mut String other = new String("other");
+    unrelated(watch_of((ref seen).as_str()), borrow other);
+    println(ref other);
+    return 0;
+}

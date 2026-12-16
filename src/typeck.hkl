@@ -6,6 +6,7 @@ import std::list;
 import std::map;
 import std::string;
 import ast;
+import checked;
 import resolve;
 import token;
 import types;
@@ -98,6 +99,13 @@ public type Typed {
     public List<Diag> diags;
     public TypeInfo info;
     public TaskUses tasks;
+    // For every item that was checked now and whose checks are to be kept: what the
+    // cache keeps of it (see `checked`); an empty text for the others.
+    public List<String> facts;
+    // Whether each item's checks came from the cache: its types are not known yet.
+    public List<bool> recalled;
+    // What works out the types of those items when they are needed.
+    public Later later;
 }
 
 // What the borrow checker needs to follow what a task may get to through calls the
@@ -398,11 +406,27 @@ private type Checker {
     Map<String, bool> task_answers;
     // The functions whose name is used as a value, by "item index".
     Map<String, bool> taken_fns;
+    // The module-level variables that are variables of C, by their names.
+    Map<String, bool> c_variables;
+    // The `ref` or `borrow` checked next is `(ref place) as ptr<T>`: it takes only the
+    // address, so the place may be where its type could not be (a field of a packed
+    // type).
+    bool taking_address;
+    // The numbers written out that were found not to fit their type, by where they
+    // are: each is reported once.
+    Map<Span, bool> unfit;
 }
 
 // Checks the types of a module. `block_modes` are the modes that `mode` blocks give
 // to variables, as name resolution found them.
 public Typed check_types(ref Module module, ref List<BlockMode> block_modes) {
+    return check_types_known(ref module, ref block_modes, ref new List<String>(), false);
+}
+
+// The same with the cache of checked units (see `checked`): `known` has for every item
+// what the cache kept of it, or an empty text if it is checked now. With `keep`, what
+// is to be kept of every item that is checked now is in `facts` of the result.
+public Typed check_types_known(ref Module module, ref List<BlockMode> block_modes, ref List<String> known, copy bool keep) {
     mut Map<Span, Mode> modes = new Map<Span, Mode>();
     for (int i in 0..(ref block_modes).len()) {
         (borrow modes).insert(copy block_modes[i].span, copy block_modes[i].passing);
@@ -424,11 +448,39 @@ public Typed check_types(ref Module module, ref List<BlockMode> block_modes) {
         new List<ReachUse>(), new List<ReachCall>(), new List<RoutineAt>(), new List<String>(), new List<ReachUse>(),
         new List<ParLoop>(), 0, new Map<Span, bool>(), new Map<Span, bool>(), false,
         new List<int>(), new List<String>(), new List<int>(), new Map<Span, bool>(), new List<bool>(),
-        new Map<String, int>(), new Map<String, bool>(), new Map<String, bool>());
+        new Map<String, int>(), new Map<String, bool>(), new Map<String, bool>(), new Map<String, bool>(), false,
+        new Map<Span, bool>());
     c.info.vector_name = simd_vector_name(ref module);
     collect(borrow c, ref module);
+    mut List<String> facts = new List<String>();
+    mut List<bool> recalled = new List<bool>();
+    mut bool any_recalled = false;
     for (int i in 0..(ref module.items).len()) {
+        // An item the cache has: what checking it added to the lists of the checker
+        // is added again, in the same place, and its types are worked out only if a
+        // later stage needs them.
+        if i < (ref known).len() && (ref known[i]).len() > 0 && replay_item(borrow c, ref module, copy i, ref known[i]) {
+            (borrow facts).push(new String(""));
+            (borrow recalled).push(true);
+            any_recalled = true;
+            continue;
+        }
+        (borrow recalled).push(false);
+        if !keep || !keeps_facts(ref module.items[i]) {
+            check_item(borrow c, ref module, copy i);
+            (borrow facts).push(new String(""));
+            continue;
+        }
+        ItemMarks from = item_marks(ref c);
+        // What goes into a table is seen on its own, also what is there already.
+        Map<String, bool> taken = replace(borrow c.taken_fns, new Map<String, bool>());
+        Map<String, bool> mut_uses = replace(borrow c.info.mut_uses, new Map<String, bool>());
         check_item(borrow c, ref module, copy i);
+        Map<String, bool> own_taken = replace(borrow c.taken_fns, move taken);
+        Map<String, bool> own_mut_uses = replace(borrow c.info.mut_uses, move mut_uses);
+        (borrow facts).push(item_facts(ref c, ref module, copy i, ref from, ref own_taken, ref own_mut_uses));
+        add_keys(borrow c.taken_fns, ref own_taken);
+        add_keys(borrow c.info.mut_uses, ref own_mut_uses);
     }
     finish_generics(borrow c, ref module);
     finish_reach(borrow c);
@@ -443,7 +495,343 @@ public Typed check_types(ref Module module, ref List<BlockMode> block_modes) {
     List<Diag> diags = replace(borrow c.diags, new List<Diag>());
     TypeInfo info = replace(borrow c.info, no_info());
     TaskUses tasks = task_uses(borrow c);
-    return new Typed(move diags, move info, move tasks);
+    mut Later later = no_later();
+    if any_recalled {
+        later.missing = deep recalled;
+        (borrow later.held).push(move c);
+    }
+    return new Typed(move diags, move info, move tasks, move facts, move recalled, move later);
+}
+
+// ----- what the cache keeps of an item -----
+
+// Works out the types of the items whose checks came from the cache, when a later
+// stage needs them: the borrow checker for an item whose kept borrows no longer hold,
+// or the code generator for a function it generates. What else checking them finds
+// is what the cache has.
+public type Later {
+    // The checker the program was checked with, if any item came from the cache.
+    List<Checker> held;
+    // For every item: whether its types are still to be worked out.
+    List<bool> missing;
+}
+
+public Later no_later() {
+    return new Later(new List<Checker>(), new List<bool>());
+}
+
+// Whether the types of an item are still to be worked out.
+public bool types_missing(ref Later later, copy int item) {
+    return item < (ref later.missing).len() && later.missing[item] && (ref later.held).len() > 0;
+}
+
+// Works out the types of an item whose checks came from the cache, into `info`. With
+// `zero_too`, the variables declared without a value are added to `info.zero_lets` and
+// `info.no_zero_lets`, for the borrow checker; without, those are left as they are:
+// for the code generator they say what the borrow checker made zero.
+public void fill_types(borrow Later later, ref Module module, copy int item, borrow TypeInfo info, copy bool zero_too) {
+    if !types_missing(ref later, copy item) {
+        return;
+    }
+    later.missing[item] = false;
+    ItemMarks from = item_marks(ref later.held[0]);
+    TypeInfo whole = replace(borrow info, no_info());
+    later.held[0].info = move whole;
+    Map<Span, String> zero_lets = replace(borrow later.held[0].info.zero_lets, new Map<Span, String>());
+    Map<Span, String> no_zero_lets = replace(borrow later.held[0].info.no_zero_lets, new Map<Span, String>());
+    Map<String, bool> taken = replace(borrow later.held[0].taken_fns, new Map<String, bool>());
+    Map<String, bool> mut_uses = replace(borrow later.held[0].info.mut_uses, new Map<String, bool>());
+    check_item(borrow later.held[0], ref module, copy item);
+    later.held[0].taken_fns = move taken;
+    later.held[0].info.mut_uses = move mut_uses;
+    Map<Span, String> own_zero_lets = replace(borrow later.held[0].info.zero_lets, move zero_lets);
+    Map<Span, String> own_no_zero_lets = replace(borrow later.held[0].info.no_zero_lets, move no_zero_lets);
+    if zero_too {
+        for (int i in 0..(ref own_zero_lets).len()) {
+            (borrow later.held[0].info.zero_lets).insert(copy (ref own_zero_lets).key_at(copy i), new String((ref own_zero_lets).value_at(copy i)));
+        }
+        for (int i in 0..(ref own_no_zero_lets).len()) {
+            (borrow later.held[0].info.no_zero_lets).insert(copy (ref own_no_zero_lets).key_at(copy i), new String((ref own_no_zero_lets).value_at(copy i)));
+        }
+    }
+    TypeInfo back = replace(borrow later.held[0].info, no_info());
+    replace(borrow info, move back);
+    // What else it found is what the cache had.
+    cut_to_marks(borrow later.held[0], ref from);
+}
+
+// How long the lists of the checker are that checking an item adds to.
+private type ItemMarks {
+    int diags;
+    int calls;
+    int copies;
+    int needs;
+    int routines;
+    int uses;
+    int reach_calls;
+    int mut_uses;
+}
+
+private ItemMarks item_marks(ref Checker c) {
+    return new ItemMarks((ref c.diags).len(), (ref c.calls).len(), (ref c.copy_fns).len(), (ref c.need_fns).len(), (ref c.routines).len(), (ref c.reach_uses).len(), (ref c.reach_calls).len(), (ref c.reach_mut_uses).len());
+}
+
+private void cut_to_marks(borrow Checker c, ref ItemMarks from) {
+    (borrow c.diags).truncate(copy from.diags);
+    (borrow c.calls).truncate(copy from.calls);
+    (borrow c.copy_fns).truncate(copy from.copies);
+    (borrow c.copy_params).truncate(copy from.copies);
+    (borrow c.need_fns).truncate(copy from.needs);
+    (borrow c.need_params).truncate(copy from.needs);
+    (borrow c.need_kinds).truncate(copy from.needs);
+    (borrow c.routines).truncate(copy from.routines);
+    (borrow c.reach_uses).truncate(copy from.uses);
+    (borrow c.reach_calls).truncate(copy from.reach_calls);
+    (borrow c.reach_mut_uses).truncate(copy from.mut_uses);
+}
+
+// Adds the keys of one table that another one does not have yet, in their order.
+private void add_keys(borrow Map<String, bool> into, ref Map<String, bool> from) {
+    for (int i in 0..(ref from).len()) {
+        ref String key = ref (ref from).key_at(copy i);
+        if !(ref into).contains(ref key) {
+            (borrow into).insert(new String(ref key), true);
+        }
+    }
+}
+
+// The routine of an `invoke for` body has a number below 0 that counts the routines
+// before it. It is kept as the count from the first routine of the item, so that
+// it is right also when another item before it has more or fewer of them.
+private void put_routine_id(borrow String out, copy int id, copy int before) {
+    if id < 0 {
+        put_bool(borrow out, true);
+        put_int(borrow out, (-1 - id) - before);
+    } else {
+        put_bool(borrow out, false);
+        put_int(borrow out, copy id);
+    }
+}
+
+private int get_routine_id(borrow KeptText r, copy int before) {
+    bool counted = get_bool(borrow r);
+    int value = get_int(borrow r);
+    if counted {
+        return -1 - (before + value);
+    }
+    return value;
+}
+
+private void put_uses(borrow String out, ref List<ReachUse> uses, copy int from) {
+    put_int(borrow out, (ref uses).len() - from);
+    for (int i in from..(ref uses).len()) {
+        put_int(borrow out, copy uses[i].user);
+        put_text(borrow out, ref uses[i].name);
+        put_ty(borrow out, ref uses[i].ty);
+    }
+}
+
+private List<ReachUse> get_uses(borrow KeptText r) {
+    mut List<ReachUse> out = new List<ReachUse>();
+    int count = get_count(borrow r);
+    for (int i in 0..count) {
+        int user = get_int(borrow r);
+        String name = get_text(borrow r);
+        Ty ty = get_ty(borrow r);
+        (borrow out).push(new ReachUse(copy user, move name, move ty));
+    }
+    return out;
+}
+
+private void put_keys(borrow String out, ref Map<String, bool> table) {
+    put_int(borrow out, (ref table).len());
+    for (int i in 0..(ref table).len()) {
+        put_text(borrow out, (ref table).key_at(copy i));
+    }
+}
+
+private List<String> get_keys(borrow KeptText r) {
+    mut List<String> out = new List<String>();
+    int count = get_count(borrow r);
+    for (int i in 0..count) {
+        (borrow out).push(get_text(borrow r));
+    }
+    return out;
+}
+
+// What the cache keeps of an item that was just checked: what checking it added to
+// the lists of the checker since `from`, and the keys it put in the two tables.
+private String item_facts(ref Checker c, ref Module module, copy int item, ref ItemMarks from, ref Map<String, bool> taken, ref Map<String, bool> mut_uses) {
+    ref List<int> starts = ref module.file_starts;
+    Anchor anchor = anchor_of(ref module, copy item);
+    mut List<bool> touched = no_touched((ref starts).len());
+    mut String out = new String("");
+    put_int(borrow out, (ref c.diags).len() - from.diags);
+    for (int i in from.diags..(ref c.diags).len()) {
+        put_bool(borrow out, copy c.diags[i].is_warning);
+        put_bool(borrow out, copy c.diags[i].is_info);
+        put_text(borrow out, ref c.diags[i].message);
+        put_span(borrow out, copy c.diags[i].span, ref starts, ref anchor, borrow touched);
+    }
+    put_int(borrow out, (ref c.calls).len() - from.calls);
+    for (int i in from.calls..(ref c.calls).len()) {
+        ref CallRecord call = ref c.calls[i];
+        put_int(borrow out, copy call.caller);
+        put_int(borrow out, copy call.callee);
+        put_int(borrow out, (ref call.map.names).len());
+        for (int k in 0..(ref call.map.names).len()) {
+            put_text(borrow out, ref call.map.names[k]);
+            put_ty(borrow out, ref call.map.types[k]);
+        }
+        put_text(borrow out, ref call.what);
+        put_span(borrow out, copy call.span, ref starts, ref anchor, borrow touched);
+        put_ty(borrow out, ref call.result);
+    }
+    put_int(borrow out, (ref c.copy_fns).len() - from.copies);
+    for (int i in from.copies..(ref c.copy_fns).len()) {
+        put_int(borrow out, copy c.copy_fns[i]);
+        put_text(borrow out, ref c.copy_params[i]);
+    }
+    put_int(borrow out, (ref c.need_fns).len() - from.needs);
+    for (int i in from.needs..(ref c.need_fns).len()) {
+        put_int(borrow out, copy c.need_fns[i]);
+        put_text(borrow out, ref c.need_params[i]);
+        put_int(borrow out, copy c.need_kinds[i]);
+    }
+    put_int(borrow out, (ref c.routines).len() - from.routines);
+    for (int i in from.routines..(ref c.routines).len()) {
+        put_routine_id(borrow out, copy c.routines[i].id, copy from.routines);
+        put_text(borrow out, ref c.routines[i].name);
+        put_span(borrow out, copy c.routines[i].span, ref starts, ref anchor, borrow touched);
+    }
+    put_uses(borrow out, ref c.reach_uses, copy from.uses);
+    put_int(borrow out, (ref c.reach_calls).len() - from.reach_calls);
+    for (int i in from.reach_calls..(ref c.reach_calls).len()) {
+        put_routine_id(borrow out, copy c.reach_calls[i].caller, copy from.routines);
+        put_int(borrow out, copy c.reach_calls[i].callee);
+        put_text(borrow out, ref c.reach_calls[i].what);
+    }
+    put_uses(borrow out, ref c.reach_mut_uses, copy from.mut_uses);
+    put_keys(borrow out, ref taken);
+    put_keys(borrow out, ref mut_uses);
+    mut String whole = new String("");
+    put_touched(borrow whole, ref touched);
+    (borrow whole).push_str(ref out);
+    return whole;
+}
+
+// Adds again what checking an item added to the lists of the checker, as the cache
+// kept it. False, and nothing added, if what is kept cannot be read.
+private bool replay_item(borrow Checker c, ref Module module, copy int item, ref str facts) {
+    ref List<int> starts = ref module.file_starts;
+    Anchor anchor = anchor_of(ref module, copy item);
+    mut KeptText r = reader_of(new String(ref facts));
+    skip_touched(borrow r);
+    mut List<Diag> diags = new List<Diag>();
+    int diag_count = get_count(borrow r);
+    for (int i in 0..diag_count) {
+        bool is_warning = get_bool(borrow r);
+        bool is_info = get_bool(borrow r);
+        String message = get_text(borrow r);
+        Span span = get_span(borrow r, ref starts, ref anchor);
+        (borrow diags).push(new Diag(move message, copy span, copy is_warning, copy is_info));
+    }
+    mut List<CallRecord> calls = new List<CallRecord>();
+    int call_count = get_count(borrow r);
+    for (int i in 0..call_count) {
+        int caller = get_int(borrow r);
+        int callee = get_int(borrow r);
+        mut TyMap map = no_types();
+        int names = get_count(borrow r);
+        for (int k in 0..names) {
+            (borrow map.names).push(get_text(borrow r));
+            (borrow map.types).push(get_ty(borrow r));
+        }
+        String what = get_text(borrow r);
+        Span span = get_span(borrow r, ref starts, ref anchor);
+        Ty result = get_ty(borrow r);
+        (borrow calls).push(new CallRecord(copy caller, copy callee, move map, move what, copy span, move result));
+    }
+    mut List<int> copy_fns = new List<int>();
+    mut List<String> copy_params = new List<String>();
+    int copy_count = get_count(borrow r);
+    for (int i in 0..copy_count) {
+        (borrow copy_fns).push(get_int(borrow r));
+        (borrow copy_params).push(get_text(borrow r));
+    }
+    mut List<int> need_fns = new List<int>();
+    mut List<String> need_params = new List<String>();
+    mut List<int> need_kinds = new List<int>();
+    int need_count = get_count(borrow r);
+    for (int i in 0..need_count) {
+        (borrow need_fns).push(get_int(borrow r));
+        (borrow need_params).push(get_text(borrow r));
+        (borrow need_kinds).push(get_int(borrow r));
+    }
+    int before = (ref c.routines).len();
+    mut List<RoutineAt> routines = new List<RoutineAt>();
+    int routine_count = get_count(borrow r);
+    for (int i in 0..routine_count) {
+        int id = get_routine_id(borrow r, copy before);
+        String name = get_text(borrow r);
+        Span span = get_span(borrow r, ref starts, ref anchor);
+        (borrow routines).push(new RoutineAt(copy id, move name, copy span));
+    }
+    List<ReachUse> uses = get_uses(borrow r);
+    mut List<ReachCall> reach_calls = new List<ReachCall>();
+    int reach_count = get_count(borrow r);
+    for (int i in 0..reach_count) {
+        int caller = get_routine_id(borrow r, copy before);
+        int callee = get_int(borrow r);
+        String what = get_text(borrow r);
+        (borrow reach_calls).push(new ReachCall(copy caller, copy callee, move what));
+    }
+    List<ReachUse> mut_uses = get_uses(borrow r);
+    List<String> taken = get_keys(borrow r);
+    List<String> used = get_keys(borrow r);
+    if !fully_read(ref r) {
+        return false;
+    }
+    for (int i in 0..(ref diags).len()) {
+        (borrow c.diags).push(new Diag(new String(ref diags[i].message), copy diags[i].span, copy diags[i].is_warning, copy diags[i].is_info));
+    }
+    mut List<CallRecord> moved_calls = move calls;
+    (borrow moved_calls).reverse();
+    while (ref moved_calls).len() > 0 {
+        (borrow c.calls).push((borrow moved_calls).remove((ref moved_calls).len() - 1));
+    }
+    for (int i in 0..(ref copy_fns).len()) {
+        (borrow c.copy_fns).push(copy copy_fns[i]);
+        (borrow c.copy_params).push(new String(ref copy_params[i]));
+    }
+    for (int i in 0..(ref need_fns).len()) {
+        (borrow c.need_fns).push(copy need_fns[i]);
+        (borrow c.need_params).push(new String(ref need_params[i]));
+        (borrow c.need_kinds).push(copy need_kinds[i]);
+    }
+    for (int i in 0..(ref routines).len()) {
+        (borrow c.routines).push(new RoutineAt(copy routines[i].id, new String(ref routines[i].name), copy routines[i].span));
+    }
+    for (int i in 0..(ref uses).len()) {
+        (borrow c.reach_uses).push(new ReachUse(copy uses[i].user, new String(ref uses[i].name), deep uses[i].ty));
+    }
+    for (int i in 0..(ref reach_calls).len()) {
+        (borrow c.reach_calls).push(new ReachCall(copy reach_calls[i].caller, copy reach_calls[i].callee, new String(ref reach_calls[i].what)));
+    }
+    for (int i in 0..(ref mut_uses).len()) {
+        (borrow c.reach_mut_uses).push(new ReachUse(copy mut_uses[i].user, new String(ref mut_uses[i].name), deep mut_uses[i].ty));
+    }
+    for (int i in 0..(ref taken).len()) {
+        if !(ref c.taken_fns).contains(ref taken[i]) {
+            (borrow c.taken_fns).insert(new String(ref taken[i]), true);
+        }
+    }
+    for (int i in 0..(ref used).len()) {
+        if !(ref c.info.mut_uses).contains(ref used[i]) {
+            (borrow c.info.mut_uses).insert(new String(ref used[i]), true);
+        }
+    }
+    return true;
 }
 
 private void fail(borrow Checker c, ref str message, copy Span span) {
@@ -900,13 +1288,19 @@ private void collect(borrow Checker c, ref Module module) {
                     }
                 }
                 Ty ty = lower_plain(ref decl.ty);
+                // A variable of C can be assigned to, in `unsafe`.
+                bool of_c = is_c_variable(ref decl);
+                if of_c {
+                    (borrow c.c_variables).insert(new String(ref decl.name), true);
+                }
+                bool mutable = decl.mutable || of_c;
                 // A later variable with the same name counts.
                 int old = index_of(ref c.global_at, ref decl.name);
                 if old >= 0 {
-                    c.globals[old] = new Local(new String(ref decl.name), move ty, copy decl.mutable);
+                    c.globals[old] = new Local(new String(ref decl.name), move ty, copy mutable);
                 } else {
                     (borrow c.global_at).insert(new String(ref decl.name), (ref c.globals).len());
-                    (borrow c.globals).push(new Local(new String(ref decl.name), move ty, copy decl.mutable));
+                    (borrow c.globals).push(new Local(new String(ref decl.name), move ty, copy mutable));
                 }
             }
             default => {}
@@ -1289,6 +1683,14 @@ private void check_foreign_marks(borrow Checker c, ref Module module, ref Extend
 private void check_item(borrow Checker c, ref Module module, copy int index) {
     switch by module.items[index].kind {
         ItemKind::Fn decl => { check_function(borrow c, ref module, copy c.first_fn[index]); }
+        ItemKind::Extern block => {
+            if c.first_fn[index] > 0 {
+                for (int k in 0..(ref block.fns).len()) {
+                    Sig sig = sig_for(ref c, ref module, c.first_fn[index] + k);
+                    check_c_declared(borrow c, ref module, ref block.fns[k], ref sig);
+                }
+            }
+        }
         ItemKind::Extend decl => {
             List<String> generics = type_param_names(ref decl.generics);
             Ty self_ty = lower(ref decl.target, ref generics, false, Ty::Unknown);
@@ -1318,6 +1720,7 @@ private void check_item(borrow Checker c, ref Module module, copy int index) {
                 group_alone(borrow c, ref ty, false, copy decl.fields[k].span);
                 endless(borrow c, ref module, ref decl.name, ref ty, copy decl.fields[k].span);
             }
+            check_layout_words(borrow c, ref module, ref decl, copy module.items[index].span);
         }
         ItemKind::Enum decl => {
             check_numbers(borrow c, ref decl);
@@ -1334,6 +1737,10 @@ private void check_item(borrow Checker c, ref Module module, copy int index) {
             Ty declared = lower_plain(ref decl.ty);
             type_bounds(borrow c, ref module, ref declared, copy decl.ty.span);
             group_alone(borrow c, ref declared, true, copy decl.ty.span);
+            if is_c_variable(ref decl) && !(c_data(ref c, ref module, ref declared, 0) && can_copy(ref c, ref module, ref declared)) {
+                ref String name = ref decl.name;
+                fail(borrow c, ref format "`{name}` is a variable of C, so its type is one that C has: a number, a `bool`, a `ptr<T>`, an `extern function<...>`, an enum with numbers, an array of those or a `type` made of them, not `{declared}`", copy decl.ty.span);
+            }
             switch by decl.init {
                 some init => {
                     // What a module-level variable starts with belongs to no function.
@@ -1346,7 +1753,7 @@ private void check_item(borrow Checker c, ref Module module, copy int index) {
                     (borrow c.scopes).push(new List<Local>());
                     Ty expected = lower_plain(ref decl.ty);
                     Ty actual = infer(borrow c, ref module, ref init);
-                    coerce(borrow c, ref module, ref expected, ref actual, copy init.span);
+                    coerce_value(borrow c, ref module, ref expected, ref actual, ref init);
                     cut_scopes(borrow c, 0);
                     c.scope_base = 0;
                 }
@@ -1623,7 +2030,7 @@ private void check_body(borrow Checker c, ref Module module, ref FnDecl decl, mo
                         Ty ty = deep sig.lives[i];
                         type_bounds(borrow c, ref module, ref ty, copy alive.ty.span);
                         Ty actual = infer(borrow c, ref module, ref alive.init);
-                        coerce(borrow c, ref module, ref ty, ref actual, copy alive.init.span);
+                        coerce_value(borrow c, ref module, ref ty, ref actual, ref alive.init);
                         if !plainly_copyable(ref c, ref module, ref ty) {
                             fail(borrow c, ref format "whoever looks at a live value gets a copy of it, so its type must be one that can be copied, and `{ty}` is not", copy alive.ty.span);
                         }
@@ -1754,7 +2161,7 @@ private Ty check_block(borrow Checker c, ref Module module, ref Block block) {
                         Ty inferred = infer(borrow c, ref module, ref init);
                         settle_tail(borrow c, ref module, ref declared, ref init);
                         Ty actual = branches_to(borrow c, ref module, ref declared, ref init, ref inferred);
-                        coerce(borrow c, ref module, ref declared, ref actual, copy init.span);
+                        coerce_value(borrow c, ref module, ref declared, ref actual, ref init);
                         // A `borrow` variable given a place without a mode lends it
                         // for changing.
                         if is_borrow(ref declared) && !is_passed(ref init) && (place_shaped(ref init) || heap_place(ref c, ref init)) {
@@ -2336,6 +2743,308 @@ private bool char_as(borrow Checker c, copy Span span, ref Ty ty) {
     return true;
 }
 
+// A number written out takes the type it is wanted as, and must fit it: `uint8 x =
+// 300;`, `uint32 y = -1;` and `float32 z = 1e40;` are errors at the number. With `as`
+// the program says what becomes of it (`300 as uint8`), so that is not checked here.
+// Looks into what is written out around the number: the parts of an array or a
+// tuple, the branches of an `if` or a `switch by`, what goes into a `heap`, and the
+// arguments of a generic call whose generic arguments the wanted type settled.
+private void literal_fits(borrow Checker c, ref Module module, ref Expr value, ref Ty wanted) {
+    ref Ty want = strip(ref wanted);
+    // `uint8? x = 300;`, and `return 300;` where a `uint8!Problem` is handed back.
+    switch by want {
+        Ty::Failable inner => {
+            literal_fits(borrow c, ref module, ref value, ref inner);
+            return;
+        }
+        Ty::Errorable (held, wrong) => {
+            literal_fits(borrow c, ref module, ref value, ref held);
+            return;
+        }
+        default => {}
+    }
+    switch by value.kind {
+        ExprKind::Int size => { whole_fits(borrow c, copy size, false, ref want, copy value.span); }
+        ExprKind::Float number => { decimal_fits(borrow c, copy number, ref want, copy value.span); }
+        ExprKind::Unary (op, inner) => {
+            if op == UnOp::Neg {
+                negated_fits(borrow c, ref inner, true, ref want, copy value.span);
+            }
+        }
+        ExprKind::Passed (passing, inner) => { literal_fits(borrow c, ref module, ref inner, ref want); }
+        ExprKind::Heap inner => {
+            switch by want {
+                Ty::Heap held => { literal_fits(borrow c, ref module, ref inner, ref held); }
+                default => {}
+            }
+        }
+        ExprKind::Tuple items => {
+            switch by want {
+                Ty::Tuple parts => {
+                    if (ref parts).len() == (ref items).len() {
+                        for (int i in 0..(ref items).len()) {
+                            literal_fits(borrow c, ref module, ref items[i], ref parts[i]);
+                        }
+                    }
+                }
+                default => {}
+            }
+        }
+        ExprKind::Array items => {
+            Ty element = element_wanted(ref want);
+            for (int i in 0..(ref items).len()) {
+                literal_fits(borrow c, ref module, ref items[i], ref element);
+            }
+        }
+        ExprKind::Repeat (held, count) => {
+            Ty element = element_wanted(ref want);
+            literal_fits(borrow c, ref module, ref held, ref element);
+        }
+        ExprKind::Nested block => { tail_fits(borrow c, ref module, ref block, ref want); }
+        ExprKind::Unsafe block => { tail_fits(borrow c, ref module, ref block, ref want); }
+        ExprKind::ModeBlock (passing, vars, body) => { tail_fits(borrow c, ref module, ref body, ref want); }
+        ExprKind::If (cond, then, otherwise) => {
+            tail_fits(borrow c, ref module, ref then, ref want);
+            switch by otherwise {
+                some other => { literal_fits(borrow c, ref module, ref other, ref want); }
+                none => {}
+            }
+        }
+        ExprKind::Switch (subject, arms) => {
+            for (int i in 0..(ref arms).len()) {
+                literal_fits(borrow c, ref module, ref arms[i].body, ref want);
+            }
+        }
+        ExprKind::Call (callee, args) => {
+            if !variant_fits(borrow c, ref module, ref callee, ref args, ref want) {
+                settled_fits(borrow c, ref module, ref args, copy value.span);
+            }
+        }
+        ExprKind::MethodCall (receiver, name, generics, args) => { settled_fits(borrow c, ref module, ref args, copy value.span); }
+        ExprKind::New (ty, args) => { settled_fits(borrow c, ref module, ref args, copy value.span); }
+        ExprKind::Init (ty, fields) => { init_fits(borrow c, ref module, ref fields, ref want); }
+        default => {}
+    }
+}
+
+// `Box<uint8> b = Box { value = 300; };`: the fields of a generic type built field by
+// field have the generic arguments of the type it is wanted as.
+private void init_fits(borrow Checker c, ref Module module, ref List<FieldInit> fields, ref Ty want) {
+    switch by want {
+        Ty::Named (name, args) => {
+            int item = index_of(ref c.structs, ref name);
+            if (ref args).len() == 0 || item < 0 {
+                return;
+            }
+            ref TypeDecl decl = struct_at(ref module, copy item);
+            List<String> tparams = type_param_names(ref decl.generics);
+            TyMap map = struct_map(ref decl, ref want);
+            for (int i in 0..(ref fields).len()) {
+                for (int k in 0..(ref decl.fields).len()) {
+                    if decl.fields[k].name == fields[i].name {
+                        Ty declared = lower(ref decl.fields[k].ty, ref tparams, false, Ty::Unknown);
+                        Ty expected = subst(ref declared, ref map);
+                        literal_fits(borrow c, ref module, ref fields[i].value, ref expected);
+                        break;
+                    }
+                }
+            }
+        }
+        default => {}
+    }
+}
+
+// `Maybe<uint8> m = Maybe::Just(300);`: what a variant of a generic enum carries has
+// the generic arguments of the type it is wanted as. False if `callee` names no
+// variant of that enum.
+private bool variant_fits(borrow Checker c, ref Module module, ref Expr callee, ref List<Expr> args, ref Ty want) {
+    mut String enum_name = new String("");
+    mut String member = new String("");
+    switch by callee.kind {
+        ExprKind::Path segments => {
+            if (ref segments).len() == 2 {
+                enum_name = type_name(ref c, ref segments[0].name);
+                member = new String(ref segments[1].name);
+            }
+        }
+        default => {}
+    }
+    if (ref member).len() == 0 {
+        return false;
+    }
+    switch by want {
+        Ty::Named (name, targs) => {
+            int item = index_of(ref c.enums, ref name);
+            if !(ref name).equals(ref enum_name) || (ref targs).len() == 0 || item < 0 {
+                return false;
+            }
+            ref EnumDecl decl = enum_at(ref module, copy item);
+            int variant = variant_index(ref decl, ref member);
+            List<String> tparams = type_param_names(ref decl.generics);
+            if variant < 0 || (ref tparams).len() != (ref targs).len() {
+                return false;
+            }
+            mut TyMap map = no_types();
+            for (int i in 0..(ref tparams).len()) {
+                map_set(borrow map, ref tparams[i], deep targs[i]);
+            }
+            ref List<Type> payload = ref decl.variants[variant].payload;
+            for (int i in 0..(ref payload).len()) {
+                if i < (ref args).len() {
+                    Ty declared = lower(ref payload[i], ref tparams, false, Ty::Unknown);
+                    Ty expected = subst(ref declared, ref map);
+                    literal_fits(borrow c, ref module, ref args[i], ref expected);
+                }
+            }
+            return true;
+        }
+        default => {}
+    }
+    return false;
+}
+
+// What each element of an array is wanted as, where the array is wanted as `want`.
+private Ty element_wanted(ref Ty want) {
+    switch by want {
+        Ty::Array (inner, length) => { return same(ref inner); }
+        Ty::ArrayOf (inner, lanes) => { return same(ref inner); }
+        Ty::Slice inner => { return same(ref inner); }
+        default => {}
+    }
+    return Ty::Unknown;
+}
+
+// The value of a block, its last statement, where a `want` is wanted.
+private void tail_fits(borrow Checker c, ref Module module, ref Block block, ref Ty want) {
+    int count = (ref block.stmts).len();
+    if count > 0 {
+        switch by block.stmts[count - 1] {
+            Stmt::Run tail => { literal_fits(borrow c, ref module, ref tail, ref want); }
+            Stmt::Let decl => {}
+        }
+    }
+}
+
+// `-` in front of a number written out, also more than once: `-128`, `-(-5)`.
+private void negated_fits(borrow Checker c, ref Expr inner, copy bool negative, ref Ty want, copy Span span) {
+    switch by inner.kind {
+        ExprKind::Int size => { whole_fits(borrow c, copy size, copy negative, ref want, copy span); }
+        ExprKind::Float number => {
+            float plain = copy number;
+            float signed = if negative { -plain; } else { copy plain; };
+            decimal_fits(borrow c, copy signed, ref want, copy span);
+        }
+        ExprKind::Unary (op, deeper) => {
+            if op == UnOp::Neg {
+                negated_fits(borrow c, ref deeper, !negative, ref want, copy span);
+            }
+        }
+        default => {}
+    }
+}
+
+// A whole number written out, with `-` in front if `negative`, where a `want` is
+// wanted. Every whole number fits a `float32` and a `float`; a `float16` holds up to
+// 65504.
+private void whole_fits(borrow Checker c, copy uint64 size, copy bool negative, ref Ty want, copy Span span) {
+    Prim prim = prim_of(ref want);
+    EnumNumber number = new EnumNumber(copy negative, copy size);
+    bool fits = if int_bits(copy prim) > 0 {
+        enum_number_fits(copy number, copy prim);
+    } else {
+        prim != Prim::Float16 || size < 65520;
+    };
+    if !fits {
+        String shown = enum_number_text(copy number);
+        unfit(borrow c, ref shown, ref want, copy prim, copy span);
+    }
+}
+
+// A decimal number written out where a `want` is wanted. Each number that a `float`
+// holds is one of its own, and a `float32` or a `float16` takes the nearest number it
+// has; one that is too large for it would be infinity.
+private void decimal_fits(borrow Checker c, copy float number, ref Ty want, copy Span span) {
+    Prim prim = prim_of(ref want);
+    float size = if number < 0.0 { -number; } else { copy number; };
+    // From 2^128 - 2^103 on, a number is nearer to infinity than to the largest
+    // `float32`, and from 65520 on nearer to infinity than to the largest `float16`.
+    bool too_large = (prim == Prim::Float32 && size >= 340282356779733661637539395458142568448.0) || (prim == Prim::Float16 && size >= 65520.0);
+    if too_large {
+        String shown = format "{number}";
+        unfit(borrow c, ref shown, ref want, copy prim, copy span);
+    }
+}
+
+// Reports a number that does not fit its type, once for each place.
+private void unfit(borrow Checker c, ref str shown, ref Ty want, copy Prim prim, copy Span span) {
+    if (ref c.unfit).contains(ref span) {
+        return;
+    }
+    (borrow c.unfit).insert(copy span, true);
+    String word = format "{want}";
+    fail(borrow c, ref unfit_message(ref shown, ref word, copy prim), copy span);
+}
+
+// The arguments of a generic call, checked again with the generic arguments as they
+// are now: the type the value is wanted as may have settled one that a number written
+// out left open, as in `List<uint8> bytes = List::of([1, 300]);`.
+private void settled_fits(borrow Checker c, ref Module module, ref List<Expr> args, copy Span span) {
+    if !(ref c.info.call_maps).contains(ref span) {
+        return;
+    }
+    mut int at = (ref c.calls).len() - 1;
+    while at >= 0 && c.calls[at].span != span {
+        at -= 1;
+    }
+    if at < 0 || c.calls[at].callee <= 0 || c.calls[at].callee > (ref c.fn_ats).len() {
+        return;
+    }
+    Sig sig = sig_for(ref c, ref module, copy c.calls[at].callee);
+    TyMap map = deep c.calls[at].map;
+    for (int i in 0..(ref args).len()) {
+        if i < (ref sig.params).len() {
+            Ty expected = subst(ref sig.params[i], ref map);
+            literal_fits(borrow c, ref module, ref args[i], ref expected);
+        }
+    }
+}
+
+// What a `for` loop goes through, where its variable is a `declared`: the numbers
+// written out in a range or an array take the type of the variable, as in
+// `for (uint8 b in 0..300)`.
+private void looped_fits(borrow Checker c, ref Module module, ref Expr iter, ref Ty declared) {
+    switch by iter.kind {
+        ExprKind::Range (lo, hi) => {
+            literal_fits(borrow c, ref module, ref lo, ref declared);
+            literal_fits(borrow c, ref module, ref hi, ref declared);
+        }
+        default => {
+            Ty each = Ty::Slice(heap stripped(ref declared));
+            literal_fits(borrow c, ref module, ref iter, ref each);
+        }
+    }
+}
+
+// A number written out on one side of an operator takes the type of the other side:
+// `level == 300` and `level + 300` with a `uint8 level`. The amount of a shift is
+// checked on its own (`check_shift_amount`).
+private void beside_fits(borrow Checker c, ref Module module, copy BinOp op, ref Expr left_side, ref Ty left, ref Expr right_side, ref Ty right) {
+    if op == BinOp::And || op == BinOp::Or {
+        return;
+    }
+    literal_fits(borrow c, ref module, ref left_side, ref right);
+    if op != BinOp::Shl && op != BinOp::Shr {
+        literal_fits(borrow c, ref module, ref right_side, ref left);
+    }
+}
+
+// `coerce` for a value that is an expression: the numbers written out in it must
+// also fit the type they take there.
+private void coerce_value(borrow Checker c, ref Module module, ref Ty expected, ref Ty actual, ref Expr value) {
+    coerce(borrow c, ref module, ref expected, ref actual, copy value.span);
+    literal_fits(borrow c, ref module, ref value, ref expected);
+}
+
 // What a reference refers to when it is used as a value of an interface: the type
 // behind it, looked at through a `heap<T>`.
 private Ty behind(ref Ty held) {
@@ -2490,6 +3199,12 @@ private void coerce(borrow Checker c, ref Module module, ref Ty expected, ref Ty
     }
     ref Ty e = strip(ref expected);
     ref Ty a = strip(ref actual);
+    // A call of a function that hands back nothing, a block or an `if` whose last
+    // statement is no value, used as a value.
+    if is_prim(ref actual, Prim::Void) {
+        fail(borrow c, ref format "this gives no value, and a `{expected}` is wanted here", copy span);
+        return;
+    }
     mut str hint = "";
     if is_number(ref e) && is_number(ref a) && !is_reference(ref expected) {
         hint = ": convert it with `as`";
@@ -2938,7 +3653,7 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
             if is_vector_here(ref c, strip(ref receiver_ty)) {
                 return vector_index(borrow c, strip(ref receiver_ty), ref index, ref index_ty, copy span);
             }
-            return index_type(borrow c, ref module, ref receiver_ty, ref index_ty, copy span, copy index.span);
+            return index_type(borrow c, ref module, ref receiver_ty, ref index_ty, copy span, ref index);
         }
         ExprKind::Try inner => {
             Ty inner_ty = infer(borrow c, ref module, ref inner);
@@ -2954,15 +3669,27 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
             return try_value(borrow c, ref inner_ty, copy span);
         }
         ExprKind::Cast (inner, ty) => {
-            Ty from = infer(borrow c, ref module, ref inner);
             Ty to = lower_here(ref c, ref ty);
+            c.taking_address = cast_takes_address(ref to, ref inner);
+            Ty from = infer(borrow c, ref module, ref inner);
+            c.taking_address = false;
             type_bounds(borrow c, ref module, ref to, copy span);
+            // `(ref place) as ptr<T>` is the address of the place, whatever is there: also
+            // that of a C function as a value, which is not turned into a pointer here.
+            if cast_takes_address(ref to, ref inner) {
+                return to;
+            }
             if is_extern_function(strip(ref from)) || is_extern_function(ref to) {
                 extern_cast(borrow c, strip(ref from), ref to, copy span);
                 return to;
             }
             if is_vector_here(ref c, strip(ref from)) || is_vector_here(ref c, ref to) {
                 vector_cast(borrow c, ref module, strip(ref from), ref to, copy inner.span, copy span);
+                // `[1, 300] as Vector<uint8, 2>`: the numbers are lanes of the vector.
+                if is_vector_here(ref c, ref to) {
+                    Ty lanes = Ty::Slice(heap lane_type(ref to));
+                    literal_fits(borrow c, ref module, ref inner, ref lanes);
+                }
                 return to;
             }
             // `(ref place) as ptr<T>` is the address of the place.
@@ -2975,6 +3702,8 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
             return to;
         }
         ExprKind::Passed (passing, inner) => {
+            bool address_only = copy c.taking_address;
+            c.taking_address = false;
             String number = number_param_named(ref c, ref inner);
             // It can be looked at or copied, but there is no place to change or to take.
             if (ref number).len() > 0 && (passing == Mode::Borrow || passing == Mode::Move) {
@@ -2994,6 +3723,12 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
             c.viewed_literal = passing == Mode::Ref;
             Ty ty = infer(borrow c, ref module, ref inner);
             c.viewed_literal = false;
+            // `format` shows a part with a `ref` that it writes itself, at no width: for
+            // the call of `show` alone, which gives nothing back. A copy is shown there.
+            bool shown = passing == Mode::Ref && span.start == span.end;
+            if (passing == Mode::Ref || passing == Mode::Borrow) && !address_only && !shown {
+                aligned_place(borrow c, ref module, copy passing, ref inner, copy span);
+            }
             return apply_mode(borrow c, ref module, copy passing, ref inner, move ty, copy span);
         }
         ExprKind::Heap inner => {
@@ -3022,6 +3757,7 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
             settle_call(borrow c, ref module, ref right, copy left_side.span);
             Ty result = binary(borrow c, ref module, copy op, ref left, ref right, copy span);
             check_shift_amount(borrow c, copy op, ref result, ref right_side);
+            beside_fits(borrow c, ref module, copy op, ref left_side, ref left, ref right_side, ref right);
             return result;
         }
         ExprKind::Assign (op, target, value) => {
@@ -3031,6 +3767,9 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
             bool no_op = switch by op { some found => false, none => true, };
             if is_invoke_expr(ref value) && no_op && !is_task(strip(ref target_ty)) {
                 (borrow c.invoke_as).insert(copy value.span, InvokeKind::Place);
+                if place_misaligned(ref c, ref module, ref target) > 0 {
+                    fail(borrow c, "the task writes its result here when it is done, through a pointer, but this is a part of a packed type that may not be where its type needs it: give the result to a variable first", copy target.span);
+                }
             }
             Ty value_ty = infer(borrow c, ref module, ref value);
             check_assignable(borrow c, ref module, ref target);
@@ -3040,10 +3779,14 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
                     Ty result = binary(borrow c, ref module, copy found, ref wanted, ref value_ty, copy span);
                     check_shift_amount(borrow c, copy found, ref wanted, ref value);
                     coerce(borrow c, ref module, ref wanted, ref result, copy value.span);
+                    // `level += 300` with a `uint8 level`: the number is a `uint8` too.
+                    if found != BinOp::Shl && found != BinOp::Shr {
+                        literal_fits(borrow c, ref module, ref value, ref wanted);
+                    }
                 }
                 none => {
                     Ty given = branches_to(borrow c, ref module, ref wanted, ref value, ref value_ty);
-                    coerce(borrow c, ref module, ref wanted, ref given, copy value.span);
+                    coerce_value(borrow c, ref module, ref wanted, ref given, ref value);
                 }
             }
             return void_ty();
@@ -3193,10 +3936,19 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
             }
             Ty wanted = deep c.ret;
             switch by value {
-                some found => { ty = branches_to(borrow c, ref module, ref wanted, ref found, ref ty); }
-                none => {}
+                some found => {
+                    ty = branches_to(borrow c, ref module, ref wanted, ref found, ref ty);
+                    coerce_value(borrow c, ref module, ref wanted, ref ty, ref found);
+                }
+                none => {
+                    // `return;` where the function hands back a value.
+                    if assignable(ref wanted, ref ty) || is_unknown(ref wanted) {
+                        coerce(borrow c, ref module, ref wanted, ref ty, copy at);
+                    } else {
+                        fail(borrow c, ref format "`return` needs a value here: the function hands back a `{wanted}`", copy at);
+                    }
+                }
             }
-            coerce(borrow c, ref module, ref wanted, ref ty, copy at);
             // A `borrow` result written without a mode lends the place for changing.
             switch by value {
                 some found => {
@@ -3365,8 +4117,10 @@ private Ty for_loop(borrow Checker c, ref Module module, ref ForLoop loop) {
         loop_reference(borrow c, ref module, ref loop, ref declared, ref iter_ty, copy ranged, copy by_entries, copy by_next);
         Ty inner = stripped(ref declared);
         coerce(borrow c, ref module, ref inner, ref element, copy loop.iter.span);
+        looped_fits(borrow c, ref module, ref loop.iter, ref inner);
     } else {
         coerce(borrow c, ref module, ref declared, ref element, copy loop.iter.span);
+        looped_fits(borrow c, ref module, ref loop.iter, ref declared);
         // The variable of a loop that walks places is a view of each element, which
         // the collection keeps owning: changed, the collection would release what it
         // no longer holds.
@@ -3801,10 +4555,25 @@ private int variant_index(ref EnumDecl decl, ref str name) {
 private Ty path_value(borrow Checker c, ref Module module, ref List<PathSegment> segments, copy Span span) {
     ref String first = ref segments[0].name;
     if (ref segments).len() == 1 {
+        // A number parameter of the generic code around it is a whole number, also
+        // where a module-level variable or constant of another file has its name: no
+        // variable of that code takes the name, and it is nearer than those.
+        if is_number_param(ref c, ref first) {
+            return int_ty();
+        }
         if has_local(ref c, ref first) {
             Ty ty = local_type(ref c, ref first);
             // A module-level variable that is not `mut` is one value for all tasks.
             bool global = local_scope(ref c, ref first) == -1;
+            // A variable of C is one place for the whole program, which C may read and
+            // change at any time: every use of it is `unsafe`, and that promise covers
+            // the tasks too.
+            if global && (ref c.c_variables).contains(ref first) {
+                if c.unsafe_depth == 0 {
+                    fail(borrow c, ref format "`{first}` is a variable of C, which C may change at any time: using it needs an `unsafe` block", copy span);
+                }
+                return ty;
+            }
             mut bool unshared = global && !local_mutable(ref c, ref first) && !has_text(ref c.trusted_globals, ref first);
             if global && local_mutable(ref c, ref first) && c.current_fn > 0 && c.current_fn <= (ref c.fn_ats).len() {
                 FnAt user = copy c.fn_ats[c.current_fn - 1];
@@ -3996,7 +4765,8 @@ private Ty call_value(borrow Checker c, ref Module module, ref Ty callee, ref Li
             for (int i in 0..(ref args).len()) {
                 Ty actual = infer(borrow c, ref module, ref args[i]);
                 if i < (ref params).len() {
-                    coerce(borrow c, ref module, ref params[i], ref actual, copy args[i].span);
+                    coerce_value(borrow c, ref module, ref params[i], ref actual, ref args[i]);
+                    passed_none(borrow c, ref args[i], ref params[i]);
                 }
             }
             return same(ref ret);
@@ -4209,8 +4979,9 @@ private void settle_call(borrow Checker c, ref Module module, ref Ty expected, c
     }
     mut bool open = false;
     for (int i in 0..(ref c.calls[at].map.types).len()) {
-        // Also one that nothing decided at all: `Queue<int> q = empty_queue();`.
-        if is_int_lit(ref c.calls[at].map.types[i]) || is_float_lit(ref c.calls[at].map.types[i]) || is_unknown(ref c.calls[at].map.types[i]) {
+        // Also one that nothing decided at all: `Queue<int> q = empty_queue();`, and
+        // one with a literal in a tuple: `List<(uint8, Plain)> l = List::of([(1, p)]);`.
+        if holds_literal(ref c.calls[at].map.types[i]) || is_unknown(ref c.calls[at].map.types[i]) {
             open = true;
         }
     }
@@ -4280,6 +5051,7 @@ private Ty call(borrow Checker c, ref Module module, ref Sig sig, move TyMap giv
             Ty expected = subst(ref sig.params[i], ref map);
             Ty given = branches_to(borrow c, ref module, ref expected, ref args[i], ref actual);
             coerce(borrow c, ref module, ref expected, ref given, copy args[i].span);
+            passed_none(borrow c, ref args[i], ref expected);
             // A part of what a call gives, without a mode, where the function takes
             // `borrow`. (A variable always has a mode.)
             if is_borrow(ref expected) && !is_passed(ref args[i]) && place_shaped(ref args[i]) && (ref root_local(ref c, ref args[i])).len() == 0 {
@@ -4294,6 +5066,16 @@ private Ty call(borrow Checker c, ref Module module, ref Sig sig, move TyMap giv
     int need = need_kind(ref c, ref module, copy sig.id);
     if need > 0 {
         check_need(borrow c, ref module, copy need, ref map, copy span);
+    }
+    // A number written out as an argument takes the type of the parameter, with the
+    // generic arguments as all the arguments decided them: `max(300, level)`.
+    for (int i in 0..count) {
+        if i < wanted && (ref map.names).len() == 0 {
+            literal_fits(borrow c, ref module, ref args[i], ref sig.params[i]);
+        } else if i < wanted {
+            Ty expected = subst(ref sig.params[i], ref map);
+            literal_fits(borrow c, ref module, ref args[i], ref expected);
+        }
     }
     if (ref sig.tparams).len() > 0 {
         (borrow c.info.call_maps).insert(copy span, deep map);
@@ -4319,6 +5101,28 @@ private Ty call(borrow Checker c, ref Module module, ref Sig sig, move TyMap giv
     c.called_params = move params;
     c.called_generic = (ref sig.tparams).len() > 0;
     return subst(ref sig.ret, ref map);
+}
+
+// `ref none` or `borrow none` as an argument: the `none` is made right there, of the
+// type that the parameter refers to, which the code generator needs to make it.
+private void passed_none(borrow Checker c, ref Expr arg, ref Ty expected) {
+    switch by arg.kind {
+        ExprKind::Passed (passing, inner) => {
+            bool literal = switch by inner.kind {
+                ExprKind::None => true,
+                default => false,
+            };
+            Ty wanted = stripped(ref expected);
+            bool optional = switch by wanted {
+                Ty::Failable held => true,
+                default => false,
+            };
+            if literal && optional && (passing == Mode::Ref || passing == Mode::Borrow) {
+                note_type(borrow c, copy inner.span, move wanted);
+            }
+        }
+        default => {}
+    }
 }
 
 // Reports each generic parameter of a call that stands for a type that does not
@@ -4550,7 +5354,7 @@ private Ty call_path(borrow Checker c, ref Module module, ref List<PathSegment> 
                 Ty actual = infer(borrow c, ref module, ref args[i]);
                 bind(ref declared, ref actual, borrow map);
                 Ty expected = subst(ref declared, ref map);
-                coerce(borrow c, ref module, ref expected, ref actual, copy args[i].span);
+                coerce_value(borrow c, ref module, ref expected, ref actual, ref args[i]);
             }
             return Ty::Named(move name, mapped(ref tparams, ref map));
         }
@@ -4666,7 +5470,7 @@ private Ty new_value(borrow Checker c, ref Module module, ref Type ty, ref List<
             check_field_mode(borrow c, ref decl.fields[i], ref args[i]);
             bind(ref declared, ref actual, borrow map);
             Ty expected = subst(ref declared, ref map);
-            coerce(borrow c, ref module, ref expected, ref actual, copy args[i].span);
+            coerce_value(borrow c, ref module, ref expected, ref actual, ref args[i]);
         }
         return Ty::Named(move name, mapped(ref tparams, ref map));
     }
@@ -4727,39 +5531,103 @@ private TyMap struct_map(ref TypeDecl decl, ref Ty ty) {
     return map;
 }
 
+// `Extent { width = 640; height = 480; }`: a value built field by field. Inside the
+// type's own `extend` blocks every field can be named. Elsewhere it is made the way
+// the automatic constructor makes it: each field that is named must be one this
+// file may use, a type with a constructor of its own is made with it (unless it
+// says `with Zero`, which means that every field zero is a value of it), and the
+// fields that are not named are zero, which a field this file may not use is only
+// where the type says `with Zero`.
 private Ty init_value(borrow Checker c, ref Module module, ref Type ty, ref List<FieldInit> fields, copy Span span) {
-    Ty made = lower_here(ref c, ref ty);
+    Ty written = lower_here(ref c, ref ty);
     mut int struct_item = -1;
-    switch by made {
-        Ty::Named (name, args) => { struct_item = index_of(ref c.structs, ref name); }
+    mut String name = new String("");
+    switch by written {
+        Ty::Named (found, args) => {
+            struct_item = index_of(ref c.structs, ref found);
+            name = new String(ref found);
+        }
         default => {}
     }
+    if struct_item < 0 {
+        infer_each_init(borrow c, ref module, ref fields);
+        return written;
+    }
+    ref TypeDecl decl = struct_at(ref module, copy struct_item);
+    bool inside = c.has_self_ty && owner_name(ref c.self_ty) == name;
+    bool says_zero = has_impl(ref c, ref name, "Zero");
+    if !inside && !says_zero && method_named(ref c, ref module, ref name, "new") > 0 {
+        fail(borrow c, ref format "`{name}` has a constructor of its own, so outside `extend {name}` it is made with `new {name}(...)`: only a type that says `extend {name} with Zero {{ }}` can also be built field by field there", copy span);
+    }
+    List<String> tparams = type_param_names(ref decl.generics);
+    // `Box { value = 3; }`: the generic arguments that are not written follow from
+    // the values, as for `new Box(3)`.
+    mut TyMap map = struct_map(ref decl, ref written);
     for (int i in 0..(ref fields).len()) {
         Ty actual = infer(borrow c, ref module, ref fields[i].value);
-        if struct_item < 0 {
-            continue;
-        }
-        ref TypeDecl decl = struct_at(ref module, copy struct_item);
         for (int k in 0..(ref decl.fields).len()) {
-            if decl.fields[k].name == fields[i].name {
-                check_field_mode(borrow c, ref decl.fields[k], ref fields[i].value);
-                List<String> tparams = type_param_names(ref decl.generics);
-                Ty expected = subst(ref lower(ref decl.fields[k].ty, ref tparams, false, Ty::Unknown), ref struct_map(ref decl, ref made));
-                coerce(borrow c, ref module, ref expected, ref actual, copy fields[i].value.span);
+            ref Field field = ref decl.fields[k];
+            if field.name == fields[i].name {
+                if !inside {
+                    int owner = file_index(ref c, copy field.span);
+                    if !visible_from(copy field.visibility, copy owner, copy c.current_file, ref module.file_packages) {
+                        fail(borrow c, ref hidden_message(ref format "the field `{field.name}` of `{name}`", copy field.visibility, copy owner, copy c.current_file, ref module.file_packages), copy fields[i].span);
+                    }
+                }
+                check_field_mode(borrow c, ref field, ref fields[i].value);
+                Ty declared = lower(ref field.ty, ref tparams, false, Ty::Unknown);
+                bind(ref declared, ref actual, borrow map);
+                Ty expected = subst(ref declared, ref map);
+                coerce_value(borrow c, ref module, ref expected, ref actual, ref fields[i].value);
                 break;
             }
         }
     }
-    // A field that is not given is zero.
-    if struct_item >= 0 {
-        ref TypeDecl decl = struct_at(ref module, copy struct_item);
-        mut List<String> given = new List<String>();
-        for (int i in 0..(ref fields).len()) {
-            (borrow given).push(new String(ref fields[i].name));
-        }
-        zero_fields(borrow c, ref module, ref decl, ref made, ref given, copy span);
+    Ty made = Ty::Named(new String(ref name), mapped(ref tparams, ref map));
+    // What the values do not decide is written out, as for `new`.
+    if mentions_unknown(ref made) {
+        fail(borrow c, ref format "the values do not decide every generic argument of `{name}`: write them, as in `{name}<int> {{ ... }}`", copy span);
+        return Ty::Unknown;
     }
+    mut List<String> given = new List<String>();
+    for (int i in 0..(ref fields).len()) {
+        (borrow given).push(new String(ref fields[i].name));
+    }
+    // A field that this file may not use cannot be named, so it is left out: that
+    // is only for a type whose zero is a value it means.
+    if !inside && !says_zero {
+        mut bool private_field = false;
+        mut bool package_field = false;
+        mut int owner = copy c.current_file;
+        for (int i in 0..(ref decl.fields).len()) {
+            owner = file_index(ref c, copy decl.fields[i].span);
+            Visibility visibility = copy decl.fields[i].visibility;
+            if !has_text(ref given, ref decl.fields[i].name) && !visible_from(copy visibility, copy owner, copy c.current_file, ref module.file_packages) {
+                if visibility == Visibility::Private {
+                    private_field = true;
+                } else {
+                    package_field = true;
+                }
+            }
+        }
+        if private_field && same_package(ref module.file_packages, copy owner, copy c.current_file) {
+            fail(borrow c, ref format "`{name}` has private fields, so only its own file can build one field by field: give it a constructor, remove `private` from its fields, or say `extend {name} with Zero {{ }}` if every field zero is a value of it", copy span);
+            return made;
+        } else if private_field || package_field {
+            fail(borrow c, ref format "`{name}` has fields that this file may not use, so it cannot build one field by field: give it a constructor, make its fields `public`, or say `extend {name} with Zero {{ }}` if every field zero is a value of it", copy span);
+            return made;
+        }
+    }
+    // A field that is not given is zero.
+    zero_fields(borrow c, ref module, ref decl, ref made, ref given, copy span);
     return made;
+}
+
+// The values of a value built field by field, where the type is not one that can be.
+private void infer_each_init(borrow Checker c, ref Module module, ref List<FieldInit> fields) {
+    for (int i in 0..(ref fields).len()) {
+        infer(borrow c, ref module, ref fields[i].value);
+    }
 }
 
 // ----- zero -----
@@ -5296,7 +6164,8 @@ private bool is_range_type(ref Ty ty) {
     };
 }
 
-private Ty index_type(borrow Checker c, ref Module module, ref Ty receiver, ref Ty index_given, copy Span span, copy Span index_span) {
+private Ty index_type(borrow Checker c, ref Module module, ref Ty receiver, ref Ty index_given, copy Span span, ref Expr index_expr) {
+    Span index_span = copy index_expr.span;
     ref Ty index = strip(ref index_given);
     // Text: one byte, or a part of the text. A type that hands out a view of its text,
     // like `String`, is indexed as that text.
@@ -5339,9 +6208,11 @@ private Ty index_type(borrow Checker c, ref Module module, ref Ty receiver, ref 
         c.has_at_index = false;
         Ty key = deep c.at_index;
         if !is_int(strip(ref key)) {
-            coerce(borrow c, ref module, ref key, ref index, copy index_span);
+            coerce_value(borrow c, ref module, ref key, ref index, ref index_expr);
             return element;
         }
+        // `counts[300]` where `at` takes a `uint8`.
+        literal_fits(borrow c, ref module, ref index_expr, ref key);
     }
     if is_range_type(ref index) {
         return Ty::Slice(heap move element);
@@ -5562,9 +6433,15 @@ private void extern_cast(borrow Checker c, ref Ty from, ref Ty to, copy Span spa
     if is_unknown(ref from) || is_unknown(ref to) {
         return;
     }
+    // A whole number becomes one as it becomes a `ptr<T>`, without `unsafe`: a number
+    // that C compares or passes on, like `SQLITE_TRANSIENT`, which leads to no code the
+    // program found. Calling it needs `unsafe` anyway.
+    if is_int(ref from) && is_extern_function(ref to) {
+        return;
+    }
     bool fits = (is_extern_function(ref from) && is_ptr_type(ref to)) || (is_ptr_type(ref from) && is_extern_function(ref to));
     if !fits {
-        fail(borrow c, ref format "`as` turns a C function as a value into a `ptr<...>` and back, not `{from}` into `{to}`", copy span);
+        fail(borrow c, ref format "`as` turns a C function as a value into a `ptr<...>` and back, and a whole number into one, not `{from}` into `{to}`", copy span);
         return;
     }
     if c.unsafe_depth == 0 {
@@ -5572,29 +6449,190 @@ private void extern_cast(borrow Checker c, ref Ty from, ref Ty to, copy Span spa
     }
 }
 
-// Whether C and hkl pass a value of this type in the same way: a number, an enum
-// whose variants are numbers, a `ptr<T>`, or a C function as a value.
+// Whether C has a value of this type that a function of C takes and gives: a number, a
+// `bool` (C's `bool`, one byte that is 0 or 1), an enum whose variants are numbers, a
+// `ptr<T>`, a C function as a value, or a struct of C (see `c_struct_problem`).
 private bool c_passable(ref Checker c, ref Module module, ref Ty ty) {
     return switch by ty {
         Ty::Ptr inner => true,
         Ty::Unknown => true,
-        default => is_number(ref ty) || is_extern_function(ref ty) || numbered_enum(ref c, ref module, ref ty),
+        Ty::Primitive prim => is_number(ref ty) || prim == Prim::Bool,
+        default => is_extern_function(ref ty) || numbered_enum(ref c, ref module, ref ty) || is_c_struct_here(ref c, ref module, ref ty),
     };
 }
 
-// What a C function as a value takes and gives: numbers and pointers.
+// Whether a type is a `type` that C has as a struct.
+private bool is_c_struct_here(ref Checker c, ref Module module, ref Ty ty) {
+    if !is_struct_type(ref c, ref ty) {
+        return false;
+    }
+    mut List<String> seen = new List<String>();
+    return (ref c_struct_problem(ref c, ref module, ref ty, borrow seen)).len() == 0;
+}
+
+// Whether a type is a `type` of the program, not an enum, a vector or a C function
+// as a value.
+private bool is_struct_type(ref Checker c, ref Ty ty) {
+    return switch by ty {
+        Ty::Named (name, args) => index_of(ref c.structs, ref name) >= 0 && !is_vector_here(ref c, ref ty) && !is_extern_function(ref ty),
+        default => false,
+    };
+}
+
+// Why a value of this `type` cannot go to C or come from C as a struct of C; empty if
+// it can. C has such a struct when the fields are numbers, `bool`, pointers, enums
+// with numbers, C functions as values, arrays of these, or other such `type`s; and
+// none has `drop`, which C would not call.
+private String c_struct_problem(ref Checker c, ref Module module, ref Ty ty, borrow List<String> seen) {
+    switch by ty {
+        Ty::Named (name, args) => {
+            if !can_copy(ref c, ref module, ref ty) || has_impl(ref c, ref name, "Drop") {
+                return format "`{ty}` owns a resource, which C would not release";
+            }
+            List<Ty> parts = parts_with(ref c, ref module, ref name, ref args);
+            if (ref parts).len() == 0 {
+                return format "`{ty}` has no fields, and C has no struct without fields";
+            }
+            String key = key_of(ref ty);
+            if !see(borrow seen, ref key) {
+                return format "`{ty}` holds itself";
+            }
+            for (int i in 0..(ref parts).len()) {
+                String wrong = c_field_problem(ref c, ref module, ref parts[i], borrow seen);
+                if (ref wrong).len() > 0 {
+                    forget(borrow seen, ref key);
+                    return wrong;
+                }
+            }
+            forget(borrow seen, ref key);
+            return new String("");
+        }
+        default => {}
+    }
+    return format "`{ty}` is not a `type`";
+}
+
+// Why a field cannot be part of a struct of C; empty if it can.
+private String c_field_problem(ref Checker c, ref Module module, ref Ty ty, borrow List<String> seen) {
+    switch by ty {
+        Ty::Primitive prim => {
+            if prim == Prim::Float16 {
+                return new String("it holds a `float16`, which hkl does not pass to C inside a struct");
+            }
+            if is_number(ref ty) || prim == Prim::Bool {
+                return new String("");
+            }
+            return format "it holds a `{ty}`, which C has no type for";
+        }
+        Ty::Ptr inner => { return new String(""); }
+        Ty::Unknown => { return new String(""); }
+        Ty::Array (inner, length) => {
+            if length == 0 {
+                return new String("it holds an array without elements, which C does not pass");
+            }
+            return c_field_problem(ref c, ref module, ref inner, borrow seen);
+        }
+        Ty::Named (name, args) => {
+            if is_extern_function(ref ty) || numbered_enum(ref c, ref module, ref ty) {
+                return new String("");
+            }
+            if is_struct_type(ref c, ref ty) {
+                return c_struct_problem(ref c, ref module, ref ty, borrow seen);
+            }
+        }
+        default => {}
+    }
+    return format "it holds a `{ty}`, which C has no type for";
+}
+
+// What a function of C declared in an `extern "C" { }` block takes and gives: a
+// `type` goes as C passes a struct, so it has to be one that C has. A function that
+// takes more arguments with `...` takes no struct as a value.
+private void check_c_declared(borrow Checker c, ref Module module, ref FnDecl decl, ref Sig sig) {
+    ref String name = ref decl.name;
+    mut int next = 0;
+    for (int i in 0..(ref decl.params).len()) {
+        ref Param param = ref decl.params[i];
+        switch by param.kind {
+            ParamKind::Named (written, param_name) => {
+                if next < (ref sig.params).len() && is_struct_type(ref c, ref sig.params[next]) {
+                    mut List<String> seen = new List<String>();
+                    String wrong = c_struct_problem(ref c, ref module, ref sig.params[next], borrow seen);
+                    Ty shown = deep sig.params[next];
+                    if (ref wrong).len() > 0 {
+                        fail(borrow c, ref format "`{name}` is a function of C, which takes `{param_name}` as a struct of C, but C has no struct for `{shown}`: {wrong}. Pass a `ptr<{shown}>` instead", copy param.span);
+                    } else if decl.variadic {
+                        fail(borrow c, ref format "`{name}` takes more arguments with `...`, and such a function of C takes no struct as a value: `{param_name}` is a `{shown}`; pass a `ptr<{shown}>`", copy param.span);
+                    }
+                }
+                next += 1;
+            }
+            default => {}
+        }
+    }
+    if is_struct_type(ref c, ref sig.ret) {
+        mut List<String> seen = new List<String>();
+        String wrong = c_struct_problem(ref c, ref module, ref sig.ret, borrow seen);
+        Ty shown = deep sig.ret;
+        if (ref wrong).len() > 0 {
+            fail(borrow c, ref format "`{name}` is a function of C, which gives a struct of C, but C has no struct for `{shown}`: {wrong}", copy decl.ret.ty.span);
+        } else if decl.variadic {
+            fail(borrow c, ref format "`{name}` takes more arguments with `...`, and such a function of C gives no struct as a value: its result is a `{shown}`", copy decl.ret.ty.span);
+        }
+    }
+}
+
+// Whether C has values of this type in memory as hkl has them, for a variable of C: a
+// number, a `bool`, a `ptr<T>`, an `extern function<...>`, an enum with numbers, an
+// array of those, and a `type` whose fields are such. `depth` stops a type that holds
+// itself, which is an error of its own.
+private bool c_data(ref Checker c, ref Module module, ref Ty ty, copy int depth) {
+    if depth > 64 {
+        return false;
+    }
+    switch by ty {
+        Ty::Ptr inner => { return true; }
+        Ty::Unknown => { return true; }
+        Ty::Primitive prim => { return int_bits(copy prim) > 0 || prim == Prim::Float16 || prim == Prim::Float32 || prim == Prim::Float64 || prim == Prim::Float || prim == Prim::Bool; }
+        Ty::Array (inner, length) => { return c_data(ref c, ref module, ref inner, depth + 1); }
+        Ty::Named (name, args) => {
+            if is_extern_function(ref ty) || numbered_enum(ref c, ref module, ref ty) {
+                return true;
+            }
+            int struct_item = index_of(ref c.structs, ref name);
+            if struct_item < 0 || is_vector_here(ref c, ref ty) {
+                return false;
+            }
+            ref TypeDecl decl = struct_at(ref module, copy struct_item);
+            List<String> tparams = type_param_names(ref decl.generics);
+            TyMap map = struct_map(ref decl, ref ty);
+            for (int i in 0..(ref decl.fields).len()) {
+                Ty written = lower(ref decl.fields[i].ty, ref tparams, false, Ty::Unknown);
+                Ty field = subst(ref written, ref map);
+                if !c_data(ref c, ref module, ref field, depth + 1) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        default => {}
+    }
+    return false;
+}
+
+// What a C function as a value takes and gives: what C has (see `c_passable`).
 private void check_extern_function(borrow Checker c, ref Module module, ref Ty ty, copy Span span) {
     switch by extern_code_ty(ref ty) {
         Ty::Function (params, ret) => {
             for (int i in 0..(ref params).len()) {
                 if !c_passable(ref c, ref module, ref params[i]) {
                     Ty shown = deep params[i];
-                    fail(borrow c, ref format "the parameters of a C function are numbers and pointers passed with `copy`, which C and hkl pass the same way: `{shown}` is not one", copy span);
+                    fail(borrow c, ref format "the parameters of a C function are values that C has, passed with `copy`: numbers, `bool`, pointers, enums with numbers, C functions and structs of C; `{shown}` is not one", copy span);
                 }
             }
             if !no_result(ref ret) && !c_passable(ref c, ref module, ref ret) {
                 Ty shown = deep *ret;
-                fail(borrow c, ref format "a C function gives a number, a pointer or nothing, which C and hkl pass the same way: `{shown}` is not one", copy span);
+                fail(borrow c, ref format "a C function gives a value that C has, or nothing: a number, a `bool`, a pointer, an enum with numbers, a C function or a struct of C; `{shown}` is not one", copy span);
             }
         }
         default => {}
@@ -5621,7 +6659,13 @@ private void check_c_callable(borrow Checker c, ref Module module, ref FnDecl de
             ParamKind::Named (ty, param_name) => {
                 if next < (ref sig.params).len() && !c_passable(ref c, ref module, ref sig.params[next]) {
                     Ty shown = deep sig.params[next];
-                    fail(borrow c, ref format "`{name}` is called by C, so its parameters are numbers and pointers passed with `copy`, which C and hkl pass the same way: `{param_name}` is a `{shown}`", copy param.span);
+                    if is_struct_type(ref c, ref shown) {
+                        mut List<String> seen = new List<String>();
+                        String wrong = c_struct_problem(ref c, ref module, ref shown, borrow seen);
+                        fail(borrow c, ref format "`{name}` is called by C, which passes `{param_name}` as a struct of C, but C has no struct for `{shown}`: {wrong}", copy param.span);
+                    } else {
+                        fail(borrow c, ref format "`{name}` is called by C, so its parameters are values that C has, passed with `copy`: numbers, `bool`, pointers, enums with numbers, C functions and structs of C; `{param_name}` is a `{shown}`", copy param.span);
+                    }
                 }
                 next += 1;
             }
@@ -5630,7 +6674,13 @@ private void check_c_callable(borrow Checker c, ref Module module, ref FnDecl de
     }
     if !no_result(ref sig.ret) && !c_passable(ref c, ref module, ref sig.ret) {
         Ty shown = deep sig.ret;
-        fail(borrow c, ref format "`{name}` is called by C, so it gives a number, a pointer or nothing, which C and hkl pass the same way: its result is a `{shown}`", copy decl.ret.ty.span);
+        if is_struct_type(ref c, ref shown) {
+            mut List<String> seen = new List<String>();
+            String wrong = c_struct_problem(ref c, ref module, ref shown, borrow seen);
+            fail(borrow c, ref format "`{name}` is called by C, which takes its result as a struct of C, but C has no struct for `{shown}`: {wrong}", copy decl.ret.ty.span);
+        } else {
+            fail(borrow c, ref format "`{name}` is called by C, so it gives a value that C has, or nothing: a number, a `bool`, a pointer, an enum with numbers, a C function or a struct of C; its result is a `{shown}`", copy decl.ret.ty.span);
+        }
     }
 }
 
@@ -6501,9 +7551,10 @@ private List<bool> number_params_of(ref Checker c, ref Module module, ref str na
 }
 
 // Whether a name is a number parameter of the generic code being checked, like
-// `lanes` in `<T, const int lanes>`, and not a variable that hides it.
+// `lanes` in `<T, const int lanes>`, and not a variable that hides it. A module-level
+// variable or constant does not: the parameter is nearer.
 private bool is_number_param(ref Checker c, ref str name) {
-    return (ref name).len() > 0 && (ref name).byte(0) >= 'a' && (ref name).byte(0) <= 'z' && has_text(ref c.tparams, ref name) && !has_local(ref c, ref name);
+    return (ref name).len() > 0 && (ref name).byte(0) >= 'a' && (ref name).byte(0) <= 'z' && has_text(ref c.tparams, ref name) && (!has_local(ref c, ref name) || local_scope(ref c, ref name) == -1);
 }
 
 // The name of the number parameter an expression is, or nothing.
@@ -7180,7 +8231,7 @@ private (int, int) byte_layout(ref Checker c, ref Module module, ref Ty ty, borr
             }
             return (one.0 * (length as int), copy one.1);
         }
-        Ty::Tuple items => { return parts_layout(ref c, ref module, ref items, borrow seen); }
+        Ty::Tuple items => { return parts_layout(ref c, ref module, ref items, 0, 0, borrow seen); }
         Ty::Named (name, args) => {
             if is_vector(ref ty, ref c.info.vector_name) {
                 // As many lanes as a power of two: no lane is left over.
@@ -7230,7 +8281,7 @@ private (int, int) byte_layout(ref Checker c, ref Module module, ref Ty ty, borr
                 return (-1, 1);
             }
             List<Ty> parts = parts_with(ref c, ref module, ref name, ref args);
-            (int, int) found = parts_layout(ref c, ref module, ref parts, borrow seen);
+            (int, int) found = parts_layout(ref c, ref module, ref parts, copy decl.pack, copy decl.align, borrow seen);
             forget(borrow seen, ref key);
             return found;
         }
@@ -7239,9 +8290,10 @@ private (int, int) byte_layout(ref Checker c, ref Module module, ref Ty ty, borr
     return (-1, 1);
 }
 
-// The parts side by side, each at the next place its alignment allows. -1 if any part
-// has a gap, or if there is one between the parts or after them.
-private (int, int) parts_layout(ref Checker c, ref Module module, ref List<Ty> parts, borrow List<String> seen) {
+// The parts side by side, each at the next place its alignment allows: with `pack`,
+// an alignment of at most that, and with `raise`, the whole aligned to that. -1 if any
+// part has a gap, or if there is one between the parts or after them.
+private (int, int) parts_layout(ref Checker c, ref Module module, ref List<Ty> parts, copy int pack, copy int raise, borrow List<String> seen) {
     if (ref parts).len() == 0 {
         return (-1, 1);
     }
@@ -7249,18 +8301,430 @@ private (int, int) parts_layout(ref Checker c, ref Module module, ref List<Ty> p
     mut int align = 1;
     for (int i in 0..(ref parts).len()) {
         (int, int) part = byte_layout(ref c, ref module, ref parts[i], borrow seen);
-        if part.0 < 0 || size % part.1 != 0 {
+        int part_align = if pack > 0 && part.1 > pack { copy pack; } else { copy part.1; };
+        if part.0 < 0 || size % part_align != 0 {
             return (-1, 1);
         }
         size += part.0;
-        if part.1 > align {
-            align = copy part.1;
+        if part_align > align {
+            align = copy part_align;
         }
+    }
+    if raise > align {
+        align = copy raise;
     }
     if size % align != 0 {
         return (-1, 1);
     }
     return (copy size, copy align);
+}
+
+// ----- how a type is laid out -----
+
+// The size and the alignment of a value of `ty`, in bytes, as the code generator lays
+// it out (see `layout` there): C's rules, with `pack` and `align` of a `type`. The size
+// is -1 where nothing here needs it: for what cannot be a field of a packed type.
+private (int, int) layout_of(ref Checker c, ref Module module, ref Ty ty, borrow List<String> seen) {
+    switch by ty {
+        Ty::Primitive prim => {
+            return switch by prim {
+                Prim::Int8 => (1, 1),
+                Prim::Uint8 => (1, 1),
+                Prim::Bool => (1, 1),
+                Prim::Int16 => (2, 2),
+                Prim::Uint16 => (2, 2),
+                Prim::Float16 => (2, 2),
+                Prim::Int32 => (4, 4),
+                Prim::Uint32 => (4, 4),
+                Prim::Float32 => (4, 4),
+                Prim::Char => (4, 4),
+                Prim::Str => (16, 8),
+                Prim::Void => (0, 1),
+                default => (8, 8),
+            };
+        }
+        Ty::Ptr inner => { return (8, 8); }
+        Ty::Slice inner => { return (16, 8); }
+        Ty::Function (params, result) => { return (16, 8); }
+        Ty::Failable inner => {
+            mut List<Ty> parts = new List<Ty>();
+            (borrow parts).push(Ty::Primitive(Prim::Bool));
+            (borrow parts).push(same(ref inner));
+            return fields_layout(ref c, ref module, ref parts, 0, 0, borrow seen);
+        }
+        Ty::Errorable (value, wrong) => {
+            mut List<Ty> parts = new List<Ty>();
+            (borrow parts).push(Ty::Primitive(Prim::Bool));
+            (borrow parts).push(same(ref value));
+            (borrow parts).push(same(ref wrong));
+            return fields_layout(ref c, ref module, ref parts, 0, 0, borrow seen);
+        }
+        Ty::Tuple items => { return fields_layout(ref c, ref module, ref items, 0, 0, borrow seen); }
+        Ty::Array (inner, length) => {
+            (int, int) one = layout_of(ref c, ref module, ref inner, borrow seen);
+            if one.0 < 0 {
+                return (-1, copy one.1);
+            }
+            return (one.0 * (length as int), copy one.1);
+        }
+        Ty::Named (name, args) => {
+            if is_vector(ref ty, ref c.info.vector_name) {
+                // In memory a vector is a packed struct of its lanes, aligned as one
+                // lane. A `bool` lane is one byte.
+                if (ref args).len() == 2 {
+                    (int, int) lane = layout_of(ref c, ref module, ref args[0], borrow seen);
+                    int lanes = switch by args[1] { Ty::Number n => n as int, default => 0, };
+                    if lane.0 > 0 {
+                        return (lane.0 * lanes, copy lane.1);
+                    }
+                }
+                return (-1, 1);
+            }
+            if (ref name).equals("ExternFunction") {
+                return (8, 8);
+            }
+            int enum_item = index_of(ref c.enums, ref name);
+            if enum_item >= 0 {
+                ref EnumDecl decl = enum_at(ref module, copy enum_item);
+                if is_numbered(ref decl) {
+                    Ty number = Ty::Primitive(enum_prim(ref decl));
+                    return layout_of(ref c, ref module, ref number, borrow seen);
+                }
+                // A tag, and room for what the variants carry: aligned to 8, or to 16
+                // for something that is aligned to 16.
+                mut int align = 4;
+                List<Ty> parts = parts_with(ref c, ref module, ref name, ref args);
+                for (int i in 0..(ref parts).len()) {
+                    (int, int) part = layout_of(ref c, ref module, ref parts[i], borrow seen);
+                    int room = if part.1 > 8 { copy part.1; } else { 8; };
+                    if room > align {
+                        align = copy room;
+                    }
+                }
+                return (-1, copy align);
+            }
+            int struct_item = index_of(ref c.structs, ref name);
+            if struct_item < 0 {
+                return (-1, 8);
+            }
+            String key = key_of(ref ty);
+            if !see(borrow seen, ref key) {
+                return (-1, 8);
+            }
+            ref TypeDecl decl = struct_at(ref module, copy struct_item);
+            List<Ty> parts = parts_with(ref c, ref module, ref name, ref args);
+            (int, int) found = if (ref parts).len() == 0 { (1, 1); } else { fields_layout(ref c, ref module, ref parts, copy decl.pack, copy decl.align, borrow seen); };
+            forget(borrow seen, ref key);
+            return found;
+        }
+        default => {}
+    }
+    return (-1, 8);
+}
+
+// The size and the alignment of a struct of `parts`, laid out as C lays out a struct:
+// each part at the next place that is a multiple of its alignment, which is at most
+// `pack` if that is not 0; the whole aligned to its largest part, or to `raise` if
+// that is more, and as large as a multiple of that.
+private (int, int) fields_layout(ref Checker c, ref Module module, ref List<Ty> parts, copy int pack, copy int raise, borrow List<String> seen) {
+    mut int size = 0;
+    mut int align = 1;
+    for (int i in 0..(ref parts).len()) {
+        (int, int) part = layout_of(ref c, ref module, ref parts[i], borrow seen);
+        int part_align = if pack > 0 && part.1 > pack { copy pack; } else { copy part.1; };
+        if size >= 0 {
+            size = if part.0 < 0 { -1; } else { round_to(copy size, copy part_align) + part.0; };
+        }
+        if part_align > align {
+            align = copy part_align;
+        }
+    }
+    if raise > align {
+        align = copy raise;
+    }
+    if size < 0 {
+        return (-1, copy align);
+    }
+    return (round_to(copy size, copy align), copy align);
+}
+
+private int round_to(copy int size, copy int align) {
+    return (size + align - 1) / align * align;
+}
+
+// Where field `index` of the `type` named `name` starts, in bytes, or -1 if that is
+// not known.
+private int field_offset(ref Checker c, ref Module module, ref str name, ref List<Ty> args, copy int index) {
+    int struct_item = index_of(ref c.structs, ref name);
+    if struct_item < 0 {
+        return -1;
+    }
+    ref TypeDecl decl = struct_at(ref module, copy struct_item);
+    List<Ty> parts = parts_with(ref c, ref module, ref name, ref args);
+    mut List<String> seen = new List<String>();
+    mut int offset = 0;
+    for (int i in 0..(ref parts).len()) {
+        (int, int) part = layout_of(ref c, ref module, ref parts[i], borrow seen);
+        int part_align = if decl.pack > 0 && part.1 > decl.pack { copy decl.pack; } else { copy part.1; };
+        offset = round_to(copy offset, copy part_align);
+        if i == index {
+            return offset;
+        }
+        if part.0 < 0 {
+            return -1;
+        }
+        offset += part.0;
+    }
+    return -1;
+}
+
+// What a packed type may hold: what C has in a struct. Numbers, `bool`, `char`,
+// pointers, enums with numbers, `extern function<...>`, vectors, arrays of these, and
+// types made only of these that have no `drop`. Such a field may be at any address:
+// it is read and written there as it is, and never pointed at by a reference.
+private bool plain_field(ref Checker c, ref Module module, ref Ty ty, borrow List<String> seen) {
+    switch by ty {
+        Ty::Primitive prim => {
+            return prim != Prim::Str && prim != Prim::Void;
+        }
+        Ty::Ptr inner => { return true; }
+        Ty::Array (inner, length) => { return plain_field(ref c, ref module, ref inner, borrow seen); }
+        Ty::Named (name, args) => {
+            if is_vector(ref ty, ref c.info.vector_name) || (ref name).equals("ExternFunction") {
+                return true;
+            }
+            int enum_item = index_of(ref c.enums, ref name);
+            if enum_item >= 0 {
+                ref EnumDecl decl = enum_at(ref module, copy enum_item);
+                return is_numbered(ref decl);
+            }
+            int struct_item = index_of(ref c.structs, ref name);
+            if struct_item < 0 || has_impl(ref c, ref name, "Drop") {
+                return false;
+            }
+            String key = key_of(ref ty);
+            if !see(borrow seen, ref key) {
+                return false;
+            }
+            List<Ty> parts = parts_with(ref c, ref module, ref name, ref args);
+            mut bool plain = true;
+            for (int i in 0..(ref parts).len()) {
+                if !plain_field(ref c, ref module, ref parts[i], borrow seen) {
+                    plain = false;
+                }
+            }
+            forget(borrow seen, ref key);
+            return plain;
+        }
+        default => {}
+    }
+    return false;
+}
+
+// The largest alignment that `align` asks for in a type, in its fields, or in the
+// elements of an array; 0 if none asks.
+private int asked_align(ref Checker c, ref Module module, ref Ty ty, borrow List<String> seen) {
+    switch by ty {
+        Ty::Array (inner, length) => { return asked_align(ref c, ref module, ref inner, borrow seen); }
+        Ty::Named (name, args) => {
+            int struct_item = index_of(ref c.structs, ref name);
+            if struct_item < 0 {
+                return 0;
+            }
+            String key = key_of(ref ty);
+            if !see(borrow seen, ref key) {
+                return 0;
+            }
+            ref TypeDecl decl = struct_at(ref module, copy struct_item);
+            mut int most = copy decl.align;
+            List<Ty> parts = parts_with(ref c, ref module, ref name, ref args);
+            for (int i in 0..(ref parts).len()) {
+                int inner = asked_align(ref c, ref module, ref parts[i], borrow seen);
+                if inner > most {
+                    most = copy inner;
+                }
+            }
+            forget(borrow seen, ref key);
+            return most;
+        }
+        default => {}
+    }
+    return 0;
+}
+
+// The rules of `pack` and `align` on a `type` (see "Type declarations").
+private void check_layout_words(borrow Checker c, ref Module module, ref TypeDecl decl, copy Span span) {
+    if decl.pack == 0 && decl.align == 0 {
+        return;
+    }
+    List<String> tparams = new List<String>();
+    mut int natural = 1;
+    for (int k in 0..(ref decl.fields).len()) {
+        Ty ty = lower(ref decl.fields[k].ty, ref tparams, false, Ty::Unknown);
+        if is_unknown(ref ty) {
+            continue;
+        }
+        ref String field = ref decl.fields[k].name;
+        mut List<String> seen = new List<String>();
+        if decl.pack > 0 {
+            if !plain_field(ref c, ref module, ref ty, borrow seen) {
+                fail(borrow c, ref format "`{field}` is a `{ty}`, but a packed type holds only what C has in a struct: numbers, `bool`, `char`, pointers, enums with numbers, `extern function<...>`, vectors, arrays of these and types made of these. A field of it may be at any address, where nothing that owns memory or refers to it can be", copy decl.fields[k].span);
+                continue;
+            }
+            int asked = asked_align(ref c, ref module, ref ty, borrow seen);
+            if asked > decl.pack {
+                fail(borrow c, ref format "`{field}` is a `{ty}`, which asks to be aligned to {asked} bytes, in a type that packs its fields to {decl.pack}: C compilers do not agree where such a field goes (MSVC aligns it to {asked}, GCC and clang to {decl.pack})", copy decl.fields[k].span);
+                continue;
+            }
+        }
+        (int, int) part = layout_of(ref c, ref module, ref ty, borrow seen);
+        int part_align = if decl.pack > 0 && part.1 > decl.pack { copy decl.pack; } else { copy part.1; };
+        if part_align > natural {
+            natural = copy part_align;
+        }
+    }
+    if decl.align > 0 && decl.align < natural {
+        String shown = shown_name(ref decl.name);
+        fail(borrow c, ref format "`align {decl.align}` is less than the {natural} bytes that `{shown}` is aligned to anyway: `align` raises the alignment of a type, as C's `_Alignas` does, and never lowers it", copy span);
+    }
+}
+
+// The alignment that the place `expr` is known to have, where that is less than its
+// type needs: a field of a packed type, or a part of one. 0 for a place that is where
+// its type needs it, which is every other place.
+private int place_misaligned(ref Checker c, ref Module module, ref Expr expr) {
+    switch by expr.kind {
+        ExprKind::Field (receiver, name) => {
+            if !(ref c.info.types).contains(ref receiver.span) {
+                return 0;
+            }
+            ref Ty receiver_ty = ref (ref c.info.types).at(ref receiver.span);
+            // Through a reference or a `heap`, the value is where its type needs it.
+            bool through = is_reference(ref receiver_ty) || is_heap(ref receiver_ty);
+            Ty whole = stripped(ref receiver_ty);
+            Ty held = switch by whole { Ty::Heap target => same(ref target), default => deep whole, };
+            int outer = if through { 0; } else { place_misaligned(ref c, ref module, ref receiver); };
+            switch by held {
+                Ty::Named (type_name, args) => {
+                    int struct_item = index_of(ref c.structs, ref type_name);
+                    if struct_item < 0 {
+                        return 0;
+                    }
+                    ref TypeDecl decl = struct_at(ref module, copy struct_item);
+                    if decl.pack == 0 && outer == 0 {
+                        return 0;
+                    }
+                    mut List<String> seen = new List<String>();
+                    int base = if outer > 0 { copy outer; } else { layout_of(ref c, ref module, ref held, borrow seen).1; };
+                    mut int index = -1;
+                    for (int i in 0..(ref decl.fields).len()) {
+                        if (ref decl.fields[i].name).equals(ref name) {
+                            index = copy i;
+                        }
+                    }
+                    int offset = field_offset(ref c, ref module, ref type_name, ref args, copy index);
+                    if index < 0 || offset < 0 {
+                        return 0;
+                    }
+                    List<Ty> parts = parts_with(ref c, ref module, ref type_name, ref args);
+                    int needed = layout_of(ref c, ref module, ref parts[index], borrow seen).1;
+                    int known = lowest_power(copy base, copy offset);
+                    return if known < needed { known; } else { 0; };
+                }
+                default => {}
+            }
+            return 0;
+        }
+        ExprKind::Index (receiver, index) => {
+            if !(ref c.info.types).contains(ref receiver.span) {
+                return 0;
+            }
+            ref Ty receiver_ty = ref (ref c.info.types).at(ref receiver.span);
+            if is_reference(ref receiver_ty) {
+                return 0;
+            }
+            switch by receiver_ty {
+                Ty::Array (inner, length) => {
+                    int outer = place_misaligned(ref c, ref module, ref receiver);
+                    if outer == 0 {
+                        return 0;
+                    }
+                    mut List<String> seen = new List<String>();
+                    (int, int) one = layout_of(ref c, ref module, ref inner, borrow seen);
+                    int known = lowest_power(copy outer, copy one.0);
+                    return if known < one.1 { known; } else { 0; };
+                }
+                // A lane of a vector, as an element of an array.
+                Ty::Named (name, args) => {
+                    if !is_vector(ref receiver_ty, ref c.info.vector_name) || (ref args).len() != 2 {
+                        return 0;
+                    }
+                    int outer = place_misaligned(ref c, ref module, ref receiver);
+                    if outer == 0 {
+                        return 0;
+                    }
+                    mut List<String> seen = new List<String>();
+                    (int, int) one = layout_of(ref c, ref module, ref args[0], borrow seen);
+                    int known = lowest_power(copy outer, copy one.0);
+                    return if known < one.1 { known; } else { 0; };
+                }
+                default => {}
+            }
+            return 0;
+        }
+        default => {}
+    }
+    return 0;
+}
+
+// The alignment of a place `offset` bytes after one that is aligned to `base`.
+private int lowest_power(copy int base, copy int offset) {
+    mut int known = copy base;
+    while known > 1 && offset % known != 0 {
+        known = known / 2;
+    }
+    return known;
+}
+
+// A `ref` or `borrow` of a place that may be where its type cannot be, as a field of a
+// packed type, would make a reference that the code using it takes to be aligned.
+private void aligned_place(borrow Checker c, ref Module module, copy Mode passing, ref Expr place, copy Span span) {
+    int known = place_misaligned(ref c, ref module, ref place);
+    if known == 0 {
+        return;
+    }
+    str word = if passing == Mode::Ref { "ref"; } else { "borrow"; };
+    Ty ty = if (ref c.info.types).contains(ref place.span) { stripped((ref c.info.types).at(ref place.span)); } else { Ty::Unknown; };
+    mut List<String> seen = new List<String>();
+    int needed = layout_of(ref c, ref module, ref ty, borrow seen).1;
+    String shown = place_words(ref place);
+    fail(borrow c, ref format "a `{word}` cannot point at `{shown}`: it is a part of a packed type, so its address is only known to be a multiple of {known}, and a `{ty}` is at a multiple of {needed}. Copy it into a variable first; such a part is read and set with `=` where it is", copy span);
+}
+
+// A place as it is written: `header.size`, `outer.values[..]`.
+private String place_words(ref Expr expr) {
+    switch by expr.kind {
+        ExprKind::Path segments => {
+            if (ref segments).len() > 0 {
+                return new String(ref segments[(ref segments).len() - 1].name);
+            }
+        }
+        ExprKind::SelfValue => { return new String("self"); }
+        ExprKind::Field (receiver, name) => {
+            String outer = place_words(ref receiver);
+            return format "{outer}.{name}";
+        }
+        ExprKind::TupleField (receiver, index) => {
+            String outer = place_words(ref receiver);
+            return format "{outer}.{index}";
+        }
+        ExprKind::Index (receiver, index) => {
+            String outer = place_words(ref receiver);
+            return format "{outer}[..]";
+        }
+        default => {}
+    }
+    return new String("...");
 }
 
 // The parts of a method that an implementation must repeat exactly.
@@ -8265,6 +9729,7 @@ private void check_pattern(borrow Checker c, ref Module module, ref Pattern patt
                 fail(borrow c, ref format "expected a variant of `{value}`, like `{value}::Name`", copy pattern.span);
             } else {
                 coerce(borrow c, ref module, ref value, ref literal_ty, copy pattern.span);
+                literal_fits(borrow c, ref module, ref literal, ref value);
             }
         }
         PatternKind::Variant (path, parts) => {
@@ -8335,6 +9800,29 @@ private void check_pattern(borrow Checker c, ref Module module, ref Pattern patt
                 }
             }
         }
+        PatternKind::Tuple parts => {
+            switch by value {
+                Ty::Tuple types => {
+                    int count = (ref types).len();
+                    if count != (ref parts).len() {
+                        int named = (ref parts).len();
+                        fail(borrow c, ref format "a `{value}` has {count} parts, but the pattern has {named}", copy pattern.span);
+                        return;
+                    }
+                    for (int i in 0..count) {
+                        check_pattern(borrow c, ref module, ref parts[i], ref types[i]);
+                    }
+                }
+                Ty::Unknown => {
+                    for (int i in 0..(ref parts).len()) {
+                        check_pattern(borrow c, ref module, ref parts[i], Ty::Unknown);
+                    }
+                }
+                default => {
+                    fail(borrow c, ref format "a pattern in parentheses matches the parts of a tuple, but the value is a `{value}`", copy pattern.span);
+                }
+            }
+        }
         PatternKind::Case (outcome, inner) => {
             // The type of the value this case carries, if it carries one.
             mut Ty carried = Ty::Unknown;
@@ -8402,11 +9890,13 @@ private bool takes_all(ref Pattern pattern) {
     };
 }
 
-// One of the cases a value can be in.
+// One of the cases a value can be in. A tuple has a single case, which carries its
+// parts.
 private enum Case {
     (String, String) Variant,
     Outcome Result,
     bool Bool,
+    Tuple,
 }
 
 extend Case with Deepcopy auto;
@@ -8421,6 +9911,7 @@ private String case_shown(ref Case found) {
             }
             return new String("false");
         }
+        Case::Tuple => { return new String("(...)"); }
     }
     return new String("");
 }
@@ -8471,6 +9962,13 @@ private int add_pattern(borrow List<PatNode> nodes, ref Pattern pattern) {
                 none => {}
             }
             (borrow nodes).push(new PatNode(false, true, Case::Result(copy outcome), move inside));
+        }
+        PatternKind::Tuple parts => {
+            mut List<int> inside = new List<int>();
+            for (int i in 0..(ref parts).len()) {
+                (borrow inside).push(add_pattern(borrow nodes, ref parts[i]));
+            }
+            (borrow nodes).push(new PatNode(false, true, Case::Tuple, move inside));
         }
         PatternKind::Literal literal => {
             mut bool is_bool = false;
@@ -8533,6 +10031,15 @@ private List<List<int>> narrow(ref List<PatNode> nodes, ref List<List<int>> rows
 private bool cases_of(ref Checker c, ref Module module, ref Ty ty, borrow List<Case> cases, borrow List<List<Ty>> carried) {
     Ty value = matched_value(ref ty);
     switch by value {
+        Ty::Tuple parts => {
+            mut List<Ty> held = new List<Ty>();
+            for (int i in 0..(ref parts).len()) {
+                (borrow held).push(deep parts[i]);
+            }
+            (borrow cases).push(Case::Tuple);
+            (borrow carried).push(move held);
+            return true;
+        }
         Ty::Primitive prim => {
             if prim == Prim::Bool {
                 (borrow cases).push(Case::Bool(true));
@@ -8644,22 +10151,119 @@ private bool covers(ref Checker c, ref Module module, ref List<PatNode> nodes, r
     return covers(ref c, ref module, ref nodes, ref open, ref rest);
 }
 
-private Ty check_switch(borrow Checker c, ref Module module, ref Expr subject, ref List<Arm> arms, copy Span span) {
-    Ty written_ty = infer(borrow c, ref module, ref subject);
-    Ty subject_ty = stripped(ref written_ty);
-    Ty value = matched_value(ref subject_ty);
-    mut List<Ty> case_args = new List<Ty>();
-    mut List<String> possible = new List<String>();
-    int cases_item = enum_of(ref c, ref module, ref value, borrow case_args, borrow possible);
+// A combination of values that no row of patterns matches, as patterns, one for
+// each type; `none` when the rows take every combination. It shows what is missing
+// where the value is a tuple.
+private List<String>? uncovered(ref Checker c, ref Module module, ref List<PatNode> nodes, ref List<List<int>> rows, ref List<Ty> types) {
+    if (ref types).len() == 0 {
+        if (ref rows).len() > 0 {
+            return none;
+        }
+        return new List<String>();
+    }
+    mut List<Ty> rest = new List<Ty>();
+    for (int i in 1..(ref types).len()) {
+        (borrow rest).push(deep types[i]);
+    }
+    mut bool tells_apart = false;
+    for (int i in 0..(ref rows).len()) {
+        if rows[i][0] >= 0 && nodes[rows[i][0]].asks {
+            tells_apart = true;
+        }
+    }
+    mut List<Case> cases = new List<Case>();
+    mut List<List<Ty>> carried = new List<List<Ty>>();
+    if tells_apart && cases_of(ref c, ref module, ref types[0], borrow cases, borrow carried) {
+        for (int i in 0..(ref cases).len()) {
+            int arity = (ref carried[i]).len();
+            mut List<Ty> next = deep carried[i];
+            for (int k in 0..(ref rest).len()) {
+                (borrow next).push(deep rest[k]);
+            }
+            switch by uncovered(ref c, ref module, ref nodes, ref narrow(ref nodes, ref rows, ref cases[i], copy arity), ref next) {
+                some found => {
+                    mut List<String> out = new List<String>();
+                    (borrow out).push(case_with_parts(ref cases[i], ref found, copy arity));
+                    for (int k in arity..(ref found).len()) {
+                        (borrow out).push(new String(ref found[k]));
+                    }
+                    return out;
+                }
+                none => {}
+            }
+        }
+        return none;
+    }
+    mut List<List<int>> open = new List<List<int>>();
+    for (int i in 0..(ref rows).len()) {
+        if rows[i][0] < 0 || nodes[rows[i][0]].all {
+            mut List<int> row = new List<int>();
+            for (int k in 1..(ref rows[i]).len()) {
+                (borrow row).push(copy rows[i][k]);
+            }
+            (borrow open).push(move row);
+        }
+    }
+    switch by uncovered(ref c, ref module, ref nodes, ref open, ref rest) {
+        some found => {
+            mut List<String> out = new List<String>();
+            (borrow out).push(new String("_"));
+            for (int k in 0..(ref found).len()) {
+                (borrow out).push(new String(ref found[k]));
+            }
+            return out;
+        }
+        none => {}
+    }
+    return none;
+}
 
-    // How the names in the arms have what they name.
+// A case as a pattern, with the patterns of the first `arity` of `parts` for what it
+// carries: `(some _, none)`, `Shape::Circle`, `some false`.
+private String case_with_parts(ref Case found, ref List<String> parts, copy int arity) {
+    mut String inside = new String("");
+    mut bool any = false;
+    for (int k in 0..arity) {
+        if k > 0 {
+            (borrow inside).push_str(", ");
+        }
+        (borrow inside).push_str(ref parts[k]);
+        if parts[k] != "_" {
+            any = true;
+        }
+    }
+    switch by found {
+        Case::Tuple => { return format "({inside})"; }
+        default => {}
+    }
+    String name = case_shown(ref found);
+    // `some _`: a lone `some` would be a name.
+    bool outcome = switch by found {
+        Case::Result taken => true,
+        default => false,
+    };
+    if !any && outcome && arity > 0 {
+        return format "{name} _";
+    }
+    if !any {
+        return name;
+    }
+    if arity == 1 {
+        return format "{name} {inside}";
+    }
+    return format "{name} ({inside})";
+}
+
+// How the names of a `switch by` have what they name inside the value: views, or
+// with `borrow` names that change it, or, where the value is handed over, names that
+// own it.
+private Naming switch_naming(borrow Checker c, ref Expr subject, ref Ty written_ty, ref Ty value) {
     bool is_referred = is_reference(ref written_ty);
     // A type with its own `drop` is released whole, so nothing is taken out of it.
     bool whole = switch by value {
         Ty::Named (name, args) => has_impl(ref c, ref name, "Drop"),
         default => false,
     };
-    mut Naming naming = Naming::View;
     mut bool by_move = false;
     mut bool by_borrow = false;
     switch by subject.kind {
@@ -8670,15 +10274,56 @@ private Ty check_switch(borrow Checker c, ref Module module, ref Expr subject, r
         default => {}
     }
     if by_borrow {
-        naming = Naming::Change;
-    } else if by_move && !is_referred {
+        return Naming::Change;
+    }
+    if by_move && !is_referred {
         if whole {
             fail(borrow c, ref format "a `{value}` has its own `drop`, which needs the whole value, so nothing can be taken out of it: switch over `ref` of it", copy subject.span);
-        } else {
-            naming = Naming::Own;
+            return Naming::View;
         }
-    } else if is_temporary(ref subject) && !is_referred && !whole {
-        naming = Naming::Own;
+        return Naming::Own;
+    }
+    if is_temporary(ref subject) && !is_referred && !whole {
+        return Naming::Own;
+    }
+    return Naming::View;
+}
+
+private Ty check_switch(borrow Checker c, ref Module module, ref Expr subject, ref List<Arm> arms, copy Span span) {
+    // `switch by (a, borrow b)`: a tuple written out is not made. Each part is
+    // matched where it is, as if it were switched over alone, and the names in its
+    // patterns follow how that part is given.
+    mut bool split = false;
+    mut List<Naming> part_namings = new List<Naming>();
+    mut List<Ty> part_types = new List<Ty>();
+    switch by subject.kind {
+        ExprKind::Tuple items => {
+            split = true;
+            for (int i in 0..(ref items).len()) {
+                Ty item_written = infer(borrow c, ref module, ref items[i]);
+                Ty item_ty = stripped(ref item_written);
+                Ty item_value = matched_value(ref item_ty);
+                Naming part_naming = switch_naming(borrow c, ref items[i], ref item_written, ref item_value);
+                if part_naming != Naming::View {
+                    (borrow c.info.switches).insert(copy items[i].span, copy part_naming);
+                }
+                (borrow part_namings).push(copy part_naming);
+                (borrow part_types).push(move item_ty);
+            }
+        }
+        default => {}
+    }
+    Ty written_ty = if split { Ty::Tuple(deep part_types); } else { infer(borrow c, ref module, ref subject); };
+    Ty subject_ty = stripped(ref written_ty);
+    Ty value = matched_value(ref subject_ty);
+    mut List<Ty> case_args = new List<Ty>();
+    mut List<String> possible = new List<String>();
+    int cases_item = enum_of(ref c, ref module, ref value, borrow case_args, borrow possible);
+
+    // How the names in the arms have what they name.
+    mut Naming naming = Naming::View;
+    if !split {
+        naming = switch_naming(borrow c, ref subject, ref written_ty, ref value);
     }
     // Arms that name a type look at what is behind a value of an interface. The
     // value stays where it is, and every arm sees it as a value of the interface.
@@ -8718,9 +10363,13 @@ private Ty check_switch(borrow Checker c, ref Module module, ref Expr subject, r
                 if has_default {
                     fail(borrow c, "there is already an arm that takes everything else", copy pattern.span);
                 }
+                if split && !(ref name).equals("_") {
+                    fail(borrow c, "the parts of a tuple written after `switch by` are matched where they are, so no one name takes them all: give each part a pattern, as in `(x, y)`, or write `default`", copy pattern.span);
+                }
                 has_default = true;
             }
             PatternKind::Literal literal => {}
+            PatternKind::Tuple parts => {}
             PatternKind::Variant (path, parts) => {
                 String enum_name = type_name(ref c, ref path.segments[0]);
                 mut String variant_name = new String("");
@@ -8763,8 +10412,26 @@ private Ty check_switch(borrow Checker c, ref Module module, ref Expr subject, r
                 }
             }
         }
-        c.naming = copy naming;
-        check_pattern(borrow c, ref module, ref pattern, ref arm_ty);
+        mut bool parts_checked = false;
+        if split {
+            switch by pattern.kind {
+                PatternKind::Tuple parts => {
+                    if (ref parts).len() == (ref part_namings).len() {
+                        for (int k in 0..(ref parts).len()) {
+                            c.naming = copy part_namings[k];
+                            check_pattern(borrow c, ref module, ref parts[k], ref part_types[k]);
+                        }
+                        parts_checked = true;
+                    }
+                }
+                PatternKind::Binding name => { parts_checked = true; }
+                default => {}
+            }
+        }
+        if !parts_checked {
+            c.naming = copy naming;
+            check_pattern(borrow c, ref module, ref pattern, ref arm_ty);
+        }
         c.naming = copy outer_naming;
         Ty body = infer(borrow c, ref module, ref arms[i].body);
         // Arms of different types are fine as long as the value is not used.
@@ -8799,10 +10466,18 @@ private Ty check_switch(borrow Checker c, ref Module module, ref Expr subject, r
                 if missing_count > 0 {
                     (borrow missing).push_str(", ");
                 }
-                String shown = case_shown(ref cases[i]);
+                mut String shown = case_shown(ref cases[i]);
+                // Of a tuple, a combination of parts that no arm takes.
+                bool tuple = cases[i] == Case::Tuple;
+                if tuple {
+                    switch by uncovered(ref c, ref module, ref nodes, ref narrowed, ref carried[i]) {
+                        some found => { shown = case_with_parts(ref cases[i], ref found, (ref found).len()); }
+                        none => {}
+                    }
+                }
                 (borrow missing).push_str(ref format "`{shown}`");
                 missing_count += 1;
-                if (ref narrowed).len() > 0 {
+                if (ref narrowed).len() > 0 && !tuple {
                     partly = true;
                 }
             }

@@ -1,0 +1,24 @@
+// A lane of a vector in a packed type may be anywhere: no `ref` or `borrow` points
+// at it.
+
+import std::simd;
+
+type Packed pack 1 {
+    uint8 tag;
+    Vector<float32, 4> lanes;
+}
+
+void grow(borrow float32 lane) {
+    lane += 10.0;
+}
+
+float32 read(ref float32 lane) {
+    return copy lane;
+}
+
+int main() {
+    mut Packed p = new Packed(1, [1.0, 2.0, 3.0, 4.0] as Vector<float32, 4>);
+    grow(borrow p.lanes[1]);
+    float32 seen = read(ref p.lanes[2]);
+    return 0;
+}

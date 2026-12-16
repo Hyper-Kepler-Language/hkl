@@ -1,9 +1,12 @@
 #!/bin/sh
 # Runs the tests of the compiler.
 #
-#   ./test.sh                  all cases in tests/cases, the examples and the libraries
+#   ./test.sh                  all cases in tests/cases, the examples, the libraries, bind,
+#                              the packages taken with git and the cache of checked units
 #   ./test.sh --accept         write what the compiler does now to the .expect files
 #   ./test.sh switch           only the cases whose name contains "switch"
+#   ./test.sh --sanitize address   only the cases, every program built with --sanitize address
+#                                  (or thread): a report of the sanitizer fails the case
 #
 # It builds the compiler first if build/hklc is not there (see bootstrap.sh).
 set -e
@@ -38,8 +41,26 @@ for example in $(find examples -name "*.hkl" -not -path "*/build/*"); do
 done
 echo "$((count - bad)) of $count examples are accepted"
 
+# The fuzzer of the borrow checker (tests/fuzz.sh runs it) is a program too.
+if ! "$hklc" check tests/fuzz/main.hkl > /dev/null 2>&1; then
+    echo "FAILED tests/fuzz/main.hkl is not accepted"
+    bad=$((bad + 1))
+fi
+
 # Libraries built by the compiler, used from C and from hkl (tests/libraries.sh).
 libraries=0
 sh tests/libraries.sh "$hklc" || libraries=1
 
-[ $failed -eq 0 ] && [ $bad -eq 0 ] && [ $libraries -eq 0 ]
+# A package made from a C header with `hklc bind` (tests/bind.sh).
+bind=0
+sh tests/bind.sh "$hklc" || bind=1
+
+# Packages taken with git, from repositories made for the test (tests/packages.sh).
+packages=0
+sh tests/packages.sh "$hklc" || packages=1
+
+# The cache of checked units, with programs that change between checks (tests/cache.sh).
+cache=0
+sh tests/cache.sh "$hklc" || cache=1
+
+[ $failed -eq 0 ] && [ $bad -eq 0 ] && [ $libraries -eq 0 ] && [ $bind -eq 0 ] && [ $packages -eq 0 ] && [ $cache -eq 0 ]

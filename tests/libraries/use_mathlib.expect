@@ -4,9 +4,14 @@ sides(Shape_Square) = 4, sides(Shape_Triangle) = 3, sides(9) = -1
 shape_with(3) = 7
 length_squared = 25.0
 apply(twice, 21) = 42
+midpoint = 4.0 1.0, mathlib_scaled = 6.0 8.0, is_even(6) = 1, is_even(7) = 0
 count_calls() = 2
 sum_of_squares(100) = 328350
 tally_add = 3
+layouts agree: yes (Record 7, Block 16 aligned to 16, Both 24)
+record_grow = 123, kind = 7
+both_sum = 7.5
+block_length_squared = 25.0
 hello 0 from hkl, one
 hello 1 from hkl, two
 hello 2 from hkl, one

@@ -1,0 +1,68 @@
+check: 1
+--- messages
+tests/cases/init_fields_errors/main.hkl:28:28: error: the field `h` of `Rect` belongs to another package: declare it `public` to use it here
+    |
+ 28 |     Rect a = Rect { w = 1; h = 2; };
+    |                            ^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:30:14: error: `Rect` has fields that this file may not use, so it cannot build one field by field: give it a constructor, make its fields `public`, or say `extend Rect with Zero { }` if every field zero is a value of it
+    |
+ 30 |     Rect b = Rect { w = 1; };
+    |              ^^^^^^^^^^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:31:16: error: `Secret` has fields that this file may not use, so it cannot build one field by field: give it a constructor, make its fields `public`, or say `extend Secret with Zero { }` if every field zero is a value of it
+    |
+ 31 |     Secret c = Secret { shown = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:32:36: error: the field `hidden` of `Secret` is private to its file: declare it `public` to use it here
+    |
+ 32 |     Secret d = Secret { shown = 1; hidden = 2; };
+    |                                    ^^^^^^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:34:15: error: `Inner` has private fields, so only its own file can build one field by field: give it a constructor, remove `private` from its fields, or say `extend Inner with Zero { }` if every field zero is a value of it
+    |
+ 34 |     Inner e = Inner { open = 1; };
+    |               ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:35:33: error: the field `closed` of `Inner` is private to its file: remove `private` to use it here
+    |
+ 35 |     Inner f = Inner { open = 1; closed = 2; };
+    |                                 ^^^^^^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:37:16: error: `Sorted` has a constructor of its own, so outside `extend Sorted` it is made with `new Sorted(...)`: only a type that says `extend Sorted with Zero { }` can also be built field by field there
+    |
+ 37 |     Sorted g = Sorted { low = 9; high = 1; };
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:39:15: error: `value` must be given: `heap<int>` always points at a value, so it has no zero
+    |
+ 39 |     Boxed h = Boxed { other = 1; };
+    |               ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:41:16: error: `text` must be given: `ref String` always refers to a value, so it has no zero
+    |
+ 41 |     Viewer i = Viewer { };
+    |                ^^^^^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:42:32: error: a `String` owns a resource and cannot be copied: use `deep`, `move` or `ref`
+    |
+ 42 |     Viewer j = Viewer { text = copy text; };
+    |                                ^^^^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:42:32: error: the field `text` is declared `ref`: it refers to the place it is given, so give it with `ref`, not `copy`
+    |
+ 42 |     Viewer j = Viewer { text = copy text; };
+    |                                ^^^^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:43:21: error: expected `Holder<int>`, found `Holder<str>`
+    |
+ 43 |     Holder<int> k = Holder { value = "text"; };
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/init_fields_errors/main.hkl:45:21: error: the values do not decide every generic argument of `Holder`: write them, as in `Holder<int> { ... }`
+    |
+ 45 |     Holder<int> n = Holder { };
+    |                     ^^^^^^^^^^
+
+13 errors

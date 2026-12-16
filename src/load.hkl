@@ -8,6 +8,7 @@ import std::string;
 import std::text;
 import ast;
 import link;
+import packages;
 import parser;
 import stdlib;
 import token;
@@ -57,6 +58,10 @@ public type SourceFile {
     // The position at which this file starts within the whole program.
     public int start;
     public String text;
+    // The directory in which `embed` in the file looks for its files, and whether
+    // there is one: a file of the standard library has none.
+    public String dir;
+    public bool has_dir;
 }
 
 // What `[link]` in `hkl.toml` asks for: C code that becomes part of the program.
@@ -90,6 +95,9 @@ public type Loaded {
     public String library;
     // The name of the main file's package, as the files of a library are named.
     public String package_name;
+    // The packages of the program that have a version, as `--verbose` shows them:
+    // the main package if its `hkl.toml` gives it one, and those taken with git.
+    public List<String> package_versions;
 }
 
 // A package: a directory of modules, and the other packages it may import from.
@@ -97,8 +105,8 @@ private type Package {
     String root;
     // What `name = "..."` in `hkl.toml` says, or an empty text.
     String name;
-    // The packages named under `[dependencies]` in `hkl.toml`.
-    List<Dependency> dependencies;
+    // The packages named under `[dependencies]` in `hkl.toml`, with their directories.
+    List<DependencyRoot> dependencies;
     Link link;
     // What `icon = "..."` under `[package]` names, below the package's directory, or an
     // empty text.
@@ -107,11 +115,6 @@ private type Package {
     String library;
     // Whether `library` is written at all, also as `library = ""`.
     bool has_library;
-}
-
-private type Dependency {
-    String name;
-    String root;
 }
 
 // A module that still has to be read.
@@ -137,12 +140,14 @@ private type Wanted {
     List<String>? names;
     String key;
     Span span;
+    // `public import`: the files that import this one import that module too.
+    bool passed;
 }
 
 // ----- paths -----
 
 // A path with `/` between its parts, whatever the system writes.
-private String slashes(ref str path) {
+String slashes(ref str path) {
     mut String out = new String("");
     for (int i in 0..(ref path).len()) {
         uint8 b = (ref path).byte(copy i);
@@ -172,7 +177,7 @@ private bool is_absolute(ref str path) {
 
 // A path below a directory. An empty directory is the current one; a path that is
 // absolute is below none.
-private String join_path(ref str dir, ref str rest) {
+String join_path(ref str dir, ref str rest) {
     if is_absolute(ref rest) {
         return slashes(ref rest);
     }
@@ -189,7 +194,7 @@ private String join_path(ref str dir, ref str rest) {
 
 // A path without `.` and `name/..` in it, so that two ways to write the same file
 // give the same text.
-private String plain_path(ref str path) {
+String plain_path(ref str path) {
     List<str> parts = split(ref path, '/');
     mut List<str> kept = new List<str>();
     for (int i in 0..(ref parts).len()) {
@@ -241,7 +246,7 @@ private String parent(ref str path) {
 
 // The directory of the package a file belongs to: the nearest one, going up from the
 // file, that holds an `hkl.toml`. Without one, the file's own directory.
-private String package_root(ref str dir) {
+String package_root(ref str dir) {
     mut String candidate = new String(ref dir);
     while true {
         if file_exists(ref join_path(ref candidate, manifest)) {
@@ -271,8 +276,10 @@ private void quoted_entries(ref str value, ref str root, copy bool below_root, b
     }
 }
 
-private Package open_package(move String root) {
-    mut List<Dependency> dependencies = new List<Dependency>();
+// The package in a directory. Its dependencies, with their directories, are those
+// that the graph of the program's packages found for it.
+private Package open_package(move String root, ref PackageGraph graph) {
+    List<DependencyRoot> dependencies = dependencies_of(ref graph, ref root);
     mut Link link = no_link();
     mut String package_name = new String("");
     mut String icon = new String("");
@@ -339,27 +346,6 @@ private Package open_package(move String root) {
                 } else if name == "include" {
                     quoted_entries(ref value, ref root, true, borrow link.include);
                 }
-                continue;
-            }
-            if !(ref section).equals("[dependencies]") {
-                continue;
-            }
-            // `name = "path"` or `name = { path = "path" }`: the path is the text
-            // between the last pair of quotes.
-            List<str> pieces = split(ref value, '"');
-            if (ref pieces).len() >= 2 {
-                str path = copy pieces[(ref pieces).len() - 2];
-                // A later entry with the same name replaces an earlier one.
-                mut int existing = -1;
-                for (int k in 0..(ref dependencies).len()) {
-                    if (ref dependencies[k].name).equals(ref name) {
-                        existing = copy k;
-                    }
-                }
-                if existing >= 0 {
-                    (borrow dependencies).remove(copy existing);
-                }
-                (borrow dependencies).push(new Dependency(new String(ref name), join_path(ref root, ref path)));
             }
         }
     }
@@ -463,7 +449,7 @@ private String file_unit(ref str key, ref str path, copy int package, ref List<P
 }
 
 // Reads a file into `text`. Gives false if it cannot be read.
-private bool read_into(ref str path, borrow String text) {
+bool read_into(ref str path, borrow String text) {
     switch by read_file(ref path) {
         ok found => {
             (borrow text).push_str(ref found);
@@ -505,7 +491,7 @@ public String dir_of(ref str file) {
 // - If `a` is a dependency of the package, the rest is looked up in that package.
 //   `import a;` alone is the dependency's `lib.hkl`.
 // - Otherwise the path is looked up from the root of the package itself.
-private String find_module(ref List<String> segments, copy int package, borrow List<Package> packages, ref str main_root, borrow List<Pending> queue, borrow String key) {
+private String find_module(ref List<String> segments, copy int package, borrow List<Package> packages, ref PackageGraph graph, ref str main_root, borrow List<Pending> queue, borrow String key) {
     mut String written = new String("");
     for (int i in 0..(ref segments).len()) {
         if i > 0 {
@@ -561,7 +547,7 @@ private String find_module(ref List<String> segments, copy int package, borrow L
             }
         }
         if owner < 0 {
-            (borrow packages).push(open_package(move dependency_root));
+            (borrow packages).push(open_package(move dependency_root, ref graph));
             owner = (ref packages).len() - 1;
         }
         skip = 1;
@@ -621,18 +607,28 @@ public Loaded load_with(ref str main_file, ref str added) {
     if !file_exists(ref main_path) {
         mut List<Diag> unread = new List<Diag>();
         (borrow unread).push(problem(ref format "cannot read `{main_file}`", new Span(0, 0)));
-        return new Loaded(new List<SourceFile>(), module_of(new List<Item>()), move unread, no_link(), new String(""), no_units(), new String(""), new String(""));
+        return new Loaded(new List<SourceFile>(), module_of(new List<Item>()), move unread, no_link(), new String(""), no_units(), new String(""), new String(""), new List<String>());
     }
     mut String dir = new String(".");
     if has_parent(ref main_path) && last_slash(ref main_path) >= 0 {
         dir = parent(ref main_path);
     }
     String root = package_root(ref dir);
+    // The packages of the program, those taken with git fetched if they are not in
+    // the cache yet. What is wrong with them is not about a file of the program.
+    PackageGraph graph = package_graph(ref root, Fetching::Missing, ref new List<String>());
+    if (ref graph.errors).len() > 0 {
+        mut List<Diag> wrong = new List<Diag>();
+        for (int i in 0..(ref graph.errors).len()) {
+            (borrow wrong).push(problem(ref graph.errors[i], new Span(0, 0)));
+        }
+        return new Loaded(new List<SourceFile>(), module_of(new List<Item>()), move wrong, no_link(), new String(""), no_units(), new String(""), new String(""), new List<String>());
+    }
 
     mut List<SourceFile> sources = new List<SourceFile>();
     mut List<Diag> errors = new List<Diag>();
     mut List<Package> packages = new List<Package>();
-    (borrow packages).push(open_package(new String(ref root)));
+    (borrow packages).push(open_package(new String(ref root), ref graph));
     mut Map<String, int> indices = new Map<String, int>();
     mut List<LinkFile> files = new List<LinkFile>();
     mut List<String> names = new List<String>();
@@ -669,7 +665,7 @@ public Loaded load_with(ref str main_file, ref str added) {
         // `embed` looks for its files beside the file it is in. The standard library
         // has no such place.
         parse_in(ref text, copy start, ref dir_of(ref pending.path), pending.package >= 0, borrow items, borrow errors);
-        (borrow sources).push(new SourceFile(new String(ref pending.name), copy start, move text));
+        (borrow sources).push(new SourceFile(new String(ref pending.name), copy start, move text, dir_of(ref pending.path), pending.package >= 0));
         (borrow read_files).push(new Pending(new String(ref pending.key), new String(ref pending.name), new String(ref pending.path), copy pending.embedded, copy pending.package));
         (borrow indices).insert(new String(ref pending.key), (ref files).len());
         (borrow names).push(new String(ref pending.name));
@@ -682,7 +678,7 @@ public Loaded load_with(ref str main_file, ref str added) {
             switch by item.kind {
                 ItemKind::Import decl => {
                     mut String key = new String("");
-                    String wrong = find_module(ref decl.path, copy pending.package, borrow packages, ref root, borrow queue, borrow key);
+                    String wrong = find_module(ref decl.path, copy pending.package, borrow packages, ref graph, ref root, borrow queue, borrow key);
                     if (ref wrong).len() > 0 {
                         (borrow errors).push(problem(ref wrong, copy item.span));
                     } else {
@@ -695,7 +691,7 @@ public Loaded load_with(ref str main_file, ref str added) {
                                 }
                             }
                         }
-                        (borrow imports).push(new Wanted(move qualifier, copy_listed(ref decl.names), move key, copy item.span));
+                        (borrow imports).push(new Wanted(move qualifier, copy_listed(ref decl.names), move key, copy item.span, item.visibility == Visibility::Public));
                     }
                     continue;
                 }
@@ -716,7 +712,7 @@ public Loaded load_with(ref str main_file, ref str added) {
                 for (int n in 0..(ref import_decl.qualifier).len()) {
                     (borrow qualifier).push(new String(ref import_decl.qualifier[n]));
                 }
-                (borrow files[i].imports).push(new LinkImport(move qualifier, copy target, copy_listed(ref import_decl.names), copy import_decl.span));
+                (borrow files[i].imports).push(new LinkImport(move qualifier, copy target, copy_listed(ref import_decl.names), copy import_decl.span, copy import_decl.passed));
             }
         }
     }
@@ -733,7 +729,7 @@ public Loaded load_with(ref str main_file, ref str added) {
         (borrow errors).push(problem(ref format "`library` in `{toml}` is \"static\" or \"dynamic\", not \"{library}\"", new Span(0, 0)));
     }
     if (ref errors).len() > 0 {
-        return new Loaded(move sources, module_of(new List<Item>()), move errors, no_link(), new String(""), no_units(), new String(""), new String(""));
+        return new Loaded(move sources, module_of(new List<Item>()), move errors, no_link(), new String(""), no_units(), new String(""), new String(""), new List<String>());
     }
 
     // Everything the packages of the program want linked, the main package first.
@@ -772,7 +768,7 @@ public Loaded load_with(ref str main_file, ref str added) {
     }
     CodeUnits units = link_units(borrow files, copy builtin_file, ref names, ref file_units, ref file_spans, borrow errors);
     if (ref errors).len() > 0 {
-        return new Loaded(move sources, module_of(new List<Item>()), move errors, move asked_link, move icon, no_units(), new String(""), new String(""));
+        return new Loaded(move sources, module_of(new List<Item>()), move errors, move asked_link, move icon, no_units(), new String(""), new String(""), new List<String>());
     }
 
     mut List<Item> items = new List<Item>();
@@ -789,9 +785,83 @@ public Loaded load_with(ref str main_file, ref str added) {
         (borrow file_imports).push(move taken);
         move_all(borrow files[i].items, borrow items);
     }
-    Module module = new Module(move items, move file_starts, move file_imports, move names, move file_packages, copy builtin_file, new List<Written>());
+    mut List<List<String>> import_paths = new List<List<String>>();
+    for (int i in 0..(ref read_files).len()) {
+        (borrow import_paths).push(import_paths_of(ref read_files[i], ref packages));
+    }
+    Module module = new Module(move items, move file_starts, move file_imports, move names, move file_packages, copy builtin_file, new List<Written>(), move import_paths);
     String package_name = new String(ref package_list[0]);
-    return new Loaded(move sources, move module, move errors, move asked_link, move icon, move units, move library, move package_name);
+    mut List<String> versions = new List<String>();
+    for (int i in 0..(ref graph.versions).len()) {
+        (borrow versions).push(new String(ref graph.versions[i]));
+    }
+    return new Loaded(move sources, move module, move errors, move asked_link, move icon, move units, move library, move package_name, move versions);
+}
+
+// How a file of each package of the program imports a module that was read: the
+// path of the module below its package's directory, after the name the importing
+// package gives the dependency if it is another package; the standard library's
+// modules after `std`. An empty text for a package that cannot import it.
+private List<String> import_paths_of(ref Pending read, ref List<Package> packages) {
+    mut List<String> out = new List<String>();
+    if read.package < 0 {
+        mut str module_name = (ref read.key).as_str();
+        if starts_with(ref module_name, "std:") {
+            module_name = module_name[4..(ref module_name).len()];
+        }
+        for (int p in 0..(ref packages).len()) {
+            (borrow out).push(format "std::{module_name}");
+        }
+        return out;
+    }
+    // The path below the package's directory, with `::` between its parts.
+    String file = plain_path(ref slashes(ref read.path));
+    String root = plain_path(ref slashes(ref packages[read.package].root));
+    mut String inside = new String("");
+    String prefix = format "{root}/";
+    if (ref root).len() == 0 || (ref root).equals(".") {
+        inside = new String(ref file);
+    } else if starts_with(ref file, ref prefix) {
+        str whole = (ref file).as_str();
+        inside = new String(whole[(ref prefix).len()..(ref whole).len()]);
+    }
+    if ends_with(ref inside, ".hkl") {
+        inside = new String(ref without_ending(ref inside));
+    }
+    mut String module_path = new String("");
+    List<str> parts = split(ref inside, '/');
+    for (int i in 0..(ref parts).len()) {
+        if (ref parts[i]).len() == 0 || parts[i] == "." {
+            continue;
+        }
+        if (ref module_path).len() > 0 {
+            (borrow module_path).push_str("::");
+        }
+        (borrow module_path).push_str(ref parts[i]);
+    }
+    for (int p in 0..(ref packages).len()) {
+        if (ref module_path).len() == 0 {
+            (borrow out).push(new String(""));
+            continue;
+        }
+        if p == read.package {
+            (borrow out).push(new String(ref module_path));
+            continue;
+        }
+        mut String through = new String("");
+        for (int d in 0..(ref packages[p].dependencies).len()) {
+            if (ref through).len() == 0 && packages[p].dependencies[d].root == packages[read.package].root {
+                ref String name = ref packages[p].dependencies[d].name;
+                if (ref module_path).equals("lib") {
+                    through = new String(ref name);
+                } else {
+                    through = format "{name}::{module_path}";
+                }
+            }
+        }
+        (borrow out).push(move through);
+    }
+    return out;
 }
 
 // What is wrong with the icon that a package's `hkl.toml` names, or an empty text:

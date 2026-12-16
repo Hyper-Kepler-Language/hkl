@@ -1,0 +1,5 @@
+[package]
+name = "c_bool"
+
+[link]
+sources = ["flags.c"]

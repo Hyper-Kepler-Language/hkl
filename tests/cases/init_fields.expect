@@ -1,0 +1,22 @@
+check: 0
+tests/cases/init_fields/main.hkl: ok, 8 declarations
+--- messages
+tests/cases/init_fields/main.hkl:94:59: info: `height` is not given: it is zero (0)
+    |
+ 94 |     Extent[2] sizes = [Extent { width = 1; height = 2; }, Extent { width = 3; }];
+    |                                                           ^^^^^^^^^^^^^^^^^^^^^
+
+--- run: 0
+sky: 640 x 480, 1
+info 0 3, made 7 4
+handle 5, secret 0
+box 3 1, x 2
+pair 1 true
+local 1 2
+named n with 0 items
+viewer hello at 1
+count 2
+made loud
+loud goes
+sizes 1 2 3 0
+--- messages

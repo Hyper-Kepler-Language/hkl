@@ -1,0 +1,79 @@
+// Variables of C, with C code of the program on the other side (`variables.c`): hkl
+// reads them, changes them and takes their address, all in `unsafe`, and C sees what
+// hkl did.
+import std::io;
+import std::string;
+
+// The same struct as `Point` in C.
+type Point {
+    int32 x;
+    int32 y;
+    float64 weight;
+}
+
+enum Mode { Off = 0, On = 1, Auto = 7 }
+
+extern "C" {
+    int32 counter;
+    int64 big_number;
+    uint8 small;
+    float64 ratio;
+    bool flag;
+    // An array whose length C does not say: its address is what is used.
+    uint8[0] library_version;
+    ptr<uint8> greeting;
+    Point origin;
+    Point[2] corners;
+    Mode mode_ as "mode";
+    extern function<int64(copy int64)> doubler;
+    int32 renamed as "named_in_c";
+    int32 c_counter();
+    int32 c_origin_sum();
+    void c_bump();
+    uint64 strlen(copy ptr<uint8> text);
+}
+
+// One declared on its own.
+extern "C" int32 named_in_c;
+
+void move_point(borrow Point point, copy int32 step) {
+    point.x += step;
+    point.y += step;
+}
+
+int main() {
+    int32 first = unsafe { counter; };
+    println(ref format "{first} {unsafe { big_number; }} {unsafe { small; }} {unsafe { ratio; }} {unsafe { flag; }}");
+    unsafe {
+        counter = 42;
+        counter += 1;
+        small = 7;
+        flag = false;
+    }
+    println(ref format "{unsafe { c_counter(); }} {unsafe { small; }} {unsafe { flag; }}");
+
+    // The address of a variable of C, and C changing it.
+    ptr<int32> place = unsafe { (ref counter) as ptr<int32>; };
+    unsafe { c_bump(); }
+    println(ref format "{unsafe { place[0]; }} {unsafe { counter; }}");
+
+    // Text that C keeps.
+    ptr<uint8> version = unsafe { (ref library_version) as ptr<uint8>; };
+    str shown = unsafe { str_from(copy version, strlen(copy version) as int); };
+    str hello = unsafe { str_from(copy greeting, strlen(copy greeting) as int); };
+    println(ref format "{shown} {hello}");
+
+    // A struct, an array of them, an enum with numbers, a C function as a value.
+    Point seen = unsafe { origin; };
+    unsafe {
+        move_point(borrow origin, 10);
+        corners[1].y = 60;
+    }
+    Point second = unsafe { corners[1]; };
+    println(ref format "{seen.x} {seen.y} {seen.weight} {unsafe { c_origin_sum(); }} {second.x} {second.y}");
+    Mode now = unsafe { mode_; };
+    println(ref format "{now == Mode::Auto} {unsafe { doubler(21); }}");
+    unsafe { mode_ = Mode::On; }
+    println(ref format "{unsafe { mode_; } == Mode::On} {unsafe { renamed; }} {unsafe { named_in_c; }}");
+    return 0;
+}

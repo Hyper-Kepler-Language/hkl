@@ -1,0 +1,8 @@
+check: 0
+tests/cases/const_pointer.hkl: ok, 10 declarations
+--- messages
+--- run: 0
+18446744073709551615 -1 0 18446744073709551600 -2
+copied kept copied true
+sixteen
+--- messages

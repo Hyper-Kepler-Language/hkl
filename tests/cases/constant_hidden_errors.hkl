@@ -1,0 +1,57 @@
+// Where a parameter or a variable hides a constant, the name is the variable: it is
+// no constant in a type, and a pattern cannot use it.
+const int size = 4;
+
+type Lanes<T, const int count> {
+    T[count] items;
+}
+
+// A parameter hides the constant in the whole function, its types included.
+int[size] whole(copy int size) {
+    return [0; 4];
+}
+
+int first(ref int[size] cells, copy int size) {
+    return cells[0];
+}
+
+int body(copy int size) {
+    int[size] cells = [0; 4];
+    Lanes<int, size> lanes = new Lanes<int, size>([1, 2, 3, 4]);
+    return cells[0];
+}
+
+// The arm could be the constant or a new name.
+int pattern(copy int v, copy int size) {
+    return switch by v {
+        size => 1,
+        default => 0,
+    };
+}
+
+int later(copy int v) {
+    int size = 2;
+    return switch by v {
+        size => 1,
+        default => 0,
+    };
+}
+
+// A number parameter is nearer than the constant, and a pattern cannot have its name.
+int number<const int size>(copy int v) {
+    return switch by v {
+        size => 1,
+        default => 0,
+    };
+}
+
+// The type of the variable is written where `size` is the parameter; the closure
+// does not capture it, so in the closure `size` is the constant.
+int closure_type(copy int size) {
+    function<int(ref int[size])> f = function int(ref int[size] c) { return c[0]; };
+    return 0;
+}
+
+int main() {
+    return 0;
+}

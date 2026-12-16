@@ -1,0 +1,63 @@
+check: 1
+--- messages
+tests/cases/layout_pack_errors.hkl:10:5: error: `name` is a `String`, but a packed type holds only what C has in a struct: numbers, `bool`, `char`, pointers, enums with numbers, `extern function<...>`, vectors, arrays of these and types made of these. A field of it may be at any address, where nothing that owns memory or refers to it can be
+    |
+ 10 |     String name;
+    |     ^^^^^^^^^^^^
+
+tests/cases/layout_pack_errors.hkl:15:5: error: `name` is a `str`, but a packed type holds only what C has in a struct: numbers, `bool`, `char`, pointers, enums with numbers, `extern function<...>`, vectors, arrays of these and types made of these. A field of it may be at any address, where nothing that owns memory or refers to it can be
+    |
+ 15 |     str name;
+    |     ^^^^^^^^^
+
+tests/cases/layout_pack_errors.hkl:24:5: error: `wide` is a `Wide`, which asks to be aligned to 16 bytes, in a type that packs its fields to 4: C compilers do not agree where such a field goes (MSVC aligns it to 16, GCC and clang to 4)
+    |
+ 24 |     Wide wide;
+    |     ^^^^^^^^^^
+
+tests/cases/layout_pack_errors.hkl:29:5: error: `wides` is a `Wide[2]`, which asks to be aligned to 16 bytes, in a type that packs its fields to 8: C compilers do not agree where such a field goes (MSVC aligns it to 16, GCC and clang to 8)
+    |
+ 29 |     Wide[2] wides;
+    |     ^^^^^^^^^^^^^^
+
+tests/cases/layout_pack_errors.hkl:32:1: error: `align 2` is less than the 8 bytes that `Lowered` is aligned to anyway: `align` raises the alignment of a type, as C's `_Alignas` does, and never lowers it
+    |
+ 32 | type Lowered align 2 {
+    | ^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/layout_pack_errors.hkl:70:10: error: a `ref` cannot point at `header.size`: it is a part of a packed type, so its address is only known to be a multiple of 1, and a `uint32` is at a multiple of 4. Copy it into a variable first; such a part is read and set with `=` where it is
+    |
+ 70 |     look(ref header.size);
+    |          ^^^^^^^^^^^^^^^
+
+tests/cases/layout_pack_errors.hkl:71:12: error: a `borrow` cannot point at `header.size`: it is a part of a packed type, so its address is only known to be a multiple of 1, and a `uint32` is at a multiple of 4. Copy it into a variable first; such a part is read and set with `=` where it is
+    |
+ 71 |     change(borrow header.size);
+    |            ^^^^^^^^^^^^^^^^^^
+
+tests/cases/layout_pack_errors.hkl:72:10: error: a `ref` cannot point at `header.pair[..]`: it is a part of a packed type, so its address is only known to be a multiple of 1, and a `uint32` is at a multiple of 4. Copy it into a variable first; such a part is read and set with `=` where it is
+    |
+ 72 |     look(ref header.pair[1]);
+    |          ^^^^^^^^^^^^^^^^^^
+
+tests/cases/layout_pack_errors.hkl:73:16: error: a `ref` cannot point at `header.inner`: it is a part of a packed type, so its address is only known to be a multiple of 1, and a `Inner` is at a multiple of 4. Copy it into a variable first; such a part is read and set with `=` where it is
+    |
+ 73 |     look_inner(ref header.inner);
+    |                ^^^^^^^^^^^^^^^^
+
+tests/cases/layout_pack_errors.hkl:74:26: error: a `ref` cannot point at `header.pair`: it is a part of a packed type, so its address is only known to be a multiple of 1, and a `uint32[2]` is at a multiple of 4. Copy it into a variable first; such a part is read and set with `=` where it is
+    |
+ 74 |     for (uint32 value in ref header.pair) {
+    |                          ^^^^^^^^^^^^^^^
+
+tests/cases/layout_pack_errors.hkl:77:5: error: the task writes its result here when it is done, through a pointer, but this is a part of a packed type that may not be where its type needs it: give the result to a variable first
+    |
+ 77 |     header.size = invoke work();
+    |     ^^^^^^^^^^^
+
+tests/cases/layout_pack_errors.hkl:89:10: error: a `ref` cannot point at `header.size`: it is a part of a packed type, so its address is only known to be a multiple of 1, and a `uint32` is at a multiple of 4. Copy it into a variable first; such a part is read and set with `=` where it is
+    |
+ 89 |     look(ref header.size);
+    |          ^^^^^^^^^^^^^^^
+
+12 errors

@@ -1,0 +1,71 @@
+// `T!E` takes any type as the error: a number, an enum of a module, a pointer. What
+// follows the error type, `?` or `[]`, belongs to the whole type, and `(` after `!`
+// starts the parameters of a function whose result is a `T!`.
+import std::io;
+import std::list;
+import std::string;
+
+namespace codes {
+    public enum Problem { Missing, Broken }
+}
+
+List<uint8>!int32 read(copy bool good) {
+    if good {
+        mut List<uint8> bytes = new List<uint8>();
+        (borrow bytes).push(3);
+        return bytes;
+    }
+    int32 code = 5;
+    return code;
+}
+
+int!codes::Problem parse(copy int value) {
+    if value < 0 {
+        return codes::Problem::Broken;
+    }
+    return value * 2;
+}
+
+int!ptr<uint8> pointed(copy bool good) {
+    if good {
+        return 1;
+    }
+    return null<uint8>;
+}
+
+int!Error? maybe(copy bool there) {
+    if there {
+        int!Error value = 4;
+        return value;
+    }
+    return none;
+}
+
+int main() {
+    switch by read(false) {
+        ok bytes => { println(ref format "ok {(ref bytes).len()}"); }
+        error code => { println(ref format "error {code}"); }
+    }
+    switch by read(true) {
+        ok bytes => { println(ref format "ok {(ref bytes).len()}"); }
+        error code => { println(ref format "error {code}"); }
+    }
+    println(ref format "{parse(4).or(0)} {parse(-1).is_error()} {pointed(false).is_error()}");
+    function<int!(copy int)> half = function int!(copy int value) {
+        if value % 2 == 1 {
+            return Error::InvalidArgument;
+        }
+        return value / 2;
+    };
+    int!int32[2] pair = [read_code(1), read_code(2)];
+    println(ref format "{half(8).or(0)} {half(7).is_error()} {maybe(true).is_some()} {maybe(false).is_none()} {(ref pair[1]).is_error()}");
+    return 0;
+}
+
+int!int32 read_code(copy int value) {
+    if value > 1 {
+        int32 code = 7;
+        return code;
+    }
+    return value;
+}

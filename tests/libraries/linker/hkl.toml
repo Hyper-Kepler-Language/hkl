@@ -3,5 +3,5 @@ name = "linker"
 
 # The libraries that the test scripts build into build/libraries.
 [link]
-libraries = ["first", "mathlib"]
+libraries = ["first", "mathlib", "c_counter"]
 search = ["../../../build/libraries"]

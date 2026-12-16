@@ -1,0 +1,43 @@
+check: 1
+--- messages
+tests/cases/extern_variable_syntax.hkl:5:22: error: a variable of C is given its value by C: it has no `=` here
+   |
+ 5 |     int32 with_value = 4;
+   |                      ^
+
+tests/cases/extern_variable_syntax.hkl:9:5: error: a variable is declared only of C: `extern "C" { int32 counter; }`
+   |
+ 9 |     int32 other;
+   |     ^^^^^
+
+tests/cases/extern_variable_syntax.hkl:12:15: error: a variable is declared only of C: `extern "C" int32 counter;`
+    |
+ 12 | extern "Rust" int32 alone;
+    |               ^^^^^
+
+tests/cases/extern_variable_syntax.hkl:15:21: error: expected the name the variable has in C, as a text, found `;`
+    |
+ 15 |     int32 no_name as;
+    |                     ^
+
+tests/cases/extern_variable_syntax.hkl:19:29: error: `plan9` is not a system this knows: `windows`, `linux` or `macos`
+    |
+ 19 |     int32 bad_system as "x" plan9 "y";
+    |                             ^^^^^
+
+tests/cases/extern_variable_syntax.hkl:22:19: error: a variable of C is always used in an `unsafe` block, so it is not declared `unsafe`
+    |
+ 22 | unsafe extern "C" int32 promised;
+    |                   ^^^^^
+
+tests/cases/extern_variable_syntax.hkl:28:13: error: `dynamic` is written in front of a variable of C that a dynamic library has: `dynamic int32 counter;`. A function of one is declared as any other
+    |
+ 28 |     dynamic int32 call_it();
+    |             ^^^^^
+
+tests/cases/extern_variable_syntax.hkl:31:20: error: `dynamic` is written in front of a variable of C that a dynamic library has: `dynamic int32 counter;`. A function of one is declared as any other
+    |
+ 31 | extern "C" dynamic dynamic int32 twice;
+    |                    ^^^^^^^
+
+8 errors

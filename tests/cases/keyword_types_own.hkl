@@ -1,0 +1,22 @@
+// A program's own types may have the names of the types underneath the keywords:
+// they are its own.
+import std::io;
+import std::string;
+
+type Group {
+    int size;
+}
+
+type Live<T> {
+    T value;
+}
+
+int main() {
+    Group group_of = new Group(3);
+    Live<int> held = new Live<int>(4);
+    extern function<int32(copy int32)> callback = unsafe { null<uint8> as extern function<int32(copy int32)>; };
+    live<int> slot;
+    group tasks;
+    println(ref format "{group_of.size} {held.value}");
+    return 0;
+}

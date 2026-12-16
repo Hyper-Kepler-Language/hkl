@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/safe_wait_in_branch_errors.hkl:26:13: error: `text` cannot be moved: a task of `tasks` may still be using it. It is free again after `wait tasks;`
+    |
+ 26 |     consume(move text);
+    |             ^^^^^^^^^
+
+tests/cases/safe_wait_in_branch_errors.hkl:37:5: error: `text` cannot be changed here: a task of `tasks` may still be using it. It is free again after `wait tasks;`
+    |
+ 37 |     text = new String("another");
+    |     ^^^^
+
+tests/cases/safe_wait_in_branch_errors.hkl:48:6: error: `text` cannot be borrowed for changing: a task of `tasks` may still be using it. It is free again after `wait tasks;`
+    |
+ 48 |     (borrow text).push_str("more");
+    |      ^^^^^^^^^^^
+
+3 errors

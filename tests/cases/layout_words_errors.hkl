@@ -1,0 +1,33 @@
+// `pack` and `align` written where they cannot be, or with a number that is not one
+// of 1, 2, 4, 8 and 16.
+
+type TooAligned align 32 {
+    int32 x;
+}
+
+type Odd pack 3 {
+    int32 x;
+}
+
+type NoNumber align {
+    int32 x;
+}
+
+type Backwards align 8 pack 1 {
+    int32 x;
+}
+
+type Box<T> pack 1 {
+    T value;
+}
+
+type Name align 8 = int32;
+
+type Empty pack 1 {
+}
+
+enum Mode align 4 { Off, On }
+
+int main() {
+    return 0;
+}

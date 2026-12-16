@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/generic_interface_value_errors.hkl:15:20: error: `Seq<int>` is a generic interface, which is not the type of a value: use a generic parameter with it as its bound, like `<T: Seq<int>>`
+    |
+ 15 | int count(ref heap<Seq<int>> items) {
+    |                    ^^^^^^^^
+
+tests/cases/generic_interface_value_errors.hkl:19:19: error: `Seq<int>` is a generic interface, which is not the type of a value: use a generic parameter with it as its bound, like `<T: Seq<int>>`
+    |
+ 19 | int count_ref(ref Seq<int> items) {
+    |                   ^^^^^^^^
+
+tests/cases/generic_interface_value_errors.hkl:30:10: error: `Seq<int>` is a generic interface, which is not the type of a value: use a generic parameter with it as its bound, like `<T: Seq<int>>`
+    |
+ 30 |     heap<Seq<int>> boxed = heap move list;
+    |          ^^^^^^^^
+
+3 errors

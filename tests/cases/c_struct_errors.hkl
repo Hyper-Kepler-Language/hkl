@@ -1,0 +1,59 @@
+// A `type` goes to C and comes from C as a value only when C has such a struct: its
+// fields are numbers, `bool`, pointers, enums with numbers, C functions and arrays and
+// structs of these. A function of C that takes more arguments with `...` takes no
+// struct as a value.
+import std::string;
+
+type Named {
+    String name;
+    int32 id;
+}
+
+type Half {
+    float16 value;
+}
+
+type Empty {
+}
+
+type Flexible {
+    int32 count;
+    int32[0] items;
+}
+
+type Text {
+    str text;
+}
+
+type Fine {
+    float32 x;
+    float32 y;
+    bool shown;
+}
+
+extern "C" {
+    Named make_named(copy int32 id);
+    void show_half(copy Half half);
+    Empty empty();
+    void count(copy Flexible flexible);
+    void print_fine(copy ptr<uint8> pattern, copy Fine fine, ...);
+    Fine fine_with(copy ptr<uint8> pattern, ...);
+    Fine fine(copy Fine fine, copy bool flag);
+}
+
+type Holder {
+    extern function<void(copy Text)> takes_text;
+    extern function<Fine(copy Fine)> fine;
+}
+
+extern "C" int32 from_c(copy Text text) {
+    return 0;
+}
+
+extern "C" Fine fine_from_c(copy Fine value) {
+    return value;
+}
+
+int main() {
+    return 0;
+}

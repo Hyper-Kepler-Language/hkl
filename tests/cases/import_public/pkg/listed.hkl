@@ -1,0 +1,11 @@
+public type Picked {
+    public int p;
+}
+
+public int picked_value() {
+    return 11;
+}
+
+public int not_picked() {
+    return 12;
+}
