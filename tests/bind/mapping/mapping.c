@@ -183,3 +183,31 @@ int is_marker(compare_fn compare) {
     }
     return 0;
 }
+
+int args_value(int count, va_list args) {
+    int total = 0;
+    for (int i = 0; i < count; i++) {
+        total += va_arg(args, int);
+    }
+    return total;
+}
+
+int args_named(int count, mapping_args args) {
+    return args_value(count, args);
+}
+
+/* Without arguments (NULL), the count itself. */
+int args_maybe(int count, va_list *args) {
+    if (args == NULL) {
+        return count;
+    }
+    return args_value(count, *args);
+}
+
+int args_maybe_named(mapping_args *args) {
+    return args_maybe(1, args);
+}
+
+int args_maybe_typedef(mapping_args_ptr args) {
+    return args_maybe(2, args);
+}

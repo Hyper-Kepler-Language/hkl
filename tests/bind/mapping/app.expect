@@ -10,6 +10,7 @@ tab	here "quoted"
 11 22 3 -4 [1.5, 2.5, 3.5, 4.5] 65535 false
 buffer 12
 clamped 64 7
+va_list pointers 3 1 2
 text 3 8 markers 1 2 -1 4096 0
 variables 5 mapping 1.2 hello 10 21 2 5
 packed 6.5 aligned 7.5 77 at a multiple of 16: true

@@ -933,9 +933,12 @@ HType map_type(borrow Bind b, borrow Out o, copy int ty, copy int place, borrow 
         if b.types[plain].kind == c_number && (ref b.types[plain].name).as_str() == "char" {
             return new HType(true, new String("ptr<uint8>"), copy b.pointer_size, copy b.pointer_size, false, new String(""));
         }
+        // A pointer to the element of a `va_list` of x64 Linux is how C passes the
+        // `va_list` itself: it stays left out. A pointer to a `va_list` (`va_list *`)
+        // is a `ptr<uint8>` below, like a pointer to anything hkl cannot write.
         HType inner = map_type(borrow b, borrow o, copy target, in_pointer, borrow notes);
-        if !inner.ok && (ref inner.why).as_str() == va_list_why {
-            return inner;
+        if !inner.ok && (ref inner.why).as_str() == va_tag_why {
+            return no_type(va_list_why);
         }
         if !inner.ok {
             String why = deep inner.why;
@@ -950,6 +953,10 @@ HType map_type(borrow Bind b, borrow Out o, copy int ty, copy int place, borrow 
             return no_type("an array as a value");
         }
         HType inner = map_type(borrow b, borrow o, copy b.types[ty].of, in_field, borrow notes);
+        if !inner.ok && (ref inner.why).as_str() == va_tag_why {
+            // `__va_list_tag[1]`: the `va_list` of x64 Linux without its typedef.
+            return no_type(va_list_why);
+        }
         if !inner.ok {
             return inner;
         }
