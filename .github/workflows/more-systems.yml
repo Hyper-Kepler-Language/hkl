@@ -1,0 +1,93 @@
+# Tests a release on the systems that release.yml does not wait for: Windows on arm64
+# and macOS. Their runners are often busy, or for a long time not to be had, and a job
+# no runner takes is cancelled; in release.yml that would mark the release as failed.
+# Here it marks only this run. The archives tested are those of the release itself.
+#
+# It starts when release.yml has made a release, or by hand with the tag to test.
+
+name: more systems
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to test, as in v0.6.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'v') &&
+       github.event.workflow_run.event == 'push')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: windows-arm64, runner: windows-11-arm }
+          - { system: macos-arm64, runner: macos-15 }
+          - { system: macos-x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.system }}
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}
+    steps:
+      # The files as they are in the repository: Windows would otherwise get each line
+      # ending with "\r\n", which changes what the tests read and embed.
+      - name: Line endings as they are
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          submodules: recursive
+
+      - name: The archive of the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p dist
+          gh release download "$TAG" -p "hkl-${{ matrix.system }}.*" -D dist
+
+      - name: clang on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            choco install llvm -y --no-progress
+            "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          }
+
+      - name: Unpack (macOS)
+        if: runner.os != 'Windows'
+        run: |
+          set -eu
+          mkdir -p build
+          tar -xzf dist/hkl-${{ matrix.system }}.tar.gz -C dist
+          cp dist/hkl-${{ matrix.system }}/hklc build/hklc
+
+      - name: Unpack (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          Expand-Archive dist/hkl-${{ matrix.system }}.zip dist -Force
+          Copy-Item dist/hkl-${{ matrix.system }}/hklc.exe build/hklc.exe
+
+      - name: Tests (macOS)
+        if: runner.os != 'Windows'
+        run: sh test.sh
+
+      - name: Tests (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\test.ps1

@@ -176,9 +176,7 @@ a pre-release). The workflow `.github/workflows/release.yml` then:
    and macOS, each in both forms LLVM writes pointers in (`hkl-llvm-ir.tar.gz`). Any
    machine writes the same bytes for these (`hklc ir --target <system>`);
 5. unpacks the archives on Linux x64, Linux arm64 and Windows x64 and runs the tests
-   with each; the release waits for these. Windows arm64, macOS arm64 and macOS x64
-   are tested the same way, and their results are reported without holding the
-   release up;
+   with each; the release waits for these;
 6. on Linux x64 and Windows x64, runs the test cases again with AddressSanitizer
    (`test.sh --sanitize address`), on Linux also with ThreadSanitizer, and the fuzzer
    for 400 programs from seed 1 (`tests/fuzz.sh --count 400 --seed 1`); the release
@@ -186,7 +184,13 @@ a pre-release). The workflow `.github/workflows/release.yml` then:
    release would ship;
 7. packs the VS Code extension for each system;
 8. makes the release with the archives, `SHA256SUMS` and the extensions, and opens a
-   pull request that moves `stage0` on to the new release.
+   pull request that moves `stage0` on to the new release. With `RELEASE_DISPATCH_TOKEN`
+   the pull request's checks run as for any other; without it, the release starts
+   `nix.yml` on its branch.
+
+Then `.github/workflows/more-systems.yml` tests the release's own archives on Windows
+arm64, macOS arm64 and macOS x64, whose runners are often not to be had for a while. A
+job there that no runner takes fails only that run, not the release.
 
 hkl-llvm-bootstrap takes in `hkl-llvm-ir.tar.gz`, one tag for each release, and
 hkl-lsp publishes the extension to the Marketplace from the same archives.
