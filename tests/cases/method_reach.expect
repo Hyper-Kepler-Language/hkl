@@ -2,5 +2,5 @@ check: 0
 tests/cases/method_reach/main.hkl: ok, 1 declarations
 --- messages
 --- run: 0
-5 4 true
+5 4 true 3
 --- messages

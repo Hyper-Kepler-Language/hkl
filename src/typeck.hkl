@@ -1054,19 +1054,26 @@ private String method_hidden(ref Checker c, ref Module module, copy int id, ref 
         return hidden_message(ref what, copy decl.visibility, copy owner, copy c.current_file, ref module.file_packages);
     }
     // A method is a declaration of its module like any other: a file reaches the
-    // methods of the modules it imports. One that implements an interface is also
-    // reachable wherever the interface is.
-    if file_in_reach(ref c, ref module, copy owner) {
-        return new String("");
-    }
-    if c.impl_methods[id - 1] {
-        String interface_name = interface_name_of(extend_at(ref module, copy c.fn_ats[id - 1].item));
-        int item = index_of(ref c.interfaces, ref interface_name);
-        if item < 0 || file_in_reach(ref c, ref module, file_index(ref c, copy module.items[item].span)) {
+    // methods of the modules it imports. One that implements an interface is
+    // reachable where the interface is: the module that declares the interface is
+    // what the file imports.
+    if !c.impl_methods[id - 1] {
+        if file_in_reach(ref c, ref module, copy owner) {
             return new String("");
         }
+        return not_imported(ref module.file_names, ref module.import_paths, ref module.file_packages, copy owner, copy c.current_file, ref what);
     }
-    return not_imported(ref module.file_names, ref module.import_paths, ref module.file_packages, copy owner, copy c.current_file, ref what);
+    String interface_name = interface_name_of(extend_at(ref module, copy c.fn_ats[id - 1].item));
+    int item = index_of(ref c.interfaces, ref interface_name);
+    if item < 0 {
+        return new String("");
+    }
+    int home = file_index(ref c, copy module.items[item].span);
+    if file_in_reach(ref c, ref module, copy home) {
+        return new String("");
+    }
+    String shown = shown_name(ref interface_name);
+    return not_imported(ref module.file_names, ref module.import_paths, ref module.file_packages, copy home, copy c.current_file, ref format "{what} belongs to the interface `{shown}`, which");
 }
 
 // Whether the file being checked sees what the file `file` declares: it is that

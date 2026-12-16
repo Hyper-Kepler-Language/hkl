@@ -1948,9 +1948,15 @@ Imports:
   `std::memory` is the error "the method `as_ptr` of `T[]` is declared in a module
   this file does not import: add `import std::memory;`", wherever else the program
   imports it.
-- A method that implements an interface is reachable wherever the interface is, as
-  well as where the module of its `extend` is: `len` of `Container` on a `List` is in
-  reach in a file that imports `std::container` or `std::list`.
+- A method that implements an interface is reachable wherever the interface is: in
+  a file that imports the module that declares the interface (also when it is passed
+  on), and nowhere else, wherever its `extend` is. `len` of `Container` on a `List`
+  needs `std::container`, which `std::list`, `std::string`, `std::map` and the other
+  modules of containers pass on with `public import std::container::{Container,
+  ...}`, so importing one of them is enough; a file that only receives a `List` from
+  another module is told "the method `len` of `List` belongs to the interface
+  `Container`, which is declared in a module this file does not import: add `import
+  std::container;`".
 - A type with a field that a file may not use can only be made with `new` where all its
   fields can be used: a `private` field keeps it to its own file, a field without a
   word to its own package. A constructor that the file may use works anywhere. Built

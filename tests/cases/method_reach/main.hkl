@@ -1,10 +1,12 @@
 // The methods a file reaches: those of the modules it imports, also through a list
 // of names or a `public import` of another module, and a method that implements an
-// interface wherever the interface is (`len` of `Container`, on a `List` from a
-// module whose `std::list` this file does not import).
+// interface where the interface is: `len` of `Container`, on a `List` from `maker`,
+// with `std::container` imported. `std::list` passes the interfaces of containers
+// on, so `counter` reaches `push` and `len` of `List` with `import std::list;` alone.
 import std::container;
 import std::io;
 import std::string;
+import counter;
 import maker;
 import pkg;
 
@@ -13,6 +15,6 @@ int main() {
     int counted = (ref numbers()).len();
     // `pkg` passes `std::text` on, so `as_bytes` of a `str` is in reach here.
     int text_length = (ref "four").as_bytes().len();
-    println(ref format "{counted} {text_length} {has_bytes(ref bytes)}");
+    println(ref format "{counted} {text_length} {has_bytes(ref bytes)} {count_up(3)}");
     return 0;
 }

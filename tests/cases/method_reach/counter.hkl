@@ -1,0 +1,9 @@
+import std::list;
+
+public int count_up(copy int n) {
+    mut List<int> numbers = new List<int>();
+    for (int i in 0..n) {
+        (borrow numbers).push(copy i);
+    }
+    return (ref numbers).len();
+}
