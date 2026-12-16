@@ -757,6 +757,21 @@ consume(move buf);
   type that the parameter refers to: a `float32` for `ref float32`, and for `ref T`
   where `T` is a `float32`.
 - Nothing can be changed through a `ref`; a method with `borrow self` needs a `borrow` receiver.
+- A `borrow` parameter changes what it is given, so it takes a place that the caller
+  keeps: a variable, a part of one or an element (`borrow w`, `borrow p.x`,
+  `borrow items[i]`), what a `heap` value, a pointer or a `borrow` leads to, or what a
+  call gives by `borrow`. A value made right there is no such place: arithmetic
+  (`setb(w + 0.0)`), a number, `none`, a cast, what a call gives by value, the value
+  of an `if` or a block, an array written out. Passing one, with `borrow` in front or
+  without a mode, is an error, because the change would be lost: "this is no
+  variable: a `borrow` parameter changes what it is given, so it takes a variable, a
+  part of one or an element; this would change a value nobody keeps". The same holds
+  for a receiver: `new List<int>().push(1)` and `(borrow make()).push(1)` are errors,
+  and inside a `mode borrow` block, where `setb(w + 0.0)` borrows `w` but still makes
+  the sum right there. A slice made right there (`(borrow list).as_mut_slice()`) and a
+  value with a `borrow` in it (a cursor made with `borrow list`) are fine: what is
+  changed through them is the caller's. A `ref` parameter only reads, so it takes a
+  value made right there (`look(make())`).
 - `copy` is rejected for a type that implements `Drop` or contains `String`, `List`, `Error`,
   a `heap<T>` or a `borrow`. `deep` needs `Deepcopy`.
 
@@ -981,9 +996,9 @@ Holder held = new Holder(copy step, fresh());   // `fresh()` belongs to `held`
 - What a call gives back refers to the arguments its declaration says (see
   "Lifetimes"): `(ref table).get(ref key)` refers to the values of `table`, not to
   `key`, and does not keep `table` borrowed when `get` hands out a copy of a value. A
-  value made right there and given without a mode where the call takes `ref` or
-  `borrow` (`look(make())`, `make().as_str()`, a `ref` field in `new`) is a temporary
-  that the result may refer to. A value given by `copy` or `move` belongs to the
+  value made right there and given without a mode where the call takes `ref`
+  (`look(make())`, `make().as_str()`, a `ref` field in `new`) is a temporary that the
+  result may refer to. A value given by `copy` or `move` belongs to the
   callee, or to what `new` makes: nothing refers to it. `new`, tuples and arrays refer
   to all their values; a call of a function value to what all its arguments refer to
   (and to the places they hand over, if its result is a view that no generic parameter
@@ -4918,16 +4933,16 @@ String[1] kept = [move text];          // written out: a move
 ```
 String text = new String("x");
 show_all(ref [text, new String("y")]);   // `text` is shown; the made one is released after the call
-change_all(borrow [text]);                // error: write `move text`, or `deep text`
-change_all(borrow [move text]);           // fine
+change_all(borrow [move text]);           // error: the array is made here, and nobody keeps it
+mut String[1] texts = [move text];
+change_all(borrow texts);                 // fine
 ```
 
 - `ref [...]` and `ref (...)` show the parts for the call without taking them:
   `ref [text]` is fine for a `String text` and for a `ref String text`. The variable
   keeps its value; what was made in the literal is released after the statement.
-- `borrow [...]` takes its parts as any array does: the call may change them, which
-  a variable that is only shown would not see. A part that owns something is written
-  with `move` or `deep`.
+- `borrow [...]` is an error: the array is made right there, so what the call changes
+  in it would be lost (see "Passing modes"). An array to change is kept in a variable.
 - `(ref xs).len()` works on arrays and slices.
 - A `ptr<T>` can be indexed inside `unsafe`: `data[i]`. There is no check.
 - What a raw pointer leads to is not tracked. Writing through one does not release the old

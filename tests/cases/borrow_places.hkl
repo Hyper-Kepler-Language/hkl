@@ -1,0 +1,78 @@
+// What a `borrow` parameter is given is a place that someone keeps: a variable, a
+// part of one, an element, what a `heap` value or a `borrow` leads to, or a slice
+// that views such places. The change is seen there afterwards.
+import std::io;
+import std::list;
+import std::string;
+
+void setb(borrow float32 x) {
+    x += 1.0;
+}
+
+void bump_all(borrow int[] items) {
+    for (int i in 0..(ref items).len()) {
+        items[i] += 1;
+    }
+}
+
+type Pair {
+    float32 a;
+    float32 b;
+}
+
+type Holder {
+    List<float32> values;
+}
+
+extend Holder {
+    borrow float32 first(borrow self) {
+        return borrow self.values[0];
+    }
+}
+
+// A view that changes what it holds a `borrow` of: one made right there is fine.
+type Cursor {
+    borrow List<int> items;
+}
+
+extend Cursor {
+    void bump(borrow self) {
+        (borrow self.items).push(9);
+    }
+}
+
+mut float32 total = 0.0;
+
+void pass_on(borrow float32 x) {
+    setb(borrow x);
+}
+
+void main() {
+    mut float32 w = 1.0;
+    setb(borrow w);                                  // a variable
+    mut Pair pair = new Pair(1.0, 2.0);
+    setb(borrow pair.b);                             // a field
+    mut float32[2] numbers = [1.0, 2.0];
+    setb(borrow numbers[1]);                         // an element
+    mut heap<Pair> boxed = heap new Pair(3.0, 4.0);
+    setb(borrow (*boxed).a);                         // what a `heap` value holds
+    pass_on(borrow w);                               // a `borrow` passed on
+    mut Holder holder = new Holder(List::of([5.0]));
+    setb((borrow holder).first());                   // what a call gives by `borrow`
+    setb(borrow total);                              // a module-level variable
+    mut List<int> list = List::of([1, 2, 3]);
+    bump_all((borrow list).as_mut_slice());          // a slice of the list
+    bump_all((borrow list)[1..3]);
+    new Cursor(borrow list).bump();                  // a view made right there
+    mode borrow {
+        setb(w);                                     // the block gives the mode
+    }
+    float32 b = copy pair.b;
+    float32 held = copy (*boxed).a;
+    float32 kept = copy holder.values[0];
+    float32 second = copy numbers[1];
+    int one = copy list[0];
+    int two = copy list[1];
+    int last = copy list[3];
+    print(ref format "{w} {b} {second} {held} {kept} {total} {one} {two} {last}");
+}
