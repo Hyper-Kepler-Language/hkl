@@ -526,3 +526,6 @@ public extern "C" {
 //
 // Macros whose values are no number and no text:
 //   MAPPING_TYPE
+//
+// Macros that name the file they are used in (`__FILE__`), which is no constant:
+//   MAPPING_HERE

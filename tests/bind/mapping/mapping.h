@@ -146,6 +146,8 @@ typedef void callback_fn(int value);
 #define MAPPING_SORTED ((compare_fn)0)
 #define MAPPING_REVERSED ((compare_fn)-1)
 #define MAPPING_HIGH ((const char *)0x1000)
+/* The name of the file it is used in: no constant. */
+#define MAPPING_HERE __FILE__
 
 /* Functions. */
 counter *counter_new(int start);
