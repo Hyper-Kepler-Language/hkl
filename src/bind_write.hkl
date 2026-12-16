@@ -1982,6 +1982,7 @@ String write_raw(borrow Bind b, borrow Out o, ref str head, borrow List<CheckLin
     // The macros.
     mut String macros = new String("");
     mut List<String> not_constants = new List<String>();
+    mut List<String> file_names = new List<String>();
     for (int m in 0..(ref b.macros).len()) {
         if b.macros[m].removed {
             continue;
@@ -2021,7 +2022,12 @@ String write_raw(borrow Bind b, borrow Out o, ref str head, borrow List<CheckLin
             String value = deep (ref o.var_values).at(ref type_key);
             String without_const = replace_all((ref c_type).as_str(), "const", "");
             str plain = trim((ref without_const).as_str());
-            if starts_with((ref value).as_str(), "\"") && (plain == "char *" || plain == "char*") {
+            // A text with the name of the probe comes from `__FILE__`: it names the file
+            // the macro is used in, which is no constant (`SDL_FILE`).
+            if contains((ref value).as_str(), probe_name((ref b.probe_file).as_str())) {
+                (borrow file_names).push(move c_name);
+                continue;
+            } else if starts_with((ref value).as_str(), "\"") && (plain == "char *" || plain == "char*") {
                 line = format "public const str {{name}} = {value};";
             } else if plain == "double" || plain == "float" {
                 str number = if plain == "double" { "float64"; } else { "float32"; };
@@ -2251,6 +2257,10 @@ String write_raw(borrow Bind b, borrow Out o, ref str head, borrow List<CheckLin
         (borrow rest).push_str("//\n// Macros whose values are no number and no text:\n");
         push_wrapped(borrow rest, "//  ", (ref join_names(ref not_constants)).as_str());
     }
+    if (ref file_names).len() > 0 {
+        (borrow rest).push_str("//\n// Macros that name the file they are used in (`__FILE__`), which is no constant:\n");
+        push_wrapped(borrow rest, "//  ", (ref join_names(ref file_names)).as_str());
+    }
     if (ref rest).len() > 0 {
         (borrow out).push_str("\n// ----- left out -----\n");
         (borrow out).push_str(ref rest);
@@ -2267,4 +2277,16 @@ private String join_names(ref List<String> names) {
         (borrow out).push_str(ref names[i]);
     }
     return out;
+}
+
+// The name of the probe's file, without its directory: what `__FILE__` gives in it.
+private str probe_name(ref str path) {
+    mut int start = 0;
+    for (int i in 0..(ref path).len()) {
+        uint8 c = (ref path).byte(copy i);
+        if c == '/' || c == '\\' {
+            start = i + 1;
+        }
+    }
+    return path[start..(ref path).len()];
 }
