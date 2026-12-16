@@ -1,0 +1,136 @@
+// Texts that are not ASCII on their way to the system and back: variables of the
+// environment, the arguments of a program, the names of files and directories, and an
+// empty value. Windows gets them as UTF-16, the other systems as UTF-8; the program
+// sees the same UTF-8 everywhere. The test starts itself to see what another program
+// gets.
+import std::io;
+import std::list;
+import std::map;
+import std::string;
+import std::text;
+import std::env;
+import std::fs;
+import std::process;
+
+private extern "C" {
+    // What sets a variable without `std::env`, the way other code of the program would.
+    int32 set_wide(copy ptr<uint16> name, copy ptr<uint16> value) as "SetEnvironmentVariableW";
+    int32 set_posix(copy ptr<uint8> name, copy ptr<uint8> value, copy int32 replace) as "setenv";
+}
+
+String shown(ref str name) {
+    return switch by env_var(ref name) {
+        some value => format "[{value}]",
+        none => new String("not set"),
+    };
+}
+
+// 2205 bytes of two, three and four bytes each.
+String long_value() {
+    return repeat("ä€😀", 245);
+}
+
+// What the test does when it is started by itself.
+int! child(ref str[] words) {
+    str what = copy words[1];
+    if what == "arguments" {
+        for (int i in 2..(ref words).len()) {
+            println(ref format "[{words[i]}] {(ref words[i]).len()} bytes");
+        }
+        return 0;
+    }
+    if what == "variables" {
+        String long = switch by env_var("HKL_TEST_WIDE") {
+            some value => value,
+            none => new String(""),
+        };
+        println(ref format "the long one: {(ref long).len()} bytes, the same {long == long_value()}");
+        println(ref format "the empty one: {shown("HKL_TEST_EMPTY")}");
+        println(ref format "the one given to it: {shown("HKL_TEST_GIVEN")}");
+        return 0;
+    }
+    return 99;
+}
+
+int! parent() {
+    String me = program_path()?;
+    String value = long_value();
+    unsafe {
+        set_env_var("HKL_TEST_WIDE", ref value)?;
+        set_env_var("HKL_TEST_EMPTY", "")?;
+    }
+    String back = env_var("HKL_TEST_WIDE").or(new String(""));
+    println(ref format "set and read: {(ref back).len()} bytes, the same {back == value}");
+    println(ref format "empty: {shown("HKL_TEST_EMPTY")}");
+    Map<String, String> all = env_vars();
+    println(ref format "among all: {all[new String("HKL_TEST_WIDE")] == value}, the empty one: [{all[new String("HKL_TEST_EMPTY")]}]");
+
+    // Set by the system's own function, read through `std::env`.
+    if on_windows() {
+        mut List<uint16> name = to_utf16("HKL_TEST_OTHER");
+        (borrow name).push(0);
+        mut List<uint16> other = to_utf16("grüße 🌍");
+        (borrow other).push(0);
+        unsafe {
+            set_wide((ref name[0]) as ptr<uint16>, (ref other[0]) as ptr<uint16>);
+        }
+    } else {
+        ptr<uint8> name = hkl_c_string("HKL_TEST_OTHER");
+        ptr<uint8> other = hkl_c_string("grüße 🌍");
+        unsafe {
+            set_posix(copy name, copy other, 1);
+            hkl_c_string_free(copy name);
+            hkl_c_string_free(copy other);
+        }
+    }
+    println(ref format "set by the system: {shown("HKL_TEST_OTHER")}");
+
+    // What another program gets: the variables of this one, one of its own, and its
+    // arguments.
+    mut Command look = new Command(ref me);
+    (borrow look).argument("variables");
+    (borrow look).variable("HKL_TEST_GIVEN", "für dich ✓");
+    (borrow look).output(Stream::Pipe);
+    mut Process started = (ref look).start()?;
+    mut ProcessOutput said = (borrow started).take_output()?;
+    print(ref (borrow said).read_text()?);
+    (borrow started).join()?;
+
+    Finished listed = capture(ref me, ["arguments", "äöü", "日本語 mit Leerzeichen", "😀", "\"ü\" \\", ""])?;
+    print(ref listed.output);
+
+    // Files and directories with such names.
+    String dir = new String("build/system_unicode_ñ_日本");
+    if is_dir(ref dir) {
+        remove_dir_all(ref dir)?;
+    }
+    create_dir(ref dir)?;
+    String file = path_join(ref dir, "grüße_😀.txt");
+    write_file(ref file, "Inhalt: äöü\n")?;
+    println(ref format "a file: there {is_file(ref file)}, reads {trim(ref read_file(ref file)?)}, {file_info(ref file)?.size} bytes");
+    List<DirectoryEntry> entries = list_entries(ref dir)?;
+    for (DirectoryEntry entry in ref entries) {
+        println(ref format "listed: {entry.name}");
+    }
+    String moved = path_join(ref dir, "ça_va.txt");
+    rename(ref file, ref moved)?;
+    println(ref format "renamed: the old one there {exists(ref file)}, the new one there {exists(ref moved)}");
+    String before = current_dir()?;
+    println(ref format "into it: {set_current_dir(ref dir)}");
+    String inside = current_dir()?;
+    println(ref format "the directory now ends in {path_name(ref inside)}");
+    println(ref format "back: {set_current_dir(ref before)}");
+    println(ref format "removed: {remove_file(ref moved)}");
+    remove_dir(ref dir)?;
+    println(ref format "the directory is gone: {!exists(ref dir)}");
+    return 0;
+}
+
+int! main(copy str[] words) {
+    if (ref words).len() > 1 {
+        int code = child(ref words)?;
+        return code;
+    }
+    int code = parent()?;
+    return code;
+}

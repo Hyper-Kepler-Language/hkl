@@ -641,7 +641,8 @@ UTF-8, and every position and length counts bytes.
 - `chars(ref text)` hands out the characters of a text one by one, for a `for` loop,
   without allocating; `char_count` counts them. `to_utf16` gives the text as the
   16-bit numbers that the functions of Windows take, and `from_utf16` reads such
-  numbers, failing with `Error::InvalidData` where half of a pair stands alone.
+  numbers, failing with `Error::InvalidData` where half of a pair stands alone;
+  `from_utf16_lossy` puts the character U+FFFD in the place of such a half.
 - `parse_int` and `parse_float` read a number and give `none` for anything that is not
   one as a whole: no spaces, no `+`, no `0x`. A float is digits with an optional `-`,
   fraction and power of ten (`-1.5`, `2`, `6.02e23`), or `inf`, `-inf`, `nan`.
@@ -2240,7 +2241,7 @@ The standard library:
 | `std::set` | `Set<T>`: elements that are each there once; `both`, `either`, `without` |
 | `std::sort` | `sort`, `stable_sort`, `sort_by`, `sort_by_key`, `sort_with`, `select_nth`, `is_sorted`, `lower_bound`, `upper_bound`, `binary_search`, `reverse`; the orders `Natural`, `Descending`, `ByFunction`, `ByKey` and the interface `Order<T>`; the interface `Sortable<T>`; see "Containers" |
 | `std::string` | `String` with `push_str`, `push_byte`, `push_bytes`, `push_char`, `push_int`, `push_uint`, `push_float`, `insert`, `remove`, `truncate`, `pop`, `reserve`, `as_bytes`; `String::with_capacity`, `String::from_bytes`, `String::from_bytes_lossy`; `is_utf8`; the interface `Show` behind `format` |
-| `std::text` | numbers: `int_to_text`, `float_to_text`, `parse_int`, `parse_float`, and in other bases `parse_int_base`, `int_to_text_base`, `uint_to_text_base`; looking: `starts_with`, `ends_with`, `find`, `find_last`, `contains`, `occurrences`, `equal_ignoring_case`; cutting: `trim`, `trim_start`, `trim_end`, `split`, `split_on`, `lines`, `words`; building: `concat`, `join`, `replace_all`, `replace_first`, `repeat`, `pad_left`, `pad_right`, `to_upper`, `to_lower`; characters: `chars`, `char_count`, `to_utf16`, `from_utf16`; `is_digit`, `is_letter`, `is_space`; `str.to_string`, `str.as_bytes` |
+| `std::text` | numbers: `int_to_text`, `float_to_text`, `parse_int`, `parse_float`, and in other bases `parse_int_base`, `int_to_text_base`, `uint_to_text_base`; looking: `starts_with`, `ends_with`, `find`, `find_last`, `contains`, `occurrences`, `equal_ignoring_case`; cutting: `trim`, `trim_start`, `trim_end`, `split`, `split_on`, `lines`, `words`; building: `concat`, `join`, `replace_all`, `replace_first`, `repeat`, `pad_left`, `pad_right`, `to_upper`, `to_lower`; characters: `chars`, `char_count`, `to_utf16`, `from_utf16`, `from_utf16_lossy`; `is_digit`, `is_letter`, `is_space`; `str.to_string`, `str.as_bytes` |
 | `std::fs` | whole files: `read_file`, `write_file`, `append_file`, and the same for bytes (`read_file_bytes`, `write_file_bytes`, `append_file_bytes`); `File`, a file that is open, with `SeekFrom`; `file_reader` for lines and `file_writer` (a `BufferedReader<File>` and a `BufferedWriter<File>`); `file_info`, `exists`, `is_file`, `is_dir`, `file_exists`; `copy_file`, `rename`, `remove_file`; directories: `create_dir`, `create_dir_all`, `remove_dir`, `remove_dir_all`, `list_dir`, `list_entries`, `walk_dir`, `current_dir`, `set_current_dir`, `temp_dir`; paths as text: `path_join`, `path_parent`, `path_name`, `path_stem`, `path_extension`, `path_with_extension`, `path_is_absolute`, `path_normalize`, `path_parts`; see "Files" |
 | `std::env` | `args`, `env_var`, `set_env_var`, `remove_env_var`, `env_vars`, `program_path` |
 | `std::process` | `exit`, `run`; `Command`, `Process`, `Stream`, `ProcessInput`, `ProcessOutput`; `capture` and `Finished`; see "Programs that are started" |
@@ -2289,14 +2290,17 @@ The standard library:
   found `Entry<int, int>`".
 - `set_env_var(name, value)` (`std::env`) gives a variable of the environment a value,
   for this program and for the programs it starts from then on; `remove_env_var(name)`
-  takes one out. A name that is empty or has `=` in it fails with
-  `Error::InvalidArgument`. `set_env_var` and `remove_env_var` are `unsafe`: the
+  takes one out. An empty value is a value: the variable stays set, to nothing. A
+  name that is empty or has `=` in it fails with `Error::InvalidArgument`. `set_env_var` and `remove_env_var` are `unsafe`: the
   environment belongs to the whole program, and the C library reads it without a lock,
   also inside other functions of C, so changing it while another task runs is
   undefined. A program sets its variables in `unsafe`, before it starts tasks.
   `env_vars()` gives every variable with its value as a `Map<String, String>`.
   `program_path()` is the path of the file of the running program, where `args()[0]`
-  is the word it was started with.
+  is the word it was started with. Names, values, arguments and paths are UTF-8 in the
+  program on every system: on Windows `std::env`, `std::fs`, `std::process` and
+  `program_args()` hand them to the system and take them from it as UTF-16, through
+  the functions of Windows that take that, and not in the code page of the system.
 - All of it is written in hkl, the runtime included. There is no C code in the
   compiler or in a program: where something needs the operating system, it calls the
   C library (`malloc`, `putchar`, `fopen`, ...) through `extern "C"`.

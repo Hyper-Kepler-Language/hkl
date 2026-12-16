@@ -1,0 +1,25 @@
+check: 0
+tests/cases/system_unicode.hkl: ok, 6 declarations
+--- messages
+--- run: 0
+set and read: 2205 bytes, the same true
+empty: []
+among all: true, the empty one: []
+set by the system: [grüße 🌍]
+the long one: 2205 bytes, the same true
+the empty one: []
+the one given to it: [für dich ✓]
+[äöü] 6 bytes
+[日本語 mit Leerzeichen] 25 bytes
+[😀] 4 bytes
+["ü" \] 6 bytes
+[] 0 bytes
+a file: there true, reads Inhalt: äöü, 15 bytes
+listed: grüße_😀.txt
+renamed: the old one there false, the new one there true
+into it: true
+the directory now ends in system_unicode_ñ_日本
+back: true
+removed: true
+the directory is gone: true
+--- messages
