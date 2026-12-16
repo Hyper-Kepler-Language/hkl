@@ -66,7 +66,7 @@
               (lib.fileset.maybeMissing ./.github)
               (lib.fileset.maybeMissing ./bootstrap)
               ./flake.nix
-              ./flake.lock
+              (lib.fileset.maybeMissing ./flake.lock)
               ./nix
               ./README.md
               ./CONTRIBUTING.md
