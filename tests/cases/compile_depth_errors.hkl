@@ -1,0 +1,9 @@
+// Calls that go too deep stop the run with a message, never the compiler itself.
+compile int down(copy int n) {
+    return down(n + 1);
+}
+
+const int bottom = down(0);
+
+void main() {
+}

@@ -557,6 +557,10 @@ public type FnDecl {
     // and its body is one.
     public bool is_unsafe;
     public List<Annotation> annotations;
+    // `compile uint32[256] crc_table() { ... }`: the compiler can run it while it
+    // compiles, for the value of a `const` (see `interpret`). It is also an ordinary
+    // function.
+    public bool is_compile;
 }
 
 public type Param {

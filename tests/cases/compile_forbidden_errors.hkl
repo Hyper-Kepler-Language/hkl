@@ -1,0 +1,80 @@
+// What a `compile` function may not do, also through the functions it calls: the
+// same source must always build the same, and the compiler runs no code that could
+// do harm.
+import std::io;
+import std::string;
+import std::fs;
+import std::time;
+import std::env;
+
+extern "C" {
+    int32 c_abs(copy int32 value) as "abs";
+}
+
+mut int counter = 0;
+int fixed = 4;
+
+int say(ref str text) {
+    println(ref text);
+    return 1;
+}
+
+unsafe int raw() {
+    return 1;
+}
+
+routine int work() {
+    return 1;
+}
+
+compile int prints() {
+    println("no");
+    return 1;
+}
+
+compile int calls_c() {
+    return unsafe { c_abs(-3) as int; };
+}
+
+compile int needs_unsafe() {
+    return unsafe { raw(); };
+}
+
+compile int reads_variable() {
+    return counter + fixed;
+}
+
+compile int through_helper() {
+    return say("hi");
+}
+
+compile int reads_file() {
+    return switch by read_file("data.txt") {
+        ok bytes => 1,
+        error why => 0,
+    };
+}
+
+compile int asks_the_clock() {
+    Instant now = Instant::now();
+    return 1;
+}
+
+compile int asks_the_environment() {
+    return switch by env_var("HOME") {
+        some value => 1,
+        none => 0,
+    };
+}
+
+compile int starts_a_task() {
+    return wait invoke work();
+}
+
+compile int casts_a_pointer() {
+    ptr<uint8> nothing = 0 as ptr<uint8>;
+    return 0;
+}
+
+void main() {
+}

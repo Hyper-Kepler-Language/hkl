@@ -1,0 +1,51 @@
+// The functions of `std::text` and `std::random` are made of what the compiler runs,
+// so `compile` code can use them, and gives what the program gives.
+import std::io;
+import std::string;
+import std::list;
+import std::text;
+import std::random;
+
+compile String tidy(ref str text) {
+    mut String out = new String("");
+    List<str> parts = words(ref text);
+    for (str part in ref parts) {
+        (borrow out).push_str(ref to_upper(ref trim(ref part)));
+        (borrow out).push_str("|");
+    }
+    (borrow out).push_str(ref int_to_text(occurrences(ref text, "a")));
+    (borrow out).push_str(ref join(ref split_on("x,y,z", ","), "+"));
+    switch by find(ref text, "beta") {
+        some at => { (borrow out).push_int(copy at); }
+        none => {}
+    }
+    switch by parse_int("-42") {
+        some n => { (borrow out).push_int(copy n); }
+        none => {}
+    }
+    (borrow out).push_str(ref replace_all("aXbXc", "X", "--"));
+    (borrow out).push_str(ref repeat("ab", 3));
+    (borrow out).push_int(char_count("héllo"));
+    return out;
+}
+
+const str tidied = tidy("  alpha beta   gamma ");
+
+compile int[4] rolls(copy uint64 seed) {
+    mut Random random = new Random(copy seed);
+    mut int[4] out = [0; 4];
+    for (int i in 0..4) {
+        out[i] = (borrow random).next_int(1, 7);
+    }
+    return out;
+}
+
+const int[4] dice = rolls(42);
+
+void main() {
+    println(ref tidied);
+    println(ref tidy("  alpha beta   gamma "));
+    int[4] now = rolls(42);
+    println(ref format "{dice[0]} {dice[1]} {dice[2]} {dice[3]}");
+    println(ref format "{now[0]} {now[1]} {now[2]} {now[3]}");
+}

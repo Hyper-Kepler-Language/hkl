@@ -1,0 +1,14 @@
+// A `panic` in code the compiler runs is a mistake of the program, shown where it
+// stops.
+compile int checked(copy int n) {
+    if n > 3 {
+        panic("n is too large");
+    }
+    return n;
+}
+
+const int fine = checked(2);
+const int wrong = checked(9);
+
+void main() {
+}

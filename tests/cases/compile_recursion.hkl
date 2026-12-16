@@ -1,0 +1,59 @@
+// A `compile` function that calls itself, run by the compiler for constants, and
+// called while the program runs as well.
+import std::io;
+import std::string;
+
+compile int fib(copy int n) {
+    if n < 2 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+compile uint64 factorial(copy uint64 n) {
+    if n == 0 {
+        return 1;
+    }
+    return n * factorial(n - 1);
+}
+
+// One `compile` function calls another.
+compile int fib_sum(copy int count) {
+    mut int total = 0;
+    for (int i in 0..count) {
+        total += fib(copy i);
+    }
+    return total;
+}
+
+const int fib25 = fib(25);
+const uint64 twenty = factorial(20);
+const int sum = fib_sum(10);
+// A constant made of another one, and as the length of an array.
+const int doubled = fib25 * 2;
+const int small = fib(5);
+
+void main() {
+    println(ref format "{fib25} {twenty} {sum} {doubled}");
+    int[small] five = [7; small];
+    println(ref format "{(ref five).len()}");
+    // The same functions while the program runs.
+    println(ref format "{fib(20)} {factorial(10)} {use_constants()}");
+    switch by 5 {
+        small => { println("five is fib(5)"); }
+        default => { println("no"); }
+    }
+}
+
+// A constant that a `compile` function works out is used like any other constant.
+compile int plus_one(copy int n) {
+    return n + 1;
+}
+
+const int next = plus_one(small);
+const str word = "fib";
+
+int use_constants() {
+    int[small] places = [0; small];
+    return fib(small) + plus_one(next) + (ref places).len() + (ref word).len();
+}

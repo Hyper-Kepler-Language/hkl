@@ -1,0 +1,9 @@
+import std::io;
+import sizes;
+import user;
+
+int main() {
+    print_int(first_of());
+    println("");
+    return 0;
+}

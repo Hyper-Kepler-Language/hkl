@@ -1,0 +1,29 @@
+// The value of a constant calls only `compile` functions and methods, and it is
+// something that can be written into the program.
+import std::io;
+import std::string;
+import std::list;
+
+int plain() {
+    return 2;
+}
+
+type Counter {
+    int count;
+}
+
+extend Counter {
+    int next(ref self) {
+        return self.count + 1;
+    }
+}
+
+compile Counter start() {
+    return new Counter(5);
+}
+
+const int from_plain = plain();
+const int from_method = start().next();
+
+void main() {
+}

@@ -1,0 +1,16 @@
+// A constant cannot hold memory that the compiler made: it is gone when the
+// compiler is done. A `List` is given as an array instead.
+import std::io;
+import std::string;
+import std::list;
+
+compile List<int> numbers() {
+    mut List<int> out = new List<int>();
+    (borrow out).push(1);
+    return out;
+}
+
+const List<int> listed = numbers();
+
+void main() {
+}

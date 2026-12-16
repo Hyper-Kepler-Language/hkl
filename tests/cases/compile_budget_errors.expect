@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_budget_errors.hkl:3:29: error: working out the constant `first` at compile time, `huge` used more than 256 MB
+   |
+ 3 |     int[50000000] numbers = [1; 50000000];
+   |                             ^^^^^^^^^^^^^
+

@@ -1,0 +1,63 @@
+check: 1
+--- messages
+tests/cases/compile_forbidden_errors.hkl:31:5: error: `prints` is a `compile` function and may not reach outside the compiler (files, the network, the clock, the environment, programs, output): `println` of `std::io` does
+    |
+ 31 |     println("no");
+    |     ^^^^^^^^^^^^^
+
+tests/cases/compile_forbidden_errors.hkl:36:12: error: `calls_c` is a `compile` function and may not use `unsafe`
+    |
+ 36 |     return unsafe { c_abs(-3) as int; };
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/compile_forbidden_errors.hkl:40:12: error: `needs_unsafe` is a `compile` function and may not use `unsafe`
+    |
+ 40 |     return unsafe { raw(); };
+    |            ^^^^^^^^^^^^^^^^^
+
+tests/cases/compile_forbidden_errors.hkl:44:12: error: `reads_variable` is a `compile` function and may not use module-level variables: `counter` has its value only when the program runs
+    |
+ 44 |     return counter + fixed;
+    |            ^^^^^^^
+
+tests/cases/compile_forbidden_errors.hkl:44:22: error: `reads_variable` is a `compile` function and may not use module-level variables: `fixed` has its value only when the program runs
+    |
+ 44 |     return counter + fixed;
+    |                      ^^^^^
+
+tests/cases/compile_forbidden_errors.hkl:48:12: error: `through_helper` is a `compile` function and may not reach outside the compiler (files, the network, the clock, the environment, programs, output): it calls `say`, where `println` of `std::io` does
+    |
+ 48 |     return say("hi");
+    |            ^^^^^^^^^
+
+tests/cases/compile_forbidden_errors.hkl:52:22: error: `reads_file` is a `compile` function and may not reach outside the compiler (files, the network, the clock, the environment, programs, output): `read_file` of `std::fs` does
+    |
+ 52 |     return switch by read_file("data.txt") {
+    |                      ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/compile_forbidden_errors.hkl:59:19: error: `asks_the_clock` is a `compile` function and may not reach outside the compiler (files, the network, the clock, the environment, programs, output): `now` of `std::time` does
+    |
+ 59 |     Instant now = Instant::now();
+    |                   ^^^^^^^^^^^^^^
+
+tests/cases/compile_forbidden_errors.hkl:64:22: error: `asks_the_environment` is a `compile` function and may not reach outside the compiler (files, the network, the clock, the environment, programs, output): `env_var` of `std::env` does
+    |
+ 64 |     return switch by env_var("HOME") {
+    |                      ^^^^^^^^^^^^^^^
+
+tests/cases/compile_forbidden_errors.hkl:71:12: error: `starts_a_task` is a `compile` function and may not start or wait for tasks
+    |
+ 71 |     return wait invoke work();
+    |            ^^^^^^^^^^^^^^^^^^
+
+tests/cases/compile_forbidden_errors.hkl:75:5: error: `casts_a_pointer` is a `compile` function and may not use `ptr`
+    |
+ 75 |     ptr<uint8> nothing = 0 as ptr<uint8>;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/compile_forbidden_errors.hkl:75:26: error: `casts_a_pointer` is a `compile` function and may not use `ptr`
+    |
+ 75 |     ptr<uint8> nothing = 0 as ptr<uint8>;
+    |                          ^^^^^^^^^^^^^^^
+
+12 errors

@@ -468,8 +468,11 @@ const VkFormat undefined = 0;
 - `const Type name = value;` is a module-level value that is worked out when the
   program is compiled. Its type is a number, `bool`, `char`, `str`, `ptr<T>` or
   `extern function<...>`, or an alias of one of those. The value is made of literals,
-  other constants, arithmetic, comparisons and `as`; anything else, like a call, is an
-  error. A value that does not fit the declared type is an error too: `const uint8
+  other constants, arithmetic, comparisons and `as`. A value that calls a `compile`
+  function, and a constant that is an array, a tuple or a value of a `type` or an
+  `enum`, are worked out by running code (see "Compile-time functions"); anything
+  else, like a call of another function, is an error. A value that does not fit the
+  declared type is an error too: `const uint8
   sum = 200 + 100;` ("300 does not fit in a `uint8`, which holds 0 to 255"), and
   `const float32 huge = 1e40;`.
 - With an alias as its type, also an alias of an alias (`const VkFormat undefined =
@@ -534,6 +537,84 @@ const VkFormat undefined = 0;
   lone name, also one of a constant that this file cannot see, is a new name for the
   value. Where a parameter, a variable or a number parameter of the constant's name
   hides it, the name could be either, and a lone name of it in a pattern is an error.
+
+## Compile-time functions
+
+```
+compile uint32[256] crc_table() {
+    mut uint32[256] table = [0; 256];
+    for (int i in 0..256) {
+        mut uint32 c = i as uint32;
+        for (int k in 0..8) {
+            c = if (c & 1) == 1 { 0xEDB88320 ^ (c >> 1); } else { c >> 1; };
+        }
+        table[i] = copy c;
+    }
+    return table;
+}
+
+const uint32[256] crc = crc_table();      // run while the program is compiled
+const int fib20 = fib(20);
+const str banner = shout("ready");        // a `String` it gives becomes the text
+```
+
+- `compile` in front of a function or a method, after `public` or `private`, makes
+  it one the compiler can run while it compiles. It is also an ordinary function: a
+  call while the program runs is a call like any other. Only a function or a method
+  is `compile`, and it is not `unsafe`, a `routine` or `extern "C"`.
+- The compiler runs it where a constant is needed: the value of a `const` may call
+  `compile` functions and methods (`const int n = fib(20) + 1;`), and `compile` code
+  may call other `compile` functions and use other constants. A call of a function
+  that is not `compile` in the value of a constant is an error ("the value of the
+  constant `a` is worked out when the program is compiled, but `plain` is not a
+  `compile` function"). A constant whose value is an array, a tuple or a value of a
+  `type` or an `enum` (`const Pair<int> p = new Pair<int>(5, 6);`, `const uint8[4]
+  bytes = [1, 2, 3, 4];`) is worked out the same way, with nothing to call.
+- `compile` code is safe hkl: numbers, `bool`, `char`, `str`, `String`, `List`,
+  `Map`, types, enums, tuples, arrays, `T?`, `T!E`, loops, recursion, generic
+  functions, interfaces, methods, `format`, and the functions of the standard library
+  that are made of these. It may not do what would make the same source build
+  differently, or reach outside the compiler: `unsafe`, calls of C, `ptr`, `invoke`
+  and `wait`, module-level variables (they get their values when the program starts),
+  and the standard library's files, network, clock, environment, programs, locks and
+  output (`std::io`, `std::fs`, `std::net`, `std::process`, `std::env`, `std::time`,
+  `std::sync`, `std::library`, `std::test`, and `system_seed` of `std::random`; a
+  `Random` with a seed of its own gives the same numbers every time).
+  This is checked where the function is declared, also through the functions of the
+  program it calls: "`prints` is a `compile` function and may not reach outside the
+  compiler (files, the network, the clock, the environment, programs, output):
+  `println` of `std::io` does", "... and may not use `unsafe`: it calls `helper`, where
+  ...". What it reaches only through a function value or an interface is stopped
+  when it runs, with the same words.
+- The compiler runs the code after the program is checked, on the checked program
+  with its types. A `panic`, an index out of range, a whole number that leaves its
+  type, a division by zero and everything else that stops a program stops the run
+  and is an error at the place it happened: "working out the constant `wrong` at
+  compile time, `checked` stopped: n is too large". The compiler runs no closures
+  yet; making one is such an error too ("cannot run: it makes a closure, which the
+  compiler does not run yet"), and so is a type of the program with a `drop` of its
+  own, as the compiler does not release values while it runs code.
+- A run has limits, so that the compiler cannot hang or run out of memory:
+  10,000,000 steps (an expression or a statement is one), 256 MB of values, 10,000
+  calls in each other, and 40,000 calls and expressions in each other. Going past one
+  is an error at the constant: "working out the constant `forever` at compile time,
+  `spin` ran for more than 10000000 steps".
+- What a run gives is written into the program as if it were written there: a
+  number, a `bool`, a `char` or a `str` (a `String` the function gives, for a `const
+  str`) stays a constant and is put in where it is used, also as the length of an
+  array, a number argument or a pattern; an array, a tuple, a `T?` or a value of a
+  `type` or an `enum` made of those is a module-level variable without `mut` that the
+  program has once. A constant of a type that holds memory the compiler made
+  (`String`, `List`, `Map`, `heap`, a slice) is an error before anything runs: "a
+  `List<int>` holds memory that is gone when the compiler is done".
+- A function that needs such a constant where only a constant goes (the length of an
+  array, `[value; count]`, a number argument, a pattern) cannot itself run before the
+  constant is worked out; calling it from `compile` code for that constant is an
+  error that names the constant. A constant that needs its own value is an error.
+- The values that runs give are part of what the cache of checked units keys on (see
+  "The compiler"), so a change in a `compile` function, or in anything it calls,
+  checks the program again where it matters. The same source always gives the same
+  values.
 
 ## Text with values in it
 
@@ -5379,7 +5460,9 @@ built and tested is described in `CONTRIBUTING.md`.
   gives every declaration in a namespace, and every name that more than one file
   declares, a name of its own that ends in the file and the namespaces, such as
   `area__m3__shapes__geo`, and puts the declarations of each `namespace` among the
-  others), name resolution, putting in constants, aliases, `format` and `auto`, the type checker, the
+  others), working out the constants that `compile` functions give, by running them on
+  a copy of the program that is checked first (see "Compile-time functions"), name
+  resolution, putting in constants, aliases, `format` and `auto`, the type checker, the
   borrow checker, and code generation to LLVM IR, which clang compiles. A program
   relies on the C library and nothing else; the runtime is written in hkl, in
   `std/builtin.hkl`. Checking is done for the whole program at once; only compiling
@@ -5443,7 +5526,8 @@ built and tested is described in `CONTRIBUTING.md`.
   whole program: every file, by the name of the file that was read for the target
   (`raw.linux-x64.hkl`, not `raw`), without the bodies of its functions and methods, with
   every declaration, import, type, interface (with its bodies, which `auto` copies),
-  module-level variable and constant, what the files embed, and the packages they
+  module-level variable and constant, the values that `compile` functions gave the
+  constants, what the files embed, and the packages they
   belong to. In it, every function, `extend` block and interface is kept with the
   digest of its own text, so that a change in the body of one function checks only
   that one again, and a change of a declaration anywhere checks everything again.

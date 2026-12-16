@@ -16,6 +16,7 @@ import checked;
 import codegen;
 import digest;
 import expand;
+import interpret;
 import library;
 import load;
 import packages;
@@ -249,10 +250,16 @@ private CheckRun check_run(borrow Loaded loaded, ref CacheUse cache) {
     if (ref loaded.errors).len() > 0 {
         return new CheckRun(copied_diags(ref loaded.errors), false, new Checked(empty_info(), new List<BlockMode>(), no_later()));
     }
+    // The constants whose value calls a `compile` function are worked out first, by
+    // running it; their values are then in the program as if they were written there.
+    CompileTime worked = work_out_constants(borrow loaded.module);
+    if !only_warnings(ref worked.diags) {
+        return new CheckRun(copied_diags(ref worked.diags), false, new Checked(empty_info(), new List<BlockMode>(), no_later()));
+    }
     // The outline of the program is taken before constants and `auto` are put in.
     mut Recall recall = no_recall();
     if cache.on {
-        recall = recall_program(ref loaded, ref cache.dir, ref cache.fresh);
+        recall = recall_program(ref loaded, ref cache.dir, ref cache.fresh, ref worked.outline);
     }
     mut Resolved names = resolve(ref loaded.module);
     mut List<Diag> diags = replace(borrow names.diags, new List<Diag>());
@@ -281,6 +288,8 @@ private CheckRun check_run(borrow Loaded loaded, ref CacheUse cache) {
             add_diags(borrow diags, check_borrows_known(ref loaded.module, borrow result.info, ref names.block_modes, ref known, copy recall.on, borrow result.later, borrow kept));
             // What tasks get to through function values, interfaces and `drop`.
             add_diags(borrow diags, check_tasks_known(ref loaded.module, ref result.info, ref names.block_modes, borrow result.tasks, ref kept));
+            // What `compile` functions do that the compiler does not run.
+            add_diags(borrow diags, compile_problems(ref loaded.module, borrow result.info, borrow result.later, ref worked.globals));
             // A library is called by C through its exports, and has no `main`.
             if (ref loaded.library).len() > 0 && only_warnings(ref diags) {
                 add_diags(borrow diags, library_problems(ref loaded.module, ref loaded.package_name));
@@ -914,7 +923,7 @@ public type BuildSetup {
 // nothing if that did not work. Only what the program reaches is generated, unless
 // `everything` asks for every function: then what the code generator cannot compile
 // is said wherever it is, also in a function that this program does not use.
-private Generated? compile(borrow Loaded loaded, ref str file, ref str added, copy BuildKind kind, copy bool opaque, copy bool split, copy bool whole, copy bool everything, copy bool cached, copy Sanitizer sanitizer) {
+private Generated? compile_program(borrow Loaded loaded, ref str file, ref str added, copy BuildKind kind, copy bool opaque, copy bool split, copy bool whole, copy bool everything, copy bool cached, copy Sanitizer sanitizer) {
     CacheUse cache = cache_use(copy cached);
     // To verify the cache, the program is checked anew, and that is what is used.
     bool verify = cache.on && cache_verified();
@@ -2460,7 +2469,7 @@ private bool build_with(ref str file, ref str exe, ref BuildSetup given, ref str
     }
     bool whole_only = is_library || setup.kind == BuildKind::Debug || (setup.kind == BuildKind::Release && way == 0);
     Clang clang = ask_clang(!whole_only, !setup.no_cache);
-    switch by compile(borrow loaded, ref file, ref added, copy setup.kind, copy clang.opaque, !whole_only, whole_only || setup.keep, purpose == 2, !setup.no_cache, copy setup.sanitizer) {
+    switch by compile_program(borrow loaded, ref file, ref added, copy setup.kind, copy clang.opaque, !whole_only, whole_only || setup.keep, purpose == 2, !setup.no_cache, copy setup.sanitizer) {
         some made => {
             if setup.verbose {
                 int took = now_ms() - started;
@@ -2499,7 +2508,7 @@ public int check_command(ref str file, ref BuildSetup setup) {
     // Besides the checks, what the code generator says of every function, as the
     // language server shows it: a function that cannot be compiled is a mistake
     // whether or not the program at hand uses it. No code is made.
-    switch by compile(borrow loaded, ref file, "", BuildKind::Plain, true, false, false, true, !cache_off(ref setup), Sanitizer::None) {
+    switch by compile_program(borrow loaded, ref file, "", BuildKind::Plain, true, false, false, true, !cache_off(ref setup), Sanitizer::None) {
         some made => {
             mut int own = 0;
             for (int i in 0..(ref loaded.module.items).len()) {
@@ -2528,7 +2537,7 @@ public int check_all_command(ref str file, ref BuildSetup setup) {
         String name = file_target();
         reported_for = format "for {name}: ";
         mut Loaded loaded = load(ref file);
-        switch by compile(borrow loaded, ref file, "", BuildKind::Plain, true, false, false, true, !cache_off(ref setup), Sanitizer::None) {
+        switch by compile_program(borrow loaded, ref file, "", BuildKind::Plain, true, false, false, true, !cache_off(ref setup), Sanitizer::None) {
             some made => {
                 mut int own = 0;
                 for (int k in 0..(ref loaded.module.items).len()) {
@@ -2566,7 +2575,7 @@ public int check_all_command(ref str file, ref BuildSetup setup) {
 public int emit_command(ref str file, ref BuildSetup setup) {
     mut Loaded loaded = load(ref file);
     Clang clang = ask_clang(false, !cache_off(ref setup));
-    switch by compile(borrow loaded, ref file, "", copy setup.kind, copy clang.opaque, false, true, false, !cache_off(ref setup), copy setup.sanitizer) {
+    switch by compile_program(borrow loaded, ref file, "", copy setup.kind, copy clang.opaque, false, true, false, !cache_off(ref setup), copy setup.sanitizer) {
         some made => {
             println(ref made.text);
             return 0;
@@ -2581,7 +2590,7 @@ public int emit_command(ref str file, ref BuildSetup setup) {
 public int units_command(ref str file, ref str dir, ref BuildSetup setup) {
     mut Loaded loaded = load(ref file);
     Clang clang = ask_clang(false, !cache_off(ref setup));
-    switch by compile(borrow loaded, ref file, "", copy setup.kind, copy clang.opaque, true, false, false, !cache_off(ref setup), copy setup.sanitizer) {
+    switch by compile_program(borrow loaded, ref file, "", copy setup.kind, copy clang.opaque, true, false, false, !cache_off(ref setup), copy setup.sanitizer) {
         some made => {
             String where = native_path(ref dir);
             if on_windows() {

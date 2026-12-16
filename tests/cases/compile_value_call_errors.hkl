@@ -1,0 +1,18 @@
+// What `compile` code reaches only through a function value is not seen where the
+// function is declared: it is stopped while it runs.
+import std::io;
+
+int say(ref str text) {
+    println(ref text);
+    return 1;
+}
+
+compile int through_a_value() {
+    function<int(ref str)> speak = say;
+    return speak("hi");
+}
+
+const int said = through_a_value();
+
+void main() {
+}

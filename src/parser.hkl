@@ -887,7 +887,12 @@ private Item!Diag parse_item(borrow Parser p) {
     if (ref annotations).len() > 0 && at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
         return problem(ref on_one_only("declarations"), copy annotations[0].span);
     }
+    Span compile_span = span(ref p);
+    bool is_compile = parse_compile_word(borrow p, copy is_unsafe)?;
     mut ItemKind kind = parse_item_kind(borrow p, copy start, copy visibility, copy is_unsafe)?;
+    if is_compile {
+        mark_compile(borrow kind, copy compile_span)?;
+    }
     if (ref annotations).len() > 0 {
         mut bool taken = true;
         switch by borrow kind {
@@ -1047,6 +1052,44 @@ private ItemKind!Diag parse_annotation_decl(borrow Parser p) {
         expect(borrow p, Punct::Semi)?;
     }
     return ItemKind::Annotation(new AnnotationDecl(move name, move params, move places));
+}
+
+// `compile` in front of a function or a method, after `public` or `private`: the
+// compiler can run it while it compiles.
+private bool!Diag parse_compile_word(borrow Parser p, copy bool is_unsafe) {
+    if !at_kw(ref p, Kw::Compile) {
+        return false;
+    }
+    if is_unsafe {
+        return fail(ref p, "a `compile` function is not `unsafe`: the compiler runs it, and code it runs does not use `unsafe`");
+    }
+    bump(borrow p);
+    if at_kw(ref p, Kw::Unsafe) {
+        return fail(ref p, "a `compile` function is not `unsafe`: the compiler runs it, and code it runs does not use `unsafe`");
+    }
+    if at_kw(ref p, Kw::Routine) {
+        return fail(ref p, "a routine is not `compile`: the compiler starts no tasks");
+    }
+    return true;
+}
+
+// Makes the function that was declared after `compile` one the compiler can run.
+private void!Diag mark_compile(borrow ItemKind kind, copy Span span) {
+    mut bool fits = false;
+    switch by borrow kind {
+        ItemKind::Fn decl => {
+            if decl.c_callable {
+                return problem("a `compile` function is not `extern \"C\"`: the compiler runs it, and C does not call it", copy span);
+            }
+            decl.is_compile = true;
+            fits = true;
+        }
+        default => {}
+    }
+    if !fits {
+        return problem("only a function or a method is declared `compile`", copy span);
+    }
+    return;
 }
 
 // `unsafe` in front of a function, a method or an `extend` block, after `public` or
@@ -1589,6 +1632,7 @@ private FnDecl!Diag parse_method(borrow Parser p, copy bool allow_no_body) {
     Span start = span(ref p);
     Visibility visibility = parse_visibility(borrow p);
     bool is_unsafe = parse_unsafe_word(borrow p);
+    bool is_compile = parse_compile_word(borrow p, copy is_unsafe)?;
     mut Routine? spec = none;
     if at_kw(ref p, Kw::Routine) {
         if is_unsafe {
@@ -1604,6 +1648,7 @@ private FnDecl!Diag parse_method(borrow Parser p, copy bool allow_no_body) {
     }
     mut FnDecl decl = fn_rest(borrow p, copy start, copy visibility, move ret, move name, copy allow_no_body, copy is_unsafe)?;
     decl.as_routine = move spec;
+    decl.is_compile = copy is_compile;
     return decl;
 }
 
@@ -1709,7 +1754,7 @@ private FnDecl!Diag fn_rest(borrow Parser p, copy Span start, copy Visibility vi
     if variadic && has_body {
         return problem("only a C function, declared in `extern`, takes more arguments with `...`", since(ref p, copy start));
     }
-    return new FnDecl(copy visibility, move ret, move name, move generics, move params, move body, move c_name, since(ref p, copy start), copy variadic, none, false, copy is_unsafe, new List<Annotation>());
+    return new FnDecl(copy visibility, move ret, move name, move generics, move params, move body, move c_name, since(ref p, copy start), copy variadic, none, false, copy is_unsafe, new List<Annotation>(), false);
 }
 
 // What follows `as` in a declaration of C: the name the function or the variable

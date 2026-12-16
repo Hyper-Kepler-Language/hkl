@@ -1,0 +1,8 @@
+// An array whose length a `compile` function in another file works out. Its text
+// never changes; whether it is right does.
+import sizes;
+
+public int first_of() {
+    int[count] numbers = [1, 2];
+    return copy numbers[0];
+}

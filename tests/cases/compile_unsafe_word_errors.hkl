@@ -1,0 +1,7 @@
+// A `compile` function is not `unsafe`.
+unsafe compile int raw() {
+    return 1;
+}
+
+void main() {
+}

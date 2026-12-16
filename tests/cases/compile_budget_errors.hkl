@@ -1,0 +1,10 @@
+// Code the compiler runs has a limit of memory too.
+compile int huge() {
+    int[50000000] numbers = [1; 50000000];
+    return copy numbers[0];
+}
+
+const int first = huge();
+
+void main() {
+}
