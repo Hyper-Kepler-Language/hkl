@@ -61,17 +61,17 @@
     "std": {
       "flake": false,
       "locked": {
-        "lastModified": 1797469758,
-        "narHash": "sha256-xLQrWuDzqMFgeRQ/aqE+sVXhP3WMssC7tuSF8v3uAdE=",
+        "lastModified": 1797472269,
+        "narHash": "sha256-5vzlAZcJ+XuCl75Kqr9GH2Ibuc6NWTOnxpkv9al/LkI=",
         "owner": "Hyper-Kepler-Language",
         "repo": "hkl-stdlib",
-        "rev": "7c1ae7822f9139d5f3282ab7b7701714f40bba1f",
+        "rev": "dc7c708206820ebb643ff6badb01a8076a2a4872",
         "type": "github"
       },
       "original": {
         "owner": "Hyper-Kepler-Language",
         "repo": "hkl-stdlib",
-        "rev": "7c1ae7822f9139d5f3282ab7b7701714f40bba1f",
+        "rev": "dc7c708206820ebb643ff6badb01a8076a2a4872",
         "type": "github"
       }
     }

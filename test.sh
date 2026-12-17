@@ -56,6 +56,15 @@ for file in std/*.hkl; do
     fi
 done
 
+# A program that uses what std asks of the system (arguments, environment, files,
+# processes) links when it is built with --debug as well: nothing optimizes away the
+# functions of other systems there, so each must be asked only under `on_windows()`.
+if ! "$hklc" build --debug tests/cases/system_unicode.hkl -o build/system-debug > build/system-debug.txt 2>&1; then
+    echo "FAILED tests/cases/system_unicode.hkl does not build with --debug:"
+    tail -5 build/system-debug.txt
+    bad=$((bad + 1))
+fi
+
 # What `hklc expand` prints of the cases in tests/expand: the program as its
 # annotations build it.
 for expect in tests/expand/*.expect; do
