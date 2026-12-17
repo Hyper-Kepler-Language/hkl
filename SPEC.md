@@ -388,7 +388,11 @@ count += 1;                                     // info at `int count;`: `count`
   value, naming every field that is left out and what its zero is. It is not a
   mistake, so it stops nothing.
 - `new T()` with no values is only for a type with the automatic constructor. Some
-  values but not all, as in `new Vec3(1.0)`, is still an error.
+  values but not all, as in `new Vec3(1.0)`, is still an error. In an `auto` method of
+  an interface, `new Self()` is the zero of the type on purpose, and gives no info
+  (see "`auto` for your own interfaces").
+- `new` makes a value of a `type`. An enum is made of its variants: `new Mode()`, and
+  `new Self()` where `Self` is an enum, are errors that say so.
 - A variable that is given a value on every path before it is used is not zero: it
   gets no info and no code. One that is given a value on some paths only is zero on
   the others: `int picked; if flag { picked = 7; } return picked;` gives 0 when
@@ -1624,7 +1628,9 @@ extend Vec2 {
 - A generic extension declares its parameters after `extend`: `extend<T: Ordered> List<T> { ... }`.
 - An interface lists required interfaces after `:`: `interface Ordered: Equal { ... }`.
 - An `extend ... with I` block must contain exactly the methods of `I`; methods with a
-  body in the interface are optional.
+  body in the interface are optional. In such a body `Self` is the type the method is
+  used for, as in one written in the `extend`: `self = Self::made(n)?;` and `Self old
+  = replace(borrow self, ...)` work for every type that implements `I`.
 - Built-in interfaces: `Drop` (destructor), `Deepcopy` (enables `deep`), `From<E>` (error
   conversion), and `Zero` (every field zero is a value of the type; see "Zero").
 - `extend Player with Deepcopy auto;` asks the compiler to generate the implementation.
@@ -1698,6 +1704,23 @@ extend Player with Weight auto;
 - `type_name` is the name of the type as a `str`. For an enum, the loop runs over what
   the variant the value is in carries (`field.name` is "0", "1", ...), and
   `variant_name` is the name of that variant; for a `type` it is empty.
+- `type.is_enum` is `true` for an enum and `false` for a `type`, known when the
+  program is compiled: an `if` whose condition is made of it keeps only the branch
+  that is taken, so the other one is not checked for that type. `new Self()` makes a
+  value of a `type`; for an enum it is an error ("an enum value is made from a
+  variant, like `Mode::Variant(...)`, not with `new`: ..."), so an `auto` method that
+  is written for both says `if type.is_enum { ... } else { return new Self(); }`.
+- `new Self()` in an `auto` method is the zero of each type it is written for, made
+  on purpose: unlike `new T()` elsewhere (see "Zero") it gives no info about the
+  fields that are zero. A field without a zero is still an error.
+- The names in an `auto` method are those of the file of the interface, as in any
+  function written there: what it calls, the types it makes and the methods it uses
+  are reached through the imports of that file, not of the file with the `extend`.
+  It stands where the `extend` is, so it uses the fields of the type as a method
+  written there does.
+- A function or method that `auto` writes is one of the type like one written by
+  hand: `extend Pair with Fill auto;` gives `Pair::made(1)` when `Fill` has an `auto`
+  version of `made`.
 - The written method is checked like one you wrote yourself. If a field cannot do what
   the body asks of it, the message is shown at the `extend ... auto;` line and names
   the field: "a `ptr<int>` has no method named `show`, in what `auto` writes for the
@@ -1878,6 +1901,13 @@ extend Config with Keys auto;   // "config-v1 listen-port retries"
 - Where a field does not carry the annotation, that code is left out of what `auto`
   writes for it: the body of such an `if`, and what follows `field has json &&`. So
   it is not checked for that field either.
+- More generally, a condition made of `field has json`, `type has json`, the values
+  `field.json.name` and `type.json.name` of an annotation that is carried,
+  `type.is_enum`, literals, `!`, `&&`, `||`, `==` and `!=` is known when the program
+  is compiled, for each field and type: `auto` writes its value, and of an `if` with
+  such a condition only the branch that is taken. So `if !(field has json &&
+  field.json.skip) { (ref field.value).to_json(); }` is not checked for a field with
+  `@json(skip = true)`, whatever its type.
 - What the variants of an enum carry has no annotations: `field has json` is
   `false` there. The enum itself carries them as a type.
 - `type` stands for the type in these two forms only; `has` is a keyword, and asks
@@ -1921,6 +1951,10 @@ type Handle {
   annotation: `m.values` holds the values the use gives the parameters, or their
   defaults, a field each, with the parameter's name and type: `m.values.skip` is a
   `bool`, `m.values.name` a `str`.
+- `(ref m).written("name")` says whether the use writes a value for the parameter
+  `name`, by its place or by its name: `@json(name = "")` writes it, `@json` takes
+  the default. So a value written out that is the same as the default is told apart
+  from one that is not written.
 - `m` is read only. `(ref m).is_variable()`, `is_field()`, `is_type()` and
   `is_function()` say what the annotation is on; `m.name` is its name and `m.line` the
   line the annotation is written on. Of the four parts `m.variable`, `m.field`,
@@ -1990,7 +2024,9 @@ void foo() {
   a `format` text: a `Variable`, `Field`, `Function`, `TypeDescription` or `Parameter`
   puts its name; a `Name` (`new Name(format "{m.function.name}_calls")`) puts its text
   as a name, which must be one; a number, a `bool`, a `char` or a text puts a literal
-  of it; a `Code` puts its tokens. `$(m.function.body)` is the body of the function,
+  of it; a `Code` puts its tokens. A `TypeDescription` stands also where a type is
+  written: `extend $(m.type) with Shown { ... }`, `new $(m.type)()`,
+  `List<$(m.type)>`. `$(m.function.body)` is the body of the function,
   and goes only into what `wrap` gets. Anything else stops `annotate`: "`annotate` of
   `@listed` puts a `List<int>` into code, and `$(...)` puts in a name ...". At the
   start of a statement, `$(...)` that nothing follows as an expression stands for
@@ -2180,6 +2216,11 @@ boxed(new Talker((ref text).as_str()));         // error: `T` refers to `text`
   the type implements it. For a `List<int>` and `extend<T> List<T> with Seq<T>`, the
   `T` of a method of `Seq` is `int`. The same holds for the methods of an interface
   that the bound of a generic parameter requires.
+- A generic argument that the result of a call names follows from the type the
+  result is wanted as, also through `?`: in `List<int> items = json_decode(ref
+  text)?;` the call gives a `T!JsonReadError` whose value is wanted as a `List<int>`,
+  so `T` is a `List<int>`; the same for a `T?` and for an assignment, a `return` and
+  an argument.
 - A generic argument that only a bound names follows from the others: with
   `int count<T, C: Seq<T>>(ref C c)`, `count(ref list)` for a `List<int>` makes `C` a
   `List<int>` and, through how a `List<int>` implements `Seq`, `T` an `int`. It also
@@ -3986,8 +4027,11 @@ type of the program through the interface `Json`.
 - `Json` is a value that is written as JSON and read back: `JsonValue to_json(ref
   self)`, `Self!JsonReadError from_json(ref JsonValue value)`, and `void!JsonReadError
   read_json(borrow self, ref JsonValue value)`, which reads into a value that is
-  there. `json_encode(ref value)` writes a value as text, and
-  `json_decode::<T>(ref text)` reads one.
+  there. `read_json` has a body in the interface, `self = Self::from_json(ref
+  value)?;`, which a type that implements `Json` by hand uses unless it writes its
+  own. `json_encode(ref value)` writes a value as text, and `json_decode(ref text)`
+  reads one; its `T` follows from the type it is wanted as, also through `?`:
+  `Settings read = json_decode(ref text)?;`.
 - The numbers implement it (a whole number is a JSON number without a fraction, read
   back only if it fits the type; a `uint64` above the largest `int` is written as a
   float), and `bool`, `String`, `JsonValue` (as it is), `T?` (`none` is `null`),
@@ -3997,12 +4041,12 @@ type of the program through the interface `Json`.
   object with a member for each field, in the order of the fields, keyed by the
   field's name. Every field's type implements `Json`; a generic one needs `Zero` too
   (`extend<T: Json + Zero> Box<T> with Json auto;`), see below. What `auto` writes
-  uses only names of `std::json`, so `import std::json;` is all the file needs.
-- Reading a value of such a type starts from its zero, and reads every field that is
-  not skipped. So every field has a zero (a `JsonValue` field has none: a
-  `JsonValue?` or a `List<JsonValue>` does), and the compiler says with an info at
-  the `extend ... auto;` which fields that is, as for every value made from its zero
-  (see "Zero"); a type that says `with Zero` gets no info.
+  is reached from the file of `std::json`, so `import std::json;` is all the file
+  needs.
+- Reading a value of such a type starts from its zero, `new Self()`, and reads every
+  field that is not skipped. So every field has a zero (a `JsonValue` field has none:
+  a `JsonValue?` or a `List<JsonValue>` does). That zero is made on purpose, so it
+  gives no info (see "Zero").
 - Reading needs the key of every field. A missing one is an error, except for a field
   that is a `T?`, which is then `none`. A key of no field is an error too, so that a
   key written wrong is not lost without a word; `@json(ignore_unknown_keys = true)` on
@@ -4020,10 +4064,6 @@ type of the program through the interface `Json`.
           }
           return new JsonReadError(new String(""), format "{number} is not a `Level`");
       }
-      void!JsonReadError read_json(borrow self, ref JsonValue value) {
-          self = Level::from_json(ref value)?;
-          return;
-      }
   }
   ```
 
@@ -4033,16 +4073,18 @@ The annotation `@json` (see "Annotations") says how the fields of a type are wri
 public annotation json(str name = "", bool skip = false, bool ignore_unknown_keys = false) on type, field { ... }
 ```
 
-- `name` on a field is the key of its member instead of the field's name; an empty
-  text, as when it is not given, is the field's name.
+- `name` on a field is the key of its member instead of the field's name; without
+  it the key is the field's name.
 - `skip = true` on a field leaves it out: it is not written, `from_json` leaves it
-  zero and `read_json` leaves it as it was. Its type still implements `Json`, since
-  what `auto` writes for it is checked, though it never runs.
+  zero and `read_json` leaves it as it was. What `auto` writes has nothing for it,
+  so its type may be any, also one with no JSON form, like a pointer.
 - `ignore_unknown_keys = true` on a type: see above.
-- `@json` refuses, where it is written: `name` or `skip` on a type and
-  `ignore_unknown_keys` on a field ("`@json`: `name` is for a field: the key of its
-  member. A type has no key of its own"); `@json` on an enum; a field whose type has
-  no JSON form, a pointer, a function, a reference, a `str` (a `String` is read
+- `@json` refuses, where it is written: `name` or `skip` written on a type and
+  `ignore_unknown_keys` written on a field, whatever their value ("`@json`: `name` is
+  for a field: the key of its member. A type has no key of its own"); an empty `name`
+  written on a field ("`@json`: an empty `name` is no key: leave `name` out, and the
+  key of `b` is its own name"); `@json` on an enum; a field that is not skipped whose
+  type has no JSON form, a pointer, a function, a reference, a `str` (a `String` is read
   back), an array or a slice (a `List` is) or a `heap` value ("`@json`: `label` is a
   `str`, and a `str` cannot be read back from JSON (a `String` can): ..."), on the
   field, and for every field without `@json` of its own when `@json` is on the type;

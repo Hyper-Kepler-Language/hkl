@@ -1,0 +1,8 @@
+check: 0
+tests/cases/auto_compile_time.hkl: ok, 14 declarations
+--- messages
+--- run: 0
+server: host=alpha port=80! retries=3! (hidden) 
+a=0 b=0 
+on
+--- messages

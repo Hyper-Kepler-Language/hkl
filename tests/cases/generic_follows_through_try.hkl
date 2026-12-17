@@ -1,0 +1,50 @@
+// A generic argument that only the result of a call names follows from the type the
+// value is wanted as also through `?`: of a `T!E` and of a `T?`, in a declaration, an
+// assignment, a `return` and an argument.
+
+import std::io;
+import std::json;
+import std::list;
+import std::string;
+
+T!JsonReadError read_as<T: Json>(ref str text) {
+    return json_decode(ref text);
+}
+
+T? maybe_as<T: Json>(copy int number) {
+    switch by T::from_json(ref json_of_int(copy number)) {
+        ok value => { return value; }
+        error why => {}
+    }
+    return none;
+}
+
+int count(ref List<int> items) {
+    return (ref items).len();
+}
+
+List<int>!JsonReadError listed() {
+    return json_decode("[4, 5]")?;
+}
+
+int!JsonReadError run() {
+    List<int> items = json_decode("[1, 2, 3]")?;
+    mut uint8 small = 0;
+    small = read_as("200")?;
+    int counted = count(ref read_as("[7, 8, 9, 10]")?);
+    List<int> more = listed()?;
+    return (ref items).len() + (small as int) + counted + (ref more).len();
+}
+
+int? other() {
+    int value = maybe_as(6)?;
+    return value;
+}
+
+void main() {
+    switch by run() {
+        ok n => { println(ref format "{n}"); }
+        error why => { println(ref format "{why}"); }
+    }
+    println(ref format "{other()}");
+}

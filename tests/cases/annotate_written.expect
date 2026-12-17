@@ -1,0 +1,25 @@
+check: 0
+tests/cases/annotate_written.hkl: ok, 3 declarations
+--- messages
+tests/cases/annotate_written.hkl:23:5: warning: `@tag`: `name` is written: ""
+    |
+ 23 |     @tag(name = "") int empty_name;
+    |     ^^^^^^^^^^^^^^^
+
+tests/cases/annotate_written.hkl:24:5: warning: `@tag`: `name` is written: "a"
+    |
+ 24 |     @tag("a", 0) int by_place;
+    |     ^^^^^^^^^^^^
+
+tests/cases/annotate_written.hkl:24:5: warning: `@tag`: `level` is written: 0
+    |
+ 24 |     @tag("a", 0) int by_place;
+    |     ^^^^^^^^^^^^
+
+tests/cases/annotate_written.hkl:25:5: warning: `@tag`: `level` is written: 3
+    |
+ 25 |     @tag(level = 3) int level_only;
+    |     ^^^^^^^^^^^^^^^
+
+--- run: 0
+--- messages

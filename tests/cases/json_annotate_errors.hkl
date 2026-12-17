@@ -1,5 +1,6 @@
 // What `@json` of std::json refuses where it is written: a parameter in the wrong
-// place, a field whose type has no JSON form, two fields with one key, and an enum.
+// place, also one written with its default value, a field whose type has no JSON
+// form, an empty key written out, two fields with one key, and an enum.
 
 import std::json;
 import std::list;
@@ -23,9 +24,21 @@ type Handles {
     int fine;
 }
 
-// A skipped field is still checked.
+// A skipped field may be of any type: nothing of it is written or read, and what
+// `auto` writes leaves it out.
+@json
 type Skipping {
     @json(skip = true) ptr<int> raw;
+    int kept;
+}
+
+// `name` written on a type, even empty, and `ignore_unknown_keys` written on a field,
+// even `false`; an empty key written out on a field.
+@json(name = "")
+type Written {
+    @json(ignore_unknown_keys = false) int a;
+    @json(name = "") int b;
+    @json(name = "c") int c;
 }
 
 // Two members with one key.

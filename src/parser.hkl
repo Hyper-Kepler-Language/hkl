@@ -455,7 +455,9 @@ private String!Diag member_name(borrow Parser p, ref str what) {
 
 // An uppercase name.
 private String!Diag type_ident(borrow Parser p, ref str what) {
-    if is_type_ident(ref p, 0) {
+    // In a `code { ... }` fragment, `$(value)` may stand where a type is named:
+    // `extend $(m.type) with Shown { ... }` puts in the name of the type.
+    if is_type_ident(ref p, 0) || is_splice(ref p, 0) {
         return take_name(borrow p);
     }
     if is_ident(ref p, 0) {

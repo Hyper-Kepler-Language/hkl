@@ -1,0 +1,28 @@
+// `(ref m).written("name")` tells a value written out from the default of the
+// parameter: by its place or by its name, also when it is the same as the default.
+
+import std::meta;
+import std::string;
+
+annotation tag(str name = "", int level = 0) on field {
+    compile void annotate(ref Meta m) {
+        if (ref m).written("name") {
+            (ref m).warning(ref format "`name` is written: \"{m.values.name}\"");
+        }
+        if (ref m).written("level") {
+            (ref m).warning(ref format "`level` is written: {m.values.level}");
+        }
+        if (ref m).written("other") {
+            (ref m).warning("`other` is no parameter, and never written");
+        }
+    }
+}
+
+type Tagged {
+    @tag int none_written;
+    @tag(name = "") int empty_name;
+    @tag("a", 0) int by_place;
+    @tag(level = 3) int level_only;
+}
+
+void main() {}

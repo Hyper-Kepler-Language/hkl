@@ -5744,6 +5744,15 @@ private void glue_function(borrow Gen g, ref Module module, ref Instance instanc
         some body => {
             g.self_ty = deep instance.self_ty;
             g.subst = deep instance.map;
+            // The body of a method with a body in an interface was checked once, with
+            // `Self` a generic parameter: here it is the type the method is for.
+            bool has_self = switch by instance.self_ty {
+                Ty::Unknown => false,
+                default => true,
+            };
+            if has_self && map_index(ref g.subst, "Self") < 0 {
+                map_set(borrow g.subst, "Self", deep instance.self_ty);
+            }
             GenSig sig = signature_of(ref module, ref instance);
             String ret_ll = ll(borrow g, ref module, ref sig.ret, copy f.ret.ty.span);
             int home = instance_home(ref g, ref module, ref instance);

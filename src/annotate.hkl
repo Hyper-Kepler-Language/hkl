@@ -613,6 +613,16 @@ private List<AnnotationArg> values_at(ref List<Annotation> all, copy Span span) 
     return new List<AnnotationArg>();
 }
 
+// What a use writes in its parentheses, by where `@name` is written.
+private List<AnnotationArg> args_at(ref List<Annotation> all, copy Span span) {
+    for (int i in 0..(ref all).len()) {
+        if all[i].span.start == span.start && all[i].span.end == span.end {
+            return deep all[i].args;
+        }
+    }
+    return new List<AnnotationArg>();
+}
+
 // ----- where a variable is used -----
 
 // One use of a variable, or one `return`: what it does (the variant of `UseKind`),
@@ -1474,8 +1484,26 @@ private Value meta_value(ref Program p, borrow Maker k, borrow Machine m, ref Mo
             (borrow values).push(move value);
         }
     }
+    // The parameters that the use writes a value for, by place or by name; the
+    // others take their default.
+    mut List<Value> written = new List<Value>();
+    List<AnnotationArg> args = args_at(ref k.values, copy s.span);
+    if values_item >= 0 {
+        ref TypeDecl decl = ref struct_at(ref p.module, copy values_item);
+        for (int a in 0..(ref args).len()) {
+            switch by args[a].name {
+                some name => { (borrow written).push(Value::Text(new String(ref name))); }
+                none => {
+                    if a < (ref decl.fields).len() {
+                        (borrow written).push(Value::Text(new String(ref decl.fields[a].name)));
+                    }
+                }
+            }
+        }
+    }
     mut Fields f = fields();
     put(borrow f, "values", Value::Record(move values_name, move values));
+    put(borrow f, "written_parameters", Value::Items(move written));
     put(borrow f, "name", Value::Text(shown_name(ref s.name)));
     put(borrow f, "line", int_value(line_of(ref module, ref texts, copy s.span.start)));
     if s.kind == 1 {

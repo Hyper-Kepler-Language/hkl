@@ -484,7 +484,16 @@ private void collect(borrow Resolver r, ref Module module) {
         switch by module.items[i].kind {
             ItemKind::Extend decl => {
                 String key = type_key(ref decl.target);
-                if (ref key).len() == 0 || decl.is_auto {
+                if (ref key).len() == 0 {
+                    continue;
+                }
+                // `extend Pair with Fill auto;` gets the methods that the interface has an
+                // `auto` version of, written later: they are called by name as any other.
+                if decl.is_auto {
+                    switch by decl.implements {
+                        some interface_type => { auto_methods(borrow r, ref module, ref key, ref interface_type, borrow inherent); }
+                        none => {}
+                    }
                     continue;
                 }
                 bool for_interface = switch by decl.implements {
@@ -514,6 +523,37 @@ private void collect(borrow Resolver r, ref Module module) {
                             (borrow inherent[slot]).push(new String(ref method.name));
                         }
                     }
+                    (borrow r.fns).push(fn_info(ref method));
+                    (borrow r.methods[slot]).push(new MethodInfo(new String(ref method.name), (ref r.fns).len() - 1));
+                }
+            }
+            default => {}
+        }
+    }
+}
+
+// The methods that `extend ... with Interface auto;` writes for the type `key`: those
+// the interface has an `auto` version of.
+private void auto_methods(borrow Resolver r, ref Module module, ref String key, ref Type interface_type, borrow List<List<String>> inherent) {
+    mut String wanted = new String("");
+    switch by interface_type.kind {
+        TypeKind::Path path => { wanted = new String(ref path.segments[0]); }
+        default => {}
+    }
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Interface decl => {
+                if !(ref decl.name).equals(ref wanted) {
+                    continue;
+                }
+                for (int k in 0..(ref decl.autos).len()) {
+                    ref FnDecl method = ref decl.autos[k];
+                    if !(ref r.method_keys).contains(ref key) {
+                        (borrow r.method_keys).insert(new String(ref key), (ref r.methods).len());
+                        (borrow r.methods).push(new List<MethodInfo>());
+                        (borrow inherent).push(new List<String>());
+                    }
+                    int slot = method_slot(ref r, ref key);
                     (borrow r.fns).push(fn_info(ref method));
                     (borrow r.methods[slot]).push(new MethodInfo(new String(ref method.name), (ref r.fns).len() - 1));
                 }
@@ -1778,7 +1818,7 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
         ExprKind::None => {}
         ExprKind::Path segments => {
             if (ref segments).len() == 1 && segments[0].name == "type" {
-                fail(borrow r, "`type` in an `auto` method is read for its annotations: `type has json`, `type.json.name`", copy span);
+                fail(borrow r, "`type` in an `auto` method is read for its annotations, `type has json` and `type.json.name`, and for whether it is an enum, `type.is_enum`", copy span);
             } else {
                 value_path(borrow r, ref segments, copy span, -1);
             }
@@ -1850,7 +1890,13 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
             resolve_args(borrow r, ref args, -1);
         }
         ExprKind::Field (receiver, name) => {
-            if !resolve_annotation_read(borrow r, ref receiver, ref name, copy span) {
+            // `type.is_enum` in an `auto` method: whether the type is an enum, known
+            // while the program is compiled.
+            bool of_type = switch by receiver.kind {
+                ExprKind::Path segments => (ref segments).len() == 1 && segments[0].name == "type",
+                default => false,
+            };
+            if !(of_type && name == "is_enum" && r.in_auto) && !resolve_annotation_read(borrow r, ref receiver, ref name, copy span) {
                 resolve_expr(borrow r, ref receiver, false);
             }
         }

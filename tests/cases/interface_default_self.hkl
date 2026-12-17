@@ -1,0 +1,54 @@
+// `Self` in the body of a method that an interface has with a body is the type the
+// method is used for: assigned to `self`, made with `Self::name(...)`, a local of
+// type `Self` and `replace`.
+
+import std::io;
+import std::string;
+
+interface Fill {
+    Self!Error made(copy int n);
+
+    void!Error fill(borrow self, copy int n) {
+        self = Self::made(copy n)?;
+        return;
+    }
+
+    int!Error swap_in(borrow self, copy int n) {
+        Self old = replace(borrow self, Self::made(copy n)?);
+        Self also = Self::made(n + 1)?;
+        return 1;
+    }
+}
+
+type Pair {
+    int a;
+    int b;
+}
+
+extend Pair with Fill {
+    Pair!Error made(copy int n) {
+        return new Pair(copy n, n + 1);
+    }
+}
+
+type Count {
+    int value;
+}
+
+extend Count with Fill {
+    Count!Error made(copy int n) {
+        return new Count(n * 10);
+    }
+}
+
+int! main() {
+    mut Pair p = new Pair(0, 0);
+    (borrow p).fill(5)?;
+    println(ref format "{p.a} {p.b}");
+    int swapped = (borrow p).swap_in(7)?;
+    println(ref format "{p.a} {p.b} {swapped}");
+    mut Count c = new Count(0);
+    (borrow c).fill(3)?;
+    println(ref format "{c.value}");
+    return 0;
+}

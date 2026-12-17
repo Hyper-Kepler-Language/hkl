@@ -28,10 +28,6 @@ extend Level with Json {
         }
         return new JsonReadError(new String(""), format "{number} is not a `Level`");
     }
-    void!JsonReadError read_json(borrow self, ref JsonValue value) {
-        self = Level::from_json(ref value)?;
-        return;
-    }
 }
 
 // No `@json` at all: the keys are the names of the fields.

@@ -1,0 +1,19 @@
+// `new Self()` in what `auto` writes for an enum is an error at the `extend`: an enum
+// is made of its variants. `type.is_enum` tells the two apart.
+
+enum Mode {
+    Off = 0,
+    On = 1,
+}
+
+interface Fresh {
+    Self fresh();
+
+    auto Self fresh() {
+        return new Self();
+    }
+}
+
+extend Mode with Fresh auto;
+
+void main() {}
