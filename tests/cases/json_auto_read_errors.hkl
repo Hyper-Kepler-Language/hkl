@@ -1,0 +1,98 @@
+// Every error of reading a value of a type from JSON with std::json: each says
+// where (the path of keys and places in arrays) and what is wrong.
+
+import std::io;
+import std::json;
+import std::list;
+import std::map;
+import std::string;
+
+type Port {
+    uint16 number;
+    float32 weight;
+}
+
+extend Port with Json auto;
+
+type Server {
+    String host;
+    List<Port> ports;
+}
+
+extend Server with Json auto;
+
+type Config {
+    @json(name = "listen-port") int port;
+    @json(skip = true) String cache;
+    List<Server> servers;
+    Map<String, int8> levels;
+    (int, bool) pair;
+    uint64 size;
+    bool? verbose;
+}
+
+extend Config with Json auto;
+
+// Keys of no field are passed over.
+@json(ignore_unknown_keys = true)
+type Loose {
+    int a;
+}
+
+extend Loose with Json auto;
+
+void read(ref str text) {
+    switch by json_decode::<Config>(ref text) {
+        ok config => { println(ref format "read: port {config.port}"); }
+        error why => { println(ref format "{why}"); }
+    }
+}
+
+void main() {
+    str good = "{\"listen-port\":1,\"servers\":[],\"levels\":{},\"pair\":[1,true],\"size\":0}";
+    read(ref good);
+    // Not JSON at all.
+    read("{\"listen-port\":}");
+    // Not an object.
+    read("[1,2]");
+    // A missing key, also a renamed one; a missing `T?` is no error.
+    read("{\"servers\":[],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1,\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    // The field's own name is not its key once it is renamed.
+    read("{\"port\":1,\"listen-port\":1,\"servers\":[],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    // The key of a skipped field is the key of no field.
+    read("{\"listen-port\":1,\"cache\":\"x\",\"servers\":[],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    // Values of the wrong kind.
+    read("{\"listen-port\":\"1\",\"servers\":[],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1.5,\"servers\":[],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":null,\"servers\":[],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1,\"servers\":{},\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1,\"servers\":[],\"levels\":[],\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1,\"servers\":[],\"levels\":{},\"pair\":[1,true],\"size\":0,\"verbose\":1}");
+    // Deep inside: the path names every step.
+    read("{\"listen-port\":1,\"servers\":[{\"host\":\"a\",\"ports\":[]},{\"host\":\"b\",\"ports\":[{\"number\":1,\"weight\":1},{\"number\":true,\"weight\":1}]}],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1,\"servers\":[{\"host\":\"a\",\"ports\":[{\"weight\":1}]}],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1,\"servers\":[{\"host\":\"a\",\"ports\":[],\"name\":\"x\"}],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1,\"servers\":[],\"levels\":{\"low\":1,\"high\":\"x\"},\"pair\":[1,true],\"size\":0}");
+    // Numbers that do not fit.
+    read("{\"listen-port\":1,\"servers\":[{\"host\":\"a\",\"ports\":[{\"number\":65536,\"weight\":1}]}],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1,\"servers\":[{\"host\":\"a\",\"ports\":[{\"number\":1,\"weight\":1e39}]}],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1,\"servers\":[],\"levels\":{\"low\":-129},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1e30,\"servers\":[],\"levels\":{},\"pair\":[1,true],\"size\":0}");
+    read("{\"listen-port\":1,\"servers\":[],\"levels\":{},\"pair\":[1,true],\"size\":-1}");
+    read("{\"listen-port\":1,\"servers\":[],\"levels\":{},\"pair\":[1,true],\"size\":18446744073709551616}");
+    // A tuple is an array of as many items as it has parts.
+    read("{\"listen-port\":1,\"servers\":[],\"levels\":{},\"pair\":[1],\"size\":0}");
+    read("{\"listen-port\":1,\"servers\":[],\"levels\":{},\"pair\":[1,2],\"size\":0}");
+    read("{\"listen-port\":1,\"servers\":[],\"levels\":{},\"pair\":{},\"size\":0}");
+    // `ignore_unknown_keys`.
+    switch by json_decode::<Loose>("{\"a\":1,\"b\":2}") {
+        ok loose => { println(ref format "loose: a {loose.a}"); }
+        error why => { println(ref format "{why}"); }
+    }
+    // The parts of an error.
+    switch by json_decode::<List<Port>>("[{\"number\":1,\"weight\":\"heavy\"}]") {
+        ok => {}
+        error why => { println(ref format "path `{why.path}`, message `{why.message}`"); }
+    }
+}

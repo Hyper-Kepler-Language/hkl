@@ -1,0 +1,148 @@
+// `Json` of std::json written by `auto`: a nested type with `@json` round trip,
+// renamed and skipped fields, `T?`, `List`, `Map`, tuples, numbers of every size,
+// a type without `@json` (its field names are its keys), a generic type, and an
+// enum by hand.
+
+import std::io;
+import std::json;
+import std::list;
+import std::map;
+import std::string;
+
+enum Level: uint8 {
+    Quiet = 0,
+    Normal = 1,
+    Loud = 2,
+}
+
+// An enum implements `Json` by hand: here as its number.
+extend Level with Json {
+    JsonValue to_json(ref self) {
+        return json_of_int(self as int);
+    }
+    Level!JsonReadError from_json(ref JsonValue value) {
+        int number = int::from_json(ref value)?;
+        switch by number as Level? {
+            some level => { return level; }
+            none => {}
+        }
+        return new JsonReadError(new String(""), format "{number} is not a `Level`");
+    }
+    void!JsonReadError read_json(borrow self, ref JsonValue value) {
+        self = Level::from_json(ref value)?;
+        return;
+    }
+}
+
+// No `@json` at all: the keys are the names of the fields.
+type Server {
+    String host;
+    uint16 port;
+    bool? secure;
+}
+
+extend Server with Json auto;
+
+@json
+type Limits {
+    @json(name = "max-connections") int32 connections;
+    float32 ratio;
+    uint64 bytes;
+}
+
+extend Limits with Json auto;
+
+type Config {
+    @json(name = "listen-port") int port;
+    @json(skip = true) String cache;
+    List<Server> servers;
+    Map<String, int> weights;
+    (int, String) pair;
+    Limits limits;
+    Level level;
+    String? comment;
+    List<JsonValue> extra;
+}
+
+extend Config with Json auto;
+
+// A generic type: reading starts from the zero of the type, so `T` needs one.
+type Labeled<T> {
+    String label;
+    T value;
+}
+
+extend<T: Json + Zero> Labeled<T> with Json auto;
+
+void main() {
+    mut Map<String, int> weights = new Map<String, int>();
+    (borrow weights).insert(new String("b"), 2);
+    (borrow weights).insert(new String("a"), 1);
+    mut List<Server> servers = new List<Server>();
+    (borrow servers).push(new Server(new String("alpha"), 80, none));
+    (borrow servers).push(new Server(new String("beta \"quoted\""), 65535, true));
+    Config config = new Config(
+        8080,
+        new String("/tmp/cache"),
+        move servers,
+        move weights,
+        (-7, new String("seven")),
+        new Limits(-2147483648, 0.5, 10000000000000000000),
+        Level::Loud,
+        none,
+        List::of([json_put(json_object(), "free", json_of_ints(ref List::of([1, 2]))), json_null()]),
+    );
+    String text = json_encode(ref config);
+    println(ref text);
+
+    // Read back: every field but the skipped one, which is the empty `String`.
+    switch by json_decode::<Config>(ref text) {
+        ok back => {
+            println(ref format "port {back.port}, cache \"{back.cache}\", {(ref back.servers).len()} servers");
+            println(ref format "{back.servers[1].host} {back.servers[1].port} {back.servers[0].secure} {back.servers[1].secure}");
+            println(ref format "weights {back.weights}, pair {back.pair}");
+            println(ref format "limits {back.limits.connections} {back.limits.ratio} {back.limits.bytes}");
+            println(ref format "level {back.level as int}, comment {back.comment}, extra {back.extra}");
+            println(ref format "the same text again: {json_encode(ref back) == text}");
+        }
+        error why => { println(ref format "error: {why}"); }
+    }
+
+    // `read_json` reads into a value that is there: the skipped field stays.
+    mut Config kept = move config;
+    kept.port = 1;
+    switch by json_try_parse(ref text) {
+        ok value => {
+            switch by (borrow kept).read_json(ref value) {
+                ok => { println(ref format "after read_json: port {kept.port}, cache \"{kept.cache}\""); }
+                error why => { println(ref format "error: {why}"); }
+            }
+        }
+        error => {}
+    }
+
+    // A missing `T?` is `none`; a type without `@json` reads its field names.
+    switch by json_decode::<Server>("{\"host\":\"gamma\",\"port\":1}") {
+        ok server => { println(ref format "{server.host} {server.port} {server.secure}"); }
+        error why => { println(ref format "error: {why}"); }
+    }
+
+    // Tuples of three, lists of lists, and `T?` of a list.
+    switch by json_decode::<List<(int, bool, String)>>("[[1,true,\"x\"],[2,false,\"y\"]]") {
+        ok rows => { println(ref format "{rows}"); }
+        error why => { println(ref format "error: {why}"); }
+    }
+    switch by json_decode::<List<List<int>>?>("[[1],[2,3],[]]") {
+        ok rows => { println(ref format "{rows}"); }
+        error why => { println(ref format "error: {why}"); }
+    }
+    switch by json_decode::<List<Labeled<Labeled<int>?>>>("[{\"label\":\"a\",\"value\":{\"label\":\"b\",\"value\":5}},{\"label\":\"c\",\"value\":null}]") {
+        ok items => {
+            println(ref format "{items[0].label} {items[1].label} {(ref items[1].value).is_none()}");
+            println(ref json_encode(ref items));
+        }
+        error why => { println(ref format "error: {why}"); }
+    }
+    List<int8> small = List::of([-128, 0, 127]);
+    println(ref json_encode(ref small));
+}

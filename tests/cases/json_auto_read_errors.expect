@@ -1,0 +1,48 @@
+check: 0
+tests/cases/json_auto_read_errors.hkl: ok, 10 declarations
+--- messages
+tests/cases/json_auto_read_errors.hkl:15:1: info: these fields are not given, so they are zero: `number` (0) and `weight` (0), in what `auto` writes for `Port`
+    |
+ 15 | extend Port with Json auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_auto_read_errors.hkl:34:1: info: these fields are not given, so they are zero: `port` (0), `pair` (every part is zero), `size` (0) and `verbose` (`none`), in what `auto` writes for `Config`
+    |
+ 34 | extend Config with Json auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_auto_read_errors.hkl:42:1: info: `a` is not given: it is zero (0), in what `auto` writes for `Loose`
+    |
+ 42 | extend Loose with Json auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+--- run: 0
+read: port 1
+this is not JSON: a value cannot start here, at byte 15
+expected an object, found an array
+`listen-port`: the key is missing
+`servers`: the key is missing
+"port" is not a key of `Config`
+"cache" is not a key of `Config`
+`listen-port`: expected a whole number, found a text
+`listen-port`: expected a whole number, found 1.5
+`listen-port`: expected a whole number, found null
+`servers`: expected an array, found an object
+`levels`: expected an object, found an array
+`verbose`: expected a bool, found 1
+`servers[1].ports[1].number`: expected a whole number, found true
+`servers[0].ports[0].number`: the key is missing
+`servers[0]`: "name" is not a key of `Server`
+`levels.high`: expected a whole number, found a text
+`servers[0].ports[0].number`: 65536 does not fit in a `uint16`
+`servers[0].ports[0].weight`: 1e+39 does not fit in a `float32`
+`levels.low`: -129 does not fit in a `int8`
+`listen-port`: 1e+30 does not fit in a `int`
+`size`: -1 does not fit in a `uint64`
+`size`: 1.8446744073709552e+19 does not fit in a `uint64`
+`pair`: expected an array of 2 items, found one of 1
+`pair[1]`: expected a bool, found 2
+`pair`: expected an array of 2 items, found an object
+loose: a 1
+path `[0].weight`, message `expected a number, found a text`
+--- messages
