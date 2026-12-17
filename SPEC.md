@@ -475,6 +475,21 @@ const VkFormat undefined = 0;
   declared type is an error too: `const uint8
   sum = 200 + 100;` ("300 does not fit in a `uint8`, which holds 0 to 255"), and
   `const float32 huge = 1e40;`.
+- A `const` may also be declared in a function or a block: `const int k = twice(21);`.
+  It is worked out when the program is compiled exactly like a module-level one: the
+  same types and values, the same errors, the same limits of a run. Its value may use
+  the constants of the module and the constants declared before it in the function,
+  and works wherever a constant does (the length of an array, `[value; count]`, a
+  number argument, a pattern). It is seen from its declaration to the end of its
+  block, and is declared once in it, like a variable; an inner block may declare its
+  name again, as a constant or a variable, and hides it there. It cannot use a
+  variable or a parameter around it, also `self` or a variable that hides a constant:
+  "the constant `k` cannot use `n`: a constant is known when the program is compiled,
+  and `n` is known only while it runs". In a generic function it is one value for
+  every use of the function, so it cannot use the function's generic parameters or
+  `Self` ("the constant `k` cannot use `T`: a constant declared in a generic function
+  is one value for every use of the function, and `T` differs from one use to
+  another"). A `compile` function may declare constants too.
 - With an alias as its type, also an alias of an alias (`const VkFormat undefined =
   0;`), the constant has the type the alias stands for, so `undefined` is an `int32`
   like any other, and works wherever a constant does: in arithmetic, as a pattern, as
@@ -579,13 +594,49 @@ const str banner = shout("ready");        // a `String` it gives becomes the tex
   and the standard library's files, network, clock, environment, programs, locks and
   output (`std::io`, `std::fs`, `std::net`, `std::process`, `std::env`, `std::time`,
   `std::sync`, `std::library`, `std::test`, and `system_seed` of `std::random`; a
-  `Random` with a seed of its own gives the same numbers every time).
+  `Random` with a seed of its own gives the same numbers every time). Of these
+  modules, the functions that are `compile` themselves, the calendar of `std::time`,
+  may be called.
   This is checked where the function is declared, also through the functions of the
   program it calls: "`prints` is a `compile` function and may not reach outside the
   compiler (files, the network, the clock, the environment, programs, output):
   `println` of `std::io` does", "... and may not use `unsafe`: it calls `helper`, where
   ...". What it reaches only through a function value or an interface is stopped
   when it runs, with the same words.
+- The pure functions of the standard library are `compile`, so the value of a
+  constant may call them: `const int? port = parse_int("8080");`, `const uint32 size
+  = next_power_of_two(1000 as uint32);`, `const int days = days_from_date(2024, 3,
+  1);`. These are:
+  - `std::text`: the bytes (`is_digit`, `is_letter`, `is_space`), numbers as text and
+    back (`int_to_text`, `parse_int`, `parse_int_base`, `int_to_text_base`,
+    `uint_to_text_base`), looking into text (`starts_with`, `ends_with`, `find`,
+    `find_last`, `occurrences`, `contains`, `equal_ignoring_case`), `trim` and its
+    two ends, `split`, `split_on`, `lines`, `words`, building text (`concat`, `join`,
+    `replace_all`, `replace_first`, `repeat`, `pad_left`, `pad_right`, `to_upper`,
+    `to_lower`, `to_string` of a `str`), and the characters (`chars`, `char_count`,
+    `to_utf16`, `from_utf16`, `from_utf16_lossy`);
+  - `std::math`: `min`, `max`, `clamp`, `abs`, `sign`, `pow_whole`, `gcd`, `lcm`,
+    `modulo`, the `checked_` and `saturating_` arithmetic, `to_radians`,
+    `to_degrees`, `lerp`, `smoothstep`, `is_nan` and `is_finite`; the functions that
+    the C library works out (`sqrt`, `sin`, `floor` and the others) are not;
+  - `std::bits`: every function on the bits of a number but the byte orders of the
+    machine (`is_little_endian`, `to_big_endian` and the others), the methods of
+    `Field`, and those of `BitSet`;
+  - `std::time`: the calendar (`is_leap_year`, `days_in_month`, `days_from_date`,
+    `date_from_days`, `weekday_of_days`), the methods of `Duration` and its `+`, `-`
+    and `<`, and the methods of `DateTime` that read no clock (all but `now_utc` and
+    `now_local`);
+  - `std::sort`: `is_sorted`, `lower_bound`, `upper_bound` and `binary_search`, also
+    `_with` an order, and `new` of `Natural` and `Descending`;
+  - `std::random`: the methods of `Random` that a seed decides (`new`, `next`,
+    `next_int`, `next_index`, the floats, `next_bool`, `chance`, `fill`, `split`);
+  - and the built-in methods of `T?` and `T!E` (`is_some`, `is_none`, `or`, `is_ok`,
+    `is_error`, `ok`, `error`), `len` and `is_empty` of a `str`, and `wrapping_add`,
+    `wrapping_sub` and `wrapping_mul`.
+  `compile` code itself may call every function of the standard library that is made
+  of what `compile` code may use, `compile` or not, and the methods of `String`,
+  `List` and `Map`, which the compiler runs itself; the value of a constant calls only
+  functions and methods that are `compile`.
 - The compiler runs the code after the program is checked, on the checked program
   with its types. A `panic`, an index out of range, a whole number that leaves its
   type, a division by zero and everything else that stops a program stops the run
@@ -606,7 +657,11 @@ const str banner = shout("ready");        // a `String` it gives becomes the tex
   `type` or an `enum` made of those is a module-level variable without `mut` that the
   program has once. A constant of a type that holds memory the compiler made
   (`String`, `List`, `Map`, `heap`, a slice) is an error before anything runs: "a
-  `List<int>` holds memory that is gone when the compiler is done".
+  `List<int>` holds memory that is gone when the compiler is done". As the value is
+  written there, a value of a type with a field that the constant's file may not use
+  (a `Duration` of `std::time`, a `Random`) is an error at that field; what such a
+  value gives is a constant (`const int frame = Duration::milliseconds(16)
+  .whole_microseconds();`).
 - A function that needs such a constant where only a constant goes (the length of an
   array, `[value; count]`, a number argument, a pattern) cannot itself run before the
   constant is worked out; calling it from `compile` code for that constant is an
@@ -3607,6 +3662,8 @@ took.
   1st of January 1970. `is_leap_year(year)` and `days_in_month(year, month)` say what
   a year and a month hold. The calendar is the one in use today, also for years
   before it was made. There are no leap seconds.
+- These, the methods of `Duration` and those of `DateTime` that read no clock are
+  `compile`: a constant may call them (see "Compile-time functions").
 
 ## Files
 

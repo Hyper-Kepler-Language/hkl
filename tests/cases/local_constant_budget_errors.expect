@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/local_constant_budget_errors.hkl:13:25: error: working out the constant `forever` at compile time, `spin` ran for more than 10000000 steps
+    |
+ 13 |     const int forever = spin();
+    |                         ^^^^^^
+

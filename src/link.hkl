@@ -109,8 +109,8 @@ private type Linker {
     // Where linking is: the file, and the namespace in it.
     int file;
     int space;
-    // The local variables around the current point, innermost scope last.
-    List<List<String>> locals;
+    // The local names around the current point, innermost scope last.
+    List<List<Local>> locals;
     // The generic parameters around the current point.
     List<String> type_params;
     List<Diag> diags;
@@ -118,6 +118,26 @@ private type Linker {
     Map<String, String> symbols;
     // The names of the `for field in self` loops around the current point.
     List<String> field_vars;
+    // The constants declared in functions, which go among the declarations of the
+    // file after the item they are declared in.
+    List<Item> lifted;
+    // How many constants of the current file are declared in functions so far.
+    int lifted_count;
+    // While the type and the value of a constant declared in a function are linked:
+    // its name, and how many scopes are around it. A variable of these scopes is
+    // known only while the program runs.
+    String constant;
+    int constant_depth;
+}
+
+// A name declared in a function. `decl` is the declaration it stands for: a constant
+// declared in the function (`constant`), or the constant that a variable of its name
+// hides, whose name the variable gets inside the compiler (see `declare_local`); -1
+// for any other variable.
+private type Local {
+    String name;
+    int decl;
+    bool constant;
 }
 
 // Links the files. `builtin` is the file with the built-in declarations, or -1.
@@ -130,7 +150,7 @@ public void link(borrow List<LinkFile> files, copy int builtin, ref List<String>
 // `units` names the unit of each file (`app.geometry.shapes`) and `spans` says where
 // each file is; without them a file is named after its module.
 public CodeUnits link_units(borrow List<LinkFile> files, copy int builtin, ref List<String> names, ref List<String> units, ref List<Span> spans, borrow List<Diag> diags) {
-    mut Linker l = new Linker(new List<Space>(), new List<Decl>(), new Map<String, bool>(), new List<Map<String, bool>>(), copy builtin, new List<List<LinkImport>>(), new List<int>(), new List<int>(), 0, 0, 0, new List<List<String>>(), new List<String>(), new List<Diag>(), new Map<String, String>(), new List<String>());
+    mut Linker l = new Linker(new List<Space>(), new List<Decl>(), new Map<String, bool>(), new List<Map<String, bool>>(), copy builtin, new List<List<LinkImport>>(), new List<int>(), new List<int>(), 0, 0, 0, new List<List<Local>>(), new List<String>(), new List<Diag>(), new Map<String, String>(), new List<String>(), new List<Item>(), 0, new String(""), 0);
 
     for (int i in 0..(ref files).len()) {
         (borrow l.packages).push(copy files[i].package);
@@ -237,6 +257,7 @@ public CodeUnits link_units(borrow List<LinkFile> files, copy int builtin, ref L
     for (int index in 0..(ref files).len()) {
         l.file = copy index;
         l.space = copy index;
+        l.lifted_count = 0;
         List<Item> written = replace(borrow files[index].items, new List<Item>());
         mut List<Item> linked = new List<Item>();
         link_items(borrow l, move written, borrow linked, Visibility::Public);
@@ -690,6 +711,11 @@ private bool has_int(ref List<int> values, copy int wanted) {
 // `constants`, only a constant counts. Two imports that bring in different
 // declarations of the name are an error where it is used, if `report`.
 private int find_plain(borrow Linker l, ref str name, copy Span span, copy bool constants, copy bool report) {
+    // A constant declared in the function, or the one a variable of the name hides.
+    int near = local_decl(ref l, ref name);
+    if near >= 0 {
+        return near;
+    }
     mut int space = copy l.space;
     while space >= 0 {
         int found = decl_in(ref l, copy space, ref name);
@@ -974,15 +1000,69 @@ private bool reads_annotations(ref Linker l, ref Expr subject) {
 
 // ----- local names -----
 
-private bool is_local(ref Linker l, ref str name) {
-    for (int i in 0..(ref l.locals).len()) {
-        for (int k in 0..(ref l.locals[i]).len()) {
-            if (ref l.locals[i][k]).equals(ref name) {
-                return true;
+// The scope of the innermost local declaration of `name`, and its place in it; -1 if
+// there is none.
+private (int, int) innermost(ref Linker l, ref str name) {
+    mut int scope = (ref l.locals).len() - 1;
+    while scope >= 0 {
+        ref List<Local> names = ref l.locals[scope];
+        mut int at = (ref names).len() - 1;
+        while at >= 0 {
+            if (ref names[at].name).equals(ref name) {
+                return (copy scope, copy at);
             }
+            at -= 1;
         }
+        scope -= 1;
     }
-    return false;
+    return (-1, -1);
+}
+
+// Whether `name` is a variable here that keeps the name it is written with.
+private bool is_local(ref Linker l, ref str name) {
+    (int, int) found = innermost(ref l, ref name);
+    if found.0 < 0 {
+        return false;
+    }
+    return l.locals[found.0][found.1].decl < 0;
+}
+
+// The declaration a local name stands for (see `Local`), or -1.
+private int local_decl(ref Linker l, ref str name) {
+    (int, int) found = innermost(ref l, ref name);
+    if found.0 < 0 {
+        return -1;
+    }
+    return copy l.locals[found.0][found.1].decl;
+}
+
+// While a constant declared in a function is linked: says that it cannot use `name`
+// if that is a variable or a parameter around the constant, which has its value only
+// while the program runs.
+private void outside_constant(borrow Linker l, ref str name, copy Span span) {
+    if (ref l.constant).len() == 0 {
+        return;
+    }
+    (int, int) found = innermost(ref l, ref name);
+    if found.0 < 0 || found.0 >= l.constant_depth || l.locals[found.0][found.1].constant {
+        return;
+    }
+    String constant = new String(ref l.constant);
+    (borrow l.diags).push(problem(ref format "the constant `{constant}` cannot use `{name}`: a constant is known when the program is compiled, and `{name}` is known only while it runs", copy span));
+}
+
+// While a constant declared in a function is linked: says that it cannot use the
+// generic parameter `name` (or `Self`) of the code around it.
+private void generic_in_constant(borrow Linker l, ref str name, copy Span span) {
+    if (ref l.constant).len() == 0 {
+        return;
+    }
+    String constant = new String(ref l.constant);
+    if name == "Self" {
+        (borrow l.diags).push(problem(ref format "the constant `{constant}` cannot use `Self`: a constant declared in a method is known apart from the type the method is for, and names that type by its name", copy span));
+        return;
+    }
+    (borrow l.diags).push(problem(ref format "the constant `{constant}` cannot use `{name}`: a constant declared in a generic function is one value for every use of the function, and `{name}` differs from one use to another", copy span));
 }
 
 private bool is_type_param(ref Linker l, ref str name) {
@@ -995,25 +1075,55 @@ private bool is_type_param(ref Linker l, ref str name) {
 }
 
 private void open_scope(borrow Linker l) {
-    (borrow l.locals).push(new List<String>());
+    (borrow l.locals).push(new List<Local>());
 }
 
 private void close_scope(borrow Linker l) {
     (borrow l.locals).remove((ref l.locals).len() - 1);
 }
 
+// Whether the innermost scope declares a constant of the name, or anything of it if
+// `any`.
+private bool declared_here(ref Linker l, ref str name, copy bool any) {
+    int last = (ref l.locals).len() - 1;
+    if last < 0 {
+        return false;
+    }
+    ref List<Local> names = ref l.locals[last];
+    for (int i in 0..(ref names).len()) {
+        if (ref names[i].name).equals(ref name) && (any || names[i].constant) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // A local variable is declared. If a constant that can be seen here has its name, the
-// declaration gets the constant's name: name resolution then says that it cannot.
+// declaration gets the constant's name: name resolution then knows the variable
+// hides the constant.
 private String declare_local(borrow Linker l, ref str name, copy Span span) {
+    if declared_here(ref l, ref name, false) {
+        (borrow l.diags).push(problem(ref format "`{name}` is already declared in this block", copy span));
+    }
+    int constant = find_plain(borrow l, ref name, copy span, true, false);
+    int last = (ref l.locals).len() - 1;
+    if last >= 0 {
+        (borrow l.locals[last]).push(new Local(new String(ref name), copy constant, false));
+    }
+    if constant >= 0 {
+        return internal_name(ref l, copy constant);
+    }
+    return new String(ref name);
+}
+
+// A name in a pattern: a constant that can be seen here stands for its value, and
+// any other name is a new variable.
+private String declare_binding(borrow Linker l, ref str name, copy Span span) {
     int constant = find_plain(borrow l, ref name, copy span, true, false);
     if constant >= 0 {
         return internal_name(ref l, copy constant);
     }
-    int last = (ref l.locals).len() - 1;
-    if last >= 0 {
-        (borrow l.locals[last]).push(new String(ref name));
-    }
-    return new String(ref name);
+    return declare_local(borrow l, ref name, copy span);
 }
 
 private void push_type_params(borrow Linker l, ref List<GenericParam> generics) {
@@ -1036,6 +1146,7 @@ private String? number_name(borrow Linker l, ref str name, copy Span span) {
         return none;
     }
     if is_type_param(ref l, ref name) {
+        generic_in_constant(borrow l, ref name, copy span);
         return new String(ref name);
     }
     int found = find_plain(borrow l, ref name, copy span, true, false);
@@ -1080,6 +1191,12 @@ private void link_items(borrow Linker l, move List<Item> items, borrow List<Item
         item.visibility = narrower(copy item.visibility, copy around);
         link_item(borrow l, borrow item);
         (borrow out).push(move item);
+        // The constants declared in its functions follow it.
+        mut List<Item> lifted = replace(borrow l.lifted, new List<Item>());
+        (borrow lifted).reverse();
+        while (ref lifted).len() > 0 {
+            (borrow out).push((borrow lifted).remove((ref lifted).len() - 1));
+        }
     }
 }
 
@@ -1134,8 +1251,8 @@ private void link_item(borrow Linker l, borrow Item item) {
             link_functions(borrow l, borrow decl.methods);
             // What an `auto` method knows about the type it is written for.
             open_scope(borrow l);
-            (borrow l.locals[(ref l.locals).len() - 1]).push(new String("type_name"));
-            (borrow l.locals[(ref l.locals).len() - 1]).push(new String("variant_name"));
+            (borrow l.locals[(ref l.locals).len() - 1]).push(new Local(new String("type_name"), -1, false));
+            (borrow l.locals[(ref l.locals).len() - 1]).push(new Local(new String("variant_name"), -1, false));
             link_functions(borrow l, borrow decl.autos);
             close_scope(borrow l);
         }
@@ -1352,6 +1469,12 @@ private String constant_name(borrow Linker l, ref str written, copy Span span) {
     }
     String last = new String(written[start..(ref written).len()]);
     if (ref parts).len() == 0 {
+        outside_constant(borrow l, ref last, copy span);
+        if is_type_param(ref l, ref last) {
+            generic_in_constant(borrow l, ref last, copy span);
+        }
+    }
+    if (ref parts).len() == 0 {
         int found = find_plain(borrow l, ref last, copy span, false, true);
         if found >= 0 {
             return internal_name(ref l, copy found);
@@ -1380,6 +1503,7 @@ private void link_type_path(borrow Linker l, borrow TypePath path, copy Span spa
         // A copy: the name in the path is given another one here.
         String first = new String(ref path.segments[0]);
         if first == "Self" || is_type_param(ref l, ref first) {
+            generic_in_constant(borrow l, ref first, copy span);
             return;
         }
         // A keyword means the type of the built-in file, whatever the file declares.
@@ -1448,24 +1572,102 @@ private void keyword_type(borrow Linker l, copy int decl, ref str name, copy Spa
 
 private void link_block(borrow Linker l, borrow Block block) {
     open_scope(borrow l);
+    // A constant declared here goes among the declarations of the file (see
+    // `lift_constant`), and the block keeps the rest.
+    mut bool has_constant = false;
     for (int i in 0..(ref block.stmts).len()) {
-        switch by borrow block.stmts[i] {
+        switch by block.stmts[i] {
             Stmt::Let decl => {
-                link_type(borrow l, borrow decl.ty);
-                link_annotations(borrow l, borrow decl.annotations);
-                // The value first: `int x = x;` does not see the new `x`.
-                switch by borrow decl.init {
-                    some init => { link_expr(borrow l, borrow init); }
-                    none => {}
+                if decl.constant {
+                    has_constant = true;
                 }
-                Span span = copy decl.span;
-                String declared = declare_local(borrow l, ref decl.name, copy span);
-                decl.name = move declared;
             }
-            Stmt::Run value => { link_expr(borrow l, borrow value); }
+            default => {}
         }
     }
+    if has_constant {
+        mut List<Stmt> rest = replace(borrow block.stmts, new List<Stmt>());
+        (borrow rest).reverse();
+        while (ref rest).len() > 0 {
+            mut Stmt stmt = (borrow rest).remove((ref rest).len() - 1);
+            bool constant = switch by stmt {
+                Stmt::Let decl => copy decl.constant,
+                default => false,
+            };
+            if constant {
+                switch by move stmt {
+                    Stmt::Let decl => { lift_constant(borrow l, move decl); }
+                    default => {}
+                }
+                continue;
+            }
+            link_stmt(borrow l, borrow stmt);
+            (borrow block.stmts).push(move stmt);
+        }
+        close_scope(borrow l);
+        return;
+    }
+    for (int i in 0..(ref block.stmts).len()) {
+        link_stmt(borrow l, borrow block.stmts[i]);
+    }
     close_scope(borrow l);
+}
+
+// A constant declared in a function or a block is a module-level constant under a
+// name of its own, which only the rest of its block sees by the name it is written
+// with. Its type and its value may use what a module-level constant may, and the
+// constants declared before it in the function, but no variable, parameter or
+// generic parameter around it.
+private void lift_constant(borrow Linker l, move VarDecl given) {
+    mut VarDecl decl = move given;
+    Span span = copy decl.span;
+    String written = new String(ref decl.name);
+    if declared_here(ref l, ref written, true) {
+        (borrow l.diags).push(problem(ref format "`{written}` is already declared in this block", copy span));
+    }
+    String outer = replace(borrow l.constant, new String(ref written));
+    int outer_depth = copy l.constant_depth;
+    l.constant_depth = (ref l.locals).len();
+    link_type(borrow l, borrow decl.ty);
+    link_annotations(borrow l, borrow decl.annotations);
+    switch by borrow decl.init {
+        some init => { link_expr(borrow l, borrow init); }
+        none => {}
+    }
+    l.constant = move outer;
+    l.constant_depth = copy outer_depth;
+    // `width__m2_1`: after `__m` and the number of the file, no namespace follows, so
+    // messages show it as `width`.
+    l.lifted_count += 1;
+    int file = copy l.file;
+    int count = copy l.lifted_count;
+    String internal = format "{written}__m{file}_{count}";
+    String unit = new String(ref l.spaces[l.space].unit);
+    (borrow l.symbols).insert(new String(ref internal), format "{unit}.{written}.{count}");
+    (borrow l.decls).push(new Decl(new String(ref internal), copy file, Visibility::Private, Sort::Constant));
+    int index = (ref l.decls).len() - 1;
+    int last = (ref l.locals).len() - 1;
+    (borrow l.locals[last]).push(new Local(move written, copy index, true));
+    decl.name = move internal;
+    (borrow l.lifted).push(new Item(Visibility::Private, ItemKind::Global(move decl), copy span));
+}
+
+private void link_stmt(borrow Linker l, borrow Stmt stmt) {
+    switch by borrow stmt {
+        Stmt::Let decl => {
+            link_type(borrow l, borrow decl.ty);
+            link_annotations(borrow l, borrow decl.annotations);
+            // The value first: `int x = x;` does not see the new `x`.
+            switch by borrow decl.init {
+                some init => { link_expr(borrow l, borrow init); }
+                none => {}
+            }
+            Span span = copy decl.span;
+            String declared = declare_local(borrow l, ref decl.name, copy span);
+            decl.name = move declared;
+        }
+        Stmt::Run value => { link_expr(borrow l, borrow value); }
+    }
 }
 
 // A path in an expression: a local variable, a declaration written plainly, or one
@@ -1481,7 +1683,12 @@ private void link_path(borrow Linker l, borrow List<PathSegment> segments, copy 
     }
     if count == 1 || lower == 0 {
         str first = (ref segments[0].name).as_str();
-        if first == "Self" || is_local(ref l, ref first) || is_type_param(ref l, ref first) {
+        outside_constant(borrow l, ref first, copy span);
+        if first == "Self" || is_type_param(ref l, ref first) {
+            generic_in_constant(borrow l, ref first, copy span);
+            return;
+        }
+        if is_local(ref l, ref first) {
             return;
         }
         int found = find_plain(borrow l, ref first, copy span, false, true);
@@ -1534,7 +1741,7 @@ private void link_pattern(borrow Linker l, borrow Pattern pattern) {
         // new name for the value.
         PatternKind::Binding name => {
             if !(ref name).equals("_") {
-                String declared = declare_local(borrow l, ref name, copy span);
+                String declared = declare_binding(borrow l, ref name, copy span);
                 if !(ref declared).equals(ref name) {
                     renamed = move declared;
                 }
@@ -1557,6 +1764,12 @@ private void link_expr(borrow Linker l, borrow Expr expr) {
     Span span = copy expr.span;
     switch by borrow expr.kind {
         ExprKind::Path segments => { link_path(borrow l, borrow segments, copy span); }
+        ExprKind::SelfValue => {
+            if (ref l.constant).len() > 0 {
+                String constant = new String(ref l.constant);
+                (borrow l.diags).push(problem(ref format "the constant `{constant}` cannot use `self`: a constant is known when the program is compiled, and `self` is known only while it runs", copy span));
+            }
+        }
         ExprKind::New (ty, args) => {
             link_type(borrow l, borrow ty);
             link_exprs(borrow l, borrow args);
@@ -1680,7 +1893,7 @@ private void link_expr(borrow Linker l, borrow Expr expr) {
         }
         ExprKind::FieldLoop (name, body) => {
             open_scope(borrow l);
-            (borrow l.locals[(ref l.locals).len() - 1]).push(new String(ref name));
+            (borrow l.locals[(ref l.locals).len() - 1]).push(new Local(new String(ref name), -1, false));
             (borrow l.field_vars).push(new String(ref name));
             link_block(borrow l, borrow body);
             (borrow l.field_vars).remove((ref l.field_vars).len() - 1);

@@ -1587,6 +1587,12 @@ private void resolve_block(borrow Resolver r, ref Block block) {
     for (int i in 0..(ref block.stmts).len()) {
         switch by block.stmts[i] {
             Stmt::Let decl => {
+                // Linking takes every constant a function declares out of it; one
+                // that is still here was put here by an annotation.
+                if decl.constant {
+                    String shown = shown_name(ref decl.name);
+                    fail(borrow r, ref format "code that an annotation puts into a function declares no constant: `{shown}` is declared at module level, or as a variable", copy decl.span);
+                }
                 resolve_annotations(borrow r, ref decl.annotations, "variable");
                 resolve_type(borrow r, ref decl.ty);
                 // The value is checked first: `int x = x;` must not see the new `x`.

@@ -1,0 +1,15 @@
+// Of `std::time`, a `compile` function may call the calendar, which is `compile`, but
+// not what reads the clock.
+import std::io;
+import std::time;
+
+compile int days_until(copy int year) {
+    return days_from_date(copy year, 1, 1);
+}
+
+compile int stamped() {
+    return now_ms() + days_until(2030);
+}
+
+void main() {
+}

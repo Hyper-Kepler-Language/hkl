@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/local_constant_fit_errors.hkl:5:29: error: 300 does not fit in a `uint8`, which holds 0 to 255
+   |
+ 5 |     const uint8 too_large = 200 + 100;
+   |                             ^^^^^^^^^
+

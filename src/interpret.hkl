@@ -47,7 +47,8 @@ private const int nesting_budget = 40000;
 
 // The modules of the standard library whose functions reach outside the compiler:
 // files, the network, programs, the environment, the clock, locks between tasks,
-// output. Of `std::random`, only `system_seed` does.
+// output. Of `std::random`, only `system_seed` does. A function of these modules that
+// is `compile`, as the calendar of `std::time`, does not: it is checked like any.
 private const str system_modules = "io.hkl fs.hkl net.hkl process.hkl env.hkl time.hkl sync.hkl library.hkl test.hkl ";
 
 // ----- values -----
@@ -1477,6 +1478,13 @@ private Value fit(ref Program p, move Value value, ref Ty actual, ref Ty expecte
                         return Value::Real(copy want, rounded(copy want, copy number));
                     }
                 }
+                // A character written out where a whole number is wanted: `'7'` for a
+                // `uint8`.
+                Value::Letter letter => {
+                    if int_bits(copy want) > 0 {
+                        return Value::Whole(copy want, fitted_bits(copy want, letter as uint64));
+                    }
+                }
                 default => {}
             }
         }
@@ -1583,6 +1591,25 @@ private Value!Stop cast(borrow Machine m, ref Program p, move Value value, ref T
     mut Prim prim = Prim::Void;
     switch by target {
         Ty::Primitive found => { prim = normalize(copy found); }
+        // `code as char?`: the character, or `none` for a number that is not one.
+        Ty::Failable inner => {
+            bool to_char = switch by strip(ref inner) {
+                Ty::Primitive found => found == Prim::Char,
+                default => false,
+            };
+            switch by value {
+                Value::Whole (from, bits) => {
+                    if to_char {
+                        bool fits = !(int_signed(copy from) && (bits as int) < 0) && bits <= 0x10FFFF && (bits < 0xD800 || bits > 0xDFFF);
+                        if !fits {
+                            return Value::Maybe(none);
+                        }
+                        return Value::Maybe(heap Value::Letter(unsafe { (bits as int) as char; }));
+                    }
+                }
+                default => {}
+            }
+        }
         Ty::Named (name, args) => {
             switch by numbered_prim(ref p, ref name) {
                 some found => {
@@ -2697,7 +2724,9 @@ Value!Stop run_function(borrow Machine m, ref Program p, copy int item, copy int
     if p.meta_file >= 0 && file_of(ref p.module, copy p.module.items[item].span.start) == p.meta_file && is_meta_native(ref shown) {
         return meta_native(borrow m, ref p, ref shown, move args, copy span);
     }
-    if is_system(ref p, copy item) || (is_std_item(ref p, copy item) && shown == "system_seed") {
+    // A `compile` function of such a module, like the calendar of `std::time`, is
+    // checked where it is declared, as every `compile` function is.
+    if (is_system(ref p, copy item) && !decl.is_compile) || (is_std_item(ref p, copy item) && shown == "system_seed") {
         return cannot(ref m, ref format "it calls `{shown}`, which reaches outside the compiler", copy span);
     }
     switch by decl.as_routine {
@@ -2964,9 +2993,10 @@ private Value!Stop eval_method(borrow Machine m, ref Program p, ref Expr receive
     switch by find_method(ref p, ref recv_ty, ref name, ref through) {
         some found => {
             // The compiler keeps a `String`, a `List` and a `Map` its own way: of their
-            // own methods it runs those above, and of the interfaces they implement
+            // own methods it runs those above, those that are `compile` (written with
+            // what `compile` code may use) and, of the interfaces they implement,
             // what is written with those.
-            if kind >= 1 && kind <= 3 && (ref found.through).len() == 0 && is_std_item(ref p, copy found.item) {
+            if kind >= 1 && kind <= 3 && (ref found.through).len() == 0 && is_std_item(ref p, copy found.item) && !function_at(ref p.module, copy found.item, copy found.index).is_compile {
                 String shown = type_text(ref recv_ty);
                 return cannot(ref m, ref format "the compiler does not run `{name}` of `{shown}` yet", copy span);
             }
@@ -3035,6 +3065,8 @@ private uint64!Stop bits_arg(ref Machine m, ref List<Value> values, copy int at,
     if at < (ref values).len() {
         switch by values[at] {
             Value::Whole (prim, bits) => { return copy bits; }
+            // A character written out where a byte is wanted: `push_byte('-')`.
+            Value::Letter letter => { return letter as uint64; }
             default => {}
         }
     }
@@ -5519,7 +5551,9 @@ private void look_at_call(borrow Checking c, ref Module module, borrow TypeInfo 
     }
     int file = file_of(ref module, copy module.items[target.item].span.start);
     bool std_item = file < (ref c.std_files).len() && c.std_files[file];
-    if std_item && ((file < (ref c.system_files).len() && c.system_files[file]) || shown == "system_seed") {
+    // A `compile` function of such a module, like the calendar of `std::time`, is checked
+    // where it is declared.
+    if std_item && ((file < (ref c.system_files).len() && c.system_files[file] && !decl.is_compile) || shown == "system_seed") {
         String place = module_path(ref module.file_names[file]);
         (borrow out).push(found_here(ref outside_rule, ref format "`{shown}` of `{place}` does", copy span));
         return;
