@@ -1,0 +1,32 @@
+// One C name declared twice, the same way, is fine: here, in another file and in the
+// standard library. Every `ptr<T>` is the same pointer to C whatever it points to,
+// every function that goes to C is the same pointer to a function, an enum with
+// numbers is its number, and an alias is the type it stands for.
+
+import std::io;
+import std::string;
+import lengths;
+
+enum Answer: int32 {
+    Yes = 1,
+    No = 0,
+}
+
+type Bytes = ptr<uint8>;
+
+extern "C" {
+    uint64 my_length(copy Bytes text) as "strlen";
+    int32 my_abs(copy Answer value) as "abs";
+    uint64 strlen_again(copy ptr<int8> text) as "strlen";
+    void sort_bytes(copy ptr<uint8> items, copy uint64 count, copy uint64 size, copy extern function<int32(copy ptr<uint8>, copy ptr<uint8>)> compare) as "qsort";
+}
+
+void main() {
+    str text = "four";
+    uint64 a = unsafe { my_length(str_start(ref text)); };
+    uint64 b = unsafe { lengths_of(str_start(ref text)); };
+    uint64 c = unsafe { strlen_again(str_start(ref text) as ptr<int8>); };
+    int32 d = unsafe { my_abs(Answer::Yes); };
+    int32 e = unsafe { plain_abs(-3); };
+    println(ref format "{a} {b} {c} {d} {e}");
+}

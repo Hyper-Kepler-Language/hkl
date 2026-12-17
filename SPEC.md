@@ -4622,6 +4622,27 @@ several tasks run at once:
   `aarch64-...` and `arm64-...` are `arm64`). Without `--target` it is the processor
   the compiler runs on. A `--target` that names no processor, like `--target macos`,
   uses no name for one processor.
+- A function or variable of C is one symbol of the whole program, found by its name
+  in C, whichever declaration names it. Two declarations of one C name, in one file,
+  in two packages or in a program and the standard library, say the same of it, or
+  it is an error that names the other: "the C function `write` is declared twice
+  with other types: here it gives `int32`, in std/builtin.hkl:18 it gives `int`".
+  Otherwise one of them would read what C gives as C does not give it.
+- They say the same when they are both functions or both variables, with as many
+  parameters, both with `...` or neither, and the same type for each parameter and
+  the result (with its mode), or for the variable, and both `dynamic` or neither.
+  Types are compared after aliases; every `ptr<T>` is the same as every other, as C
+  has one kind of pointer whatever two declarations call what it points to; every
+  `function<...>` and `extern function<...>` is the same pointer to a function, of
+  whatever signature; and an enum whose variants are numbers is its number. Two
+  that say the same are fine: two packages may both declare `strlen`.
+- The error is at the declaration that is most the program's own: one in the package
+  of the main file before one in another package, and that before one in the
+  standard library; of two alike, at the later one.
+- The name compared is the one the target uses (`as "name"` and the name for the
+  system or processor), and only the declarations of the target are compared, those
+  in the branches of `when` it takes; `hklc check --all-targets` compares them for
+  every target.
 - A text written in the program is followed by a zero byte in memory, so
   `str_start("%d\n")` is also a text as C wants it. A `str` that was cut out of another
   one is not: `hkl_c_string(ref text)` makes a copy that is, to be given back with
@@ -4928,6 +4949,10 @@ str version = unsafe { str_from((ref sqlite3_version) as ptr<uint8>, ...); };
   starts and is not released when it ends. A variable that C declares `const` is
   declared the same way; writing it is a mistake that the `unsafe` around it allows,
   and it may fault.
+- Two declarations of one variable of C have the same type and are both `dynamic`
+  or neither, as two of one function agree (see "Unsafe and C interop"): "the C
+  variable `counter` is declared twice with other types: here it is `int32`, in
+  counter.hkl:3 it is `int`".
 - Only C: `extern "Rust" { int32 x; }` is an error. A variable of each thread
   (`_Thread_local`, `__thread`) has no declaration in hkl.
 - `dynamic` in front says that a dynamic library has the variable: a DLL, a `.so`, a

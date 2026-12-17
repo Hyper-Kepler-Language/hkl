@@ -1,0 +1,5 @@
+public extern "C" {
+    uint64 lengths_of(copy ptr<uint8> text) as "strlen";
+    int32 plain_abs(copy int32 value) as "abs";
+    void sort_any(copy ptr<int32> items, copy uint64 count, copy uint64 size, copy function<int32(copy ptr<int32>, copy ptr<int32>)> compare) as "qsort";
+}

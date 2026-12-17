@@ -1,0 +1,6 @@
+check: 0
+tests/cases/c_declared_twice/main.hkl: ok, 3 declarations
+--- messages
+--- run: 0
+4 4 4 1 3
+--- messages
