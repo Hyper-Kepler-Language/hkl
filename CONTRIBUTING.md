@@ -97,7 +97,8 @@ standard library inside itself otherwise.
   `tests/packages.sh`
   (`tests/packages.ps1`): packages taken with git from repositories that it makes,
   with tags, reached with `file://`, and `hklc import` with `HKL_COMMON` pointing at
-  them. It needs `git`, and no network; and
+  them, and `hklc new`: the files it writes, byte for byte, and the program in them. It
+  needs `git`, and no network; and
   `tests/cache.sh` (`tests/cache.ps1`): programs in `tests/cache` whose files change
   between checks, each checked with the cache of checked units and without it.
 - `HKL_CACHE_VERIFY=1 ./test.sh` runs everything with the cache of checked units

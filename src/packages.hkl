@@ -2114,3 +2114,74 @@ private bool dependency_free(ref Manifest manifest, ref str name, ref str toml) 
     }
     return true;
 }
+
+// ----- hklc new -----
+
+// What `hklc build` leaves beside the files of a package, on every system: the
+// program, what the debugger reads, and the IR that `--keep-llvm` keeps. Libraries are
+// not here: a package may hold those of others.
+private const str new_gitignore = "# What `hklc build` makes.\nbuild/\n/main\n*.exe\n*.pdb\n*.ll\n";
+
+// Writes a file of a new package and says so.
+private bool write_new(ref str path, ref str text) {
+    switch by write_file(ref path, ref text) {
+        ok => {
+            println(ref format "wrote {path}");
+            return true;
+        }
+        error why => {
+            eprintln(ref format "error: cannot write `{path}`");
+            return false;
+        }
+    }
+}
+
+// `new`: makes a package in the directory `name` of the current directory, with a
+// program that runs. The directory is made, or is there and empty: nothing that is
+// there already is changed.
+public int new_command(ref str name) {
+    if !good_package_name(ref name) {
+        eprintln(ref format "error: `{name}` cannot be the name of a package: it is the name of a module, so it starts with a small letter, has small letters, digits and `_`, and is not a reserved word");
+        return 1;
+    }
+    if name == "std" {
+        eprintln("error: `std` cannot be the name of a package: `import std::...` reads the standard library");
+        return 1;
+    }
+    if is_dir(ref name) {
+        switch by list_dir(ref name) {
+            ok found => {
+                if (ref found).len() > 0 {
+                    eprintln(ref format "error: the directory `{name}` is there already and is not empty: `hklc new` makes a package in a new or an empty directory");
+                    return 1;
+                }
+            }
+            error why => {
+                eprintln(ref format "error: cannot read the directory `{name}`, which is there already");
+                return 1;
+            }
+        }
+    } else if exists(ref name) {
+        eprintln(ref format "error: `{name}` is there already and is not a directory");
+        return 1;
+    } else {
+        switch by create_dir(ref name) {
+            ok => {}
+            error why => {
+                eprintln(ref format "error: cannot make the directory `{name}`");
+                return 1;
+            }
+        }
+    }
+    String toml = format "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n";
+    String program = format "import std::io;\n\nint main() {{\n    println(\"hello from {name}\");\n    return 0;\n}}\n";
+    if !write_new(ref join_path(ref name, "hkl.toml"), ref toml) || !write_new(ref join_path(ref name, "main.hkl"), ref program) || !write_new(ref join_path(ref name, ".gitignore"), new_gitignore) {
+        return 1;
+    }
+    println("");
+    println("next:");
+    println(ref format "    cd {name}");
+    println("    hklc run main.hkl      (build the program and run it)");
+    println("    hklc import sqlite3    (add a common package, here the one for SQLite)");
+    return 0;
+}

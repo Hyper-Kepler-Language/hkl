@@ -2498,6 +2498,33 @@ Packages:
 - A package is a directory with a file `hkl.toml`. The package of a file is the nearest
   directory, going up from the file, that has one. Without any, the directory of the main
   file is the package, with no dependencies.
+- `hklc new <name>` makes a package in the directory `<name>` of the current
+  directory, with a program that runs:
+
+  ```
+  $ hklc new app
+  wrote app/hkl.toml
+  wrote app/main.hkl
+  wrote app/.gitignore
+
+  next:
+      cd app
+      hklc run main.hkl      (build the program and run it)
+      hklc import sqlite3    (add a common package, here the one for SQLite)
+  ```
+
+  - `hkl.toml` has the name and `version = "0.1.0"` under `[package]`, `main.hkl`
+    prints "hello from app", and `.gitignore` names what `hklc build` makes beside the
+    files: the program, what the debugger reads, and what `--keep-llvm` keeps.
+    Libraries are not in it, as a package may hold those of others. The files are the
+    same on every system, with `\n` at the end of each line.
+  - The name of a package is that of a module: a small letter first, then small
+    letters, digits and `_`, and no reserved word. `std` is not one either, as it is
+    the standard library. Another name is an error.
+  - The directory is made, or is there already and empty. One that has anything in it,
+    hidden files too, is an error, and so is a file of that name; nothing is written
+    then. The directory always has the name of the package, so there is no
+    `hklc new .` for the current one.
 - `hkl.toml` names the package and the packages it may import from, by path:
 
 ```
@@ -5967,7 +5994,9 @@ built and tested is described in `CONTRIBUTING.md`.
   Windows) or `llvm-ar` from beside clang, by `zig ar` when zig builds, or by the
   system's `ar`. When a program is linked, its objects come before the libraries
   that `[link]` names.
-- **Commands.** `check`, `emit-llvm`, `build [-o exe]`, `run`, with `--release`,
+- **Commands.** `hklc new <name>` makes a package in a new directory, with a program
+  that runs (see "Modules and packages"). `check`, `emit-llvm`, `build [-o exe]`,
+  `run`, with `--release`,
   `--debug`, `--shared-libc`, `--keep-llvm`, `--sanitize address` or `thread` (see
   "The sanitizer" below) and `--target <system>`. `--no-cache` checks and compiles
   every unit and leaves the cache alone, and so does the environment variable
