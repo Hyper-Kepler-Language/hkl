@@ -63,18 +63,20 @@ try {
         $bad += 1
     }
 
-    # Every file of the standard library is accepted, checked as part of it.
+    # Every file of the standard library is accepted, checked as part of it, for every
+    # target: the branches of `when` for other systems are checked too.
     foreach ($file in Get-ChildItem std -Filter *.hkl) {
-        & $hklc check "std/$($file.Name)" *> $null
+        & $hklc check --all-targets "std/$($file.Name)" *> $null
         if ($LASTEXITCODE -ne 0) {
-            Write-Host "FAILED std/$($file.Name) is not accepted"
+            Write-Host "FAILED std/$($file.Name) is not accepted for every target"
             $bad += 1
         }
     }
 
     # A program that uses what std asks of the system (arguments, environment, files,
     # processes) links when it is built with --debug as well: nothing optimizes away
-    # the functions of other systems there, so each must be asked only under its system.
+    # the functions of other systems there, so each must be declared only under `when`
+    # for its system.
     $said = & $hklc build --debug tests\cases\system_unicode.hkl -o build\system-debug.exe 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FAILED tests/cases/system_unicode.hkl does not build with --debug:"

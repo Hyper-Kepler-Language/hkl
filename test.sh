@@ -48,17 +48,19 @@ if ! "$hklc" check tests/fuzz/main.hkl > /dev/null 2>&1; then
     bad=$((bad + 1))
 fi
 
-# Every file of the standard library is accepted, checked as part of it.
+# Every file of the standard library is accepted, checked as part of it, for every
+# target: the branches of `when` for other systems are checked too.
 for file in std/*.hkl; do
-    if ! "$hklc" check "$file" > /dev/null 2>&1; then
-        echo "FAILED $file is not accepted"
+    if ! "$hklc" check --all-targets "$file" > /dev/null 2>&1; then
+        echo "FAILED $file is not accepted for every target"
         bad=$((bad + 1))
     fi
 done
 
 # A program that uses what std asks of the system (arguments, environment, files,
 # processes) links when it is built with --debug as well: nothing optimizes away the
-# functions of other systems there, so each must be asked only under `on_windows()`.
+# functions of other systems there, so each must be declared only under `when` for
+# its system.
 if ! "$hklc" build --debug tests/cases/system_unicode.hkl -o build/system-debug > build/system-debug.txt 2>&1; then
     echo "FAILED tests/cases/system_unicode.hkl does not build with --debug:"
     tail -5 build/system-debug.txt
