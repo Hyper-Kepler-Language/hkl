@@ -1,0 +1,363 @@
+// Text on a console of Windows whose code page is not UTF-8. tests\console.ps1 starts
+// this program in a console of its own that has no window:
+//
+//   main <report> <hklc>
+//
+// It writes to that console, reads back what the console shows, types into it, and
+// writes what it found into the file `report`, a line per question: "ok ..." or
+// "FAILED ...". The code page it sets, 850, is that of its own console.
+import std::env;
+import std::fs;
+import std::io;
+import std::list;
+import std::process;
+import std::string;
+import std::text;
+
+private extern "C" {
+    when windows {
+        ptr<uint8> standard_handle(copy uint32 which) as "GetStdHandle";
+        int32 set_output_page(copy uint32 page) as "SetConsoleOutputCP";
+        int32 set_input_page(copy uint32 page) as "SetConsoleCP";
+        uint32 output_page() as "GetConsoleOutputCP";
+        int32 console_setting(copy ptr<uint8> handle, copy ptr<uint32> setting) as "GetConsoleMode";
+        int32 set_console_setting(copy ptr<uint8> handle, copy uint32 setting) as "SetConsoleMode";
+        int32 screen_information(copy ptr<uint8> handle, copy ptr<uint8> into) as "GetConsoleScreenBufferInfo";
+        int32 fill_screen(copy ptr<uint8> handle, copy uint16 unit, copy uint32 count, copy uint32 place, copy ptr<uint32> written) as "FillConsoleOutputCharacterW";
+        int32 set_place(copy ptr<uint8> handle, copy uint32 place) as "SetConsoleCursorPosition";
+        int32 read_screen(copy ptr<uint8> handle, copy ptr<uint16> into, copy uint32 count, copy uint32 place, copy ptr<uint32> got) as "ReadConsoleOutputCharacterW";
+        int32 write_input(copy ptr<uint8> handle, copy ptr<uint8> records, copy uint32 count, copy ptr<uint32> written) as "WriteConsoleInputW";
+    }
+}
+
+when windows {
+    ptr<uint8> output_handle() {
+        // -11
+        return unsafe { standard_handle(4294967285); };
+    }
+
+    ptr<uint8> input_handle() {
+        // -10
+        return unsafe { standard_handle(4294967286); };
+    }
+
+    // The columns of the console, and the column and the row of its cursor.
+    (int, int, int) cursor() {
+        mut uint16[11] found = [0; 11];
+        unsafe { screen_information(output_handle(), (borrow found) as ptr<uint8>); }
+        return (found[0] as int, found[2] as int, found[3] as int);
+    }
+
+    void clear() {
+        (int, int, int) at = cursor();
+        mut uint32 written = 0;
+        unsafe {
+            fill_screen(output_handle(), 32, (at.0 * (at.2 + 1)) as uint32, 0, (borrow written) as ptr<uint32>);
+            set_place(output_handle(), 0);
+        }
+    }
+
+    // What the console shows up to the cursor: the rows without the blanks at their
+    // ends, with a "|" between them. A cursor at the start of a row has nothing there.
+    String screen() {
+        flush();
+        (int, int, int) at = cursor();
+        mut String shown = new String("");
+        int rows = if at.1 == 0 { copy at.2; } else { at.2 + 1; };
+        for (int row in 0..rows) {
+            mut List<uint16> units = new List<uint16>();
+            for (int i in 0..at.0) {
+                (borrow units).push(32);
+            }
+            mut uint32 got = 0;
+            unsafe {
+                read_screen(output_handle(), (borrow units[0]) as ptr<uint16>, at.0 as uint32, (row << 16) as uint32, (borrow got) as ptr<uint32>);
+            }
+            if row > 0 {
+                (borrow shown).push_str("|");
+            }
+            (borrow shown).push_str(ref trim_end(ref from_utf16_lossy(ref units[0..(got as int)])));
+        }
+        return shown;
+    }
+
+    // Types a text, as keys that go down and up.
+    void type_in(ref str text) {
+        for (uint16 unit in ref to_utf16(ref text)) {
+            mut uint16[20] keys = [0; 20];
+            for (int k in 0..2) {
+                int at = k * 10;
+                keys[at] = 1;
+                keys[at + 2] = if k == 0 { 1; } else { 0; };
+                keys[at + 4] = 1;
+                keys[at + 5] = if unit == 13 { 13; } else if unit == 26 { 90; } else { 0; };
+                keys[at + 7] = copy unit;
+                // Ctrl is held down for Ctrl+Z.
+                keys[at + 8] = if unit == 26 { 8; } else { 0; };
+            }
+            mut uint32 written = 0;
+            unsafe { write_input(input_handle(), (borrow keys) as ptr<uint8>, 2, (borrow written) as ptr<uint32>); }
+        }
+    }
+
+    // Whether a "\n" alone goes down without going to the start of the line.
+    void line_feed_alone(copy bool on) {
+        mut uint32 setting = 0;
+        unsafe {
+            console_setting(output_handle(), (borrow setting) as ptr<uint32>);
+            set_console_setting(output_handle(), if on { setting | 12; } else { setting & 4294967283; });
+        }
+    }
+
+    bool is_console() {
+        mut uint32 setting = 0;
+        return unsafe { console_setting(output_handle(), (borrow setting) as ptr<uint32>); } != 0;
+    }
+
+    void set_pages() {
+        unsafe {
+            set_output_page(850);
+            set_input_page(850);
+        }
+    }
+
+    int page() {
+        return unsafe { output_page(); } as int;
+    }
+} else {
+    void clear() {
+    }
+
+    String screen() {
+        return new String("");
+    }
+
+    void type_in(ref str text) {
+    }
+
+    void line_feed_alone(copy bool on) {
+    }
+
+    bool is_console() {
+        return false;
+    }
+
+    void set_pages() {
+    }
+
+    int page() {
+        return 0;
+    }
+}
+
+void expect(ref str report, ref str what, ref str found, ref str wanted) {
+    String line = if found == wanted { format "ok console: {what}\n"; } else { format "FAILED console: {what}: [{found}] instead of [{wanted}]\n"; };
+    switch by append_file(ref report, ref line) {
+        error why => { exit(3); }
+        default => {}
+    }
+}
+
+// What was printed since the last question, then an empty screen.
+void expect_shown(ref str report, ref str what, ref str wanted) {
+    String found = screen();
+    clear();
+    expect(ref report, ref what, ref found, ref wanted);
+}
+
+String typed() {
+    return switch by read_line() {
+        some line => format "line {line}",
+        none => new String("end"),
+    };
+}
+
+// Writes each byte on its own, and sends it out on its own.
+void! by_byte<W: Writer>(borrow W to, ref uint8[] bytes) {
+    for (int i in 0..(ref bytes).len()) {
+        (borrow to).write(ref bytes[i..(i + 1)])?;
+        (borrow to).flush()?;
+    }
+    return;
+}
+
+// Runs this program once more, in the same console.
+int! again(ref str what) {
+    mut Command other = new Command(ref program_path()?);
+    (borrow other).argument(ref what);
+    mut Process started = (ref other).start()?;
+    int code = (borrow started).join()?;
+    return code;
+}
+
+int! child(ref str what) {
+    if what == "panic" {
+        print("größer, ");
+        panic("zu groß: 日 €");
+    }
+    if what == "half" {
+        mut Output out = standard_output();
+        (borrow out).write([97, 195])?;
+        mut ErrorOutput problems = standard_error();
+        (borrow problems).write([98, 226, 130])?;
+        return 0;
+    }
+    if what == "plain" {
+        output_as_bytes();
+        input_as_bytes();
+        line_feed_alone(true);
+        print("ä\nö");
+        flush();
+        line_feed_alone(false);
+        type_in("ü\r");
+        String back = read_bytes(4).or(new String("too little"));
+        print(ref if back == "ü\r\n" { " as typed"; } else { " changed"; });
+        return 0;
+    }
+    return 99;
+}
+
+int! main(copy str[] words) {
+    if (ref words).len() == 2 {
+        int code = child(ref words[1])?;
+        return code;
+    }
+    str report = copy words[1];
+    write_file(ref report, "")?;
+    if !is_console() {
+        append_file(ref report, "FAILED console: the program has no console\n")?;
+        return 1;
+    }
+    set_pages();
+    clear();
+
+    println("größe ñ €");
+    println("привет");
+    expect_shown(ref report, "println", "größe ñ €|привет");
+
+    eprintln("größe");
+    print("ä");
+    eprint("ö");
+    print("ü");
+    expect_shown(ref report, "the error output, in order", "größe|äöü");
+
+    uint8[12] bytes = [103, 114, 195, 182, 195, 159, 101, 32, 226, 130, 172, 33];
+    mut Output out = standard_output();
+    by_byte(borrow out, ref bytes)?;
+    expect_shown(ref report, "the output byte by byte", "größe €!");
+    mut ErrorOutput problems = standard_error();
+    by_byte(borrow problems, ref bytes)?;
+    expect_shown(ref report, "the error output byte by byte", "größe €!");
+
+    // Each output keeps the start of its own character.
+    (borrow out).write([195])?;
+    (borrow out).flush()?;
+    (borrow problems).write([226, 130])?;
+    (borrow out).write([164])?;
+    (borrow out).flush()?;
+    (borrow problems).write([172])?;
+    expect_shown(ref report, "characters started on both outputs", "ä€");
+
+    // Not UTF-8: a start without its end, no start at all, a start before a letter, "/"
+    // and half of a pair in too many bytes.
+    (borrow out).write([97, 195, 98, 255, 99, 226, 130, 100, 224, 128, 175, 101, 237, 160, 128, 102])?;
+    expect_shown(ref report, "bytes that are not UTF-8", "a\u{FFFD}b\u{FFFD}c\u{FFFD}d\u{FFFD}\u{FFFD}\u{FFFD}e\u{FFFD}\u{FFFD}\u{FFFD}f");
+
+    // More than one part, with characters of one and of two numbers in UTF-16. The "e"
+    // puts pairs across the place where a part ends. Asked this way, Windows gives
+    // U+FFFD for a pair: one for each, and two for one that was cut.
+    print(ref repeat("ä", 5000));
+    print("e");
+    print(ref repeat("😀", 1500));
+    println("e");
+    String long = screen();
+    clear();
+    expect(ref report, "a long text", ref format "{occurrences(ref long, "ä")} {occurrences(ref long, "\u{FFFD}")} {ends_with(ref long, "e")}", "5000 1500 true");
+
+    // Several tasks at once: each text in one piece.
+    str[4] letters = ["ä", "ß", "€", "Я"];
+    invoke for (int part in 0..4) {
+        for (int i in 0..10) {
+            eprint(ref format "{repeat(ref letters[part], 60)}\n");
+        }
+    }
+    String together = screen();
+    clear();
+    mut int whole = 0;
+    for (str row in ref split(ref together, '|')) {
+        for (str letter in ref letters) {
+            if row == repeat(ref letter, 60) {
+                whole += 1;
+            }
+        }
+    }
+    expect(ref report, "several tasks at once", ref format "{whole}", "40");
+
+    set_unicode(false);
+    println("größe");
+    expect_shown(ref report, "the bytes as they are", "gr├Â├ƒe");
+    print("ö");
+    set_unicode(true);
+    print("ö");
+    set_unicode(false);
+    print("ö");
+    set_unicode(true);
+    expect_shown(ref report, "what was printed before the setting changed", "├Âö├Â");
+    (borrow out).write([195])?;
+    set_unicode(false);
+    (borrow out).write([182])?;
+    (borrow out).flush()?;
+    set_unicode(true);
+    expect_shown(ref report, "a character around the setting", "├Â");
+
+    int panicked = again("panic")?;
+    String gave_up = screen();
+    clear();
+    // Without the line and the column.
+    int place = find_last(ref gave_up, ":").or(0);
+    int line = find_last(ref gave_up[0..place], ":").or(0);
+    expect(ref report, "a panic", ref gave_up[0..line], "größer, hkl: zu groß: 日 €|  at main.hkl");
+    expect(ref report, "the exit code of a panic", ref format "{panicked}", "101");
+    again("half")?;
+    expect_shown(ref report, "characters that never end", "ab\u{FFFD}\u{FFFD}");
+
+    // A command that does not know the setting: the code page is as it was.
+    expect(ref report, "the code page", ref format "{page()}", "850");
+
+    mut Command compiler = new Command(ref words[2]);
+    (borrow compiler).argument("check");
+    (borrow compiler).argument("größe.hkl");
+    mut Process checking = (ref compiler).start()?;
+    (borrow checking).join()?;
+    String said = screen();
+    clear();
+    expect(ref report, "a message of hklc", ref format "{contains(ref said, "größe.hkl")}", "true");
+
+    type_in("größe €\r");
+    String first = typed();
+    expect(ref report, "a line that is typed", ref first, "line größe €");
+    type_in("😀 日本\r");
+    String second = typed();
+    expect(ref report, "a line of other characters", ref second, "line 😀 日本");
+    type_in("\r");
+    String empty = typed();
+    expect(ref report, "an empty line", ref empty, "line ");
+    type_in("\u{1A}\r");
+    String end = typed();
+    expect(ref report, "the end of the input", ref end, "end");
+    type_in("ä\u{1A}b\r");
+    type_in("c\r");
+    String inside = typed();
+    expect(ref report, "Ctrl+Z inside a line", ref inside, "line ä\u{1A}c");
+    set_unicode(false);
+    type_in("aö\r");
+    String plain = typed();
+    set_unicode(true);
+    expect(ref report, "a line in the code page", ref format "{(ref plain).len()} {plain[6]}", "7 148");
+    clear();
+    again("plain")?;
+    String lines = screen();
+    clear();
+    expect(ref report, "the bytes of both as they are", ref format "{starts_with(ref lines, "ä| ö")} {contains(ref lines, "as typed")}", "true true");
+    return 0;
+}

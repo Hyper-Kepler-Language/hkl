@@ -2803,7 +2803,7 @@ The standard library:
 
 | Module | What it has |
 |---|---|
-| `std::io` | `print`, `println`, `print_int`, `print_float`, `print_char`, `flush`, `eprint`, `eprintln`; `read_line`, `read_bytes`, `input_as_bytes`, `output_as_bytes`; the interfaces `Reader` and `Writer`; `standard_input`, `standard_output`, `standard_error`; `BufferedReader<R>` and `BufferedWriter<W>`; see "Readers and writers" |
+| `std::io` | `print`, `println`, `print_int`, `print_float`, `print_char`, `flush`, `eprint`, `eprintln`; `read_line`, `read_bytes`, `input_as_bytes`, `output_as_bytes`, `set_unicode`; the interfaces `Reader` and `Writer`; `standard_input`, `standard_output`, `standard_error`; `BufferedReader<R>` and `BufferedWriter<W>`; see "Readers and writers" |
 | `std::bytes` | `Bytes`, a buffer of bytes with a reading place, and `ByteOrder`: numbers of a fixed size written and read in either byte order; `bits_of_int`, `int_of_bits`, `bits_of_float32`, `float32_of_bits`, `bits_of_float`, `float_of_bits`; see "Readers and writers" |
 | `std::container` | the interfaces of all containers: `Container`, `Sequence<T>`, `Contiguous<T>`, `Growable<T>`, `Lookup<K>`, `Associative<K, V>`, `Iterator<T>` with the steps and ends of a chain (`map`, `filter`, `enumerate`, `zip`, `take`, `skip`, `chain`, `fold`, `any`, `all`, `find`, `count`, `collect`); `smallest`, `largest`, `total`; `View<T>`, `each`, `copied`; see "Containers" |
 | `std::list` | `List<T>` with `List::of([...])`; `Drain<T>`, which takes its elements out; `each()`, which looks at them |
@@ -2872,6 +2872,7 @@ The standard library:
   program on every system: on Windows `std::env`, `std::fs`, `std::process` and
   `program_args()` hand them to the system and take them from it as UTF-16, through
   the functions of Windows that take that, and not in the code page of the system.
+  Text for a console and from one goes the same way (see "Readers and writers").
 - All of it is written in hkl, the runtime included. There is no C code in the
   compiler or in a program: where something needs the operating system, it calls the
   C library (`malloc`, `putchar`, `fopen`, ...) through `extern "C"`.
@@ -3944,6 +3945,27 @@ the program, the pipes of a program that was started, and a `Bytes` in memory.
   the two outputs of the program as values. The input hands out each byte once,
   whether through the reader, `read_line` or `read_bytes`; what is written to the
   output goes the same way as what `print` writes, in order.
+- A console shows text as Unicode on every system. A console of Windows takes bytes in
+  a code page of its own, which is seldom UTF-8, so there what a program writes to a
+  console (the output and the error output, whoever writes: `print`, `eprint`, the
+  writers, the message of a `panic` or of an error while the program runs) is handed
+  over as UTF-16, and what is typed into a console is read as UTF-16 and arrives as
+  UTF-8. `set_unicode(false)` (`std::io`) turns that off for the whole program, and
+  `set_unicode(true)` on again: with it off, the bytes go to the console and come from
+  it as they are, in its code page. What was printed before the call goes out the way
+  it was set until then. The code page of the console is never changed, as it is not
+  the program's alone and would stay changed after it.
+  - Only a console is meant. An output that is a file or a pipe gets the bytes as they
+    are, whatever the setting is. On Linux and macOS a console takes UTF-8 and the
+    setting changes nothing.
+  - A character may be written in parts, byte by byte too: each of the two outputs
+    keeps the start of a character and shows it when its last byte is written.
+  - Bytes that are not UTF-8 are shown as U+FFFD on the console, one for the longest
+    start of a character there is, and so is a character that is not complete when the
+    program ends.
+  - The ends of lines are the same with the setting on and off (see `output_as_bytes`
+    and `input_as_bytes`), and so is Ctrl+Z, which ends the input at the start of a
+    line.
 - A `BufferedReader<R>` owns a reader, reads from it in large pieces, and hands out
   lines: `read_line()` gives the next one as a `String?`, and a `for` loop walks all
   of them. A line ends with `\n` or `\r\n`; the end is not part of the line. The last
