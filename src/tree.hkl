@@ -4,6 +4,7 @@
 
 import std::list;
 import std::string;
+import annotate;
 import ast;
 import hex;
 import expand;
@@ -43,6 +44,11 @@ public void expanded(borrow Loaded loaded, borrow String out) {
     // The constants that `compile` functions give are worked out first, as for a build.
     CompileTime worked = work_out_constants(borrow loaded.module);
     if put_errors(ref worked.diags, borrow out) {
+        return;
+    }
+    // What annotations check and add, as for a build.
+    Annotated annotated = annotations_of_loaded(borrow loaded);
+    if put_errors(ref annotated.diags, borrow out) {
         return;
     }
     Resolved names = resolve(ref loaded.module);
@@ -166,6 +172,11 @@ public void borrowed(borrow Loaded loaded, borrow String out) {
     if put_errors(ref worked.diags, borrow out) {
         return;
     }
+    // What annotations check and add, as for a build.
+    Annotated annotated = annotations_of_loaded(borrow loaded);
+    if put_errors(ref annotated.diags, borrow out) {
+        return;
+    }
     Resolved names = resolve(ref loaded.module);
     if put_errors(ref names.diags, borrow out) {
         return;
@@ -206,6 +217,11 @@ public void ir(borrow Loaded loaded, ref str how, borrow String out) {
     // The constants that `compile` functions give are worked out first, as for a build.
     CompileTime worked = work_out_constants(borrow loaded.module);
     if put_errors(ref worked.diags, borrow out) {
+        return;
+    }
+    // What annotations check and add, as for a build.
+    Annotated annotated = annotations_of_loaded(borrow loaded);
+    if put_errors(ref annotated.diags, borrow out) {
         return;
     }
     Resolved names = resolve(ref loaded.module);
@@ -293,6 +309,11 @@ public void typed(borrow Loaded loaded, borrow String out) {
     // The constants that `compile` functions give are worked out first, as for a build.
     CompileTime worked = work_out_constants(borrow loaded.module);
     if put_errors(ref worked.diags, borrow out) {
+        return;
+    }
+    // What annotations check and add, as for a build.
+    Annotated annotated = annotations_of_loaded(borrow loaded);
+    if put_errors(ref annotated.diags, borrow out) {
         return;
     }
     Resolved names = resolve(ref loaded.module);
@@ -1237,6 +1258,10 @@ private void dump_expr(borrow String out, copy int depth, ref Expr expr, copy bo
             put(borrow out, ref name);
             close(borrow out, copy span);
             dump_expr(borrow out, copy inner, ref subject, false);
+        }
+        ExprKind::Code fragment => {
+            head(borrow out, copy depth, "code", copy span);
+            dump_exprs(borrow out, copy inner, ref fragment.splices);
         }
         ExprKind::FieldLoop (name, body) => {
             open(borrow out, copy depth, "fieldloop ");

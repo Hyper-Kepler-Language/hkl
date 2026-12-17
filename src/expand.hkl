@@ -1043,6 +1043,8 @@ private type LocalAnnotations {
     // Taking them out (false), or putting them back (true).
     bool back;
     List<List<Annotation>> found;
+    // Where each variable whose annotations were taken out is declared.
+    List<Span> spans;
     int next;
 }
 
@@ -1050,13 +1052,14 @@ private void local_block(borrow LocalAnnotations locals, borrow Block block) {
     for (int i in 0..(ref block.stmts).len()) {
         switch by borrow block.stmts[i] {
             Stmt::Let decl => {
-                if (ref decl.annotations).len() > 0 {
-                    if locals.back {
+                if locals.back {
+                    if locals.next < (ref locals.spans).len() && locals.spans[locals.next].start == decl.span.start && locals.spans[locals.next].end == decl.span.end {
                         decl.annotations = replace(borrow locals.found[locals.next], new List<Annotation>());
                         locals.next += 1;
-                    } else {
-                        (borrow locals.found).push(replace(borrow decl.annotations, new List<Annotation>()));
                     }
+                } else if (ref decl.annotations).len() > 0 {
+                    (borrow locals.spans).push(copy decl.span);
+                    (borrow locals.found).push(replace(borrow decl.annotations, new List<Annotation>()));
                 }
             }
             Stmt::Run value => {}
@@ -1085,7 +1088,7 @@ private void local_values(borrow Expander x, ref AnnotationTable table, borrow F
     list_values(borrow x, ref table, borrow decl.annotations);
     switch by borrow decl.body {
         some body => {
-            mut LocalAnnotations locals = new LocalAnnotations(false, new List<List<Annotation>>(), 0);
+            mut LocalAnnotations locals = new LocalAnnotations(false, new List<List<Annotation>>(), new List<Span>(), 0);
             local_block(borrow locals, borrow body);
             walk_block(borrow locals, borrow body);
             for (int i in 0..(ref locals.found).len()) {
@@ -1923,6 +1926,7 @@ private void expand_expr(borrow Expander x, borrow Expr expr) {
         ExprKind::Has (subject, name) => {
             fail(borrow x, "`has` asks of a field or a type whether it carries an annotation: it belongs in an `auto` method of an interface", copy span);
         }
+        ExprKind::Code fragment => { expand_exprs(borrow x, borrow fragment.splices); }
         ExprKind::Closure closure => {
             expand_exprs(borrow x, borrow closure.captures);
             // The closure sees its parameters, what it captures and the module level:

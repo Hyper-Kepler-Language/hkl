@@ -7664,6 +7664,10 @@ private Val expr1_expr_inner(borrow Gen g, ref Module module, ref Expr expr, cop
             unsupported(borrow g, "this", copy span);
             return nothing();
         }
+        ExprKind::Code fragment => {
+            unsupported(borrow g, "this", copy span);
+            return nothing();
+        }
         ExprKind::Break => { return expr1_leave_loop(borrow g, ref module, true); }
         ExprKind::Invoke (call_expr, tasks, lives) => { return task_invoke(borrow g, ref module, ref expr, false, "", Ty::Unknown, copy want); }
         ExprKind::Wait inner => { return task_wait(borrow g, ref module, ref inner, ref expr, copy want); }
@@ -11983,6 +11987,7 @@ private bool task_own_task_in(ref Expr expr) {
         ExprKind::ModeBlock (passing, vars, body) => { return task_starts_own_tasks(ref body); }
         ExprKind::FieldLoop (name, body) => { return task_starts_own_tasks(ref body); }
         ExprKind::Has (subject, name) => { return false; }
+        ExprKind::Code fragment => { return false; }
         ExprKind::If (cond, then, otherwise) => {
             if task_own_task_in(ref cond) || task_starts_own_tasks(ref then) {
                 return true;

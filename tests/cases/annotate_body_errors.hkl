@@ -1,0 +1,31 @@
+// Mistakes in the body of an annotation: no `annotate`, one of another shape, one that
+// does not check, and what `compile` code may not do.
+
+import std::io;
+import std::meta;
+
+annotation empty on field {
+    compile int helper() { return 1; }
+}
+
+annotation shaped on field {
+    compile int annotate(copy int a) { return a; }
+}
+
+annotation typed on field {
+    compile void annotate(ref Meta m) {
+        int wrong = m.name;
+    }
+}
+
+annotation loud on field {
+    compile void annotate(ref Meta m) {
+        println("checking");
+    }
+}
+
+type Thing {
+    @empty @shaped @typed @loud int a;
+}
+
+void main() {}

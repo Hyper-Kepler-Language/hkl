@@ -1772,7 +1772,8 @@ public type Config {
 ```
 
 An annotation is data that a program writes on its declarations, for code that
-`auto` writes to read. It changes nothing about what the program does.
+`auto` writes to read. With an `annotate` function in its body, it also checks what
+it is written on, while the program is compiled.
 
 ### Declaring
 
@@ -1791,10 +1792,10 @@ An annotation is data that a program writes on its declarations, for code that
   module-level variable or one in a function), `field`, `type` (a `type` or an
   `enum`) and `function` (also a method in an `extend` block). `on` is a word of its
   own only there.
-- A declaration ends with `;`. What an annotation does besides being data, a
-  `compile void annotate(ref Meta m) { ... }` in a body after the places, comes with
-  functions that run while the program is compiled; until then a body is an error:
-  "an annotation with a body ... is not supported yet".
+- A declaration ends with `;`, or has a body after the places: `compile void
+  annotate(ref Meta m) { ... }`, and other `compile` functions that help it, which
+  the compiler runs where the annotation is used (see "What an annotation does:
+  `annotate`" below). Every function in the body is `compile`.
 
 ### Using
 
@@ -1880,8 +1881,79 @@ extend Config with Keys auto;   // "config-v1 listen-port retries"
 - `type` stands for the type in these two forms only; `has` is a keyword, and asks
   only of the field of a loop over the fields or of `type`. The annotation is named
   as in the file of the interface, which imports the module that declares it.
-- Annotations that check what they are written on, and that add code, are declared
-  with an `annotate` function in their body. That comes later.
+- An annotation with an `annotate` (below) is read in the same way.
+
+### What an annotation does: `annotate`
+
+```
+import std::meta;
+import std::text;
+
+public annotation json(str name = "", bool skip = false) on type, field {
+    compile void annotate(ref Meta m) {
+        if (ref m).is_field() && starts_with(ref m.field.type_name, "ptr") {
+            (ref m).error("a pointer cannot be written as JSON");
+        }
+    }
+}
+
+type Handle {
+    @json ptr<int> raw;     // error: `@json`: a pointer cannot be written as JSON
+}
+```
+
+- `compile void annotate(ref Meta m)` in the body of an annotation is run by the
+  compiler once for every use of the annotation, after the program is checked, with
+  `m` describing the place the annotation is written on. Its file imports
+  `std::meta`, which declares `Meta` and what it holds. It is `compile` code (see
+  "Compile-time functions"): it does not use `unsafe` or reach outside the compiler,
+  and a run has the same limits. What stops a run is an error at the annotation:
+  "running `@stops` on `a`, `annotate` of `@stops` stopped: index out of range".
+- The other functions of the body are `compile` too, and are called by their names
+  from the functions of the body. Messages name them as the program does: "`helper`
+  of `@sneaky` is a `compile` function and may not use `unsafe`".
+- A body without `annotate`, or an `annotate` of another shape, is an error: "the body
+  of `@empty` has no `annotate`: ...", "`annotate` of `@shaped` is declared `compile
+  void annotate(ref Meta m)`: ...".
+- In the functions of the body, `Meta` is `Meta<V>` of `std::meta` for that
+  annotation: `m.values` holds the values the use gives the parameters, or their
+  defaults, a field each, with the parameter's name and type: `m.values.skip` is a
+  `bool`, `m.values.name` a `str`.
+- `m` is read only. `(ref m).is_variable()`, `is_field()`, `is_type()` and
+  `is_function()` say what the annotation is on; `m.name` is its name and `m.line` the
+  line the annotation is written on. Of the four parts `m.variable`, `m.field`,
+  `m.type` and `m.function`, those that do not describe the place are empty: no name,
+  nothing in their lists.
+- `m.variable` (a `Variable`): `name`, `type_name` (as written), `mutable`, `changes`
+  and `reads`, each a `List<Use>`. A change is the declaration with a value, `=`,
+  `+=` and the like on the variable or a part of it (`x.count = 1`, `x[0] = 2`), and
+  handing it on with `borrow` or `move`, also where a `mode` block gives it the mode;
+  every other use is a read. They are the uses in the order they are written, after
+  the declaration and where no other variable of the name hides it: in the function
+  for a variable of a function, in every function of the program for a module-level
+  one.
+- A `Use`: `kind` (a `UseKind`: `Set`, `Assign`, `Borrow`, `Move`, `Read`, or `Return`
+  for a `return`), `line` and `column`.
+- `m.field` (a `Field`): `name`, `type_name`, and `annotations`, what it carries, each
+  an `Annotation` with its `name`, its `parameters` and their `values` written as in
+  the program (`"port"`, `3`, `true`). `(ref field).carries("json")` asks for one. On
+  a field, `m.type` is the type it belongs to.
+- `m.type` (a `TypeDescription`): `name`, `is_enum`, `fields` (a `List<Field>`, empty
+  for an enum), `methods` (the methods of the program's `extend` blocks for it, each a
+  `Function`) and `annotations`. On a method, `m.type` is the type the method is for,
+  if the program declares it.
+- `m.function` (a `Function`): `name`, `parameters` (each a `Parameter` with `name`,
+  `type_name` and `passing`, a `Passing`; `self` is not among them), `result` (its type
+  as written, `void` if there is none) and `returns`, a `Use` for each `return` of its
+  body, not those of a closure in it.
+- `(ref m).error(text)` and `(ref m).warning(text)` say something at the annotation;
+  `(ref use).error(text)` and `(ref use).warning(text)` at a use. The message names the
+  annotation: "`@json`: a pointer cannot be written as JSON". An error stops the
+  program from being built; `hklc check` and the language server show both.
+- The functions of `std::meta` work only while the compiler runs `annotate`: run in a
+  program, or for the value of a constant, they stop it.
+- `type` and `function` are words of their own, but name a field: `m.type`,
+  `m.function`, also in a type of a program.
 
 ## Values of an interface
 

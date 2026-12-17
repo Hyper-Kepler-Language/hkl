@@ -1,0 +1,1630 @@
+// What annotations do besides being data: the `annotate` function in the body of an
+// annotation, which the compiler runs once for every use of the annotation.
+//
+//   public annotation watch on variable {
+//       compile void annotate(ref Meta m) {
+//           for (Use use in ref m.variable.changes) {
+//               (ref use).after(code { show(ref $(m.variable)); });
+//           }
+//       }
+//   }
+//
+// How it is done:
+//
+// - A copy of the program is made in which the functions of every annotation's body
+//   are functions of their own (`watch.annotate`), and `Meta` in them is `Meta<@watch>`:
+//   `@watch` is a type made for the annotation, with a field for each parameter. The
+//   copy is checked like any program (names, constants, types, borrows), and what
+//   `compile` code may not do is checked in it.
+// - Every use of an annotation with a body is then run, in the order they are written,
+//   by the interpreter of `interpret.hkl`, on the checked copy. `annotate` gets a
+//   `Meta` made of the place it is written on: the variable and where it is changed
+//   and read, the field, the type and its fields and methods, the function and its
+//   `return`s. These are values of `std::meta` that carry a number: the compiler knows
+//   what each number stands for. What `annotate` asks for (`error`, `after`, `hide`,
+//   ...) is written down by the interpreter.
+// - When every use has run, the messages are said. If there is no error, what was
+//   asked for is done to the program itself, which has not been checked yet: pieces of
+//   code are read from their tokens (`code { ... }` with every `$(value)` put in),
+//   placed past the end of every file so that nothing else is where they are, and put
+//   in. `Module.added` lists them, so that a message about one is shown where it was
+//   put: "in what `@watch` adds after line 12: ...". The program is then checked as
+//   if it had been written that way.
+// - Annotations do not see what other annotations add: each `annotate` sees the
+//   program as written.
+
+import std::list;
+import std::map;
+import std::string;
+import ast;
+import borrowck;
+import expand;
+import interpret;
+import load;
+import parser;
+import resolve;
+import token;
+import typeck;
+import types;
+import walk;
+
+// What running the annotations gave.
+public type Annotated {
+    public List<Diag> diags;
+    // What the annotations changed, as text, for the key of the cache of checked
+    // units; empty if they changed nothing.
+    public String outline;
+    // Whether they changed the program.
+    public bool changed;
+}
+
+private Annotated nothing_annotated(move List<Diag> diags) {
+    return new Annotated(move diags, new String(""), false);
+}
+
+// Whether some annotation of the program has a body: then `apply_annotations` has
+// something to do.
+public bool has_bodies(ref Module module) {
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Annotation decl => {
+                if (ref decl.methods).len() > 0 {
+                    return true;
+                }
+            }
+            default => {}
+        }
+    }
+    return false;
+}
+
+// The annotations of a loaded program, run on it.
+public Annotated annotations_of_loaded(borrow Loaded loaded) {
+    if !has_bodies(ref loaded.module) {
+        return nothing_annotated(new List<Diag>());
+    }
+    mut List<String> texts = new List<String>();
+    for (int i in 0..(ref loaded.files).len()) {
+        (borrow texts).push(new String(ref loaded.files[i].text));
+    }
+    return apply_annotations(borrow loaded.module, ref texts);
+}
+
+// Runs the `annotate` of every use of an annotation that has one, and does to
+// `module` what they ask for. `texts` holds the text of every file of the program, in
+// the order of `module.file_starts`.
+public Annotated apply_annotations(borrow Module module, ref List<String> texts) {
+    if !has_bodies(ref module) {
+        return nothing_annotated(new List<Diag>());
+    }
+    // The code runs as a task with a stack of its own, as that of constants does.
+    return wait invoke annotate_on_own_stack(borrow module, ref texts);
+}
+
+private routine<none><1048576> Annotated annotate_on_own_stack(borrow Module module, ref List<String> texts) {
+    return annotate_now(borrow module, ref texts);
+}
+
+// ----- places in the files -----
+
+// Where a position is: the file, the line and the column, from 1.
+private type Where {
+    int file;
+    int line;
+    int column;
+}
+
+private Where where_of(ref Module module, ref List<String> texts, copy int position) {
+    int file = file_of(ref module, copy position);
+    if file >= (ref texts).len() || file >= (ref module.file_starts).len() {
+        return new Where(copy file, 0, 0);
+    }
+    int offset = position - module.file_starts[file];
+    ref String text = ref texts[file];
+    if offset < 0 || offset > (ref text).len() {
+        return new Where(copy file, 0, 0);
+    }
+    mut int line = 1;
+    mut int line_start = 0;
+    for (int i in 0..offset) {
+        if (ref text).as_str().byte(copy i) == '\n' {
+            line += 1;
+            line_start = i + 1;
+        }
+    }
+    return new Where(copy file, copy line, offset - line_start + 1);
+}
+
+private int line_of(ref Module module, ref List<String> texts, copy int position) {
+    return where_of(ref module, ref texts, copy position).line;
+}
+
+// The text of the program at a span, or an empty text where there is none.
+private String text_at(ref Module module, ref List<String> texts, copy Span span) {
+    int file = file_of(ref module, copy span.start);
+    if file >= (ref texts).len() || file >= (ref module.file_starts).len() {
+        return new String("");
+    }
+    int start = span.start - module.file_starts[file];
+    int end = span.end - module.file_starts[file];
+    ref String text = ref texts[file];
+    if start < 0 || end < start || end > (ref text).len() {
+        return new String("");
+    }
+    return new String(text[start..end]);
+}
+
+// A type as the program writes it.
+private String type_written(ref Module module, ref List<String> texts, ref Type ty) {
+    String found = text_at(ref module, ref texts, copy ty.span);
+    if (ref found).len() > 0 {
+        return found;
+    }
+    return switch by ty.kind {
+        TypeKind::Primitive prim => new String(prim_word(copy prim)),
+        TypeKind::Path path => shown_name(ref path.segments[(ref path.segments).len() - 1]),
+        default => new String("?"),
+    };
+}
+
+// ----- the copy that is checked and run -----
+
+// What is known of an annotation with a body.
+private type Declared {
+    // Its name inside the compiler, and as the program writes it.
+    String name;
+    String shown;
+    // The item of its `annotate` in the copy, -1 if it has none.
+    int annotate;
+    // The item of the annotation in the program.
+    int item;
+}
+
+// Puts `Meta` in a type of a function of the body of an annotation as `Meta<@name>`.
+private void meta_of(borrow Type ty, ref str values) {
+    switch by borrow ty.kind {
+        TypeKind::Path path => {
+            int count = (ref path.segments).len();
+            if count > 0 && shown_name(ref path.segments[count - 1]) == "Meta" && (ref path.generics).len() == 0 {
+                mut List<String> segments = new List<String>();
+                (borrow segments).push(new String(ref values));
+                (borrow path.generics).push(new Type(TypeKind::Path(new TypePath(move segments, new List<Type>(), false)), copy ty.span));
+                return;
+            }
+            for (int i in 0..(ref path.generics).len()) {
+                meta_of(borrow path.generics[i], ref values);
+            }
+        }
+        TypeKind::Ref (lifetime, inner) => { meta_of(borrow inner, ref values); }
+        TypeKind::Borrow (lifetime, inner) => { meta_of(borrow inner, ref values); }
+        TypeKind::Failable inner => { meta_of(borrow inner, ref values); }
+        default => {}
+    }
+}
+
+// Calls of the other functions of the body of an annotation, by their names there,
+// become calls of the functions they are in the copy: `helper` is `watch.helper`.
+private type BodyNamer {
+    List<String> names;
+    String prefix;
+}
+
+extend BodyNamer with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by borrow expr.kind {
+            ExprKind::Path segments => {
+                if (ref segments).len() == 1 && (ref self.names).contains(ref segments[0].name) {
+                    String prefix = new String(ref self.prefix);
+                    String name = new String(ref segments[0].name);
+                    segments[0].name = format "{prefix}.{name}";
+                }
+            }
+            default => {}
+        }
+        return false;
+    }
+}
+
+// The copy of the program in which the functions of every annotation's body are
+// functions of their own.
+private Module trial_of(ref Module module, borrow List<Declared> declared, borrow List<Diag> diags) {
+    mut List<Item> copied = new List<Item>();
+    for (int i in 0..(ref module.items).len()) {
+        (borrow copied).push(deep module.items[i]);
+    }
+    mut Module trial = module_like(ref module, move copied, new List<Written>());
+    int count = (ref trial.items).len();
+    for (int i in 0..count) {
+        mut List<FnDecl> methods = new List<FnDecl>();
+        mut List<AnnotationParam> params = new List<AnnotationParam>();
+        mut String name = new String("");
+        Span item_span = copy trial.items[i].span;
+        switch by borrow trial.items[i].kind {
+            ItemKind::Annotation decl => {
+                methods = replace(borrow decl.methods, new List<FnDecl>());
+                params = deep decl.params;
+                name = new String(ref decl.name);
+            }
+            default => {}
+        }
+        if (ref methods).len() == 0 {
+            continue;
+        }
+        String shown = shown_name(ref name);
+        // The values of a use: a field for every parameter.
+        String values = format "Values@{name}";
+        mut List<Field> fields = new List<Field>();
+        for (int k in 0..(ref params).len()) {
+            (borrow fields).push(new Field(Visibility::Public, deep params[k].ty, new String(ref params[k].name), copy params[k].span, new List<Annotation>()));
+        }
+        (borrow trial.items).push(new Item(Visibility::Private, ItemKind::Type(new TypeDecl(new String(ref values), new List<GenericParam>(), move fields, 0, 0, new List<Annotation>())), copy item_span));
+        mut List<String> names = new List<String>();
+        for (int k in 0..(ref methods).len()) {
+            (borrow names).push(new String(ref methods[k].name));
+        }
+        mut int annotate = -1;
+        for (int k in 0..(ref methods).len()) {
+            mut FnDecl lifted = deep methods[k];
+            String own = new String(ref lifted.name);
+            lifted.name = format "{name}.{own}";
+            lifted.visibility = Visibility::Private;
+            for (int a in 0..(ref lifted.params).len()) {
+                switch by borrow lifted.params[a].kind {
+                    ParamKind::Named (ty, param) => { meta_of(borrow ty, ref values); }
+                    default => {}
+                }
+            }
+            meta_of(borrow lifted.ret.ty, ref values);
+            mut BodyNamer namer = new BodyNamer(deep names, new String(ref name));
+            switch by borrow lifted.body {
+                some body => { walk_block(borrow namer, borrow body); }
+                none => {}
+            }
+            if own == "annotate" {
+                if !is_annotate_shape(ref methods[k]) {
+                    (borrow diags).push(problem(ref format "`annotate` of `@{shown}` is declared `compile void annotate(ref Meta m)`: the compiler hands it the place the annotation is written on", copy methods[k].span));
+                }
+                annotate = (ref trial.items).len();
+            }
+            Span span = copy lifted.span;
+            (borrow trial.items).push(new Item(Visibility::Private, ItemKind::Fn(move lifted), copy span));
+        }
+        if annotate < 0 {
+            (borrow diags).push(problem(ref format "the body of `@{shown}` has no `annotate`: it is the function the compiler runs where the annotation is used, `compile void annotate(ref Meta m) {{ ... }}`", copy item_span));
+        }
+        (borrow declared).push(new Declared(move name, move shown, copy annotate, copy i));
+    }
+    return trial;
+}
+
+// Whether a function is `void annotate(ref Meta m)`.
+private bool is_annotate_shape(ref FnDecl decl) {
+    if (ref decl.params).len() != 1 || decl.params[0].passing != Mode::Ref || (ref decl.generics).len() > 0 {
+        return false;
+    }
+    bool gives_nothing = switch by decl.ret.ty.kind {
+        TypeKind::Primitive prim => prim == Prim::Void,
+        default => false,
+    };
+    if !gives_nothing {
+        return false;
+    }
+    return switch by decl.params[0].kind {
+        ParamKind::Named (ty, name) => is_meta_path(ref ty),
+        default => false,
+    };
+}
+
+private bool is_meta_path(ref Type ty) {
+    return switch by ty.kind {
+        TypeKind::Path path => (ref path.segments).len() > 0 && shown_name(ref path.segments[(ref path.segments).len() - 1]) == "Meta" && (ref path.generics).len() == 0,
+        default => false,
+    };
+}
+
+// Whether a message is about the body of an annotation.
+private bool in_annotation_body(ref Module module, ref Diag diag) {
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Annotation decl => {
+                if (ref decl.methods).len() > 0 && diag.span.start >= module.items[i].span.start && diag.span.start < module.items[i].span.end {
+                    return true;
+                }
+            }
+            default => {}
+        }
+    }
+    return false;
+}
+
+// The errors of the copy, and its warnings about the bodies of annotations: the others
+// are said when the program itself is checked.
+private List<Diag> trial_messages(ref Module module, ref Module trial, move List<Diag> found) {
+    mut List<Diag> all = move found;
+    relocate(ref trial, borrow all);
+    mut List<Diag> out = new List<Diag>();
+    for (int i in 0..(ref all).len()) {
+        if !all[i].is_warning || in_annotation_body(ref module, ref all[i]) {
+            (borrow out).push(new Diag(new String(ref all[i].message), copy all[i].span, copy all[i].is_warning, copy all[i].is_info));
+        }
+    }
+    return out;
+}
+
+// ----- where annotations are used -----
+
+// One use of an annotation that has a body, and what it is written on.
+private type Site {
+    // The annotation, in the list of those with a body.
+    int declared;
+    // Where `@name` is written.
+    Span span;
+    // 1 a variable, 2 a field, 3 a type or an enum, 4 a function or a method.
+    int kind;
+    // The item it is on, or the item of the function a variable is in.
+    int item;
+    // A method's place in its `extend` block, a field's place in its type, the place
+    // of the method a variable is in; -1 for none.
+    int index;
+    // The declaration of a variable in a function; (-1, -1) for a module-level one.
+    Span variable;
+    // The name of the variable inside the compiler, its type and whether it is `mut`.
+    String name;
+    Type ty;
+    bool mutable;
+}
+
+private int declared_at(ref List<Declared> declared, ref str name) {
+    for (int i in 0..(ref declared).len()) {
+        if (ref declared[i].name).equals(ref name) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+private void add_sites(ref List<Declared> declared, ref List<Annotation> annotations, copy int kind, copy int item, copy int index, copy Span variable, ref str name, ref Type ty, copy bool mutable, borrow List<Site> out) {
+    for (int i in 0..(ref annotations).len()) {
+        int at = declared_at(ref declared, ref annotations[i].name);
+        if at >= 0 {
+            (borrow out).push(new Site(copy at, copy annotations[i].span, copy kind, copy item, copy index, copy variable, new String(ref name), deep ty, copy mutable));
+        }
+    }
+}
+
+// The variables with annotations declared in a function.
+private type LetSites {
+    List<Declared> declared;
+    int item;
+    int index;
+    List<Site> found;
+}
+
+private void let_sites(borrow LetSites sites, ref Block block) {
+    for (int i in 0..(ref block.stmts).len()) {
+        switch by block.stmts[i] {
+            Stmt::Let decl => {
+                add_sites(ref sites.declared, ref decl.annotations, 1, copy sites.item, copy sites.index, copy decl.span, ref decl.name, ref decl.ty, copy decl.mutable, borrow sites.found);
+            }
+            default => {}
+        }
+    }
+}
+
+extend LetSites with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by expr.kind {
+            ExprKind::Nested block => { let_sites(borrow self, ref block); }
+            ExprKind::Unsafe block => { let_sites(borrow self, ref block); }
+            ExprKind::ModeBlock (passing, names, block) => { let_sites(borrow self, ref block); }
+            ExprKind::If (cond, then, otherwise) => { let_sites(borrow self, ref then); }
+            ExprKind::While (cond, body) => { let_sites(borrow self, ref body); }
+            ExprKind::For loop => { let_sites(borrow self, ref loop.body); }
+            ExprKind::Closure closure => { let_sites(borrow self, ref closure.body); }
+            default => {}
+        }
+        return false;
+    }
+}
+
+private void function_sites(ref List<Declared> declared, ref FnDecl decl, copy int item, copy int index, borrow List<Site> out) {
+    add_sites(ref declared, ref decl.annotations, 4, copy item, copy index, new Span(-1, -1), ref decl.name, ref decl.ret.ty, false, borrow out);
+    switch by decl.body {
+        some body => {
+            mut LetSites sites = new LetSites(deep declared, copy item, copy index, new List<Site>());
+            let_sites(borrow sites, ref body);
+            mut Block walked = deep body;
+            walk_block(borrow sites, borrow walked);
+            while (ref sites.found).len() > 0 {
+                (borrow out).push((borrow sites.found).remove(0));
+            }
+        }
+        none => {}
+    }
+}
+
+// Every use of an annotation with a body, in the order they are written.
+private List<Site> sites_of(ref Module module, ref List<Declared> declared) {
+    mut List<Site> out = new List<Site>();
+    Span none_span = new Span(-1, -1);
+    Type nothing = new Type(TypeKind::Primitive(Prim::Void), new Span(-1, -1));
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Type decl => {
+                add_sites(ref declared, ref decl.annotations, 3, copy i, -1, copy none_span, ref decl.name, ref nothing, false, borrow out);
+                for (int k in 0..(ref decl.fields).len()) {
+                    add_sites(ref declared, ref decl.fields[k].annotations, 2, copy i, copy k, copy none_span, ref decl.fields[k].name, ref decl.fields[k].ty, false, borrow out);
+                }
+            }
+            ItemKind::Enum decl => { add_sites(ref declared, ref decl.annotations, 3, copy i, -1, copy none_span, ref decl.name, ref nothing, false, borrow out); }
+            ItemKind::Fn decl => { function_sites(ref declared, ref decl, copy i, -1, borrow out); }
+            ItemKind::Global decl => { add_sites(ref declared, ref decl.annotations, 1, copy i, -1, copy none_span, ref decl.name, ref decl.ty, copy decl.mutable, borrow out); }
+            ItemKind::Extend decl => {
+                for (int k in 0..(ref decl.methods).len()) {
+                    function_sites(ref declared, ref decl.methods[k], copy i, copy k, borrow out);
+                }
+            }
+            default => {}
+        }
+    }
+    // In the order they are written.
+    int count = (ref out).len();
+    for (int a in 0..count) {
+        mut int least = copy a;
+        for (int b in a + 1..count) {
+            if out[b].span.start < out[least].span.start {
+                least = copy b;
+            }
+        }
+        if least != a {
+            (borrow out).swap(copy a, copy least);
+        }
+    }
+    return out;
+}
+
+// Every annotation of the checked copy, with the values of its parameters.
+private type ValueReader {
+    List<Annotation> found;
+}
+
+private void read_annotations(borrow ValueReader reader, ref List<Annotation> annotations) {
+    for (int i in 0..(ref annotations).len()) {
+        (borrow reader.found).push(deep annotations[i]);
+    }
+}
+
+private void read_lets(borrow ValueReader reader, ref Block block) {
+    for (int i in 0..(ref block.stmts).len()) {
+        switch by block.stmts[i] {
+            Stmt::Let decl => { read_annotations(borrow reader, ref decl.annotations); }
+            default => {}
+        }
+    }
+}
+
+extend ValueReader with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by expr.kind {
+            ExprKind::Nested block => { read_lets(borrow self, ref block); }
+            ExprKind::Unsafe block => { read_lets(borrow self, ref block); }
+            ExprKind::ModeBlock (passing, names, block) => { read_lets(borrow self, ref block); }
+            ExprKind::If (cond, then, otherwise) => { read_lets(borrow self, ref then); }
+            ExprKind::While (cond, body) => { read_lets(borrow self, ref body); }
+            ExprKind::For loop => { read_lets(borrow self, ref loop.body); }
+            ExprKind::Closure closure => { read_lets(borrow self, ref closure.body); }
+            default => {}
+        }
+        return false;
+    }
+}
+
+private void read_function(borrow ValueReader reader, ref FnDecl decl) {
+    read_annotations(borrow reader, ref decl.annotations);
+    switch by decl.body {
+        some body => {
+            read_lets(borrow reader, ref body);
+            mut Block walked = deep body;
+            walk_block(borrow reader, borrow walked);
+        }
+        none => {}
+    }
+}
+
+private List<Annotation> annotations_of(ref Module trial) {
+    mut ValueReader reader = new ValueReader(new List<Annotation>());
+    for (int i in 0..(ref trial.items).len()) {
+        switch by trial.items[i].kind {
+            ItemKind::Type decl => {
+                read_annotations(borrow reader, ref decl.annotations);
+                for (int k in 0..(ref decl.fields).len()) {
+                    read_annotations(borrow reader, ref decl.fields[k].annotations);
+                }
+            }
+            ItemKind::Enum decl => { read_annotations(borrow reader, ref decl.annotations); }
+            ItemKind::Fn decl => { read_function(borrow reader, ref decl); }
+            ItemKind::Global decl => { read_annotations(borrow reader, ref decl.annotations); }
+            ItemKind::Extend decl => {
+                for (int k in 0..(ref decl.methods).len()) {
+                    read_function(borrow reader, ref decl.methods[k]);
+                }
+            }
+            default => {}
+        }
+    }
+    return replace(borrow reader.found, new List<Annotation>());
+}
+
+// The values of a use, by where `@name` is written.
+private List<AnnotationArg> values_at(ref List<Annotation> all, copy Span span) {
+    for (int i in 0..(ref all).len()) {
+        if all[i].span.start == span.start && all[i].span.end == span.end {
+            return deep all[i].values;
+        }
+    }
+    return new List<AnnotationArg>();
+}
+
+// ----- where a variable is used -----
+
+// One use of a variable, or one `return`: what it does (the variant of `UseKind`),
+// where it is, and the statement that holds it.
+private type FoundUse {
+    int kind;
+    Span at;
+    Span statement;
+}
+
+// Goes through code in the order it is written, and finds where the variable `name`
+// is used: after its declaration `target` (everywhere for a module-level one), where
+// no other variable of that name hides it.
+private type Finder {
+    String name;
+    Span target;
+    bool global;
+    // The depth of the block the variable is declared in, -1 before its declaration.
+    int active_depth;
+    // The depths of the blocks in which another variable of the name hides it.
+    List<int> shadows;
+    int depth;
+    Span statement;
+    // The `mode` blocks around: their mode, and the names they cover (all if `every`).
+    List<Mode> modes;
+    List<bool> every;
+    List<List<String>> covered;
+    // Whether `return`s are found instead of the variable, and how many closures are
+    // around: a `return` in a closure leaves the closure.
+    bool returns;
+    int closures;
+    List<FoundUse> found;
+}
+
+private Finder finder(ref str name, copy Span target, copy bool global, copy bool returns) {
+    return new Finder(new String(ref name), copy target, copy global, -1, new List<int>(), 0, new Span(-1, -1), new List<Mode>(), new List<bool>(), new List<List<String>>(), copy returns, 0, new List<FoundUse>());
+}
+
+private bool finding(ref Finder f) {
+    return !f.returns && (f.global || f.active_depth >= 0) && (ref f.shadows).len() == 0;
+}
+
+// 0 Set, 1 Assign, 2 Borrow, 3 Move, 4 Read, 5 Return: the variants of `UseKind`.
+private void found(borrow Finder f, copy int kind, copy Span at) {
+    (borrow f.found).push(new FoundUse(copy kind, copy at, copy f.statement));
+}
+
+private bool names_it(ref Finder f, ref Expr expr) {
+    return switch by expr.kind {
+        ExprKind::Path segments => (ref segments).len() == 1 && (ref segments[0].name).equals(ref f.name),
+        default => false,
+    };
+}
+
+// Whether an expression is the variable or a part of it.
+private bool rooted(ref Finder f, ref Expr expr) {
+    return switch by expr.kind {
+        ExprKind::Path segments => names_it(ref f, ref expr),
+        ExprKind::Field (inner, name) => rooted(ref f, ref inner),
+        ExprKind::TupleField (inner, index) => rooted(ref f, ref inner),
+        ExprKind::Index (inner, index) => rooted(ref f, ref inner),
+        ExprKind::Unary (op, inner) => op == UnOp::Deref && rooted(ref f, ref inner),
+        default => false,
+    };
+}
+
+// The expressions inside a place that are not the place: the indexes.
+private void find_in_place(borrow Finder f, ref Expr expr) {
+    switch by expr.kind {
+        ExprKind::Field (inner, name) => { find_in_place(borrow f, ref inner); }
+        ExprKind::TupleField (inner, index) => { find_in_place(borrow f, ref inner); }
+        ExprKind::Index (inner, index) => {
+            find_in_place(borrow f, ref inner);
+            find_expr(borrow f, ref index);
+        }
+        ExprKind::Unary (op, inner) => { find_in_place(borrow f, ref inner); }
+        default => {}
+    }
+}
+
+// The kind of a use of the variable without a mode: what a `mode` block around gives it.
+private int bare_use(ref Finder f) {
+    mut int at = (ref f.modes).len() - 1;
+    while at >= 0 {
+        if f.every[at] || (ref f.covered[at]).contains(ref f.name) {
+            return switch by f.modes[at] {
+                Mode::Borrow => 2,
+                Mode::Move => 3,
+                default => 4,
+            };
+        }
+        at -= 1;
+    }
+    return 4;
+}
+
+private bool pattern_binds(ref Pattern pattern, ref str name) {
+    switch by pattern.kind {
+        PatternKind::Binding bound => { return (ref bound).equals(ref name); }
+        PatternKind::Variant (path, parts) => {
+            for (int i in 0..(ref parts).len()) {
+                if pattern_binds(ref parts[i], ref name) {
+                    return true;
+                }
+            }
+        }
+        PatternKind::Case (outcome, held) => {
+            switch by held {
+                some inner => { return pattern_binds(ref inner, ref name); }
+                none => {}
+            }
+        }
+        PatternKind::Tuple parts => {
+            for (int i in 0..(ref parts).len()) {
+                if pattern_binds(ref parts[i], ref name) {
+                    return true;
+                }
+            }
+        }
+        default => {}
+    }
+    return false;
+}
+
+private void find_block(borrow Finder f, ref Block block) {
+    f.depth += 1;
+    int depth = copy f.depth;
+    Span outer = copy f.statement;
+    for (int i in 0..(ref block.stmts).len()) {
+        switch by block.stmts[i] {
+            Stmt::Let decl => {
+                f.statement = copy decl.span;
+                bool has_init = switch by decl.init {
+                    some init => true,
+                    none => false,
+                };
+                switch by decl.init {
+                    some init => { find_expr(borrow f, ref init); }
+                    none => {}
+                }
+                if decl.span.start == f.target.start && decl.span.end == f.target.end {
+                    f.active_depth = copy depth;
+                    if has_init && finding(ref f) {
+                        found(borrow f, 0, copy decl.span);
+                    }
+                } else if (ref decl.name).equals(ref f.name) && (ref f.name).len() > 0 {
+                    (borrow f.shadows).push(copy depth);
+                }
+            }
+            Stmt::Run value => {
+                f.statement = copy value.span;
+                find_expr(borrow f, ref value);
+            }
+        }
+    }
+    while (ref f.shadows).len() > 0 && f.shadows[(ref f.shadows).len() - 1] == depth {
+        (borrow f.shadows).pop();
+    }
+    if f.active_depth == depth {
+        f.active_depth = -1;
+    }
+    f.statement = copy outer;
+    f.depth -= 1;
+}
+
+private void find_all(borrow Finder f, ref List<Expr> items) {
+    for (int i in 0..(ref items).len()) {
+        find_expr(borrow f, ref items[i]);
+    }
+}
+
+private void find_expr(borrow Finder f, ref Expr expr) {
+    Span span = copy expr.span;
+    switch by expr.kind {
+        ExprKind::Path segments => {
+            if finding(ref f) && names_it(ref f, ref expr) {
+                found(borrow f, bare_use(ref f), copy span);
+            }
+        }
+        ExprKind::Passed (passing, inner) => {
+            if finding(ref f) && rooted(ref f, ref inner) {
+                int kind = switch by passing {
+                    Mode::Borrow => 2,
+                    Mode::Move => 3,
+                    default => 4,
+                };
+                found(borrow f, copy kind, copy span);
+                find_in_place(borrow f, ref inner);
+            } else {
+                find_expr(borrow f, ref inner);
+            }
+        }
+        ExprKind::Assign (op, left, right) => {
+            if finding(ref f) && rooted(ref f, ref left) {
+                found(borrow f, 1, copy span);
+                find_in_place(borrow f, ref left);
+            } else {
+                find_expr(borrow f, ref left);
+            }
+            find_expr(borrow f, ref right);
+        }
+        ExprKind::New (ty, args) => { find_all(borrow f, ref args); }
+        ExprKind::Init (ty, fields) => {
+            for (int i in 0..(ref fields).len()) {
+                find_expr(borrow f, ref fields[i].value);
+            }
+        }
+        ExprKind::Call (callee, args) => {
+            find_expr(borrow f, ref callee);
+            find_all(borrow f, ref args);
+        }
+        ExprKind::MethodCall (receiver, name, generics, args) => {
+            find_expr(borrow f, ref receiver);
+            find_all(borrow f, ref args);
+        }
+        ExprKind::Field (inner, name) => { find_expr(borrow f, ref inner); }
+        ExprKind::TupleField (inner, index) => { find_expr(borrow f, ref inner); }
+        ExprKind::Index (inner, index) => {
+            find_expr(borrow f, ref inner);
+            find_expr(borrow f, ref index);
+        }
+        ExprKind::Try inner => { find_expr(borrow f, ref inner); }
+        ExprKind::Cast (inner, ty) => { find_expr(borrow f, ref inner); }
+        ExprKind::Heap inner => { find_expr(borrow f, ref inner); }
+        ExprKind::Unary (op, inner) => { find_expr(borrow f, ref inner); }
+        ExprKind::Binary (op, left, right) => {
+            find_expr(borrow f, ref left);
+            find_expr(borrow f, ref right);
+        }
+        ExprKind::Range (from, to) => {
+            find_expr(borrow f, ref from);
+            find_expr(borrow f, ref to);
+        }
+        ExprKind::Tuple items => { find_all(borrow f, ref items); }
+        ExprKind::Array items => { find_all(borrow f, ref items); }
+        ExprKind::Repeat (value, count) => {
+            find_expr(borrow f, ref value);
+            find_expr(borrow f, ref count);
+        }
+        ExprKind::Nested block => { find_block(borrow f, ref block); }
+        ExprKind::Unsafe block => { find_block(borrow f, ref block); }
+        ExprKind::ModeBlock (passing, names, block) => {
+            (borrow f.modes).push(copy passing);
+            switch by names {
+                some listed => {
+                    (borrow f.every).push(false);
+                    (borrow f.covered).push(deep listed);
+                }
+                none => {
+                    (borrow f.every).push(true);
+                    (borrow f.covered).push(new List<String>());
+                }
+            }
+            find_block(borrow f, ref block);
+            (borrow f.modes).pop();
+            (borrow f.every).pop();
+            (borrow f.covered).pop();
+        }
+        ExprKind::If (cond, then, otherwise) => {
+            find_expr(borrow f, ref cond);
+            find_block(borrow f, ref then);
+            switch by otherwise {
+                some other => { find_expr(borrow f, ref other); }
+                none => {}
+            }
+        }
+        ExprKind::While (cond, body) => {
+            find_expr(borrow f, ref cond);
+            find_block(borrow f, ref body);
+        }
+        ExprKind::For loop => {
+            find_expr(borrow f, ref loop.iter);
+            bool hides = (ref loop.name).equals(ref f.name);
+            if hides {
+                (borrow f.shadows).push(f.depth + 1);
+            }
+            find_block(borrow f, ref loop.body);
+            if hides && (ref f.shadows).len() > 0 && f.shadows[(ref f.shadows).len() - 1] == f.depth + 1 {
+                (borrow f.shadows).pop();
+            }
+        }
+        ExprKind::Switch (subject, arms) => {
+            find_expr(borrow f, ref subject);
+            for (int i in 0..(ref arms).len()) {
+                if !pattern_binds(ref arms[i].pattern, ref f.name) {
+                    find_expr(borrow f, ref arms[i].body);
+                }
+            }
+        }
+        ExprKind::Return (asks, value) => {
+            switch by value {
+                some given => { find_expr(borrow f, ref given); }
+                none => {}
+            }
+            if f.returns && f.closures == 0 {
+                (borrow f.found).push(new FoundUse(5, copy span, copy f.statement));
+            }
+        }
+        ExprKind::Closure closure => {
+            find_all(borrow f, ref closure.captures);
+            mut bool hides = false;
+            for (int i in 0..(ref closure.params).len()) {
+                switch by closure.params[i].kind {
+                    ParamKind::Named (ty, name) => {
+                        if (ref name).equals(ref f.name) {
+                            hides = true;
+                        }
+                    }
+                    default => {}
+                }
+            }
+            if !hides {
+                f.closures += 1;
+                find_block(borrow f, ref closure.body);
+                f.closures -= 1;
+            }
+        }
+        ExprKind::Invoke (call, tasks, lives) => {
+            find_all(borrow f, ref lives);
+            find_expr(borrow f, ref call);
+            switch by tasks {
+                some tasks_of => { find_expr(borrow f, ref tasks_of); }
+                none => {}
+            }
+        }
+        ExprKind::Wait inner => { find_expr(borrow f, ref inner); }
+        ExprKind::Format parts => {
+            for (int i in 0..(ref parts).len()) {
+                switch by parts[i] {
+                    FormatPart::Value value => { find_expr(borrow f, ref value); }
+                    FormatPart::Formed (value, form) => { find_expr(borrow f, ref value); }
+                    default => {}
+                }
+            }
+        }
+        default => {}
+    }
+}
+
+// Whether a function has a parameter named `name`.
+private bool has_param(ref FnDecl decl, ref str name) {
+    for (int i in 0..(ref decl.params).len()) {
+        switch by decl.params[i].kind {
+            ParamKind::Named (ty, param) => {
+                if (ref param).equals(ref name) {
+                    return true;
+                }
+            }
+            default => {}
+        }
+    }
+    return false;
+}
+
+private void find_in_function(borrow Finder f, ref FnDecl decl) {
+    if f.global && has_param(ref decl, ref f.name) {
+        return;
+    }
+    switch by decl.body {
+        some body => { find_block(borrow f, ref body); }
+        none => {}
+    }
+}
+
+// Where a variable is used: in its function, or in every function for one declared
+// at the module level. The functions of an annotation's body are not looked at.
+private List<FoundUse> uses_of(ref Module module, ref Site site) {
+    bool global = site.variable.start < 0;
+    mut Finder f = finder(ref site.name, copy site.variable, copy global, false);
+    if !global {
+        find_in_function(borrow f, ref function_at(ref module, copy site.item, if site.index < 0 { 0; } else { copy site.index; }));
+        return replace(borrow f.found, new List<FoundUse>());
+    }
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Fn decl => { find_in_function(borrow f, ref decl); }
+            ItemKind::Extend decl => {
+                for (int k in 0..(ref decl.methods).len()) {
+                    find_in_function(borrow f, ref decl.methods[k]);
+                }
+            }
+            default => {}
+        }
+    }
+    return replace(borrow f.found, new List<FoundUse>());
+}
+
+// The `return`s of a function.
+private List<FoundUse> returns_of(ref FnDecl decl) {
+    mut Finder f = finder("", new Span(-1, -1), true, true);
+    find_in_function(borrow f, ref decl);
+    return replace(borrow f.found, new List<FoundUse>());
+}
+
+// ----- the values `annotate` gets -----
+
+// A thing of `std::meta` that a value carries the number of: what it stands for.
+private type Target {
+    // 1 the place of a use (`m`), 2 a use of a variable or a `return`, 3 a function,
+    // 4 a type, 5 a field, 6 a variable.
+    int kind;
+    // The use of the annotation it was made for.
+    int site;
+    // Where messages about it are shown.
+    Span at;
+    // For a use: the statement that holds it.
+    Span statement;
+    // The item, and the place of a method in its `extend` block (-1 for a function of
+    // its own) or of a field in its type.
+    int item;
+    int index;
+}
+
+// What the values are made of: the program as written, the checked copy, and the
+// things of `std::meta` made so far.
+private type Maker {
+    List<Target> targets;
+    // Every annotation of the checked copy, with its values.
+    List<Annotation> values;
+}
+
+private int new_target(borrow Maker k, borrow Machine m, copy int kind, copy int site, copy Span at, copy Span statement, copy int item, copy int index, ref str name) {
+    int id = (ref k.targets).len();
+    (borrow k.targets).push(new Target(copy kind, copy site, copy at, copy statement, copy item, copy index));
+    (borrow m.meta_names).push(new String(ref name));
+    return id;
+}
+
+// A value of a type of `std::meta`, field by field.
+private type Fields {
+    List<String> names;
+    List<Value> values;
+}
+
+private Fields fields() {
+    return new Fields(new List<String>(), new List<Value>());
+}
+
+private void put(borrow Fields f, ref str name, move Value value) {
+    (borrow f.names).push(new String(ref name));
+    (borrow f.values).push(move value);
+}
+
+private Value record_of(ref Program p, ref str shown, move Fields given) {
+    String type_name = meta_type_name(ref p.module, ref shown);
+    int item = index_in(ref p.structs, ref type_name);
+    mut Fields f = move given;
+    mut List<Value> out = new List<Value>();
+    if item >= 0 {
+        ref TypeDecl decl = ref struct_at(ref p.module, copy item);
+        for (int i in 0..(ref decl.fields).len()) {
+            mut bool put_in = false;
+            for (int k in 0..(ref f.names).len()) {
+                if !put_in && (ref f.names[k]).equals(ref decl.fields[i].name) {
+                    (borrow out).push(replace(borrow f.values[k], Value::Empty));
+                    put_in = true;
+                }
+            }
+            if !put_in {
+                (borrow out).push(Value::Empty);
+            }
+        }
+    }
+    return Value::Record(move type_name, move out);
+}
+
+private Value text(ref str value) {
+    return Value::Text(new String(ref value));
+}
+
+private Value variant_of(ref Program p, ref str shown, copy int variant) {
+    return Value::Choice(meta_type_name(ref p.module, ref shown), copy variant, new List<Value>());
+}
+
+// A text as a program writes it between quotes.
+private String quoted(ref str value, copy uint8 quote) {
+    mut String out = new String("");
+    (borrow out).push_byte(copy quote);
+    for (int i in 0..(ref value).len()) {
+        uint8 b = (ref value).byte(copy i);
+        if b == '\\' {
+            (borrow out).push_str("\\\\");
+        } else if b == quote {
+            (borrow out).push_byte('\\');
+            (borrow out).push_byte(copy b);
+        } else if b == '\n' {
+            (borrow out).push_str("\\n");
+        } else if b == '\t' {
+            (borrow out).push_str("\\t");
+        } else if b == '\r' {
+            (borrow out).push_str("\\r");
+        } else if b == 0 {
+            (borrow out).push_str("\\0");
+        } else {
+            (borrow out).push_byte(copy b);
+        }
+    }
+    (borrow out).push_byte(copy quote);
+    return out;
+}
+
+// The value of a parameter of a use as a program writes it.
+private String literal_text(ref Expr expr) {
+    switch by expr.kind {
+        ExprKind::Int number => { return format "{number}"; }
+        ExprKind::Float number => { return format "{number}"; }
+        ExprKind::Bool yes => { return new String(if yes { "true"; } else { "false"; }); }
+        ExprKind::Char letter => {
+            mut String one = new String("");
+            (borrow one).push_char(copy letter);
+            return quoted(ref one, '\'');
+        }
+        ExprKind::Str value => { return quoted(ref value, '"'); }
+        ExprKind::Cast (inner, ty) => { return literal_text(ref inner); }
+        ExprKind::Unary (op, inner) => {
+            String inside = literal_text(ref inner);
+            return format "-{inside}";
+        }
+        ExprKind::Path segments => {
+            mut String out = new String("");
+            for (int i in 0..(ref segments).len()) {
+                if i > 0 {
+                    (borrow out).push_str("::");
+                }
+                (borrow out).push_str(ref shown_name(ref segments[i].name));
+            }
+            return out;
+        }
+        default => {}
+    }
+    return new String("");
+}
+
+// The value of a parameter of a use, as the interpreter keeps it.
+private Value literal_value(ref Program p, ref Expr expr, ref Ty ty) {
+    switch by expr.kind {
+        ExprKind::Int number => {
+            switch by ty {
+                Ty::Primitive prim => { return Value::Whole(copy prim, copy number); }
+                default => {}
+            }
+            switch by numbered_prim(ref p, ref ty_name_of(ref ty)) {
+                some prim => { return Value::Whole(copy prim, copy number); }
+                none => {}
+            }
+            return Value::Whole(Prim::Int64, copy number);
+        }
+        ExprKind::Float number => {
+            Prim prim = switch by ty {
+                Ty::Primitive found => copy found,
+                default => Prim::Float64,
+            };
+            return Value::Real(copy prim, copy number);
+        }
+        ExprKind::Bool yes => { return Value::Truth(copy yes); }
+        ExprKind::Char letter => { return Value::Letter(copy letter); }
+        ExprKind::Str value => { return Value::Text(new String(ref value)); }
+        ExprKind::Cast (inner, cast_to) => { return literal_value(ref p, ref inner, ref ty); }
+        ExprKind::Unary (op, inner) => {
+            switch by literal_value(ref p, ref inner, ref ty) {
+                Value::Whole (prim, bits) => { return Value::Whole(copy prim, wrapping_sub(0, copy bits)); }
+                Value::Real (prim, number) => { return Value::Real(copy prim, -number); }
+                default => {}
+            }
+        }
+        ExprKind::Path segments => {
+            if (ref segments).len() == 2 {
+                String owner = new String(ref segments[0].name);
+                int item = index_in(ref p.enums, ref owner);
+                if item >= 0 {
+                    ref EnumDecl decl = ref enum_at(ref p.module, copy item);
+                    for (int v in 0..(ref decl.variants).len()) {
+                        if (ref decl.variants[v].name).equals(ref segments[1].name) {
+                            Prim prim = switch by numbered_prim(ref p, ref owner) {
+                                some found => copy found,
+                                none => Prim::Int32,
+                            };
+                            return Value::Whole(copy prim, variant_number(ref p, ref owner, copy v));
+                        }
+                    }
+                }
+            }
+        }
+        default => {}
+    }
+    return Value::Empty;
+}
+
+private String ty_name_of(ref Ty ty) {
+    return switch by ty {
+        Ty::Named (name, args) => new String(ref name),
+        default => new String(""),
+    };
+}
+
+// What a field or a type carries, as `Annotation`s of `std::meta`.
+private Value annotations_value(ref Program p, ref Maker k, ref List<Annotation> written) {
+    mut List<Value> out = new List<Value>();
+    for (int i in 0..(ref written).len()) {
+        List<AnnotationArg> given = values_at(ref k.values, copy written[i].span);
+        mut List<Value> parameters = new List<Value>();
+        mut List<Value> values = new List<Value>();
+        for (int a in 0..(ref given).len()) {
+            switch by given[a].name {
+                some name => { (borrow parameters).push(text(ref name)); }
+                none => { (borrow parameters).push(text("")); }
+            }
+            (borrow values).push(Value::Text(literal_text(ref given[a].value)));
+        }
+        mut Fields f = fields();
+        put(borrow f, "name", Value::Text(shown_name(ref written[i].name)));
+        put(borrow f, "parameters", Value::Items(move parameters));
+        put(borrow f, "values", Value::Items(move values));
+        (borrow out).push(record_of(ref p, "Annotation", move f));
+    }
+    return Value::Items(move out);
+}
+
+private Value use_value(ref Program p, borrow Maker k, borrow Machine m, ref Module module, ref List<String> texts, copy int site, copy int item, copy int index, ref FoundUse found) {
+    int id = new_target(borrow k, borrow m, 2, copy site, copy found.at, copy found.statement, copy item, copy index, "");
+    Where at = where_of(ref module, ref texts, copy found.at.start);
+    mut Fields f = fields();
+    put(borrow f, "kind", variant_of(ref p, "UseKind", copy found.kind));
+    put(borrow f, "line", int_value(copy at.line));
+    put(borrow f, "column", int_value(copy at.column));
+    put(borrow f, "id", int_value(copy id));
+    return record_of(ref p, "Use", move f);
+}
+
+private Value code_value(ref Program p, borrow Machine m, copy int body, copy Span span) {
+    mut List<Token> tokens = new List<Token>();
+    if body >= 0 {
+        (borrow tokens).push(new Token(Tok::Sign(Punct::LBrace), copy span));
+        (borrow tokens).push(new Token(Tok::Ident(new String("$body")), copy span));
+        (borrow tokens).push(new Token(Tok::Sign(Punct::Semi), copy span));
+        (borrow tokens).push(new Token(Tok::Sign(Punct::RBrace), copy span));
+    }
+    int id = (ref m.fragments).len();
+    (borrow m.fragments).push(new Fragment(move tokens, copy span, copy body));
+    mut Fields f = fields();
+    put(borrow f, "id", int_value(copy id));
+    return record_of(ref p, "Code", move f);
+}
+
+private int passing_variant(copy Mode passing) {
+    return switch by passing {
+        Mode::Copy => 0,
+        Mode::Deep => 1,
+        Mode::Ref => 2,
+        Mode::Borrow => 3,
+        Mode::Move => 4,
+    };
+}
+
+private Value function_value(ref Program p, borrow Maker k, borrow Machine m, ref Module module, ref List<String> texts, copy int site, copy int item, copy int index) {
+    ref FnDecl decl = ref function_at(ref module, copy item, if index < 0 { 0; } else { copy index; });
+    int id = new_target(borrow k, borrow m, 3, copy site, copy decl.span, copy decl.span, copy item, copy index, ref decl.name);
+    mut List<Value> parameters = new List<Value>();
+    for (int i in 0..(ref decl.params).len()) {
+        switch by decl.params[i].kind {
+            ParamKind::Named (ty, name) => {
+                mut Fields one = fields();
+                put(borrow one, "name", text(ref name));
+                put(borrow one, "type_name", Value::Text(type_written(ref module, ref texts, ref ty)));
+                put(borrow one, "passing", variant_of(ref p, "Passing", passing_variant(copy decl.params[i].passing)));
+                (borrow parameters).push(record_of(ref p, "Parameter", move one));
+            }
+            default => {}
+        }
+    }
+    List<FoundUse> found = returns_of(ref decl);
+    mut List<Value> returns = new List<Value>();
+    for (int i in 0..(ref found).len()) {
+        (borrow returns).push(use_value(ref p, borrow k, borrow m, ref module, ref texts, copy site, copy item, copy index, ref found[i]));
+    }
+    Span body_span = switch by decl.body {
+        some body => copy body.span,
+        none => copy decl.span,
+    };
+    mut Fields f = fields();
+    put(borrow f, "name", Value::Text(shown_name(ref decl.name)));
+    put(borrow f, "parameters", Value::Items(move parameters));
+    put(borrow f, "result", Value::Text(type_written(ref module, ref texts, ref decl.ret.ty)));
+    put(borrow f, "returns", Value::Items(move returns));
+    put(borrow f, "body", code_value(ref p, borrow m, copy id, copy body_span));
+    put(borrow f, "id", int_value(copy id));
+    return record_of(ref p, "Function", move f);
+}
+
+private Value field_value(ref Program p, borrow Maker k, borrow Machine m, ref Module module, ref List<String> texts, copy int site, copy int item, copy int index) {
+    mut Fields f = fields();
+    switch by module.items[item].kind {
+        ItemKind::Type decl => {
+            ref Field field = ref decl.fields[index];
+            int id = new_target(borrow k, borrow m, 5, copy site, copy field.span, copy field.span, copy item, copy index, ref field.name);
+            put(borrow f, "name", text(ref field.name));
+            put(borrow f, "type_name", Value::Text(type_written(ref module, ref texts, ref field.ty)));
+            put(borrow f, "annotations", annotations_value(ref p, ref k, ref field.annotations));
+            put(borrow f, "id", int_value(copy id));
+        }
+        default => {}
+    }
+    return record_of(ref p, "Field", move f);
+}
+
+// The name of the type an `extend` block is for, if it is a path.
+private String extended_name(ref ExtendDecl decl) {
+    return switch by decl.target.kind {
+        TypeKind::Path path => new String(ref path.segments[(ref path.segments).len() - 1]),
+        default => new String(""),
+    };
+}
+
+private Value type_value(ref Program p, borrow Maker k, borrow Machine m, ref Module module, ref List<String> texts, copy int site, copy int item) {
+    mut Fields f = fields();
+    mut String name = new String("");
+    mut List<Value> fields_found = new List<Value>();
+    mut bool is_enum = false;
+    mut Value carried = Value::Items(new List<Value>());
+    switch by module.items[item].kind {
+        ItemKind::Type decl => {
+            name = new String(ref decl.name);
+            for (int i in 0..(ref decl.fields).len()) {
+                (borrow fields_found).push(field_value(ref p, borrow k, borrow m, ref module, ref texts, copy site, copy item, copy i));
+            }
+            carried = annotations_value(ref p, ref k, ref decl.annotations);
+        }
+        ItemKind::Enum decl => {
+            name = new String(ref decl.name);
+            is_enum = true;
+            carried = annotations_value(ref p, ref k, ref decl.annotations);
+        }
+        default => {}
+    }
+    int id = new_target(borrow k, borrow m, 4, copy site, copy module.items[item].span, copy module.items[item].span, copy item, -1, ref name);
+    mut List<Value> methods = new List<Value>();
+    for (int i in 0..(ref module.items).len()) {
+        mut int count = 0;
+        switch by module.items[i].kind {
+            ItemKind::Extend decl => {
+                if extended_name(ref decl) == name {
+                    count = (ref decl.methods).len();
+                }
+            }
+            default => {}
+        }
+        for (int a in 0..count) {
+            (borrow methods).push(function_value(ref p, borrow k, borrow m, ref module, ref texts, copy site, copy i, copy a));
+        }
+    }
+    put(borrow f, "name", Value::Text(shown_name(ref name)));
+    put(borrow f, "is_enum", Value::Truth(copy is_enum));
+    put(borrow f, "fields", Value::Items(move fields_found));
+    put(borrow f, "methods", Value::Items(move methods));
+    put(borrow f, "annotations", move carried);
+    put(borrow f, "id", int_value(copy id));
+    return record_of(ref p, "TypeDescription", move f);
+}
+
+private Value variable_value(ref Program p, borrow Maker k, borrow Machine m, ref Module module, ref List<String> texts, copy int site, ref Site s) {
+    int id = new_target(borrow k, borrow m, 6, copy site, copy s.span, copy s.variable, copy s.item, copy s.index, ref s.name);
+    List<FoundUse> found = uses_of(ref module, ref s);
+    mut List<Value> changes = new List<Value>();
+    mut List<Value> reads = new List<Value>();
+    for (int i in 0..(ref found).len()) {
+        Value one = use_value(ref p, borrow k, borrow m, ref module, ref texts, copy site, copy s.item, copy s.index, ref found[i]);
+        if found[i].kind == 4 {
+            (borrow reads).push(move one);
+        } else {
+            (borrow changes).push(move one);
+        }
+    }
+    mut Fields f = fields();
+    put(borrow f, "name", Value::Text(shown_name(ref s.name)));
+    put(borrow f, "type_name", Value::Text(type_written(ref module, ref texts, ref s.ty)));
+    put(borrow f, "mutable", Value::Truth(copy s.mutable));
+    put(borrow f, "changes", Value::Items(move changes));
+    put(borrow f, "reads", Value::Items(move reads));
+    put(borrow f, "id", int_value(copy id));
+    return record_of(ref p, "Variable", move f);
+}
+
+// A thing of `std::meta` that stands for nothing: what the annotation is not on.
+private Value nothing_of(ref Program p, borrow Machine m, ref str shown) {
+    mut Fields f = fields();
+    put(borrow f, "name", text(""));
+    put(borrow f, "type_name", text(""));
+    put(borrow f, "result", text(""));
+    put(borrow f, "mutable", Value::Truth(false));
+    put(borrow f, "is_enum", Value::Truth(false));
+    put(borrow f, "changes", Value::Items(new List<Value>()));
+    put(borrow f, "reads", Value::Items(new List<Value>()));
+    put(borrow f, "fields", Value::Items(new List<Value>()));
+    put(borrow f, "methods", Value::Items(new List<Value>()));
+    put(borrow f, "parameters", Value::Items(new List<Value>()));
+    put(borrow f, "returns", Value::Items(new List<Value>()));
+    put(borrow f, "annotations", Value::Items(new List<Value>()));
+    put(borrow f, "body", code_value(ref p, borrow m, -1, new Span(0, 0)));
+    put(borrow f, "id", int_value(-1));
+    return record_of(ref p, ref shown, move f);
+}
+
+// The item of the type an `extend` block is for, if the program declares it.
+private int type_item(ref Module module, ref str name) {
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Type decl => {
+                if (ref decl.name).equals(ref name) {
+                    return i;
+                }
+            }
+            ItemKind::Enum decl => {
+                if (ref decl.name).equals(ref name) {
+                    return i;
+                }
+            }
+            default => {}
+        }
+    }
+    return -1;
+}
+
+// How a message names what an annotation is on.
+private String site_what(ref Module module, ref Site s) {
+    String shown = shown_name(ref s.name);
+    if s.kind == 2 {
+        String owner = switch by module.items[s.item].kind {
+            ItemKind::Type decl => shown_name(ref decl.name),
+            default => new String(""),
+        };
+        return format "the field `{shown}` of `{owner}`";
+    }
+    return format "`{shown}`";
+}
+
+// The `Meta` for one use: what it is on, and the values of its parameters.
+private Value meta_value(ref Program p, borrow Maker k, borrow Machine m, ref Module module, ref List<String> texts, ref List<Declared> declared, copy int site, ref Site s) {
+    int id = new_target(borrow k, borrow m, 1, copy site, copy s.span, copy s.span, copy s.item, copy s.index, "");
+    // The values of the parameters, a field each of the type made for the annotation.
+    List<AnnotationArg> given = values_at(ref k.values, copy s.span);
+    String values_name = format "Values@{declared[s.declared].name}";
+    int values_item = index_in(ref p.structs, ref values_name);
+    mut List<Value> values = new List<Value>();
+    if values_item >= 0 {
+        ref TypeDecl decl = ref struct_at(ref p.module, copy values_item);
+        for (int i in 0..(ref decl.fields).len()) {
+            Ty ty = type_outside(ref decl.fields[i].ty);
+            mut Value value = zero_of(ref p, ref ty);
+            for (int a in 0..(ref given).len()) {
+                switch by given[a].name {
+                    some name => {
+                        if (ref name).equals(ref decl.fields[i].name) {
+                            value = literal_value(ref p, ref given[a].value, ref ty);
+                        }
+                    }
+                    none => {}
+                }
+            }
+            (borrow values).push(move value);
+        }
+    }
+    mut Fields f = fields();
+    put(borrow f, "values", Value::Record(move values_name, move values));
+    put(borrow f, "name", Value::Text(shown_name(ref s.name)));
+    put(borrow f, "line", int_value(line_of(ref module, ref texts, copy s.span.start)));
+    if s.kind == 1 {
+        put(borrow f, "variable", variable_value(ref p, borrow k, borrow m, ref module, ref texts, copy site, ref s));
+    } else {
+        put(borrow f, "variable", nothing_of(ref p, borrow m, "Variable"));
+    }
+    if s.kind == 2 {
+        put(borrow f, "field", field_value(ref p, borrow k, borrow m, ref module, ref texts, copy site, copy s.item, copy s.index));
+    } else {
+        put(borrow f, "field", nothing_of(ref p, borrow m, "Field"));
+    }
+    // The type: what it is on, the type of a field, the type of a method.
+    mut int of_type = -1;
+    if s.kind == 2 || s.kind == 3 {
+        of_type = copy s.item;
+    } else if s.kind == 4 && s.index >= 0 {
+        switch by module.items[s.item].kind {
+            ItemKind::Extend decl => { of_type = type_item(ref module, ref extended_name(ref decl)); }
+            default => {}
+        }
+    }
+    if of_type >= 0 {
+        put(borrow f, "type", type_value(ref p, borrow k, borrow m, ref module, ref texts, copy site, copy of_type));
+    } else {
+        put(borrow f, "type", nothing_of(ref p, borrow m, "TypeDescription"));
+    }
+    if s.kind == 4 {
+        put(borrow f, "function", function_value(ref p, borrow k, borrow m, ref module, ref texts, copy site, copy s.item, copy s.index));
+    } else {
+        put(borrow f, "function", nothing_of(ref p, borrow m, "Function"));
+    }
+    put(borrow f, "target", int_value(copy s.kind));
+    put(borrow f, "id", int_value(copy id));
+    return record_of(ref p, "Meta", move f);
+}
+
+// ----- running -----
+
+// The checks of the copy: names, constants, types, borrows, and what `compile` code may
+// not do. Its messages, if there is an error.
+private List<Diag> check_trial(ref Module module, borrow Module trial, borrow TypeInfo info) {
+    Resolved resolved = resolve(ref trial);
+    if !only_warnings(ref resolved.diags) {
+        return trial_messages(ref module, ref trial, deep resolved.diags);
+    }
+    List<Diag> expanded = expand(borrow trial);
+    if !only_warnings(ref expanded) {
+        return trial_messages(ref module, ref trial, move expanded);
+    }
+    mut Typed typed = check_types(ref trial, ref resolved.block_modes);
+    if !only_warnings(ref typed.diags) {
+        return trial_messages(ref module, ref trial, replace(borrow typed.diags, new List<Diag>()));
+    }
+    mut List<Diag> found = replace(borrow typed.diags, new List<Diag>());
+    List<Diag> borrows = check_borrows(ref trial, borrow typed.info, ref resolved.block_modes);
+    for (int i in 0..(ref borrows).len()) {
+        (borrow found).push(new Diag(new String(ref borrows[i].message), copy borrows[i].span, copy borrows[i].is_warning, copy borrows[i].is_info));
+    }
+    if only_warnings(ref found) {
+        mut Later later = no_later();
+        compile_problems_into(ref trial, borrow typed.info, borrow later, ref new List<String>(), borrow found);
+    }
+    info = replace(borrow typed.info, empty_info());
+    return trial_messages(ref module, ref trial, move found);
+}
+
+private Annotated annotate_now(borrow Module module, ref List<String> texts) {
+    mut List<Declared> declared = new List<Declared>();
+    mut List<Diag> shape = new List<Diag>();
+    mut Module trial = trial_of(ref module, borrow declared, borrow shape);
+    mut TypeInfo info = empty_info();
+    mut List<Diag> diags = check_trial(ref module, borrow trial, borrow info);
+    while (ref shape).len() > 0 {
+        (borrow diags).push((borrow shape).remove(0));
+    }
+    name_bodies(borrow diags, ref declared);
+    if !only_warnings(ref diags) {
+        sort_messages(borrow diags);
+        return nothing_annotated(move diags);
+    }
+    List<Site> sites = sites_of(ref module, ref declared);
+    if (ref sites).len() == 0 {
+        return nothing_annotated(move diags);
+    }
+    List<Annotation> values = annotations_of(ref trial);
+    mut Program p = program_of(move trial, move info, ref new List<String>());
+    mut Machine m = new Machine(new List<Value>(), new List<Value>(), new List<Frame>(), 0, 0, 0, new Map<String, int>(), new List<Value>(), new List<String>(), new String(""), new Span(0, 0), true, new List<Fragment>(), new List<Request>(), new List<String>());
+    mut Maker k = new Maker(new List<Target>(), move values);
+    for (int i in 0..(ref sites).len()) {
+        ref Site s = ref sites[i];
+        ref Declared d = ref declared[s.declared];
+        String what = site_what(ref module, ref s);
+        m.constant = format "running `@{d.shown}` on {what}";
+        m.init = copy s.span;
+        Value meta = meta_value(ref p, borrow k, borrow m, ref module, ref texts, ref declared, copy i, ref s);
+        int cell = new_cell(borrow m, move meta);
+        mut List<Value> args = new List<Value>();
+        (borrow args).push(Value::Pointer(new Place(copy cell, new List<int>())));
+        switch by run_function(borrow m, ref p, copy d.annotate, 0, move args, no_types(), Ty::Unknown, copy s.span) {
+            ok value => {}
+            error why => {
+                switch by why {
+                    Stop::Fail diag => { (borrow diags).push(new Diag(new String(ref diag.message), copy diag.span, copy diag.is_warning, copy diag.is_info)); }
+                    default => { (borrow diags).push(problem(ref format "running `@{d.shown}` on {what}, `annotate` did not end as a function ends", copy s.span)); }
+                }
+            }
+        }
+    }
+    name_bodies(borrow diags, ref declared);
+    // What was asked for: first the messages.
+    mut bool changes = false;
+    for (int i in 0..(ref m.requests).len()) {
+        ref Request r = ref m.requests[i];
+        if r.what != "error" && r.what != "warning" {
+            changes = true;
+            continue;
+        }
+        if r.target < 0 || r.target >= (ref k.targets).len() {
+            continue;
+        }
+        ref Target t = ref k.targets[r.target];
+        String shown = new String(ref declared[sites[t.site].declared].shown);
+        String message = format "`@{shown}`: {r.text}";
+        if r.what == "error" {
+            (borrow diags).push(problem(ref message, copy t.at));
+        } else {
+            (borrow diags).push(warning(ref message, copy t.at));
+        }
+    }
+    if !only_warnings(ref diags) {
+        return nothing_annotated(move diags);
+    }
+    if !changes {
+        return nothing_annotated(move diags);
+    }
+    for (int i in 0..(ref m.requests).len()) {
+        ref Request r = ref m.requests[i];
+        if r.what != "error" && r.what != "warning" {
+            (borrow diags).push(problem(ref format "`{r.what}` changes the program, which annotations do not do yet", copy r.span));
+        }
+    }
+    return nothing_annotated(move diags);
+}
+
+// In the order of where they are; messages at one place keep their order.
+private void sort_messages(borrow List<Diag> diags) {
+    for (int i in 1..(ref diags).len()) {
+        mut int at = copy i;
+        while at > 0 && diags[at - 1].span.start > diags[at].span.start {
+            (borrow diags).swap(at - 1, copy at);
+            at -= 1;
+        }
+    }
+}
+
+// Where `wanted` is in `text` from `from` on, or -1.
+private int find_text(ref str text, ref str wanted, copy int from) {
+    int size = (ref text).len();
+    int length = (ref wanted).len();
+    mut int at = copy from;
+    while at + length <= size {
+        if text[at..at + length] == wanted {
+            return at;
+        }
+        at += 1;
+    }
+    return -1;
+}
+
+// A message about a function of an annotation's body names it as the program does:
+// `annotate` of `@watch`, not `watch.annotate`.
+private String body_names(ref str message, ref List<Declared> declared) {
+    mut String out = new String(ref message);
+    for (int i in 0..(ref declared).len()) {
+        String prefix = format "`{declared[i].name}.";
+        mut int at = find_text((ref out).as_str(), ref prefix, 0);
+        while at >= 0 {
+            int start = at + (ref prefix).len();
+            int end = find_text((ref out).as_str(), "`", copy start);
+            if end < 0 {
+                break;
+            }
+            String method = new String(out[start..end]);
+            String shown = new String(ref declared[i].shown);
+            String before = new String(out[0..at]);
+            String after = new String(out[end + 1..(ref out).len()]);
+            out = format "{before}`{method}` of `@{shown}`{after}";
+            at = find_text((ref out).as_str(), ref prefix, 0);
+        }
+    }
+    return out;
+}
+
+private void name_bodies(borrow List<Diag> diags, ref List<Declared> declared) {
+    for (int i in 0..(ref diags).len()) {
+        String message = body_names(ref diags[i].message, ref declared);
+        diags[i].message = move message;
+    }
+}

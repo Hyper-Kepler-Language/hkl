@@ -136,7 +136,44 @@ public String simd_vector_name(ref Module module) {
     return new String("");
 }
 
-// Whether a type is a `Vector` of `std::simd`; `vector_name` is its name inside the
+// The name inside the compiler of the type `shown` of `std::meta` (`Code`, `Meta`), or
+// an empty text if the program does not import it.
+public String meta_type_name(ref Module module, ref str shown) {
+    mut int file = -1;
+    for (int i in 0..(ref module.file_names).len()) {
+        bool in_std = i < (ref module.file_packages).len() && module.file_packages[i] == -1;
+        if in_std && (ref module.file_names[i]).equals("std/meta.hkl") {
+            file = copy i;
+        }
+    }
+    if file < 0 {
+        return new String("");
+    }
+    int start = copy module.file_starts[file];
+    int end = if file + 1 < (ref module.file_starts).len() { copy module.file_starts[file + 1]; } else { 2147483647; };
+    for (int i in 0..(ref module.items).len()) {
+        ref Item item = ref module.items[i];
+        if item.span.start < start || item.span.start >= end {
+            continue;
+        }
+        switch by item.kind {
+            ItemKind::Type decl => {
+                if shown_name(ref decl.name) == shown {
+                    return new String(ref decl.name);
+                }
+            }
+            ItemKind::Enum decl => {
+                if shown_name(ref decl.name) == shown {
+                    return new String(ref decl.name);
+                }
+            }
+            default => {}
+        }
+    }
+    return new String("");
+}
+
+// Whether a type is a `Vector` of `std::simd`); `vector_name` is its name inside the
 // compiler.
 public bool is_vector(ref Ty ty, ref str vector_name) {
     return switch by ty {

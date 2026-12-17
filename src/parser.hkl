@@ -33,6 +33,9 @@ private type Parser {
     // Declarations read along with the one before them, each an item of its own: the
     // variables of an `extern` block.
     List<Item> extra;
+    // True inside the body of an annotation, where `code { ... }` is a piece of code
+    // that `annotate` puts into the program.
+    bool in_annotation;
 }
 
 public Parsed parse(ref str src) {
@@ -66,7 +69,7 @@ public void parse_in(ref str src, copy int base, ref str dir, copy bool has_dir,
             return;
         }
     }
-    mut Parser p = new Parser(move toks, 0, false, new List<Diag>(), false, new List<Item>());
+    mut Parser p = new Parser(move toks, 0, false, new List<Diag>(), false, new List<Item>(), false);
     while !at_eof(ref p) {
         int before = copy p.pos;
         switch by item_into(borrow p, borrow items, false) {
@@ -86,6 +89,13 @@ public void parse_in(ref str src, copy int base, ref str dir, copy bool has_dir,
 private void!Diag item_into(borrow Parser p, borrow List<Item> items, copy bool nested) {
     // What a broken declaration read along with it is left out with it.
     p.extra = new List<Item>();
+    p.in_annotation = false;
+    // `$(value)` of a `code { ... }` fragment, read where it is written: what it puts
+    // there may be declarations.
+    if is_splice(ref p, 0) {
+        bump(borrow p);
+        return;
+    }
     if at_kw(ref p, Kw::When) && !when_type_ahead(borrow p) {
         mut List<Field> fields = new List<Field>();
         mut List<FnDecl> fns = new List<FnDecl>();
@@ -427,6 +437,20 @@ private String!Diag ident(borrow Parser p, ref str what) {
         default => {}
     }
     return expected(ref p, ref what);
+}
+
+// The name of a field or a method: a lowercase name, or `type` or `function`, which
+// are words of their own elsewhere but name a field well (`m.type`, `m.function`).
+private String!Diag member_name(borrow Parser p, ref str what) {
+    if at_kw(ref p, Kw::Type) {
+        bump(borrow p);
+        return new String("type");
+    }
+    if at_kw(ref p, Kw::Function) {
+        bump(borrow p);
+        return new String("function");
+    }
+    return ident(borrow p, ref what);
 }
 
 // An uppercase name.
@@ -822,7 +846,7 @@ private void!Diag field_into(borrow Parser p, borrow List<Field> fields) {
         return fail(ref p, "`when` chooses between fields: `public` and `private` are written on each field inside it");
     }
     Type ty = parse_type(borrow p)?;
-    String field_name = ident(borrow p, "a field name")?;
+    String field_name = member_name(borrow p, "a field name")?;
     expect(borrow p, Punct::Semi)?;
     (borrow fields).push(new Field(copy visibility, move ty, move field_name, since(ref p, copy start), move annotations));
     return;
@@ -1033,25 +1057,33 @@ private ItemKind!Diag parse_annotation_decl(borrow Parser p) {
             break;
         }
     }
+    mut List<FnDecl> methods = new List<FnDecl>();
     if at(ref p, Punct::LBrace) {
-        // What an annotation does besides being data, `compile void annotate(ref Meta m)
-        // { ... }` in its body, comes with compile-time functions. Until then the body is
-        // passed over and the annotation is data alone.
+        // `{ compile void annotate(ref Meta m) { ... } }`: what the annotation checks and
+        // adds where it is used, and the `compile` functions that help it. Inside,
+        // `code { ... }` is a piece of code.
         Span open = bump(borrow p);
-        mut int depth = 1;
-        while depth > 0 && !at_eof(ref p) {
-            if at(ref p, Punct::LBrace) {
-                depth += 1;
-            } else if at(ref p, Punct::RBrace) {
-                depth -= 1;
+        p.in_annotation = true;
+        while !at(ref p, Punct::RBrace) {
+            if at_eof(ref p) {
+                return problem("the body of this annotation is never closed", copy open);
             }
-            bump(borrow p);
+            if at(ref p, Punct::At) {
+                return fail(ref p, "an annotation is not written on the functions in the body of an annotation");
+            }
+            FnDecl method = parse_method(borrow p, false)?;
+            if !method.is_compile {
+                String shown = new String(ref method.name);
+                return problem(ref format "`{shown}` is in the body of an annotation, where every function is `compile`: the compiler runs it, as in `compile void annotate(ref Meta m) {{ ... }}`", copy method.span);
+            }
+            (borrow methods).push(move method);
         }
-        (borrow p.diags).push(problem("an annotation with a body, as for `compile void annotate(ref Meta m) { ... }`, is not supported yet: for now an annotation is data, which `auto` methods read, and its declaration ends with `;`", copy open));
+        bump(borrow p);
+        p.in_annotation = false;
     } else {
         expect(borrow p, Punct::Semi)?;
     }
-    return ItemKind::Annotation(new AnnotationDecl(move name, move params, move places));
+    return ItemKind::Annotation(new AnnotationDecl(move name, move params, move places, move methods));
 }
 
 // `compile` in front of a function or a method, after `public` or `private`: the
@@ -2338,6 +2370,13 @@ private bool only_starts_type(ref Parser p, copy int index) {
 }
 
 private Stmt!Diag parse_stmt(borrow Parser p) {
+    // `$(value)` of a `code { ... }` fragment, read where it is written: what it puts
+    // there may be statements, so where nothing goes on from it, it stands for them.
+    if is_splice(ref p, 0) && splice_alone(ref p) {
+        Span at = bump(borrow p);
+        eat(borrow p, Punct::Semi);
+        return Stmt::Run(new Expr(ExprKind::Nested(new Block(new List<Stmt>(), copy at)), copy at));
+    }
     // `@watch mut int x = 2;`: annotations on a variable.
     if at(ref p, Punct::At) {
         List<Annotation> annotations = parse_annotations(borrow p)?;
@@ -2790,7 +2829,7 @@ private Expr!Diag parse_postfix(borrow Parser p) {
                 bump(borrow p);
                 value = new Expr(ExprKind::TupleField(heap move value, copy index), since(ref p, copy start));
             } else {
-                String name = ident(borrow p, "a field or method name")?;
+                String name = member_name(borrow p, "a field or method name")?;
                 // `(ref room).bytes::<int>()`: the generic arguments of a method, as
                 // after the name of a function.
                 mut List<Type> generics = new List<Type>();
@@ -2943,7 +2982,7 @@ private bool starts_upper(ref str text) {
 
 // What is between the braces of a `format` text: an expression.
 private Expr!Diag parse_format_value(borrow Parser p, ref List<Token> code) {
-    mut Parser inner = new Parser(deep code, 0, false, new List<Diag>(), false, new List<Item>());
+    mut Parser inner = new Parser(deep code, 0, false, new List<Diag>(), false, new List<Item>(), copy p.in_annotation);
     Expr value = parse_expr(borrow inner)?;
     if !at_eof(ref inner) {
         return expected(ref inner, "`}`");
@@ -3060,6 +3099,10 @@ private Expr!Diag parse_primary(borrow Parser p) {
     }
     if at_kw(ref p, Kw::Function) && !at_ahead(ref p, 1, Punct::Lt) {
         return parse_closure(borrow p, copy start);
+    }
+    // `code { ... }` in the body of an annotation: a piece of code.
+    if p.in_annotation && !p.no_init && is_ident(ref p, 0) && name_ahead(ref p, 0) == "code" && at_ahead(ref p, 1, Punct::LBrace) {
+        return parse_code_fragment(borrow p, copy start);
     }
     // `type` in an `auto` method: the type the method is written for, as in
     // `type has json` and `type.json.name`.
@@ -3524,4 +3567,230 @@ private Pattern!Diag parse_sub_pattern(borrow Parser p) {
     Pattern!Diag result = parse_pattern(borrow p);
     p.in_parts = copy outer;
     return result;
+}
+
+// ----- pieces of code that annotations make -----
+
+// Whether the token `ahead` further on stands for a `$(value)` of a `code { ... }`
+// fragment: a name `$0`, `$1`, ... that no program can write.
+private bool is_splice(ref Parser p, copy int ahead) {
+    return switch by p.toks[index_ahead(ref p, copy ahead)].tok {
+        Tok::Ident name => (ref name).len() > 0 && (ref name).as_str().byte(0) == '$',
+        default => false,
+    };
+}
+
+// Whether nothing goes on from the `$(value)` at the cursor as an expression: then,
+// at the start of a statement, it stands for statements.
+private bool splice_alone(ref Parser p) {
+    switch by p.toks[index_ahead(ref p, 1)].tok {
+        Tok::Sign sign => {
+            return sign == Punct::RBrace || sign == Punct::LBrace || sign == Punct::Semi || sign == Punct::At || sign == Punct::Dollar;
+        }
+        Tok::Keyword kw => { return kw != Kw::As && kw != Kw::Has; }
+        default => {}
+    }
+    return true;
+}
+
+// `code { show(ref $(m.variable)); }`: the tokens between the braces, each `$(value)`
+// one token that stands for it. It is read here as statements and as declarations,
+// so that a mistake in it is found where it is written.
+private Expr!Diag parse_code_fragment(borrow Parser p, copy Span start) {
+    bump(borrow p);
+    Span open = bump(borrow p);
+    mut List<Token> tokens = new List<Token>();
+    mut List<Expr> splices = new List<Expr>();
+    mut int depth = 0;
+    while true {
+        if at_eof(ref p) {
+            return problem("this `code { ... }` is never closed", copy open);
+        }
+        if at(ref p, Punct::RBrace) && depth == 0 {
+            break;
+        }
+        if at(ref p, Punct::LBrace) {
+            depth += 1;
+        } else if at(ref p, Punct::RBrace) {
+            depth -= 1;
+        }
+        if at(ref p, Punct::Dollar) {
+            Span from = bump(borrow p);
+            if !at(ref p, Punct::LParen) {
+                return expected(ref p, "`(` after `$`: `$(value)` puts a name, a value or code into the code");
+            }
+            bump(borrow p);
+            bool outer = copy p.no_init;
+            p.no_init = false;
+            Expr value = parse_expr(borrow p)?;
+            p.no_init = copy outer;
+            expect(borrow p, Punct::RParen)?;
+            int number = (ref splices).len();
+            (borrow tokens).push(new Token(Tok::Ident(format "${number}"), since(ref p, copy from)));
+            (borrow splices).push(move value);
+            continue;
+        }
+        mut bool formatted = false;
+        switch by p.toks[p.pos].tok {
+            Tok::FormatStr pieces => { formatted = true; }
+            default => {}
+        }
+        if formatted {
+            // `format "{$(m.function.name)}: ..."`: a `$(value)` in the code of a text.
+            List<FormatPiece> pieces = format_pieces(ref p);
+            mut List<FormatPiece> made = new List<FormatPiece>();
+            for (int i in 0..(ref pieces).len()) {
+                switch by pieces[i] {
+                    FormatPiece::Code code => { (borrow made).push(FormatPiece::Code(splice_piece(borrow p, ref code, borrow splices)?)); }
+                    default => { (borrow made).push(deep pieces[i]); }
+                }
+            }
+            Span at = bump(borrow p);
+            (borrow tokens).push(new Token(Tok::FormatStr(move made), copy at));
+            continue;
+        }
+        (borrow tokens).push(deep p.toks[p.pos]);
+        bump(borrow p);
+    }
+    Span close = bump(borrow p);
+    check_fragment(ref tokens, copy close)?;
+    return new Expr(ExprKind::Code(new CodeFragment(move tokens, move splices)), since(ref p, copy start));
+}
+
+// The code between `{` and `}` in a `format` text of a fragment, each `$(value)` in
+// it one token.
+private List<Token>!Diag splice_piece(borrow Parser p, ref List<Token> code, borrow List<Expr> splices) {
+    mut Parser inner = new Parser(deep code, 0, false, new List<Diag>(), false, new List<Item>(), true);
+    mut List<Token> out = new List<Token>();
+    while !at_eof(ref inner) {
+        if at(ref inner, Punct::Dollar) {
+            Span from = bump(borrow inner);
+            if !at(ref inner, Punct::LParen) {
+                return expected(ref inner, "`(` after `$`: `$(value)` puts a name, a value or code into the code");
+            }
+            bump(borrow inner);
+            Expr value = parse_expr(borrow inner)?;
+            expect(borrow inner, Punct::RParen)?;
+            int number = (ref splices).len();
+            (borrow out).push(new Token(Tok::Ident(format "${number}"), since(ref inner, copy from)));
+            (borrow splices).push(move value);
+            continue;
+        }
+        (borrow out).push(deep inner.toks[inner.pos]);
+        bump(borrow inner);
+    }
+    (borrow out).push(deep inner.toks[inner.pos]);
+    while (ref inner.diags).len() > 0 {
+        (borrow p.diags).push((borrow inner.diags).remove(0));
+    }
+    return out;
+}
+
+private Parser fragment_parser(ref List<Token> tokens, copy Span end) {
+    mut List<Token> all = deep tokens;
+    (borrow all).push(new Token(Tok::Eof, copy end));
+    return new Parser(move all, 0, false, new List<Diag>(), false, new List<Item>(), false);
+}
+
+// The first mistake in reading the tokens as statements, if there is one.
+private Diag? as_statements(ref List<Token> tokens, copy Span end) {
+    mut Parser q = fragment_parser(ref tokens, copy end);
+    mut List<Stmt> stmts = new List<Stmt>();
+    while !at_eof(ref q) {
+        switch by stmt_into(borrow q, borrow stmts) {
+            ok => {}
+            error wrong => { return wrong; }
+        }
+        if (ref q.diags).len() > 0 {
+            return (borrow q.diags).remove(0);
+        }
+    }
+    if (ref q.diags).len() > 0 {
+        return (borrow q.diags).remove(0);
+    }
+    return none;
+}
+
+// The first mistake in reading the tokens as declarations, if there is one.
+private Diag? as_declarations(ref List<Token> tokens, copy Span end) {
+    mut Parser q = fragment_parser(ref tokens, copy end);
+    mut List<Item> items = new List<Item>();
+    while !at_eof(ref q) {
+        switch by item_into(borrow q, borrow items, false) {
+            ok => {}
+            error wrong => { return wrong; }
+        }
+        if (ref q.diags).len() > 0 {
+            return (borrow q.diags).remove(0);
+        }
+    }
+    if (ref q.diags).len() > 0 {
+        return (borrow q.diags).remove(0);
+    }
+    return none;
+}
+
+// A fragment is statements (for `after`, `before`, `on_entry`, `on_exit`, `wrap`) or
+// declarations (for `add_declaration`, `add_method`): it must read as one of them.
+// Where it reads as neither, the mistake that comes later in it is said, as the one
+// closer to what was meant.
+private void!Diag check_fragment(ref List<Token> tokens, copy Span end) {
+    mut Diag first = problem("", copy end);
+    switch by as_statements(ref tokens, copy end) {
+        some wrong => { first = new Diag(new String(ref wrong.message), copy wrong.span, false, false); }
+        none => { return; }
+    }
+    switch by as_declarations(ref tokens, copy end) {
+        some wrong => {
+            if wrong.span.start > first.span.start {
+                first = new Diag(new String(ref wrong.message), copy wrong.span, false, false);
+            }
+        }
+        none => { return; }
+    }
+    String message = new String(ref first.message);
+    return problem(ref format "in this `code {{ ... }}`: {message}", copy first.span);
+}
+
+// Reads the tokens that an annotation put together as statements. `end` is where a
+// mistake at their end is shown.
+public List<Stmt>!Diag parse_fragment_statements(ref List<Token> tokens, copy Span end) {
+    mut Parser q = fragment_parser(ref tokens, copy end);
+    mut List<Stmt> stmts = new List<Stmt>();
+    while !at_eof(ref q) {
+        stmt_into(borrow q, borrow stmts)?;
+        if (ref q.diags).len() > 0 {
+            return (borrow q.diags).remove(0);
+        }
+    }
+    return stmts;
+}
+
+// Reads them as declarations.
+public List<Item>!Diag parse_fragment_items(ref List<Token> tokens, copy Span end) {
+    mut Parser q = fragment_parser(ref tokens, copy end);
+    mut List<Item> items = new List<Item>();
+    while !at_eof(ref q) {
+        item_into(borrow q, borrow items, false)?;
+        if (ref q.diags).len() > 0 {
+            return (borrow q.diags).remove(0);
+        }
+    }
+    return items;
+}
+
+// Reads them as methods, as in an `extend` block.
+public List<FnDecl>!Diag parse_fragment_methods(ref List<Token> tokens, copy Span end) {
+    mut Parser q = fragment_parser(ref tokens, copy end);
+    mut List<FnDecl> methods = new List<FnDecl>();
+    while !at_eof(ref q) {
+        List<Annotation> annotations = parse_annotations(borrow q)?;
+        mut FnDecl method = parse_method(borrow q, false)?;
+        method.annotations = move annotations;
+        (borrow methods).push(move method);
+        if (ref q.diags).len() > 0 {
+            return (borrow q.diags).remove(0);
+        }
+    }
+    return methods;
 }

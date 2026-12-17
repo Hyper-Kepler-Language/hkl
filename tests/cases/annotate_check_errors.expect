@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/annotate_check_errors.hkl:29:5: error: `@json`: `raw` is a pointer, which cannot be written as JSON
+    |
+ 29 |     @json ptr<int> raw;
+    |     ^^^^^
+
+tests/cases/annotate_check_errors.hkl:36:10: error: `@kept`: `name` is kept: it is not moved
+    |
+ 36 |     take(move name);
+    |          ^^^^^^^^^
+
+2 errors

@@ -20,34 +20,39 @@ tests/cases/annotations_syntax.hkl:9:18: error: a parameter of an annotation is 
  9 | annotation moded(ref int a) on field;
    |                  ^^^
 
-tests/cases/annotations_syntax.hkl:10:47: error: an annotation with a body, as for `compile void annotate(ref Meta m) { ... }`, is not supported yet: for now an annotation is data, which `auto` methods read, and its declaration ends with `;`
+tests/cases/annotations_syntax.hkl:11:5: error: `helper` is in the body of an annotation, where every function is `compile`: the compiler runs it, as in `compile void annotate(ref Meta m) { ... }`
     |
- 10 | annotation json(str name = "") on type, field {
-    |                                               ^
+ 11 |     void helper() { }
+    |     ^^^^^^^^^^^^^^^^^
 
-tests/cases/annotations_syntax.hkl:17:1: error: an annotation is written on a variable, a field, a type or a function, not on an `import`
+tests/cases/annotations_syntax.hkl:15:36: error: in this `code { ... }`: expected an expression, found `;`
     |
- 17 | import std::list;
+ 15 |         Code made = code { int x = ; };
+    |                                    ^
+
+tests/cases/annotations_syntax.hkl:20:1: error: an annotation is written on a variable, a field, a type or a function, not on an `import`
+    |
+ 20 | import std::list;
     | ^^^^^^
 
-tests/cases/annotations_syntax.hkl:20:1: error: an annotation is written on a variable, a field, a type or a function, not on an `extend` block: it is written on the methods in it
+tests/cases/annotations_syntax.hkl:23:1: error: an annotation is written on a variable, a field, a type or a function, not on an `extend` block: it is written on the methods in it
     |
- 20 | extend String {
+ 23 | extend String {
     | ^^^^^^
 
-tests/cases/annotations_syntax.hkl:26:5: error: an annotation is written on a function with a body: on a method in an `extend` block, not in an interface
+tests/cases/annotations_syntax.hkl:29:5: error: an annotation is written on a function with a body: on a method in an `extend` block, not in an interface
     |
- 26 |     @plain
+ 29 |     @plain
     |     ^
 
-tests/cases/annotations_syntax.hkl:30:2: error: expected the name of an annotation after `@`, found `Plain`: names of values and functions must start with a lowercase letter
+tests/cases/annotations_syntax.hkl:33:2: error: expected the name of an annotation after `@`, found `Plain`: names of values and functions must start with a lowercase letter
     |
- 30 | @Plain
+ 33 | @Plain
     |  ^^^^^
 
-tests/cases/annotations_syntax.hkl:34:5: error: an annotation in a function is written on the declaration of a variable
+tests/cases/annotations_syntax.hkl:37:5: error: an annotation in a function is written on the declaration of a variable
     |
- 34 |     @plain
+ 37 |     @plain
     |     ^^^^^^
 
-10 errors
+11 errors

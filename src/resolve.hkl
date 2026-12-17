@@ -1855,6 +1855,13 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
             }
         }
         ExprKind::Has (subject, name) => { resolve_has(borrow r, ref subject, ref name, copy span); }
+        // The values put into a piece of code are worked out by `annotate`; what the
+        // piece names is found where it is put.
+        ExprKind::Code fragment => {
+            for (int i in 0..(ref fragment.splices).len()) {
+                resolve_expr(borrow r, ref fragment.splices[i], false);
+            }
+        }
         ExprKind::TupleField (receiver, index) => { resolve_expr(borrow r, ref receiver, false); }
         ExprKind::Index (receiver, index) => {
             resolve_expr(borrow r, ref receiver, false);

@@ -1,0 +1,37 @@
+// What `annotate` rejects: an error at the place of the annotation, or at a use.
+
+import std::meta;
+import std::string;
+import std::text;
+
+annotation json(str name = "") on field {
+    compile void annotate(ref Meta m) {
+        if starts_with(ref m.field.type_name, "ptr") {
+            (ref m).error(ref format "`{m.field.name}` is a pointer, which cannot be written as JSON");
+        }
+    }
+}
+
+// A variable that must never be moved.
+annotation kept on variable {
+    compile void annotate(ref Meta m) {
+        for (int i in 0..(ref m.variable.changes).len()) {
+            ref Use use = ref m.variable.changes[i];
+            if use.kind == UseKind::Move {
+                (ref use).error(ref format "`{m.variable.name}` is kept: it is not moved");
+            }
+        }
+    }
+}
+
+type Handle {
+    @json int id;
+    @json ptr<int> raw;
+}
+
+void take(move String text) {}
+
+void main() {
+    @kept String name = new String("a");
+    take(move name);
+}

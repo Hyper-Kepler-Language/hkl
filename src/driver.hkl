@@ -10,6 +10,7 @@ import std::process;
 import std::string;
 import std::sync;
 import std::time;
+import annotate;
 import ast;
 import borrowck;
 import checked;
@@ -256,13 +257,21 @@ private CheckRun check_run(borrow Loaded loaded, ref CacheUse cache) {
     if !only_warnings(ref worked.diags) {
         return new CheckRun(copied_diags(ref worked.diags), false, new Checked(empty_info(), new List<BlockMode>(), no_later()));
     }
-    // The outline of the program is taken before constants and `auto` are put in.
+    // What annotations check and add, by the `annotate` of their bodies.
+    Annotated annotated = annotations_of_loaded(borrow loaded);
+    if !only_warnings(ref annotated.diags) {
+        return new CheckRun(copied_diags(ref annotated.diags), false, new Checked(empty_info(), new List<BlockMode>(), no_later()));
+    }
+    // The outline of the program is taken before constants and `auto` are put in. A
+    // program that annotations changed is checked anew: the cache knows its files as
+    // they are written.
     mut Recall recall = no_recall();
-    if cache.on {
+    if cache.on && !annotated.changed {
         recall = recall_program(ref loaded, ref cache.dir, ref cache.fresh, ref worked.outline);
     }
     mut Resolved names = resolve(ref loaded.module);
     mut List<Diag> diags = replace(borrow names.diags, new List<Diag>());
+    add_diags(borrow diags, copied_diags(ref annotated.diags));
     // With every name known, constants and type aliases are put in where they are used.
     if only_warnings(ref diags) {
         add_diags(borrow diags, expand(borrow loaded.module));

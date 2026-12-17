@@ -1,0 +1,52 @@
+check: 0
+tests/cases/annotate_checks.hkl: ok, 10 declarations
+--- messages
+tests/cases/annotate_checks.hkl:80:1: warning: `@fields`: `Config`: port int (json name = "listen-port") cache String (json name = "") retries int; 1 methods
+    |
+ 80 | @fields
+    | ^^^^^^^
+
+tests/cases/annotate_checks.hkl:83:5: warning: `@json`: `cache` of `Config` is left out
+    |
+ 83 |     @json(skip = true) String cache;
+    |     ^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_checks.hkl:88:5: warning: `@shape`: `port_or` gives `int` from fallback: int, with 2 `return`s
+    |
+ 88 |     @shape
+    |     ^^^^^^
+
+tests/cases/annotate_checks.hkl:105:5: warning: `@uses`: `total` (int): assigned at 105:5
+     |
+ 105 |     total += 1;
+     |     ^^^^^^^^^^
+
+tests/cases/annotate_checks.hkl:111:11: warning: `@uses`: `items` (List<int>): set at 111:11
+     |
+ 111 |     @uses mut List<int> items = new List<int>();
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_checks.hkl:112:9: warning: `@uses`: `items` (List<int>): borrowed at 112:9
+     |
+ 112 |     add(borrow items);
+     |         ^^^^^^^^^^^^
+
+tests/cases/annotate_checks.hkl:113:5: warning: `@uses`: `items` (List<int>): assigned at 113:5
+     |
+ 113 |     items = new List<int>();
+     |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_checks.hkl:115:13: warning: `@uses`: `items` (List<int>): borrowed at 115:13
+     |
+ 115 |         add(items);
+     |             ^^^^^
+
+tests/cases/annotate_checks.hkl:117:22: warning: `@uses`: `items` (List<int>): moved at 117:22
+     |
+ 117 |     List<int> kept = move items;
+     |                      ^^^^^^^^^^
+
+--- run: 0
+1 5
+8080
+--- messages

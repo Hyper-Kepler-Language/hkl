@@ -36,6 +36,8 @@ public enum Punct {
     Caret, Tilde, Shl, PlusEq, MinusEq, StarEq, SlashEq, PercentEq,
     // `@` in front of the name of an annotation: `@json(name = "port")`.
     At,
+    // `$` of `$(value)` in a `code { ... }` fragment: what the value puts there.
+    Dollar,
 }
 
 // A piece of the text after `format`.
@@ -343,6 +345,7 @@ public str punct_text(copy Punct sign) {
         Punct::SlashEq => "/=",
         Punct::PercentEq => "%=",
         Punct::At => "@",
+        Punct::Dollar => "$",
     };
 }
 

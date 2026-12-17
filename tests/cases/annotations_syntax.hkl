@@ -8,8 +8,11 @@ annotation odd on types;
 annotation doubled on field, field;
 annotation moded(ref int a) on field;
 annotation json(str name = "") on type, field {
+    void helper() { }
+}
+annotation broken on field {
     compile void annotate(ref Meta m) {
-        if m.is_field() { }
+        Code made = code { int x = ; };
     }
 }
 

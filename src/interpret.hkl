@@ -53,7 +53,7 @@ private const str system_modules = "io.hkl fs.hkl net.hkl process.hkl env.hkl ti
 // ----- values -----
 
 // A value while compile code runs.
-private enum Value {
+enum Value {
     // A whole number of a type: its bits, sign-extended for a type with a sign.
     (Prim, uint64) Whole,
     (Prim, float) Real,
@@ -90,7 +90,7 @@ private enum Value {
 // Where a value is: a cell (a variable or a temporary on the stack, or a negative
 // number for a cell of a `heap` value) and the steps into it: fields, elements, the
 // value of a `T?`.
-private type Place {
+type Place {
     int cell;
     List<int> path;
 }
@@ -99,7 +99,7 @@ extend Place with Deepcopy auto;
 extend Value with Deepcopy auto;
 
 // Why the running of code stops going on in a straight line.
-private enum Stop {
+enum Stop {
     Value Return,
     Break,
     Continue,
@@ -108,7 +108,7 @@ private enum Stop {
 
 // ----- the program that runs -----
 
-private type MethodRef {
+type MethodRef {
     int item;
     int index;
     String name;
@@ -121,7 +121,7 @@ private type MethodRef {
 
 extend MethodRef with Deepcopy auto;
 
-private type Program {
+type Program {
     Module module;
     TypeInfo info;
     Map<String, int> structs;
@@ -144,9 +144,13 @@ private type Program {
     // are declared, and that constant.
     List<int> stubbed;
     List<String> stubbed_names;
+    // The file of `std::meta`, -1 if the program does not import it, and the name of
+    // its `Code` inside the compiler.
+    int meta_file;
+    String code_name;
 }
 
-private type Frame {
+type Frame {
     List<String> names;
     List<int> cells;
     TyMap map;
@@ -160,7 +164,7 @@ private type Frame {
     int base;
 }
 
-private type Machine {
+type Machine {
     List<Value> slots;
     List<Value> cells;
     List<Frame> frames;
@@ -176,9 +180,16 @@ private type Machine {
     // The constant being worked out, and where its value is written.
     String constant;
     Span init;
+    // While `annotate` runs (see `annotate.hkl`): whether it does, the pieces of code
+    // made, what was asked for, and the names that `$(...)` puts in for the things of
+    // `std::meta` by their number.
+    bool annotating;
+    List<Fragment> fragments;
+    List<Request> requests;
+    List<String> meta_names;
 }
 
-private int index_in(ref Map<String, int> table, ref str name) {
+int index_in(ref Map<String, int> table, ref str name) {
     String key = new String(ref name);
     if (ref table).contains(ref key) {
         return copy (ref table).at(ref key);
@@ -222,6 +233,10 @@ private Stop failure(ref Machine m, ref str what, copy Span span) {
     String constant = shown_name(ref m.constant);
     String doer = running_name(ref m);
     mut String text = format "working out the constant `{constant}` at compile time, ";
+    if m.annotating {
+        // What `annotate` of which annotation was run for: "running `@watch` on `x`".
+        text = format "{m.constant}, ";
+    }
     if (ref doer).len() > 0 {
         (borrow text).push_str(ref format "`{doer}` {what}");
     } else {
@@ -458,7 +473,7 @@ private int variant_index(ref Program p, ref str enum_name, ref str variant) {
 }
 
 // The type of number the variants of an enum are, if they are numbers.
-private Prim? numbered_prim(ref Program p, ref str enum_name) {
+Prim? numbered_prim(ref Program p, ref str enum_name) {
     int item = index_in(ref p.enums, ref enum_name);
     if item < 0 {
         return none;
@@ -470,7 +485,7 @@ private Prim? numbered_prim(ref Program p, ref str enum_name) {
     return enum_prim(ref decl);
 }
 
-private uint64 variant_number(ref Program p, ref str enum_name, copy int variant) {
+uint64 variant_number(ref Program p, ref str enum_name, copy int variant) {
     int item = index_in(ref p.enums, ref enum_name);
     ref EnumDecl decl = ref enum_at(ref p.module, copy item);
     List<EnumNumber> numbers = enum_numbers(ref decl);
@@ -1083,7 +1098,7 @@ private Place with_step(ref Place place, copy int step) {
 }
 
 // A new cell on the stack, for a variable or a temporary.
-private int new_cell(borrow Machine m, move Value value) {
+int new_cell(borrow Machine m, move Value value) {
     int cell = (ref m.slots).len();
     (borrow m.slots).push(move value);
     m.growth += 16;
@@ -1483,7 +1498,7 @@ private Value fit(ref Program p, move Value value, ref Ty actual, ref Ty expecte
 }
 
 // The value a variable has when it is declared without one.
-private Value zero_of(ref Program p, ref Ty ty) {
+Value zero_of(ref Program p, ref Ty ty) {
     switch by strip(ref ty) {
         Ty::Primitive prim => {
             Prim kind = normalize(copy prim);
@@ -1555,11 +1570,11 @@ private Value zero_of(ref Program p, ref Ty ty) {
 }
 
 // A whole number of a type as a value.
-private Value whole_value(copy Prim prim, copy int number) {
+Value whole_value(copy Prim prim, copy int number) {
     return Value::Whole(copy prim, fitted_bits(copy prim, number as uint64));
 }
 
-private Value int_value(copy int number) {
+Value int_value(copy int number) {
     return Value::Whole(Prim::Int64, number as uint64);
 }
 
@@ -1697,6 +1712,7 @@ private Value!Stop eval_kind(borrow Machine m, ref Program p, ref Expr expr) {
         ExprKind::Closure closure => { return cannot(ref m, "it makes a closure, which the compiler does not run yet", copy span); }
         ExprKind::Invoke (started, tasks, lives) => { return cannot(ref m, "it starts a task", copy span); }
         ExprKind::Wait inner => { return cannot(ref m, "it waits for a task", copy span); }
+        ExprKind::Code fragment => { return eval_code(borrow m, ref p, ref fragment, copy span); }
         default => {}
     }
     return cannot(ref m, "the compiler does not run this expression", copy span);
@@ -2560,7 +2576,7 @@ private List<Ty> literal_typed_each(ref List<Ty> items) {
     return out;
 }
 
-private ref FnDecl function_at(ref Module module, copy int item, copy int index) {
+ref FnDecl function_at(ref Module module, copy int item, copy int index) {
     switch by module.items[item].kind {
         ItemKind::Fn decl => { return decl; }
         ItemKind::Extern block => { return block.fns[index]; }
@@ -2582,7 +2598,7 @@ private bool has_functions(ref Module module, copy int item) {
     };
 }
 
-private int file_of(ref Module module, copy int position) {
+int file_of(ref Module module, copy int position) {
     mut int found = 0;
     for (int i in 0..(ref module.file_starts).len()) {
         if module.file_starts[i] <= position {
@@ -2667,7 +2683,7 @@ private bool is_builtin(ref Program p, copy int item) {
 }
 
 // Runs a function of the program with the arguments it takes.
-private Value!Stop run_function(borrow Machine m, ref Program p, copy int item, copy int index, move List<Value> args, move TyMap map, move Ty self_ty, copy Span span) {
+Value!Stop run_function(borrow Machine m, ref Program p, copy int item, copy int index, move List<Value> args, move TyMap map, move Ty self_ty, copy Span span) {
     ref FnDecl decl = ref function_at(ref p.module, copy item, copy index);
     String shown = shown_name(ref decl.name);
     bool is_c = switch by p.module.items[item].kind {
@@ -2676,6 +2692,10 @@ private Value!Stop run_function(borrow Machine m, ref Program p, copy int item, 
     };
     if is_c {
         return cannot(ref m, ref format "it calls the C function `{shown}`", copy span);
+    }
+    // What `std::meta` asks of the compiler while `annotate` runs.
+    if p.meta_file >= 0 && file_of(ref p.module, copy p.module.items[item].span.start) == p.meta_file && is_meta_native(ref shown) {
+        return meta_native(borrow m, ref p, ref shown, move args, copy span);
     }
     if is_system(ref p, copy item) || (is_std_item(ref p, copy item) && shown == "system_seed") {
         return cannot(ref m, ref format "it calls `{shown}`, which reaches outside the compiler", copy span);
@@ -3862,14 +3882,18 @@ private bool!Stop matches(borrow Machine m, ref Program p, ref Pattern pattern, 
 
 // ----- the program, ready to run -----
 
-private Program program_of(move Module module, move TypeInfo info, ref List<String> constants) {
-    mut Program p = new Program(move module, move info, new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new List<List<MethodRef>>(), new Map<String, int>(), new List<bool>(), new List<bool>(), new String(""), new String(""), new String(""), new String(""), new List<int>(), new List<String>());
+Program program_of(move Module module, move TypeInfo info, ref List<String> constants) {
+    String code_name = meta_type_name(ref module, "Code");
+    mut Program p = new Program(move module, move info, new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new List<List<MethodRef>>(), new Map<String, int>(), new List<bool>(), new List<bool>(), new String(""), new String(""), new String(""), new String(""), new List<int>(), new List<String>(), -1, move code_name);
     for (int f in 0..(ref p.module.file_names).len()) {
         ref String file = ref p.module.file_names[f];
         bool std_file = (ref file).len() > 4 && file[0..4] == "std/";
         (borrow p.std_files).push(copy std_file);
         bool system = std_file && listed(file[4..(ref file).len()], system_modules);
         (borrow p.system_files).push(copy system);
+        if std_file && (ref file).equals("std/meta.hkl") {
+            p.meta_file = copy f;
+        }
     }
     for (int i in 0..(ref p.module.items).len()) {
         int file = file_of(ref p.module, copy p.module.items[i].span.start);
@@ -3957,14 +3981,14 @@ private Program program_of(move Module module, move TypeInfo info, ref List<Stri
 
 // ----- the value as syntax -----
 
-private type Writer {
+type Writer {
     // Every expression that is made gets a place of its own after `start`, so that
     // the types found for them do not mix.
     int start;
     int next;
 }
 
-private Span fresh_span(borrow Writer w) {
+Span fresh_span(borrow Writer w) {
     w.next += 1;
     return new Span(copy w.start, w.start + w.next);
 }
@@ -4767,7 +4791,7 @@ public type CompileTime {
     public List<String> globals;
 }
 
-private bool only_warnings(ref List<Diag> diags) {
+bool only_warnings(ref List<Diag> diags) {
     for (int i in 0..(ref diags).len()) {
         if !diags[i].is_warning {
             return false;
@@ -4776,7 +4800,7 @@ private bool only_warnings(ref List<Diag> diags) {
     return true;
 }
 
-private List<Diag> errors_of(move List<Diag> diags) {
+List<Diag> errors_of(move List<Diag> diags) {
     mut List<Diag> out = new List<Diag>();
     mut List<Diag> all = move diags;
     (borrow all).reverse();
@@ -4968,7 +4992,7 @@ private CompileTime work_out_now(borrow Module module) {
     mut Program p = program_of(move trial, move info, ref names);
     p.stubbed = move stubbed;
     p.stubbed_names = move stubbed_names;
-    mut Machine m = new Machine(new List<Value>(), new List<Value>(), new List<Frame>(), 0, 0, 0, new Map<String, int>(), new List<Value>(), new List<String>(), new String(""), new Span(0, 0));
+    mut Machine m = new Machine(new List<Value>(), new List<Value>(), new List<Frame>(), 0, 0, 0, new Map<String, int>(), new List<Value>(), new List<String>(), new String(""), new Span(0, 0), false, new List<Fragment>(), new List<Request>(), new List<String>());
     mut String outline = new String("");
     mut List<String> globals = new List<String>();
     mut List<Diag> diags = new List<Diag>();
@@ -5152,7 +5176,7 @@ private void put_value(borrow Module module, ref Span span, move Expr made, copy
     }
 }
 
-private TypeInfo empty_info() {
+TypeInfo empty_info() {
     return new TypeInfo(new Map<Span, Ty>(), new Map<Span, TyMap>(), new Map<Span, bool>(), new Map<Span, bool>(), new Map<Span, Naming>(), new Map<Span, InvokeKind>(), new Map<Span, bool>(), new String(""), new Map<Span, String>(), new Map<Span, String>(), new Map<Span, bool>(), new Map<Span, Callee>(), new Map<Span, bool>(), new Map<String, bool>());
 }
 
@@ -5251,7 +5275,7 @@ public List<Diag> compile_problems(ref Module module, borrow TypeInfo info, borr
     return out;
 }
 
-private void compile_problems_into(ref Module module, borrow TypeInfo info, borrow Later later, ref List<String> constants, borrow List<Diag> out) {
+void compile_problems_into(ref Module module, borrow TypeInfo info, borrow Later later, ref List<String> constants, borrow List<Diag> out) {
     mut Checking c = new Checking(new Map<String, int>(), new List<Finding>(), deep constants, new List<bool>(), new List<bool>());
     for (int f in 0..(ref module.file_names).len()) {
         ref String file = ref module.file_names[f];
@@ -5651,6 +5675,310 @@ private void look_at(borrow Checking c, ref Module module, borrow TypeInfo info,
         ExprKind::Closure closure => { look_at_block(borrow c, ref module, borrow info, borrow later, ref closure.body, ref locals, borrow out); }
         ExprKind::Invoke (started, tasks, lives) => { (borrow out).push(found_here("start or wait for tasks", "", copy span)); }
         ExprKind::Wait inner => { (borrow out).push(found_here("start or wait for tasks", "", copy span)); }
+        ExprKind::Code fragment => { look_at_all(borrow c, ref module, borrow info, borrow later, ref fragment.splices, ref locals, borrow out); }
         default => {}
     }
+}
+
+// ----- what `annotate` asks for (see `annotate.hkl`) -----
+
+// A piece of code that `code { ... }` made while `annotate` ran: its tokens with every
+// `$(value)` put in, and where it is written.
+type Fragment {
+    List<Token> tokens;
+    Span span;
+    // The function whose body `$(m.function.body)` put in, by its number; -1 if none.
+    int body;
+}
+
+// One thing `annotate` asked for: what (`after`, `error`, ...), of which thing of
+// `std::meta` by its number, the piece of code or the field it gives (-1 if none), the
+// text of a message, and where it asked.
+type Request {
+    String what;
+    int target;
+    int given;
+    String text;
+    Span span;
+}
+
+private bool is_meta_native(ref str name) {
+    return listed(ref name, "error warning add_declaration after before skip on_entry on_exit wrap add_method hide ");
+}
+
+// What a value of a `type` has in its field `field`, if it has that field.
+private Value? record_field(ref Program p, ref Value value, ref str field) {
+    switch by value {
+        Value::Record (name, fields) => {
+            int item = index_in(ref p.structs, ref name);
+            if item >= 0 {
+                ref TypeDecl decl = ref struct_at(ref p.module, copy item);
+                for (int i in 0..(ref decl.fields).len()) {
+                    if (ref decl.fields[i].name).equals(ref field) && i < (ref fields).len() {
+                        return deep fields[i];
+                    }
+                }
+            }
+        }
+        default => {}
+    }
+    return none;
+}
+
+// The value an argument refers to, or the argument itself.
+private Value!Stop meta_arg(borrow Machine m, ref List<Value> args, copy int at, copy Span span) {
+    if at >= (ref args).len() {
+        return lost(ref m, copy span);
+    }
+    switch by args[at] {
+        Value::Pointer place => { return read_place(ref m, ref place, copy span); }
+        default => {}
+    }
+    return deep args[at];
+}
+
+// The number of the thing of `std::meta` that a value is: its field `id`.
+private int!Stop meta_id(ref Machine m, ref Program p, ref Value value, copy Span span) {
+    switch by record_field(ref p, ref value, "id") {
+        some found => { return whole_number(ref m, ref found, copy span); }
+        none => {}
+    }
+    return lost(ref m, copy span);
+}
+
+// What a function of `std::meta` that the compiler does itself asks for: it is
+// written down, and done once every `annotate` has run.
+private Value!Stop meta_native(borrow Machine m, ref Program p, ref str name, move List<Value> args, copy Span span) {
+    if !m.annotating {
+        return cannot(ref m, ref format "it calls `{name}` of std::meta, which works only while the compiler runs the `annotate` of an annotation", copy span);
+    }
+    Value subject = meta_arg(borrow m, ref args, 0, copy span)?;
+    int target = meta_id(ref m, ref p, ref subject, copy span)?;
+    mut int given = -1;
+    mut String text = new String("");
+    if name == "error" || name == "warning" {
+        Value message = meta_arg(borrow m, ref args, 1, copy span)?;
+        switch by message {
+            Value::Text found => { text = new String(ref found); }
+            default => { return lost(ref m, copy span); }
+        }
+    } else if name != "skip" {
+        Value second = meta_arg(borrow m, ref args, 1, copy span)?;
+        given = meta_id(ref m, ref p, ref second, copy span)?;
+    }
+    (borrow m.requests).push(new Request(new String(ref name), copy target, copy given, move text, shown_span(ref m, copy span)));
+    return Value::Empty;
+}
+
+// The number of a `$(value)` that a token stands for, or -1.
+private int splice_number(ref Tok tok) {
+    switch by tok {
+        Tok::Ident name => {
+            int size = (ref name).len();
+            if size < 2 || (ref name).as_str().byte(0) != '$' {
+                return -1;
+            }
+            mut int number = 0;
+            for (int i in 1..size) {
+                uint8 digit = (ref name).as_str().byte(copy i);
+                if digit < '0' || digit > '9' {
+                    return -1;
+                }
+                number = number * 10 + (digit - '0') as int;
+            }
+            return number;
+        }
+        default => {}
+    }
+    return -1;
+}
+
+// Puts a token of a fragment into `out`, with what each `$(value)` stands for.
+private void put_spliced(ref Token token, ref List<List<Token>> parts, borrow List<Token> out) {
+    int number = splice_number(ref token.tok);
+    if number >= 0 && number < (ref parts).len() {
+        for (int k in 0..(ref parts[number]).len()) {
+            (borrow out).push(deep parts[number][k]);
+        }
+        return;
+    }
+    switch by token.tok {
+        Tok::FormatStr pieces => {
+            mut List<FormatPiece> made = new List<FormatPiece>();
+            for (int i in 0..(ref pieces).len()) {
+                switch by pieces[i] {
+                    FormatPiece::Code code => {
+                        mut List<Token> inner = new List<Token>();
+                        for (int k in 0..(ref code).len()) {
+                            put_spliced(ref code[k], ref parts, borrow inner);
+                        }
+                        (borrow made).push(FormatPiece::Code(move inner));
+                    }
+                    default => { (borrow made).push(deep pieces[i]); }
+                }
+            }
+            (borrow out).push(new Token(Tok::FormatStr(move made), copy token.span));
+            return;
+        }
+        default => {}
+    }
+    (borrow out).push(deep token);
+}
+
+// Whether a text is a name a program can write: letters, digits and `_`, not a
+// digit first, and no reserved word.
+private bool is_name_text(ref str text) {
+    int size = (ref text).len();
+    if size == 0 {
+        return false;
+    }
+    for (int i in 0..size) {
+        uint8 b = (ref text).byte(copy i);
+        bool letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_';
+        bool digit = b >= '0' && b <= '9';
+        if !letter && !(digit && i > 0) {
+            return false;
+        }
+    }
+    switch by kw_from_word(ref text) {
+        some kw => { return false; }
+        none => {}
+    }
+    return true;
+}
+
+private Token name_token(ref str name, copy Span span) {
+    uint8 first = (ref name).byte(0);
+    if first >= 'A' && first <= 'Z' {
+        return new Token(Tok::TypeIdent(new String(ref name)), copy span);
+    }
+    return new Token(Tok::Ident(new String(ref name)), copy span);
+}
+
+// The tokens a `$(value)` puts into a piece of code: those of a `Code`, the name of a
+// thing of `std::meta`, or a literal of a number, a `bool`, a `char` or a text. Gives
+// the function whose body it puts in, or -1.
+private int!Stop splice_tokens(borrow Machine m, ref Program p, ref Value value, ref Ty ty, copy Span span, borrow List<Token> out) {
+    String type_name = ty_name(ref ty);
+    if (ref type_name).len() > 0 && (ref type_name).equals(ref p.code_name) {
+        int id = meta_id(ref m, ref p, ref value, copy span)?;
+        if id < 0 || id >= (ref m.fragments).len() {
+            return lost(ref m, copy span);
+        }
+        for (int k in 0..(ref m.fragments[id].tokens).len()) {
+            (borrow out).push(deep m.fragments[id].tokens[k]);
+        }
+        return copy m.fragments[id].body;
+    }
+    int item = index_in(ref p.structs, ref type_name);
+    if item >= 0 && file_of(ref p.module, copy p.module.items[item].span.start) == p.meta_file {
+        String shown = shown_name(ref type_name);
+        if shown == "Variable" || shown == "Field" || shown == "Function" || shown == "TypeDescription" {
+            int id = meta_id(ref m, ref p, ref value, copy span)?;
+            if id < 0 || id >= (ref m.meta_names).len() || (ref m.meta_names[id]).len() == 0 {
+                return failure(ref m, ref format "puts a `{shown}` that names nothing into code: what the annotation is not on has no name", copy span);
+            }
+            (borrow out).push(name_token(ref m.meta_names[id], copy span));
+            return -1;
+        }
+        if shown == "Parameter" || shown == "Name" {
+            str field = if shown == "Name" { "text"; } else { "name"; };
+            switch by record_field(ref p, ref value, ref field) {
+                some found => {
+                    switch by found {
+                        Value::Text text => {
+                            if !is_name_text(ref text) {
+                                return failure(ref m, ref format "puts \"{text}\" into code as a name, and it is none: a name is letters, digits and `_`, not a digit first, and no reserved word", copy span);
+                            }
+                            (borrow out).push(name_token(ref text, copy span));
+                            return -1;
+                        }
+                        default => {}
+                    }
+                }
+                none => {}
+            }
+            return lost(ref m, copy span);
+        }
+    }
+    switch by value {
+        Value::Text text => {
+            (borrow out).push(new Token(Tok::Str(new String(ref text)), copy span));
+            return -1;
+        }
+        Value::Truth yes => {
+            (borrow out).push(new Token(Tok::Keyword(if yes { Kw::True; } else { Kw::False; }), copy span));
+            return -1;
+        }
+        Value::Letter letter => {
+            (borrow out).push(new Token(Tok::Char(copy letter), copy span));
+            return -1;
+        }
+        Value::Whole (prim, bits) => {
+            if (ref type_name).len() == 0 {
+                if int_signed(copy prim) && (bits as int) < 0 {
+                    (borrow out).push(new Token(Tok::Sign(Punct::LParen), copy span));
+                    (borrow out).push(new Token(Tok::Sign(Punct::Minus), copy span));
+                    (borrow out).push(new Token(Tok::Int(wrapping_sub(0, copy bits)), copy span));
+                    (borrow out).push(new Token(Tok::Sign(Punct::RParen), copy span));
+                } else {
+                    (borrow out).push(new Token(Tok::Int(copy bits), copy span));
+                }
+                return -1;
+            }
+        }
+        Value::Real (prim, number) => {
+            if number == number && number - number == 0.0 {
+                if number < 0.0 {
+                    (borrow out).push(new Token(Tok::Sign(Punct::LParen), copy span));
+                    (borrow out).push(new Token(Tok::Sign(Punct::Minus), copy span));
+                    (borrow out).push(new Token(Tok::Float(-number), copy span));
+                    (borrow out).push(new Token(Tok::Sign(Punct::RParen), copy span));
+                } else {
+                    (borrow out).push(new Token(Tok::Float(copy number), copy span));
+                }
+                return -1;
+            }
+        }
+        default => {}
+    }
+    String shown_type = type_text(ref ty);
+    return failure(ref m, ref format "puts a `{shown_type}` into code, and `$(...)` puts in a name (a `Variable`, `Field`, `Function`, `Parameter`, `TypeDescription` or `Name`), a number, a `bool`, a `char`, a text or a `Code`", copy span);
+}
+
+// `code { ... }`: the tokens, with what every `$(value)` stands for put in.
+private Value!Stop eval_code(borrow Machine m, ref Program p, ref CodeFragment fragment, copy Span span) {
+    if !m.annotating {
+        return cannot(ref m, "it makes a piece of code, which only `annotate` does", copy span);
+    }
+    mut List<List<Token>> parts = new List<List<Token>>();
+    mut int body = -1;
+    for (int i in 0..(ref fragment.splices).len()) {
+        ref Expr splice = ref fragment.splices[i];
+        Value value = value_of(borrow m, ref p, ref splice)?;
+        Ty ty = bare(ref ty_at(ref m, ref p, copy splice.span));
+        mut List<Token> made = new List<Token>();
+        int from = splice_tokens(borrow m, ref p, ref value, ref ty, copy splice.span, borrow made)?;
+        if from >= 0 {
+            if body >= 0 {
+                return failure(ref m, "puts the body of a function into one piece of code twice", copy splice.span);
+            }
+            body = copy from;
+        }
+        (borrow parts).push(move made);
+    }
+    mut List<Token> tokens = new List<Token>();
+    for (int i in 0..(ref fragment.tokens).len()) {
+        put_spliced(ref fragment.tokens[i], ref parts, borrow tokens);
+    }
+    int id = (ref m.fragments).len();
+    (borrow m.fragments).push(new Fragment(move tokens, copy span, copy body));
+    mut List<Value> fields = new List<Value>();
+    (borrow fields).push(int_value(copy id));
+    return Value::Record(new String(ref p.code_name), move fields);
+}
+
+// A type as the interpreter knows it, outside every function.
+Ty type_outside(ref Type ty) {
+    return lower(ref ty, ref Ty::Unknown, ref no_types());
 }

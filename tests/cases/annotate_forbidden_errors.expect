@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/annotate_forbidden_errors.hkl:9:9: error: `annotate` of `@loud` is a `compile` function and may not reach outside the compiler (files, the network, the clock, the environment, programs, output): `println` of `std::io` does
+   |
+ 9 |         println("checking");
+   |         ^^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_forbidden_errors.hkl:19:9: error: `helper` of `@sneaky` is a `compile` function and may not use `unsafe`
+    |
+ 19 |         unsafe {
+    |         ^^^^^^^^
+
+2 errors

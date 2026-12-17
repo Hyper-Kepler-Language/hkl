@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/annotate_run_errors.hkl:8:27: error: running `@stops` on `a`, `annotate` of `@stops` stopped: index out of range
+   |
+ 8 |         int picked = copy numbers[m.values.at];
+   |                           ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_run_errors.hkl:23:5: error: running `@spins` on `b`, `annotate` of `@spins` ran for more than 10000000 steps
+    |
+ 23 |     @spins int b = 2;
+    |     ^^^^^^
+
+2 errors

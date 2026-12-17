@@ -1,0 +1,16 @@
+check: 0
+tests/cases/annotate_modules/main.hkl: ok, 3 declarations
+--- messages
+tests/cases/annotate_modules/main.hkl:4:1: warning: `@named`: the function `go` has a short name
+   |
+ 4 | @marks::named(prefix = "the function ")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_modules/main.hkl:7:1: warning: `@named`: `Ab` has a short name
+   |
+ 7 | @named
+   | ^^^^^^
+
+--- run: 0
+done
+--- messages

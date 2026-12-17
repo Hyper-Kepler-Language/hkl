@@ -1174,6 +1174,7 @@ private void link_item(borrow Linker l, borrow Item item) {
                     none => {}
                 }
             }
+            link_functions(borrow l, borrow decl.methods);
         }
         ItemKind::Extern block => {
             for (int i in 0..(ref block.fns).len()) {
@@ -1594,6 +1595,13 @@ private void link_expr(borrow Linker l, borrow Expr expr) {
         ExprKind::Has (subject, name) => {
             link_expr(borrow l, borrow subject);
             link_annotation_name(borrow l, borrow name, copy span);
+        }
+        // What a piece of code names is found where it is put; the values put into it
+        // belong here.
+        ExprKind::Code fragment => {
+            for (int i in 0..(ref fragment.splices).len()) {
+                link_expr(borrow l, borrow fragment.splices[i]);
+            }
         }
         ExprKind::TupleField (receiver, index) => { link_expr(borrow l, borrow receiver); }
         ExprKind::Try value => { link_expr(borrow l, borrow value); }
