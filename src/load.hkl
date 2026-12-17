@@ -15,7 +15,7 @@ import target;
 import token;
 
 // The modules of the standard library: the name of each after `std::`.
-private const int std_count = 27;
+private const int std_count = 28;
 
 public str std_name(copy int index) {
     return switch by index {
@@ -46,6 +46,7 @@ public str std_name(copy int index) {
         24 => "bits",
         25 => "library",
         26 => "meta",
+        27 => "variants",
         default => "",
     };
 }

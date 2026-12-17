@@ -121,8 +121,11 @@ private type Resolver {
     bool in_interface;
     // Inside an `auto` method of an interface: `type_name` and `variant_name` are known.
     bool in_auto;
-    // The names of the `for field in self` loops around the current point.
+    // The names of the loops of an `auto` method around the current point, `for field in
+    // self`, `for variant in type` and `for part in variant`, and what each goes through:
+    // "self", "type" or the name of a loop over the variants.
     List<String> field_vars;
+    List<String> loops_over;
     // True while resolving a `switch by` pattern, which never repeats generic
     // arguments: the value being switched over decides them. Also for the type of a
     // value built field by field, whose generic arguments may follow from its values.
@@ -193,7 +196,7 @@ public Resolved resolve(ref Module module) {
         new Map<String, int>(), new List<TypeInfo>(), new Map<String, int>(), new List<FnInfo>(),
         new Map<String, int>(), new List<List<MethodInfo>>(), new List<Diag>(),
         new List<String>(), new List<String>(), new List<List<String>>(), 0,
-        new String(""), false, false, false, new List<String>(), false, false,
+        new String(""), false, false, false, new List<String>(), new List<String>(), false, false,
         false, new List<String>(), new List<String>(),
         new List<String>(), 0, new List<Cover>(), 0, new List<BlockMode>(),
         move file_starts, move imports, move file_names, copy module.builtin_file, 0, new Map<String, Home>(), 0, new List<String>(), false, move file_packages, deep module.import_paths, new Map<String, int>(), new List<AnnotationDecl>(), new List<String>());
@@ -757,6 +760,7 @@ private void resolve_item(borrow Resolver r, ref Item item) {
             mut List<String> seen = new List<String>();
             for (int i in 0..(ref decl.variants).len()) {
                 ref Variant variant = ref decl.variants[i];
+                resolve_annotations(borrow r, ref variant.annotations, "variant");
                 if has_name(ref seen, ref variant.name) {
                     str owner = (ref decl.name).as_str();
                     str name = (ref variant.name).as_str();
@@ -887,8 +891,8 @@ private String places_text(ref List<String> places) {
     return out;
 }
 
-// The annotations written on a `place`: a `type`, a `field`, a `function` or a
-// `variable`. Each one names an annotation that this file can use, is declared for
+// The annotations written on a `place`: a `type`, a `field`, a `variant`, a `function`
+// or a `variable`. Each one names an annotation that this file can use, is declared for
 // such a place, is written once, and gives a value to every parameter that has no
 // default, positional ones first, then named ones. Whether the values are constants
 // of the right types is seen once constants are put in.
@@ -973,7 +977,7 @@ private void resolve_annotations(borrow Resolver r, ref List<Annotation> annotat
 }
 
 // What a read of annotations in an `auto` method is of: `type`, or the variable of
-// a loop over the fields. An empty text for anything else.
+// a loop over the fields or the variants. An empty text for anything else.
 private String annotation_subject(ref Resolver r, ref Expr subject) {
     switch by subject.kind {
         ExprKind::Path segments => {
@@ -1018,7 +1022,7 @@ private void add_guards(borrow Resolver r, ref Expr cond) {
 private void resolve_has(borrow Resolver r, ref Expr subject, ref str name, copy Span span) {
     String of = annotation_subject(ref r, ref subject);
     if (ref of).len() == 0 || !r.in_auto {
-        fail(borrow r, "`has` asks whether the field of a `for field in self` loop, or `type`, carries an annotation: `field has json`; it belongs in an `auto` method of an interface", copy span);
+        fail(borrow r, "`has` asks whether the field of a `for field in self` loop, the variant of a `for variant in type` loop, or `type`, carries an annotation: `field has json`; it belongs in an `auto` method of an interface", copy span);
         return;
     }
     annotation_named(borrow r, ref name, copy span);
@@ -1650,7 +1654,7 @@ private void resolve_block(borrow Resolver r, ref Block block) {
 
 // ----- expressions -----
 
-// Whether an expression is the name of a `for field in self` loop around it.
+// Whether an expression is the name of a loop of an `auto` method around it.
 private bool is_field_var(ref Resolver r, ref Expr expr) {
     switch by expr.kind {
         ExprKind::Path segments => {
@@ -1659,6 +1663,37 @@ private bool is_field_var(ref Resolver r, ref Expr expr) {
         default => {}
     }
     return false;
+}
+
+// What the loop of an `auto` method whose name an expression is goes through: "self",
+// "type" or the name of a loop over the variants.
+private String loop_over(ref Resolver r, ref Expr expr) {
+    switch by expr.kind {
+        ExprKind::Path segments => {
+            mut int at = (ref r.field_vars).len() - 1;
+            while at >= 0 {
+                if r.field_vars[at] == segments[0].name {
+                    return new String(ref r.loops_over[at]);
+                }
+                at -= 1;
+            }
+        }
+        default => {}
+    }
+    return new String("");
+}
+
+// What is said of the name of a loop of an `auto` method where a value belongs.
+private String loop_name_alone(ref Resolver r, ref Expr expr) {
+    String name = root(ref expr);
+    String over = loop_over(ref r, ref expr);
+    if over == "self" {
+        return format "`{name}` stands for a field and is no value itself: `{name}.value` is the value, `{name}.name` its name";
+    }
+    if over == "type" {
+        return format "`{name}` stands for a variant and is no value itself: `{name}.name` is its name, and `{name}.value` its value where it carries nothing";
+    }
+    return format "`{name}` stands for a value the variant carries and is none itself: `{name}.index` is its place, and the body of the loop gives the value";
 }
 
 private bool is_range(ref Expr expr) {
@@ -1677,9 +1712,10 @@ private bool is_place(ref Resolver r, ref Expr expr) {
             return (ref segments).len() == 1 && (is_local(ref r, ref name) || value_of(ref r, ref name) == is_global);
         }
         ExprKind::Field (receiver, name) => {
-            // `field.value` in an `auto` method is a field of the value; `field.name` is a text.
+            // `field.value` in an `auto` method is a field of the value; `field.name` is a
+            // text, and `variant.value` makes a value, as `Level::High` does.
             if is_field_var(ref r, ref receiver) {
-                return (ref name).equals("value");
+                return (ref name).equals("value") && loop_over(ref r, ref receiver) == "self";
             }
             return is_place(ref r, ref receiver);
         }
@@ -1825,6 +1861,8 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
         ExprKind::Path segments => {
             if (ref segments).len() == 1 && segments[0].name == "type" {
                 fail(borrow r, "`type` in an `auto` method is read for its annotations, `type has json` and `type.json.name`, and for whether it is an enum, `type.is_enum`", copy span);
+            } else if is_field_var(ref r, ref expr) {
+                fail(borrow r, ref loop_name_alone(ref r, ref expr), copy span);
             } else {
                 value_path(borrow r, ref segments, copy span, -1);
             }
@@ -1902,7 +1940,7 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
                 ExprKind::Path segments => (ref segments).len() == 1 && segments[0].name == "type",
                 default => false,
             };
-            if !(of_type && name == "is_enum" && r.in_auto) && !resolve_annotation_read(borrow r, ref receiver, ref name, copy span) {
+            if !(of_type && name == "is_enum" && r.in_auto) && !is_field_var(ref r, ref receiver) && !resolve_annotation_read(borrow r, ref receiver, ref name, copy span) {
                 resolve_expr(borrow r, ref receiver, false);
             }
         }
@@ -2124,15 +2162,34 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
             }
         }
         ExprKind::Closure closure => { resolve_closure(borrow r, ref closure, copy under_heap); }
-        ExprKind::FieldLoop (name, body) => {
-            if !r.in_auto {
-                fail(borrow r, "`for field in self` walks the fields of a type: it belongs in an `auto` method of an interface", copy span);
-            } else if (ref r.field_vars).len() > 0 {
-                fail(borrow r, "a loop over the fields cannot be inside another one", copy span);
+        ExprKind::AutoLoop (name, over, body) => {
+            int around = (ref r.field_vars).len();
+            if over != "self" && over != "type" {
+                // `for part in variant`: directly in the loop over the variants.
+                bool of_variant = around > 0 && has_name(ref r.field_vars, ref over);
+                if !of_variant {
+                    fail(borrow r, ref not_a_loop, copy span);
+                } else if r.field_vars[around - 1] != over || r.loops_over[around - 1] != "type" {
+                    fail(borrow r, ref format "`for {name} in {over}` goes through what a variant carries: it stands in a loop over the variants, `for {over} in type {{ ... }}`, and in no other loop inside that", copy span);
+                }
+            } else if !r.in_auto {
+                if over == "self" {
+                    fail(borrow r, "`for field in self` walks the fields of a type: it belongs in an `auto` method of an interface", copy span);
+                } else {
+                    fail(borrow r, "`for variant in type` goes through the variants of an enum: it belongs in an `auto` method of an interface", copy span);
+                }
+            } else if around > 0 {
+                if over == "self" && r.loops_over[around - 1] == "self" {
+                    fail(borrow r, "a loop over the fields cannot be inside another one", copy span);
+                } else {
+                    fail(borrow r, "a loop over the fields or the variants cannot be inside another one", copy span);
+                }
             }
             (borrow r.field_vars).push(new String(ref name));
+            (borrow r.loops_over).push(new String(ref over));
             resolve_block(borrow r, ref body);
-            (borrow r.field_vars).remove((ref r.field_vars).len() - 1);
+            (borrow r.field_vars).remove(copy around);
+            (borrow r.loops_over).remove(copy around);
         }
         ExprKind::Format parts => {
             // The result is a `String`, which the file has to know.

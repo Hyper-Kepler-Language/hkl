@@ -650,6 +650,7 @@ private void dump_item(borrow String out, copy int outer, ref Item item) {
                     none => {}
                 }
                 close(borrow out, copy variant.span);
+                dump_annotations(borrow out, depth + 2, ref variant.annotations);
                 dump_types(borrow out, depth + 2, ref variant.payload);
             }
         }
@@ -980,7 +981,7 @@ private void dump_var(borrow String out, copy int depth, ref VarDecl decl) {
     }
 }
 
-// The annotations written on a declaration, a field or a variable.
+// The annotations written on a declaration, a field, a variant or a variable.
 private void dump_annotations(borrow String out, copy int depth, ref List<Annotation> annotations) {
     for (int i in 0..(ref annotations).len()) {
         ref Annotation written = ref annotations[i];
@@ -1272,9 +1273,11 @@ private void dump_expr(borrow String out, copy int depth, ref Expr expr, copy bo
             head(borrow out, copy depth, "code", copy span);
             dump_exprs(borrow out, copy inner, ref fragment.splices);
         }
-        ExprKind::FieldLoop (name, body) => {
-            open(borrow out, copy depth, "fieldloop ");
+        ExprKind::AutoLoop (name, over, body) => {
+            open(borrow out, copy depth, "autoloop ");
             put(borrow out, ref name);
+            put(borrow out, " in ");
+            put(borrow out, ref over);
             close(borrow out, copy span);
             dump_block(borrow out, copy inner, ref body);
         }

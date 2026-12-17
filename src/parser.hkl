@@ -940,7 +940,7 @@ private Item!Diag parse_item(borrow Parser p) {
                 default => "this",
             };
             // The declaration itself was read: the parser goes on after it.
-            (borrow p.diags).push(problem(ref format "an annotation is written on a variable, a field, a type or a function, not on {what}", copy start));
+            (borrow p.diags).push(problem(ref format "an annotation is written on a variable, a field, a variant, a type or a function, not on {what}", copy start));
         }
     }
     return new Item(copy visibility, move kind, since(ref p, copy start));
@@ -966,8 +966,8 @@ private String!Diag annotation_name(borrow Parser p, ref str what) {
     return name;
 }
 
-// `@json` or `@json(name = "port", skip = true)` before a declaration, a field or a
-// variable; as many as are written. The values are positional or named, and checked
+// `@json` or `@json(name = "port", skip = true)` before a declaration, a field, a
+// variant or a variable; as many as are written. The values are positional or named, and checked
 // against the declaration of the annotation once every name is known.
 private List<Annotation>!Diag parse_annotations(borrow Parser p) {
     mut List<Annotation> out = new List<Annotation>();
@@ -1046,8 +1046,8 @@ private ItemKind!Diag parse_annotation_decl(borrow Parser p) {
         } else if is_ident(ref p, 0) {
             place = take_name(borrow p);
         }
-        if place != "variable" && place != "field" && place != "type" && place != "function" {
-            return problem("an annotation is written on a `variable`, a `field`, a `type` or a `function`: `on` lists some of these, with commas between them", copy place_at);
+        if place != "variable" && place != "field" && place != "variant" && place != "type" && place != "function" {
+            return problem("an annotation is written on a `variable`, a `field`, a `variant`, a `type` or a `function`: `on` lists some of these, with commas between them", copy place_at);
         }
         for (int i in 0..(ref places).len()) {
             if places[i] == place {
@@ -1448,12 +1448,13 @@ private ItemKind!Diag parse_enum_decl(borrow Parser p) {
 
 // `Empty`, `float32 Circle` or `(float32, float32) Ellipse`.
 private Variant!Diag parse_variant(borrow Parser p) {
+    List<Annotation> annotations = parse_annotations(borrow p)?;
     Span start = span(ref p);
     // A lone uppercase name is a variant without payload, not a payload type.
     if is_type_ident(ref p, 0) && (at_ahead(ref p, 1, Punct::Comma) || at_ahead(ref p, 1, Punct::RBrace) || at_ahead(ref p, 1, Punct::Eq)) {
         String name = type_ident(borrow p, "a variant name")?;
         EnumNumber? number = parse_variant_number(borrow p)?;
-        return new Variant(move name, new List<Type>(), since(ref p, copy start), move number);
+        return new Variant(move name, new List<Type>(), since(ref p, copy start), move number, move annotations);
     }
     Type ty = parse_type(borrow p)?;
     String name = type_ident(borrow p, "a variant name")?;
@@ -1469,7 +1470,7 @@ private Variant!Diag parse_variant(borrow Parser p) {
         }
     }
     EnumNumber? number = parse_variant_number(borrow p)?;
-    return new Variant(move name, move payload, since(ref p, copy start), move number);
+    return new Variant(move name, move payload, since(ref p, copy start), move number, move annotations);
 }
 
 // `= 1` or `= -4` after the name of a variant: the number chosen for it.
@@ -3312,15 +3313,25 @@ private Expr!Diag parse_primary(borrow Parser p) {
         return new Expr(ExprKind::While(heap move cond, move body), since(ref p, copy start));
     }
     if at_kw(ref p, Kw::For) && is_ident(ref p, 1) {
-        // `for field in self { ... }`: the fields of a value, in an `auto` method.
+        // The loops of an `auto` method: `for field in self { ... }` over the fields of a
+        // value, `for variant in type { ... }` over the variants of an enum, and in it
+        // `for part in variant { ... }` over what the variant carries.
         bump(borrow p);
         String name = ident(borrow p, "a name for the field")?;
         expect_kw(borrow p, Kw::In)?;
-        if !eat_kw(borrow p, Kw::SelfValue) {
-            return fail(ref p, "the fields of a value are walked with `for field in self { ... }`; any other loop is written `for (Type name in values) { ... }`");
+        mut String over = new String("");
+        if eat_kw(borrow p, Kw::SelfValue) {
+            over = new String("self");
+        } else if at_kw(ref p, Kw::Type) && at_ahead(ref p, 1, Punct::LBrace) {
+            bump(borrow p);
+            over = new String("type");
+        } else if is_ident(ref p, 0) && at_ahead(ref p, 1, Punct::LBrace) {
+            over = take_name(borrow p);
+        } else {
+            return fail(ref p, ref not_a_loop);
         }
         Block body = parse_block(borrow p)?;
-        return new Expr(ExprKind::FieldLoop(move name, move body), since(ref p, copy start));
+        return new Expr(ExprKind::AutoLoop(move name, move over, move body), since(ref p, copy start));
     }
     // `invoke for (int i in 0..n) { ... }`: a loop whose parts run at the same time.
     bool parallel = at_kw(ref p, Kw::Invoke) && kw_ahead(ref p, 1, Kw::For);

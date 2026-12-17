@@ -6773,7 +6773,7 @@ private int!Stop splice_tokens(borrow Machine m, ref Program p, ref Value value,
     int item = index_in(ref p.structs, ref type_name);
     if item >= 0 && file_of(ref p.module, copy p.module.items[item].span.start) == p.meta_file {
         String shown = shown_name(ref type_name);
-        if shown == "Variable" || shown == "Field" || shown == "Function" || shown == "TypeDescription" {
+        if shown == "Variable" || shown == "Field" || shown == "Variant" || shown == "Function" || shown == "TypeDescription" {
             int id = meta_id(ref m, ref p, ref value, copy span)?;
             if id < 0 || id >= (ref m.meta_names).len() || (ref m.meta_names[id]).len() == 0 {
                 return failure(ref m, ref format "puts a `{shown}` that names nothing into code: what the annotation is not on has no name", copy span);
@@ -6843,7 +6843,7 @@ private int!Stop splice_tokens(borrow Machine m, ref Program p, ref Value value,
         default => {}
     }
     String shown_type = type_text(ref ty);
-    return failure(ref m, ref format "puts a `{shown_type}` into code, and `$(...)` puts in a name (a `Variable`, `Field`, `Function`, `Parameter`, `TypeDescription` or `Name`), a number, a `bool`, a `char`, a text or a `Code`", copy span);
+    return failure(ref m, ref format "puts a `{shown_type}` into code, and `$(...)` puts in a name (a `Variable`, `Field`, `Variant`, `Function`, `Parameter`, `TypeDescription` or `Name`), a number, a `bool`, a `char`, a text or a `Code`", copy span);
 }
 
 // `code { ... }`: the tokens, with what every `$(value)` stands for put in.

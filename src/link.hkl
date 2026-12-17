@@ -116,7 +116,8 @@ private type Linker {
     List<Diag> diags;
     // The name in the generated code of each declaration that gets one of its own.
     Map<String, String> symbols;
-    // The names of the `for field in self` loops around the current point.
+    // The names of the loops of an `auto` method around the current point: `for field in
+    // self`, `for variant in type`, `for part in variant`.
     List<String> field_vars;
     // The constants declared in functions, which go among the declarations of the
     // file after the item they are declared in.
@@ -984,7 +985,7 @@ private void link_annotations(borrow Linker l, borrow List<Annotation> annotatio
 }
 
 // Whether an expression is what the annotations are read of in an `auto` method:
-// `type`, or the name of a loop over the fields.
+// `type`, or the name of a loop over the fields or the variants.
 private bool reads_annotations(ref Linker l, ref Expr subject) {
     switch by subject.kind {
         ExprKind::Path segments => {
@@ -1240,6 +1241,7 @@ private void link_item(borrow Linker l, borrow Item item) {
             link_generics(borrow l, borrow decl.generics);
             for (int i in 0..(ref decl.variants).len()) {
                 link_types(borrow l, borrow decl.variants[i].payload);
+                link_annotations(borrow l, borrow decl.variants[i].annotations);
             }
         }
         ItemKind::Interface decl => {
@@ -1891,7 +1893,7 @@ private void link_expr(borrow Linker l, borrow Expr expr) {
             link_expr(borrow l, borrow cond);
             link_block(borrow l, borrow body);
         }
-        ExprKind::FieldLoop (name, body) => {
+        ExprKind::AutoLoop (name, over, body) => {
             open_scope(borrow l);
             (borrow l.locals[(ref l.locals).len() - 1]).push(new Local(new String(ref name), -1, false));
             (borrow l.field_vars).push(new String(ref name));

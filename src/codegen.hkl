@@ -7872,7 +7872,7 @@ private Val expr1_expr_inner(borrow Gen g, ref Module module, ref Expr expr, cop
             unsupported(borrow g, "this", copy span);
             return nothing();
         }
-        ExprKind::FieldLoop (name, body) => {
+        ExprKind::AutoLoop (name, over, body) => {
             unsupported(borrow g, "this", copy span);
             return nothing();
         }
@@ -12202,7 +12202,7 @@ private bool task_own_task_in(ref Expr expr) {
         ExprKind::Nested block => { return task_starts_own_tasks(ref block); }
         ExprKind::Unsafe block => { return task_starts_own_tasks(ref block); }
         ExprKind::ModeBlock (passing, vars, body) => { return task_starts_own_tasks(ref body); }
-        ExprKind::FieldLoop (name, body) => { return task_starts_own_tasks(ref body); }
+        ExprKind::AutoLoop (name, over, body) => { return task_starts_own_tasks(ref body); }
         ExprKind::Has (subject, name) => { return false; }
         ExprKind::Code fragment => { return false; }
         ExprKind::If (cond, then, otherwise) => {

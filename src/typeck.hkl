@@ -4141,7 +4141,7 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
         ExprKind::Closure closure => { return check_closure(borrow c, ref module, ref closure); }
         // Turned into the calls that build the text before this stage.
         ExprKind::Format parts => {}
-        ExprKind::FieldLoop (name, body) => {}
+        ExprKind::AutoLoop (name, over, body) => {}
         ExprKind::Has (subject, name) => {}
         // A piece of code for `annotate`: a `Code` of `std::meta`. What it names is
         // checked where it is put; the values put into it are checked here.
@@ -4973,7 +4973,7 @@ private bool text_less(ref str first, ref str second) {
 // takes it from the type its result is wanted as: stored into a `Box<float32>`, the
 // `T` of `wrap` is a `float32`. `span` is where the value is; if it is such a call,
 // what its generic parameters stand for is settled here, for the code generator too.
-// The value of an `unsafe` block is its last expression: a generic call there takes
+// The value of a block, also an `unsafe` or a `mode` one, is its last expression: a generic call there takes
 // what its result does not decide from the type the value is stored into, as a call
 // written alone does: `extern function<int32()>? f = unsafe { (ref lib).find_function("f"); };`.
 private void settle_tail(borrow Checker c, ref Module module, ref Ty expected, ref Expr value) {
@@ -4988,10 +4988,16 @@ private void settle_tail(borrow Checker c, ref Module module, ref Ty expected, r
         ExprKind::Try inner => {
             Ty given = seen_type(ref c, ref inner);
             // Where a `T!E` or a `T?` is wanted, as by a `return`, what `?` gives is
-            // its value: a value becomes one of them on its own.
+            // its value: a value becomes one of them on its own. But the value of a
+            // `T!E` where a `Level?` is wanted is that `Level?`, which may be `none`,
+            // not a `Level`: `Level? level = json_decode(ref text)?;` reads `null`.
+            bool from_errorable = switch by strip(ref given) {
+                Ty::Errorable (held, wrong) => true,
+                default => false,
+            };
             Ty wanted = switch by strip(ref expected) {
                 Ty::Errorable (held, wrong) => stripped(ref held),
-                Ty::Failable held => stripped(ref held),
+                Ty::Failable held => if from_errorable { stripped(ref expected); } else { stripped(ref held); },
                 default => stripped(ref expected),
             };
             if is_unknown(ref wanted) || !mentions_unknown(ref given) {
@@ -5013,27 +5019,32 @@ private void settle_tail(borrow Checker c, ref Module module, ref Ty expected, r
                 note_type(borrow c, copy value.span, deep wanted);
             }
         }
-        ExprKind::Unsafe block => {
-            int count = (ref block.stmts).len();
-            if count == 0 {
-                return;
+        ExprKind::Unsafe block => { settle_last(borrow c, ref module, ref expected, ref block, copy value.span); }
+        ExprKind::Nested block => { settle_last(borrow c, ref module, ref expected, ref block, copy value.span); }
+        ExprKind::ModeBlock (passing, vars, block) => { settle_last(borrow c, ref module, ref expected, ref block, copy value.span); }
+        default => {}
+    }
+}
+
+// The last statement of a block that is the value at `span`.
+private void settle_last(borrow Checker c, ref Module module, ref Ty expected, ref Block block, copy Span span) {
+    int count = (ref block.stmts).len();
+    if count == 0 {
+        return;
+    }
+    switch by block.stmts[count - 1] {
+        Stmt::Run tail => {
+            settle_call(borrow c, ref module, ref expected, copy tail.span);
+            settle_tail(borrow c, ref module, ref expected, ref tail);
+            // What was not known of the value's type is known now.
+            if (ref c.info.types).contains(ref tail.span) && mentions_unknown((ref c.info.types).at(ref tail.span)) {
+                note_type(borrow c, copy tail.span, deep expected);
             }
-            switch by block.stmts[count - 1] {
-                Stmt::Run tail => {
-                    settle_call(borrow c, ref module, ref expected, copy tail.span);
-                    settle_tail(borrow c, ref module, ref expected, ref tail);
-                    // What was not known of the value's type is known now.
-                    if (ref c.info.types).contains(ref tail.span) && mentions_unknown((ref c.info.types).at(ref tail.span)) {
-                        note_type(borrow c, copy tail.span, deep expected);
-                    }
-                    if (ref c.info.types).contains(ref value.span) && mentions_unknown((ref c.info.types).at(ref value.span)) {
-                        note_type(borrow c, copy value.span, deep expected);
-                    }
-                }
-                Stmt::Let decl => {}
+            if (ref c.info.types).contains(ref span) && mentions_unknown((ref c.info.types).at(ref span)) {
+                note_type(borrow c, copy span, deep expected);
             }
         }
-        default => {}
+        Stmt::Let decl => {}
     }
 }
 
