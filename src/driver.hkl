@@ -9,6 +9,7 @@ import std::map;
 import std::process;
 import std::string;
 import std::sync;
+import std::text;
 import std::time;
 import annotate;
 import ast;
@@ -690,31 +691,19 @@ private Clang ask_clang(copy bool need_version, copy bool remember) {
     return new Clang(move words, move said, copy opaque);
 }
 
-// The directory the compiler was started in.
-private String current_dir() {
-    String answer = temp_path("dir.txt");
-    String to_file = quoted(ref answer);
-    str ask = if on_windows() { "cd"; } else { "pwd"; };
-    run(ref format "{ask} > {to_file}");
-    mut String said = new String("");
-    switch by read_file(ref answer) {
-        ok found => { said = move found; }
-        error problem => {}
-    }
-    remove_file(ref answer);
-    str text = (ref said).as_str();
-    mut int end = (ref text).len();
-    while end > 0 && ((ref text).byte(end - 1) == '\n' || (ref text).byte(end - 1) == '\r' || (ref text).byte(end - 1) == ' ') {
-        end -= 1;
-    }
-    return new String(ref text[0..end]);
+// The directory the compiler was started in; empty if the system does not say.
+private String started_in() {
+    return switch by current_dir() {
+        ok here => here,
+        error why => new String(""),
+    };
 }
 
 // The files of a program as a debugger needs them: the full path of each, and where
 // its lines start.
 private List<DebugFile> debug_files(ref Loaded loaded) {
     mut List<DebugFile> out = new List<DebugFile>();
-    String here = current_dir();
+    String here = started_in();
     for (int i in 0..(ref loaded.files).len()) {
         str name = (ref loaded.files[i].name).as_str();
         // The full path, so the debugger finds the file wherever it is started.
@@ -793,80 +782,79 @@ private List<DebugFile> debug_files(ref Loaded loaded) {
 
 // ----- the cache of compiled units -----
 
-private extern "C" {
-    int32 c_rename(copy ptr<uint8> from, copy ptr<uint8> to) as "rename";
-    ptr<uint8> c_open(copy ptr<uint8> name, copy ptr<uint8> how) as "fopen";
-    int32 c_close(copy ptr<uint8> file) as "fclose";
-    int32 c_seek(copy ptr<uint8> file, copy int offset, copy int32 origin) as "fseek";
-    int c_tell(copy ptr<uint8> file) as "ftello" windows "_ftelli64";
-}
-
-// Gives a file another name. False if that did not work, also when a file of that
-// name is there already.
-private bool rename_file(ref str from, ref str to) {
-    ptr<uint8> old_name = hkl_c_string(ref from);
-    ptr<uint8> new_name = hkl_c_string(ref to);
-    int32 result = unsafe { c_rename(copy old_name, copy new_name); };
-    unsafe {
-        hkl_c_string_free(copy old_name);
-        hkl_c_string_free(copy new_name);
+// Gives a file another name, in one step. False if that did not work; on Windows also
+// when a file of that name is there already, which stays as it is, also while a
+// linker reads it (`rename` of std::fs would replace it). Windows takes the names as
+// UTF-16.
+when windows {
+    private extern "C" {
+        int32 c_rename(copy ptr<uint16> from, copy ptr<uint16> to) as "_wrename";
     }
-    return result == 0;
+
+    private bool rename_file(ref str from, ref str to) {
+        mut List<uint16> old_name = to_utf16(ref from);
+        (borrow old_name).push(0);
+        mut List<uint16> new_name = to_utf16(ref to);
+        (borrow new_name).push(0);
+        int32 result = unsafe { c_rename((ref old_name[0]) as ptr<uint16>, (ref new_name[0]) as ptr<uint16>); };
+        return result == 0;
+    }
+} else {
+    private extern "C" {
+        int32 c_rename(copy ptr<uint8> from, copy ptr<uint8> to) as "rename";
+    }
+
+    private bool rename_file(ref str from, ref str to) {
+        ptr<uint8> old_name = hkl_c_string(ref from);
+        ptr<uint8> new_name = hkl_c_string(ref to);
+        int32 result = unsafe { c_rename(copy old_name, copy new_name); };
+        unsafe {
+            hkl_c_string_free(copy old_name);
+            hkl_c_string_free(copy new_name);
+        }
+        return result == 0;
+    }
 }
 
 // How many bytes a file has; 0 if it cannot be read.
 private int file_size(ref str path) {
-    ptr<uint8> name = hkl_c_string(ref path);
-    ptr<uint8> how = hkl_c_string("rb");
-    ptr<uint8> file = unsafe { c_open(copy name, copy how); };
-    unsafe {
-        hkl_c_string_free(copy name);
-        hkl_c_string_free(copy how);
-    }
-    if (file as int) == 0 {
-        return 0;
-    }
-    mut int size = 0;
-    unsafe {
-        if c_seek(copy file, 0, 2) == 0 {
-            size = c_tell(copy file);
-        }
-        c_close(copy file);
-    }
-    if size < 0 {
-        return 0;
-    }
-    return size;
+    return switch by file_info(ref path) {
+        ok info => info.size,
+        error why => 0,
+    };
 }
 
 // The names of the files in a directory.
 private List<String> files_in(ref str dir) {
-    String listing = temp_path("listing.txt");
-    String where = native_path(ref dir);
-    if on_windows() {
-        shell(ref format "dir /b /a-d \"{where}\" > \"{listing}\" 2>NUL");
-    } else {
-        shell(ref format "ls -1 \"{where}\" > \"{listing}\" 2>/dev/null");
-    }
-    mut String all = new String("");
-    switch by read_file(ref listing) {
-        ok found => { all = move found; }
-        error problem => {}
-    }
-    remove_file(ref listing);
     mut List<String> out = new List<String>();
-    str text = (ref all).as_str();
-    mut int start = 0;
-    for (int i in 0..((ref text).len() + 1)) {
-        bool ends = i == (ref text).len() || (ref text).byte(copy i) == '\n' || (ref text).byte(copy i) == '\r';
-        if ends {
-            if i > start {
-                (borrow out).push(new String(ref text[start..i]));
+    switch by list_entries(ref dir) {
+        ok entries => {
+            for (int i in 0..(ref entries).len()) {
+                if entries[i].kind != FileKind::Directory {
+                    (borrow out).push(new String(ref entries[i].name));
+                }
             }
-            start = i + 1;
         }
+        error why => {}
     }
     return out;
+}
+
+// Makes a directory and those on the way to it, if they are not there. Whether that
+// worked is seen when a file is written there.
+private void make_dir(ref str dir) {
+    switch by create_dir_all(ref dir) {
+        ok => {}
+        error why => {}
+    }
+}
+
+// What an object file of the cache ends with on this machine.
+private str object_ending() {
+    if on_windows() {
+        return ".obj";
+    }
+    return ".o";
 }
 
 // The file that marks the cache as such; backup programs leave such a directory out.
@@ -881,26 +869,13 @@ private bool open_cache(ref str dir) {
     if file_exists(ref tag) {
         return true;
     }
-    String where = native_path(ref dir);
-    if on_windows() {
-        shell(ref format "mkdir \"{where}\" 2>NUL");
-    } else {
-        shell(ref format "mkdir -p \"{where}\" 2>/dev/null");
-    }
+    make_dir(ref dir);
     // Several compilers may do this at once; one of them writes the tag.
     switch by write_file(ref tag, "Signature: 8a477f597d28d172789f06886806bc55\n# The hkl compiler keeps compiled code here: `hklc cache clear` empties it.\n") {
         ok => {}
         error problem => {}
     }
     return file_exists(ref tag);
-}
-
-// What an object file of the cache ends with on this machine.
-private str object_ending() {
-    if on_windows() {
-        return ".obj";
-    }
-    return ".o";
 }
 
 // `cache`: says where the cache is, and how many compiled units it holds in how many
@@ -1613,7 +1588,7 @@ private String? icon_resource(ref Loaded loaded, ref Clang clang, copy bool cach
     bool on_drive = (ref given).len() > 1 && (ref given).byte(1) == ':';
     mut String icon = new String(ref given);
     if !rooted && !on_drive {
-        String here = forward_path(ref current_dir());
+        String here = forward_path(ref started_in());
         icon = format "{here}/{given}";
     }
     String described = temp_path("icon.rc");
@@ -1794,7 +1769,7 @@ private String full_path(ref str path) {
     if rooted || on_drive {
         return new String(ref path);
     }
-    String here = current_dir();
+    String here = started_in();
     str between = path_separator();
     return format "{here}{between}{path}";
 }
@@ -1822,11 +1797,7 @@ private bool build_library(ref Loaded loaded, ref str ir, ref str output, ref Bu
     // the same names, and is the same, however often it is built.
     String place = temp_path(ref format "{stem}-library");
     String place_native = native_path(ref place);
-    if on_windows() {
-        shell(ref format "mkdir \"{place_native}\" 2>NUL");
-    } else {
-        shell(ref format "mkdir -p \"{place_native}\" 2>/dev/null");
-    }
+    make_dir(ref place);
     mut String ir_path = format "{place}{between}{stem}.ll";
     if setup.keep {
         ir_path = format "{dir}{between}{stem}.ll";
@@ -1966,8 +1937,10 @@ private bool build_library(ref Loaded loaded, ref str ir, ref str output, ref Bu
     if !setup.keep {
         remove_file(ref ir_path);
     }
-    str quiet = if on_windows() { "2>NUL"; } else { "2>/dev/null"; };
-    shell(ref format "rmdir \"{place_native}\" {quiet}");
+    switch by remove_dir(ref place) {
+        ok => {}
+        error why => {}
+    }
     if setup.header {
         ref String name = ref loaded.package_name;
         String header_path = format "{dir}/{name}.h";
@@ -2647,12 +2620,7 @@ public int units_command(ref str file, ref str dir, ref BuildSetup setup) {
     Clang clang = ask_clang(false, !cache_off(ref setup));
     switch by compile_program(borrow loaded, ref file, "", copy setup.kind, copy clang.opaque, true, false, false, !cache_off(ref setup), copy setup.sanitizer) {
         some made => {
-            String where = native_path(ref dir);
-            if on_windows() {
-                shell(ref format "mkdir \"{where}\" 2>NUL");
-            } else {
-                shell(ref format "mkdir -p \"{where}\" 2>/dev/null");
-            }
+            make_dir(ref dir);
             str between = path_separator();
             for (int i in 0..(ref made.units).len()) {
                 ref String name = ref made.units[i].name;

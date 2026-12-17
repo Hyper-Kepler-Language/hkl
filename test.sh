@@ -3,7 +3,8 @@
 #
 #   ./test.sh                  all cases in tests/cases, the examples, the files of std,
 #                              the libraries, bind, the files for one target, the packages
-#                              taken with git and the cache of checked units
+#                              taken with git, the cache of checked units and paths
+#                              that are not ASCII
 #   ./test.sh --accept         write what the compiler does now to the .expect files
 #   ./test.sh switch           only the cases whose name contains "switch"
 #   ./test.sh --sanitize address   only the cases, every program built with --sanitize address
@@ -97,4 +98,9 @@ sh tests/packages.sh "$hklc" || packages=1
 cache=0
 sh tests/cache.sh "$hklc" || cache=1
 
-[ $failed -eq 0 ] && [ $bad -eq 0 ] && [ $libraries -eq 0 ] && [ $bind -eq 0 ] && [ $targets -eq 0 ] && [ $packages -eq 0 ] && [ $cache -eq 0 ]
+# A program in a directory whose name is not ASCII, with the cache and the temporary
+# files in such directories too (tests/paths.sh).
+paths=0
+sh tests/paths.sh "$hklc" || paths=1
+
+[ $failed -eq 0 ] && [ $bad -eq 0 ] && [ $libraries -eq 0 ] && [ $bind -eq 0 ] && [ $targets -eq 0 ] && [ $packages -eq 0 ] && [ $cache -eq 0 ] && [ $paths -eq 0 ]

@@ -2,7 +2,8 @@
 #
 #   .\test.ps1                 all cases in tests\cases, the examples, the files of std,
 #                              the libraries, bind, the files for one target, the packages
-#                              taken with git and the cache of checked units
+#                              taken with git, the cache of checked units and paths
+#                              that are not ASCII
 #   .\test.ps1 -Accept         write what the compiler does now to the .expect files
 #   .\test.ps1 -Only switch    only the cases whose name contains "switch"
 #   .\test.ps1 -Sanitize address   only the cases, every program built with --sanitize address:
@@ -119,7 +120,12 @@ try {
     & (Join-Path $root 'tests\cache.ps1') -Hklc $hklc
     $cache = $LASTEXITCODE -ne 0
 
-    if ($failed -or $bad -gt 0 -or $libraries -or $bind -or $targets -or $packages -or $cache) { exit 1 }
+    # A program in a directory whose name is not ASCII, with the cache and the
+    # temporary files in such directories too (tests\paths.ps1).
+    & (Join-Path $root 'tests\paths.ps1') -Hklc $hklc
+    $paths = $LASTEXITCODE -ne 0
+
+    if ($failed -or $bad -gt 0 -or $libraries -or $bind -or $targets -or $packages -or $cache -or $paths) { exit 1 }
 } finally {
     Pop-Location
 }
