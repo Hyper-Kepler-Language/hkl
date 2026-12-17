@@ -1,0 +1,73 @@
+check: 1
+--- messages
+tests/cases/auto_variants_misplaced.hkl:9:13: error: a loop over the fields or the variants cannot be inside another one
+   |
+ 9 |             for other in type { }
+   |             ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:12:13: error: a loop over the fields or the variants cannot be inside another one
+    |
+ 12 |             for field in self { }
+    |             ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:15:13: error: a loop over the fields or the variants cannot be inside another one
+    |
+ 15 |             for variant in type { }
+    |             ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:19:17: error: `for inner in variant` goes through what a variant carries: it stands in a loop over the variants, `for variant in type { ... }`, and in no other loop inside that
+    |
+ 19 |                 for inner in variant { }
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:23:13: error: `for part in field` goes through what a variant carries: it stands in a loop over the variants, `for field in type { ... }`, and in no other loop inside that
+    |
+ 23 |             for part in field { }
+    |             ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:25:9: error: the fields of a value are walked with `for field in self { ... }`, and the variants of an enum with `for variant in type { ... }`; any other loop is written `for (Type name in values) { ... }`
+    |
+ 25 |         for part in nothing { }
+    |         ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:27:16: error: there is no annotation named `gone`
+    |
+ 27 |             if variant has gone { }
+    |                ^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:29:20: error: there is no annotation named `gone`
+    |
+ 29 |                 if variant.gone.name == "" { }
+    |                    ^^^^^^^^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:34:18: error: `field` stands for a field and is no value itself: `field.value` is the value, `field.name` its name
+    |
+ 34 |             take(field);
+    |                  ^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:37:18: error: `variant` stands for a variant and is no value itself: `variant.name` is its name, and `variant.value` its value where it carries nothing
+    |
+ 37 |             take(variant);
+    |                  ^^^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:38:35: error: `part` stands for a value the variant carries and is none itself: `part.index` is its place, and the body of the loop gives the value
+    |
+ 38 |             for part in variant { part; };
+    |                                   ^^^^
+
+tests/cases/auto_variants_misplaced.hkl:46:5: error: `for variant in type` goes through the variants of an enum: it belongs in an `auto` method of an interface
+    |
+ 46 |     for variant in type { }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:47:5: error: the fields of a value are walked with `for field in self { ... }`, and the variants of an enum with `for variant in type { ... }`; any other loop is written `for (Type name in values) { ... }`
+    |
+ 47 |     for item in items { }
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_misplaced.hkl:48:20: error: `has` asks whether the field of a `for field in self` loop, the variant of a `for variant in type` loop, or `type`, carries an annotation: `field has json`; it belongs in an `auto` method of an interface
+    |
+ 48 |     bool carried = variant has json;
+    |                    ^^^^^^^^^^^^^^^^
+
+14 errors

@@ -1,0 +1,71 @@
+// What a loop over the variants in an `auto` method cannot do for a type, said at the
+// `extend ... auto;`: the value of a variant that carries something, a loop over the
+// parts of one that carries nothing, the numbers of an enum without them, and the
+// variants of a `type`; and what a variant and a part do not have.
+
+import std::list;
+
+enum Shape {
+    int Circle,
+    (int, int) Rect,
+    Empty,
+}
+
+type Point {
+    int x;
+    int y;
+}
+
+interface All {
+    List<Self> all();
+
+    auto List<Self> all() {
+        mut List<Self> out = new List<Self>();
+        for variant in type {
+            (borrow out).push(variant.value);
+        }
+        return out;
+    }
+}
+
+interface Made {
+    Self made();
+
+    auto Self made() {
+        for variant in type {
+            return for part in variant { part.index; };
+        }
+        panic("no variants");
+    }
+}
+
+interface Numbered {
+    int sum();
+
+    auto int sum() {
+        mut int out = 0;
+        for variant in type {
+            out += variant.number as int;
+        }
+        return out;
+    }
+}
+
+interface Wrong {
+    void wrong();
+
+    auto void wrong() {
+        for variant in type {
+            bool red = variant.color == 1;
+            if variant.value_count > 1 {
+                Self made = for part in variant { part.name; };
+            }
+        }
+    }
+}
+
+extend Shape with All auto;
+extend Shape with Made auto;
+extend Shape with Numbered auto;
+extend Shape with Wrong auto;
+extend Point with All auto;

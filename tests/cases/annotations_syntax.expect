@@ -5,7 +5,7 @@ tests/cases/annotations_syntax.hkl:6:26: error: expected `on` and where the anno
  6 | annotation nowhere(int a);
    |                          ^
 
-tests/cases/annotations_syntax.hkl:7:19: error: an annotation is written on a `variable`, a `field`, a `type` or a `function`: `on` lists some of these, with commas between them
+tests/cases/annotations_syntax.hkl:7:19: error: an annotation is written on a `variable`, a `field`, a `variant`, a `type` or a `function`: `on` lists some of these, with commas between them
    |
  7 | annotation odd on types;
    |                   ^^^^^
@@ -30,12 +30,12 @@ tests/cases/annotations_syntax.hkl:15:36: error: in this `code { ... }`: expecte
  15 |         Code made = code { int x = ; };
     |                                    ^
 
-tests/cases/annotations_syntax.hkl:20:1: error: an annotation is written on a variable, a field, a type or a function, not on an `import`
+tests/cases/annotations_syntax.hkl:20:1: error: an annotation is written on a variable, a field, a variant, a type or a function, not on an `import`
     |
  20 | import std::list;
     | ^^^^^^
 
-tests/cases/annotations_syntax.hkl:23:1: error: an annotation is written on a variable, a field, a type or a function, not on an `extend` block: it is written on the methods in it
+tests/cases/annotations_syntax.hkl:23:1: error: an annotation is written on a variable, a field, a variant, a type or a function, not on an `extend` block: it is written on the methods in it
     |
  23 | extend String {
     | ^^^^^^

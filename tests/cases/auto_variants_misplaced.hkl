@@ -1,0 +1,49 @@
+// The loops of an `auto` method where they do not belong: in each other, outside an
+// `auto` method, over something else; and annotations that are not there.
+
+interface Walk {
+    void walk(ref self);
+
+    auto void walk(ref self) {
+        for variant in type {
+            for other in type { }
+        }
+        for variant in type {
+            for field in self { }
+        }
+        for field in self {
+            for variant in type { }
+        }
+        for variant in type {
+            for part in variant {
+                for inner in variant { }
+            }
+        }
+        for field in self {
+            for part in field { }
+        }
+        for part in nothing { }
+        for variant in type {
+            if variant has gone { }
+            for part in variant {
+                if variant.gone.name == "" { }
+            }
+        }
+        // The name of a loop is no value.
+        for field in self {
+            take(field);
+        }
+        for variant in type {
+            take(variant);
+            for part in variant { part; };
+        }
+    }
+}
+
+void take(copy int n) { }
+
+void main() {
+    for variant in type { }
+    for item in items { }
+    bool carried = variant has json;
+}

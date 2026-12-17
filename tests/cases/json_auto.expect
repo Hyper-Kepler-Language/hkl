@@ -1,13 +1,13 @@
 check: 0
-tests/cases/json_auto.hkl: ok, 11 declarations
+tests/cases/json_auto.hkl: ok, 13 declarations
 --- messages
 --- run: 0
-{"listen-port":8080,"servers":[{"host":"alpha","port":80,"secure":null},{"host":"beta \"quoted\"","port":65535,"secure":true}],"weights":{"b":2,"a":1},"pair":[-7,"seven"],"limits":{"max-connections":-2147483648,"ratio":0.5,"bytes":1e+19},"level":2,"comment":null,"extra":[{"free":[1,2]},null]}
+{"listen-port":8080,"servers":[{"host":"alpha","port":80,"secure":null},{"host":"beta \"quoted\"","port":65535,"secure":true}],"weights":{"b":2,"a":1},"pair":[-7,"seven"],"limits":{"max-connections":-2147483648,"ratio":0.5,"bytes":1e+19},"level":"Loud","code":410,"comment":null,"extra":[{"free":[1,2]},null]}
 port 8080, cache "", 2 servers
 beta "quoted" 65535 none true
 weights {b: 2, a: 1}, pair (-7, seven)
 limits -2147483648 0.5 10000000000000000000
-level 2, comment none, extra [{"free":[1,2]}, null]
+level 2, code 410, comment none, extra [{"free":[1,2]}, null]
 the same text again: true
 after read_json: port 8080, cache "/tmp/cache"
 gamma 1 none

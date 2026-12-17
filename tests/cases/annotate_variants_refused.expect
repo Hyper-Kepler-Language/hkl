@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/annotate_variants_refused.hkl:17:5: error: `@plain`: `Circle` of `Shape` carries something
+    |
+ 17 |     @plain int Circle,
+    |     ^^^^^^
+

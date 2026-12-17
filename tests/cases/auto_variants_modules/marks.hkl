@@ -1,0 +1,37 @@
+// An annotation for variants, and an interface whose `auto` method reads it and makes
+// values with a function only this file sees.
+
+import std::string;
+
+public annotation tag(str name = "") on variant;
+
+public interface Tagged {
+    String tags();
+
+    Self first();
+
+    auto String tags() {
+        mut String out = new String("");
+        for variant in type {
+            if variant has tag {
+                (borrow out).push_str(ref format " {variant.name}:{variant.tag.name}");
+            }
+        }
+        return out;
+    }
+
+    auto Self first() {
+        for variant in type {
+            if variant.value_count == 0 {
+                return variant.value;
+            } else {
+                return for part in variant { start(part.index); };
+            }
+        }
+        panic("no variants");
+    }
+}
+
+private int start(copy int index) {
+    return 100 + index;
+}

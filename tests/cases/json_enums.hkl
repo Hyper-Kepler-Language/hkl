@@ -1,0 +1,137 @@
+// `Json` of std::json written by `auto` for enums: a variant that carries nothing is its
+// name as a text, one that carries a value an object with that name as its one key, and
+// one that carries several an array of them there; with other names given by `@json`,
+// for an enum with numbers, a generic enum, and enums inside types, lists, maps, `T?`,
+// tuples and each other. Everything that is written is read back the same.
+
+import std::io;
+import std::json;
+import std::list;
+import std::map;
+import std::string;
+
+enum Level {
+    Low,
+    High,
+}
+
+extend Level with Json auto;
+
+// The numbers are not what is written.
+enum Signal: uint8 {
+    Stop = 2,
+    @json(name = "go-ahead") Go = 200,
+}
+
+extend Signal with Json auto;
+
+// Its zero is the number 0, which is none of its variants.
+extend Signal with Zero { }
+
+type Holder {
+    Signal signal;
+}
+
+type Corner {
+    int x;
+    String? label;
+}
+
+extend Corner with Json auto;
+
+@json
+enum Shape {
+    Empty,
+    float Circle,
+    @json(name = "box \"2d\"") (int, Corner) Rect,
+    List<int> Path,
+    Level? Maybe,
+    Corner At,
+    (Level, Level, Level) Three,
+}
+
+extend Shape with Json auto;
+
+enum Either<A, B> {
+    A Left,
+    B Right,
+    (A, B) Both,
+    Neither,
+}
+
+extend<A: Json, B: Json> Either<A, B> with Json auto;
+
+// Reading a type starts from its zero, so an enum that is a field has a variant that is
+// numbered 0, or the field is a `T?`.
+enum Mode {
+    Off = 0,
+    On = 1,
+}
+
+extend Mode with Json auto;
+
+type Server {
+    String host;
+    Mode state;
+    Signal? signal;
+    Shape? shape;
+    List<Shape> shapes;
+    Map<String, Level> levels;
+    (Mode, int) pair;
+}
+
+extend Server with Json auto;
+
+// Writes a value, reads what was written and writes that again.
+void round<T: Json>(ref T value) {
+    String text = json_encode(ref value);
+    switch by json_decode::<T>(ref text) {
+        ok back => { println(ref format "{text} {json_encode(ref back) == text}"); }
+        error why => { println(ref format "{text} error: {why}"); }
+    }
+}
+
+void main() {
+    round(ref Level::Low);
+    round(ref Level::High);
+    round(ref Signal::Stop);
+    round(ref Signal::Go);
+    round(ref Shape::Empty);
+    round(ref Shape::Circle(2.5));
+    round(ref Shape::Rect(3, new Corner(4, new String("top"))));
+    round(ref Shape::Path(List::of([1, 2, 3])));
+    round(ref Shape::Path(new List<int>()));
+    round(ref Shape::Maybe(none));
+    round(ref Shape::Maybe(Level::High));
+    round(ref Shape::At(new Corner(1, none)));
+    round(ref Shape::Three(Level::High, Level::Low, Level::High));
+    round(ref Either<int, Level>::Left(1));
+    round(ref Either<int, Level>::Both(1, Level::Low));
+    round(ref Either<Either<int, Shape>, bool>::Left(Either<int, Shape>::Right(Shape::Empty)));
+    round(ref Either<int, int>::Neither);
+
+    mut Map<String, Level> levels = new Map<String, Level>();
+    (borrow levels).insert(new String("disk"), Level::High);
+    Server server = new Server(new String("alpha"), Mode::On, Signal::Go, Shape::Maybe(Level::Low), List::of([Shape::Circle(1.0), Shape::Empty]), move levels, (Mode::Off, 1));
+    round(ref server);
+    round(ref List::of([Level::Low, Level::High]));
+
+    // A number that is none of the variants has no name.
+    println(ref json_encode(ref new Holder().signal));
+
+    // Reading gives the variant, also into a value that is there.
+    switch by json_decode::<Signal>("\"go-ahead\"") {
+        ok signal => { println(ref format "{signal == Signal::Go}"); }
+        error why => { println(ref format "{why}"); }
+    }
+    mut Level level = Level::Low;
+    switch by (borrow level).read_json(ref json_of_str("High")) {
+        ok => { println(ref format "{level == Level::High}"); }
+        error why => { println(ref format "{why}"); }
+    }
+    // A missing `T?` is `none`, and so is `null`.
+    switch by json_decode::<Server>("{\"host\":\"b\",\"state\":\"On\",\"shapes\":[],\"levels\":{},\"pair\":[\"On\",2]}") {
+        ok read => { println(ref format "{read.state == Mode::On} {(ref read.signal).is_none()}"); }
+        error why => { println(ref format "{why}"); }
+    }
+}

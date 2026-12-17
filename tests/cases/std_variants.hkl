@@ -1,0 +1,55 @@
+// `Variants` of std::variants: every variant of an enum as a value, the one with a
+// name, and the name of one; also through a generic parameter.
+
+import std::io;
+import std::list;
+import std::string;
+import std::variants;
+
+enum Level {
+    Low,
+    Middle,
+    High,
+}
+
+enum Signal: uint8 {
+    Stop = 2,
+    Go = 200,
+}
+
+extend Level with Variants auto;
+extend Signal with Variants auto;
+
+// Its zero is the number 0, which is none of its variants.
+extend Signal with Zero { }
+
+type Holder {
+    Signal signal;
+}
+
+String listed<E: Variants>() {
+    mut String out = new String("");
+    for (E one in ref E::variants()) {
+        if (ref out).len() > 0 {
+            (borrow out).push_str(", ");
+        }
+        (borrow out).push_str((ref one).variant_name());
+    }
+    return out;
+}
+
+void main() {
+    println(ref listed::<Level>());
+    println(ref listed::<Signal>());
+    for (Signal signal in ref Signal::variants()) {
+        println(ref format "{signal as int}");
+    }
+    switch by Level::variant_named("Middle") {
+        some level => { println(ref format "found {(ref level).variant_name()} {level == Level::Middle}"); }
+        none => { println("none"); }
+    }
+    println(ref format "{Level::variant_named("middle").is_none()} {Signal::variant_named("").is_none()}");
+    println((ref Level::High).variant_name());
+    Holder holder = new Holder();
+    println(ref format "\"{(ref holder.signal).variant_name()}\"");
+}

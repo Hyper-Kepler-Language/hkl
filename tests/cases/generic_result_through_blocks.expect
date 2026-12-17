@@ -1,0 +1,8 @@
+check: 0
+tests/cases/generic_result_through_blocks.hkl: ok, 11 declarations
+--- messages
+--- run: 0
+s1 s2 Pair { number: 3 name: s4 } Shape::Both { 0: 5 1: s6 }
+none 7
+true
+--- messages

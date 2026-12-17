@@ -1,0 +1,8 @@
+import marks;
+
+public enum Shape {
+    @marks::tag("wide") (int, int) Rect,
+    @tag Point,
+}
+
+extend Shape with Tagged auto;

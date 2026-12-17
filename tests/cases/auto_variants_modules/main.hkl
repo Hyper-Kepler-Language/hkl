@@ -1,0 +1,23 @@
+// Loops over the variants in an interface of another module, for an enum there and for
+// one here that has the same name.
+
+import std::io;
+import std::string;
+import marks::{Tagged, tag};
+import shapes as far;
+
+enum Shape {
+    @tag(name = "here") Dot,
+    int Line,
+}
+
+extend Shape with Tagged auto;
+
+void main() {
+    println(ref format "{Shape::tags()}; {far::Shape::tags()}");
+    switch by far::Shape::first() {
+        far::Shape::Rect (a, b) => { println(ref format "{a} {b}"); }
+        far::Shape::Point => {}
+    }
+    println(ref format "{switch by Shape::first() { Shape::Dot => 1, Shape::Line at => at, }}");
+}

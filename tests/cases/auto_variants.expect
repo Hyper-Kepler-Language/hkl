@@ -1,0 +1,33 @@
+check: 0
+tests/cases/auto_variants.hkl: ok, 38 declarations
+--- messages
+--- run: 0
+Level Low/0(lowest)(-128) High/0 Top/0(7)
+Plain One/0 Two/0
+Alone Only/0
+Shape Circle/1 Rect/2(box)(0) Empty/0 Louds/3
+Tree Leaf/1 Pair/2 Nothing/0
+Level Low=-128 High=4 Top=5!
+Large Most=18446744073709551615 Few=5!
+Point { x: 0 } Level::Top Plain::One error NotFound
+Circle 9:
+  Shape::Circle { 0: 9 }
+Rect 1:
+  Shape::Rect { 0: 1 1: s20 }
+Empty 1:
+  Shape::Empty
+Louds 1:
+  Shape::Louds { 0: Loud { id: 1 } 1: 20 2: Loud { id: 30 } }
+  drop 1
+  drop 30
+Louds 10:
+  drop 10
+  error NotFound
+Louds 4:
+  Shape::Louds { 0: Loud { id: 4 } 1: 50 2: Loud { id: 60 } }
+  drop 4
+  drop 60
+Louds 101:
+  error NotFound
+Tree::Pair { 0: s5 1: 60 } Tree::Leaf { 0: 7 } Tree::Nothing
+--- messages

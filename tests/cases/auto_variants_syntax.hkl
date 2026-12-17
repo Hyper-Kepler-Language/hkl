@@ -1,0 +1,4 @@
+// A loop without parentheses goes through `self`, `type` or a loop over the variants.
+void main() {
+    for item in items.drain() { }
+}

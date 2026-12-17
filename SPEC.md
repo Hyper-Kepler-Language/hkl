@@ -1786,6 +1786,8 @@ extend Player with Weight auto;
 - `new Self()` in an `auto` method is the zero of each type it is written for, made
   on purpose: unlike `new T()` elsewhere (see "Zero") it gives no info about the
   fields that are zero. A field without a zero is still an error.
+- `for variant in type { ... }` goes through the variants of an enum; see "The variants
+  of an enum" below.
 - The names in an `auto` method are those of the file of the interface, as in any
   function written there: what it calls, the types it makes and the methods it uses
   are reached through the imports of that file, not of the file with the `extend`.
@@ -1804,6 +1806,110 @@ extend Player with Weight auto;
   makes `format "{player}"` give `Player { name: Ann hp: 10 }`, and an enum
   `Shape::Circle { 0: 3 }`. A type without fields and a variant that carries nothing
   are their names alone: `Empty`, `Status::Ok`.
+
+### The variants of an enum
+
+```
+interface Choice {
+    Self? choice(ref str name);
+    String choices();
+
+    auto Self? choice(ref str name) {
+        for variant in type {
+            if variant.name == name {
+                return variant.value;
+            }
+        }
+        return none;
+    }
+
+    auto String choices() {
+        mut String out = new String("");
+        for variant in type {
+            (borrow out).push_str(ref format "{variant.name} = {variant.number};");
+        }
+        return out;
+    }
+}
+
+enum Level: uint8 { Low = 1, High = 9 }
+extend Level with Choice auto;
+
+Level? level = Level::choice("High");         // Level::High
+String all = Level::choices();                // "Low = 1;High = 9;"
+```
+
+- `for variant in type { ... }` in an `auto` method stands for its body once for every
+  variant of the enum the method is written for, in the order they are declared. It
+  needs no value of the enum, so a method without `self` can use it. The name before
+  `in` is yours to choose, and it is no value itself. Inside:
+  - `variant.name` is the name of the variant, a `str`.
+  - `variant.value_count` is how many values it carries, an `int`, 0 for none.
+  - `variant.number` is its number in an enum with numbers, of the type of number the
+    enum has. In any other enum it is an error.
+  - `variant.value` is the value of a variant that carries nothing, as `Level::High`
+    is. It is made there, so it has no mode.
+  - `variant has json` and `variant.json.name` read an annotation on the variant, as for
+    a field (see "Reading from `auto`").
+- A variant that carries something is made of what it carries, which the method has to
+  give. `for part in variant { ... }` inside the loop is an expression: its body gives,
+  as a block does with its last expression, the value for each thing the variant
+  carries, in their order, and the whole is the variant made of them:
+
+  ```
+  interface Made {
+      Self made(copy int start);
+
+      auto Self made(copy int start) {
+          for variant in type {
+              if variant.value_count > 0 {
+                  return for part in variant { value_for(start + part.index); };
+              }
+          }
+          panic("no variant carries anything");
+      }
+  }
+
+  T value_for<T: Start>(copy int n) { return T::start(copy n); }
+
+  enum Shape { Empty, (int, float) Circle }
+  extend Shape with Made auto;                // Shape::Circle(value_for(start), value_for(start + 1))
+  ```
+
+  `part.index` is the place of the part, from 0, and all there is to say about it. Its
+  type is not named: it is what the value must be, so a generic call in the body takes
+  its `T` from there, also through `?`. What the body gives is checked as in
+  `Shape::Circle(..., ...)` written out: its type, what it moves (a value moved into
+  one part is gone for the next), and `?` or `return` in it leaves the method, with the
+  parts made before released.
+- Each variant has one way to be made: `variant.value` for one that carries something is
+  an error at the `extend`, and so is `for part in variant` for one that carries
+  nothing: "`Shape::Circle` carries a value, and `variant.value` is the value of a
+  variant that carries nothing: ...". `variant.value_count` is known when the program is
+  compiled, so `if variant.value_count == 0 { ... } else { ... }` keeps for each variant
+  only the branch that fits it. A comparison of `variant.name` is made while the program
+  runs, and both branches are checked.
+- For a `type`, the loop over the variants is an error at the `extend`; `if type.is_enum
+  { ... }` keeps it for enums.
+- The loops over the fields and over the variants are not written inside one another;
+  `for part in variant` stands in the loop over the variants.
+- `Variants` of `std::variants` is such an interface, for programs that want the variants
+  as values:
+
+  ```
+  import std::variants;
+
+  enum Level { Low, High }
+  extend Level with Variants auto;
+
+  List<Level> all = Level::variants();               // in the order they are declared
+  Level? found = Level::variant_named("High");       // `none` for no such name
+  str name = (ref Level::High).variant_name();       // "High"
+  ```
+
+  It is for an enum whose variants carry nothing: the others are refused at the
+  `extend`. A number that is none of the variants, which an enum with numbers may hold
+  when its value comes from C, has an empty name.
 
 ### A type made of parts
 
@@ -1887,8 +1993,8 @@ interface `Json` (see "JSON"); the declarations here are examples of their own.
 - An annotation without parameters leaves out the parentheses: `annotation marker on
   field;`.
 - `on` lists where it may be written, with commas between them: `variable` (a
-  module-level variable or one in a function), `field`, `type` (a `type` or an
-  `enum`) and `function` (also a method in an `extend` block). `on` is a word of its
+  module-level variable or one in a function), `field`, `variant` (of an `enum`), `type`
+  (a `type` or an `enum`) and `function` (also a method in an `extend` block). `on` is a word of its
   own only there.
 - A declaration ends with `;`, or has a body after the places: `compile void
   annotate(ref Meta m) { ... }`, and other `compile` functions that help it, which
@@ -1910,7 +2016,8 @@ extend Point {
 }
 ```
 
-- `@name` or `@name(values)` stands before a declaration, a field or a variable,
+- `@name` or `@name(values)` stands before a declaration, a field, a variant of an enum
+  (`enum Level { @json(name = "low") Low, @json(name = "n") int Number }`) or a variable,
   before `public` and `private`; several may stand one after another. An annotation
   of another module may be written with the module in front: `@marks::tag`.
 - The values are positional, in the order of the parameters, or named, `name =
@@ -1974,17 +2081,21 @@ extend Config with Keys auto;   // "config-v1 listen-port retries"
 - Where a field does not carry the annotation, that code is left out of what `auto`
   writes for it: the body of such an `if`, and what follows `field has json &&`. So
   it is not checked for that field either.
-- More generally, a condition made of `field has json`, `type has json`, the values
-  `field.json.name` and `type.json.name` of an annotation that is carried,
-  `type.is_enum`, literals, `!`, `&&`, `||`, `==` and `!=` is known when the program
-  is compiled, for each field and type: `auto` writes its value, and of an `if` with
+- In the loop over the variants of an enum, `variant has json` and `variant.json.name`
+  are the same for the variant (see "The variants of an enum").
+- More generally, a condition made of `field has json`, `variant has json`, `type has
+  json`, the values `field.json.name`, `variant.json.name` and `type.json.name` of an
+  annotation that is carried, `type.is_enum`, `variant.value_count`, `variant.number`,
+  literals, `!`, `&&`, `||`, `==`, `!=`, and `<`, `<=`, `>`, `>=` of whole numbers is known when the program
+  is compiled, for each field, variant and type: `auto` writes its value, and of an `if` with
   such a condition only the branch that is taken. So `if !(field has json &&
   field.json.skip) { (ref field.value).to_json(); }` is not checked for a field with
   `@json(skip = true)`, whatever its type.
 - What the variants of an enum carry has no annotations: `field has json` is
-  `false` there. The enum itself carries them as a type.
-- `type` stands for the type in these two forms only; `has` is a keyword, and asks
-  only of the field of a loop over the fields or of `type`. The annotation is named
+  `false` there. The variants carry them, and the enum itself as a type.
+- `type` stands for the type in these forms only; `has` is a keyword, and asks
+  only of the field of a loop over the fields, the variant of a loop over the variants
+  or of `type`. The annotation is named
   as in the file of the interface, which imports the module that declares it.
 - An annotation with an `annotate` (below) is read in the same way.
 
@@ -2028,10 +2139,10 @@ type Handle {
   `name`, by its place or by its name: `@json(name = "")` writes it, `@json` takes
   the default. So a value written out that is the same as the default is told apart
   from one that is not written.
-- `m` is read only. `(ref m).is_variable()`, `is_field()`, `is_type()` and
-  `is_function()` say what the annotation is on; `m.name` is its name and `m.line` the
-  line the annotation is written on. Of the four parts `m.variable`, `m.field`,
-  `m.type` and `m.function`, those that do not describe the place are empty: no name,
+- `m` is read only. `(ref m).is_variable()`, `is_field()`, `is_variant()`, `is_type()`
+  and `is_function()` say what the annotation is on; `m.name` is its name and `m.line`
+  the line the annotation is written on. Of the five parts `m.variable`, `m.field`,
+  `m.variant`, `m.type` and `m.function`, those that do not describe the place are empty: no name,
   nothing in their lists.
 - `m.variable` (a `Variable`): `name`, `type_name` (as written), `mutable`, `changes`
   and `reads`, each a `List<Use>`. A change is the declaration with a value, `=`,
@@ -2047,8 +2158,12 @@ type Handle {
   an `Annotation` with its `name`, its `parameters` and their `values` written as in
   the program (`"port"`, `3`, `true`). `(ref field).carries("json")` asks for one. On
   a field, `m.type` is the type it belongs to.
+- `m.variant` (a `Variant`): `name`, `payload` (the types of what it carries, as
+  written), `number` (its number in an enum with numbers, as a text, `"-1"`; empty in
+  any other) and `annotations`; `(ref variant).carries("json")` asks for one. On a
+  variant, `m.type` is its enum.
 - `m.type` (a `TypeDescription`): `name`, `is_enum`, `fields` (a `List<Field>`, empty
-  for an enum), `methods` (the methods of the program's `extend` blocks for it, each a
+  for an enum), `variants` (a `List<Variant>`, empty for a `type`), `methods` (the methods of the program's `extend` blocks for it, each a
   `Function`) and `annotations`. On a method, `m.type` is the type the method is for,
   if the program declares it.
 - `m.function` (a `Function`): `name`, `parameters` (each a `Parameter` with `name`,
@@ -2094,8 +2209,8 @@ void foo() {
   mistake there is an error there: "in this `code { ... }`: expected an expression,
   found `;`". It is never made of text.
 - `$(value)` in it puts something in, where it is written, also between the braces of
-  a `format` text: a `Variable`, `Field`, `Function`, `TypeDescription` or `Parameter`
-  puts its name; a `Name` (`new Name(format "{m.function.name}_calls")`) puts its text
+  a `format` text: a `Variable`, `Field`, `Variant` (`$(m.type)::$(variant)`),
+  `Function`, `TypeDescription` or `Parameter` puts its name; a `Name` (`new Name(format "{m.function.name}_calls")`) puts its text
   as a name, which must be one; a number, a `bool`, a `char` or a text puts a literal
   of it; a `Code` puts its tokens. A `TypeDescription` stands also where a type is
   written: `extend $(m.type) with Shown { ... }`, `new $(m.type)()`,
@@ -2147,7 +2262,7 @@ void foo() {
     `@retry` wraps the body, and `@timed` then puts its `on_entry` and `on_exit` around
     all attempts. Written the other way round, every attempt is timed.
   - Between places, the one written first comes first: the declarations of a file from
-    top to bottom, those of a type before those of its fields, those of a function
+    top to bottom, those of a type before those of its fields or variants, those of a function
     before those of the variables in it. The files come in the order the program is
     loaded, the main file first.
 - So `m` shows what the annotations before did: `m.type.fields` has no field that one
@@ -2329,7 +2444,10 @@ boxed(new Talker((ref text).as_str()));         // error: `T` refers to `text`
   result is wanted as, also through `?`: in `List<int> items = json_decode(ref
   text)?;` the call gives a `T!JsonReadError` whose value is wanted as a `List<int>`,
   so `T` is a `List<int>`; the same for a `T?` and for an assignment, a `return` and
-  an argument.
+  an argument. Where a `T?` is wanted, the value of a `T!E` is that `T?`: `int? port =
+  json_decode(ref text)?;` reads an `int?`, which may be `null`. A call that is the last
+  expression of a block takes it from what the block is wanted as: `String name = {
+  next_line()?; };`.
 - A generic argument that only a bound names follows from the others: with
   `int count<T, C: Seq<T>>(ref C c)`, `count(ref list)` for a `List<int>` makes `C` a
   `List<int>` and, through how a `List<int>` implements `Seq`, `T` an `int`. It also
@@ -2824,6 +2942,7 @@ The standard library:
 | `std::memory` | `Checked<T>`; `Arena`, memory handed out piece after piece and given back at once; `Pool<T>` and `Handle<T>`, values side by side under names that know when their value is gone; memory as bytes: `zeroed`, `bytes_of`, `number_at`, `until_zero`, `copy_into`, `copy_within`, `fill`, `compare_bytes`, `address_of`, `align_of`, and on slices `as_ptr`, `as_bytes`, `as_mut_bytes`, `as_slice_of`, `as_mut_slice_of`; see "Values with several owners", "Arenas and pools" and "Memory as bytes" |
 | `std::simd` | `Vector<T, lanes>`, `load`/`store`, lane-wise compare and select, `sum`, `dot`, `mul_add_into` and other whole-slice helpers; see "Vectors" |
 | `std::json` | `JsonValue`; `json_parse` and `json_try_parse` read a text; `json_get`, `json_item`, `json_path`, `json_len`, `json_text`, `json_int`, `json_float`, `json_bool` look into a value, and give a null value, "", 0 or false for what is not there; `json_object`, `json_array`, `json_of_...`, `json_set`, `json_push` build one; `json_to_text` writes it; the interface `Json` with `json_encode` and `json_decode`, written by `auto` for a type of your own, the annotation `@json` and `JsonReadError`; see "JSON" |
+| `std::variants` | the interface `Variants`, written by `auto` for an enum whose variants carry nothing: `variants`, `variant_named`, `variant_name`; see "The variants of an enum" |
 | `std::linear` | what geometry asks of a `Vector` (`dot`, `length`, `normalize`, `cross`, `distance`, `lerp`, `reflect`, `angle_to`), `vector2`, `vector3`, `vector4`, `point3`; `Matrix<T, size>` with `identity`, `transform`, `transpose`, `determinant`, `inverse`, `*`, `+`, `-`; `translation`, `scaling`, `rotation`, `rotation_x`, `rotation_y`, `rotation_z`, `look_at`, `perspective`, `orthographic`; `Quaternion<T>`; see "Numbers and space" |
 | `std::random` | `Random`: a generator with a seed; `pick`, `shuffle`, `system_seed`; see "Random numbers" |
 | `std::net` | `IpAddress` and `Address` (a machine, and a machine with a port), `lookup` (the addresses of a name); `Listener` and `Connection` (TCP); `Datagram` and `Packet` (UDP); `Waiter` and `Ready` (which of many sockets can go on); see "The network" |
@@ -4141,8 +4260,14 @@ type Settings {
     @json(skip = true) int requests_served;       // never written or read
 }
 
+enum Level {
+    @json(name = "quiet") Silent = 0,             // written "quiet"
+    Loud = 1,                                     // written "Loud"
+}
+
 extend Upstream with Json auto;
 extend Settings with Json auto;
+extend Level with Json auto;
 
 String text = json_encode(ref settings);          // {"listen-port":8080,"upstreams":[...],...}
 switch by json_decode::<Settings>(ref text) {
@@ -4183,56 +4308,87 @@ type of the program through the interface `Json`.
   needs.
 - Reading a value of such a type starts from its zero, `new Self()`, and reads every
   field that is not skipped. So every field has a zero (a `JsonValue` field has none:
-  a `JsonValue?` or a `List<JsonValue>` does). That zero is made on purpose, so it
+  a `JsonValue?` or a `List<JsonValue>` does; an enum has one if a variant of it is
+  numbered 0, as in `enum Level { Low = 0, High }`, and one whose variants carry
+  something has none: a `Shape?` or a `List<Shape>` does). That zero is made on purpose, so it
   gives no info (see "Zero").
 - Reading needs the key of every field. A missing one is an error, except for a field
   that is a `T?`, which is then `none`. A key of no field is an error too, so that a
   key written wrong is not lost without a word; `@json(ignore_unknown_keys = true)` on
   the type passes such keys over.
-- An enum implements `Json` by hand. One with numbers is written as its number:
+- `extend Level with Json auto;` writes it for an enum, also one with numbers, which are
+  not written. A value is the name of its variant, and what it carries:
 
   ```
-  extend Level with Json {
+  enum Shape { Empty, float Circle, (float, float) Rect, List<int> Path }
+  extend Shape with Json auto;
+
+  // Shape::Empty                         "Empty"
+  // Shape::Circle(2.5)                   {"Circle":2.5}
+  // Shape::Rect(1.0, 2.0)                {"Rect":[1.0,2.0]}
+  // Shape::Path(List::of([1, 2]))        {"Path":[1,2]}
+  ```
+
+  A variant that carries nothing is a text. One that carries a value is an object with
+  the name as its one key, and the value there; one that carries several has an array
+  of them there. What the variants carry implements `Json`. Reading takes these forms
+  and no other: a variant that carries nothing is not read from an object, nor one that
+  carries something from the text alone, and a name is the same to the letter. A number
+  that is none of the variants, which an enum with numbers may hold when its value comes
+  from C, has no name: it is written as `null`, and is not read back.
+- Another form is written by hand, like the number of a variant:
+
+  ```
+  extend Code with Json {
       JsonValue to_json(ref self) { return json_of_int(self as int); }
-      Level!JsonReadError from_json(ref JsonValue value) {
+      Code!JsonReadError from_json(ref JsonValue value) {
           int number = int::from_json(ref value)?;
-          switch by number as Level? {
-              some level => { return level; }
+          switch by number as Code? {
+              some code => { return code; }
               none => {}
           }
-          return new JsonReadError(new String(""), format "{number} is not a `Level`");
+          return new JsonReadError(new String(""), format "{number} is not a `Code`");
       }
   }
   ```
 
-The annotation `@json` (see "Annotations") says how the fields of a type are written:
+The annotation `@json` (see "Annotations") says how the fields of a type and the
+variants of an enum are written:
 
 ```
-public annotation json(str name = "", bool skip = false, bool ignore_unknown_keys = false) on type, field { ... }
+public annotation json(str name = "", bool skip = false, bool ignore_unknown_keys = false) on type, field, variant { ... }
 ```
 
 - `name` on a field is the key of its member instead of the field's name; without
-  it the key is the field's name.
+  it the key is the field's name. On a variant it is the name in JSON instead of the
+  variant's own, which is then no name of it any more.
 - `skip = true` on a field leaves it out: it is not written, `from_json` leaves it
   zero and `read_json` leaves it as it was. What `auto` writes has nothing for it,
   so its type may be any, also one with no JSON form, like a pointer.
 - `ignore_unknown_keys = true` on a type: see above.
 - `@json` refuses, where it is written: `name` or `skip` written on a type and
   `ignore_unknown_keys` written on a field, whatever their value ("`@json`: `name` is
-  for a field: the key of its member. A type has no key of its own"); an empty `name`
-  written on a field ("`@json`: an empty `name` is no key: leave `name` out, and the
-  key of `b` is its own name"); `@json` on an enum; a field that is not skipped whose
+  for a field, the key of its member, or for a variant. A type has no key of its own");
+  an empty `name` written on a field ("`@json`: an empty `name` is no key: leave `name`
+  out, and the key of `b` is its own name") or a variant; `skip` on a variant and
+  `ignore_unknown_keys` on an enum or a variant; a field that is not skipped whose
   type has no JSON form, a pointer, a function, a reference, a `str` (a `String` is read
   back), an array or a slice (a `List` is) or a `heap` value ("`@json`: `label` is a
   `str`, and a `str` cannot be read back from JSON (a `String` can): ..."), on the
   field, and for every field without `@json` of its own when `@json` is on the type;
-  and two fields with one key ("`@json`: the key `port` is also the key of the field
-  `port`: two members of an object cannot have one key").
+  the same for what a variant carries; two fields with one key ("`@json`: the key `port`
+  is also the key of the field `port`: two members of an object cannot have one key");
+  and two variants with one name ("`@json`: `Low` is also the name of the variant `Low`:
+  reading could not tell the two apart").
 - A `JsonReadError` says where and what: its `path` is the keys and places in arrays
   from the value that was read to the one that is wrong (`servers[1].port`, empty for
   the value itself), its `message` what is wrong there: "the key is missing",
   "expected a whole number, found a text", "70000 does not fit in a `uint16`",
   "\"prot\" is not a key of `Server`", "expected an array of 2 items, found one of 3",
+  "\"hgh\" is no variant of `Level`: it is `Low` or `High`" with every name there is,
+  "expected a variant of `Level`, a text, found 3", "`Circle` carries a value: expected
+  an object with the key `Circle`, found the text alone", "`Empty` carries nothing:
+  expected the text alone, found an object",
   and for a text that is not JSON "this is not JSON: ..., at byte 17". In a `format`
   text it is "`servers[1].port`: the key is missing".
 
