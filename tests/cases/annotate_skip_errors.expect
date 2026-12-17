@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/annotate_skip_errors.hkl:16:14: error: `@dropped` skips this line, and line 17 uses `count`, which it declares
+    |
+ 16 |     @dropped int count = 3;
+    |              ^^^^^^^^^^^^^^
+
+tests/cases/annotate_skip_errors.hkl:17:26: error: `count` is declared on line 16, which `@dropped` skips
+    |
+ 17 |     println(ref format "{count}");
+    |                          ^^^^^
+
+2 errors

@@ -72,6 +72,15 @@ public void expanded(borrow Loaded loaded, borrow String out) {
     }
     List<Diag> wrong_here = expand(borrow loaded.module);
     tree(ref loaded.module, ref wrong_here, borrow out);
+    for (int i in 0..(ref loaded.module.added).len()) {
+        put(borrow out, "added ");
+        put_span(borrow out, copy loaded.module.added[i].span);
+        put(borrow out, " at ");
+        put_span(borrow out, copy loaded.module.added[i].at);
+        put(borrow out, " ");
+        put(borrow out, ref loaded.module.added[i].what);
+        put(borrow out, "\n");
+    }
     for (int i in 0..(ref loaded.module.written).len()) {
         put(borrow out, "written ");
         put_span(borrow out, copy loaded.module.written[i].span);

@@ -1773,7 +1773,7 @@ public type Config {
 
 An annotation is data that a program writes on its declarations, for code that
 `auto` writes to read. With an `annotate` function in its body, it also checks what
-it is written on, while the program is compiled.
+it is written on, and adds code to the program, while the program is compiled.
 
 ### Declaring
 
@@ -1954,6 +1954,97 @@ type Handle {
   program, or for the value of a constant, they stop it.
 - `type` and `function` are words of their own, but name a field: `m.type`,
   `m.function`, also in a type of a program.
+
+### What an annotation adds: `code { ... }`
+
+```
+public annotation watch on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            (ref use).after(code { show(ref $(m.variable)); });
+        }
+    }
+}
+
+public annotation timed on function {
+    compile void annotate(ref Meta m) {
+        (ref m.function).on_entry(code { Instant started = now(); });
+        (ref m.function).on_exit(code { println(ref format "{$(m.function.name)}: {elapsed(ref started)}"); });
+    }
+}
+
+void foo() {
+    @watch mut int x = 2;     // built as: mut int x = 2;
+    x = 3;                    //           show(ref x);
+}                             //           x = 3;
+                              //           show(ref x);
+```
+
+- `code { ... }` in the body of an annotation is a piece of code, a `Code` of
+  `std::meta`. It is read where it is written, as statements or as declarations; a
+  mistake there is an error there: "in this `code { ... }`: expected an expression,
+  found `;`". It is never made of text.
+- `$(value)` in it puts something in, where it is written, also between the braces of
+  a `format` text: a `Variable`, `Field`, `Function`, `TypeDescription` or `Parameter`
+  puts its name; a `Name` (`new Name(format "{m.function.name}_calls")`) puts its text
+  as a name, which must be one; a number, a `bool`, a `char` or a text puts a literal
+  of it; a `Code` puts its tokens. `$(m.function.body)` is the body of the function,
+  and goes only into what `wrap` gets. Anything else stops `annotate`: "`annotate` of
+  `@listed` puts a `List<int>` into code, and `$(...)` puts in a name ...". At the
+  start of a statement, `$(...)` that nothing follows as an expression stands for
+  statements: `lock(); $(m.function.body) unlock();`.
+- What a piece of code names is found where it is put, as if it were written there:
+  `show` in the code of `@watch` is the `show` that the file of `foo` sees. A name
+  that a file of another module has is reached as that file reaches it.
+- What `annotate` asks for is done once every `annotate` has run, to the program as it
+  is written; then the program is checked:
+  - `(ref use).after(code)` and `(ref use).before(code)`: statements after or before
+    the statement that holds the use. `(ref use).skip()` leaves that statement out.
+  - `(ref m.function).on_entry(code)`: statements that run first. They are in a block
+    of their own, so the body does not see what they declare; what `on_exit` adds
+    does.
+  - `(ref m.function).on_exit(code)`: statements that run whenever the function ends,
+    at a `return`, at the end of its body and at a `?` that leaves it. The body moves
+    into a function of its own, `name__body`, which the function calls with its
+    parameters, each passed with its mode, between what `on_entry` and `on_exit` add,
+    and whose result it hands back. A function that hands back a reference, a routine,
+    a function of C and an `unsafe` one are not given an `on_exit`: "`@late`: `on_exit`
+    is not put on `first`: it hands back a reference, which what `on_exit` adds would
+    run after".
+  - `(ref m.function).wrap(code)`: the body becomes `code`, with the body where
+    `$(m.function.body)` stands, as a block of its own; it stands there once. A
+    `return` in the body leaves the function there.
+  - `(ref m).add_declaration(code)`: declarations after the declaration the
+    annotation is on (for a variable of a function, after the function), in its file.
+  - `(ref m.type).add_method(code)`: methods of the type, in an `extend` block of their
+    own, with the type's generic parameters.
+  - `(ref m.type).hide(ref field)`: the field is left out of the type. A field of
+    another type is an error.
+  Requests are done in the order the annotations are written, and in the order each
+  asked: two statements after one line stand in that order.
+- Each `annotate` sees the program as it is written: not what another annotation adds,
+  and not a field another one hides.
+- Code that written code uses before an annotation adds it (a method that
+  `add_method` adds, a variable that `add_declaration` adds) is there when the
+  program is checked: the copy that `annotate` runs in leaves out the bodies of
+  functions that are not `compile` where they do not check without it.
+- Everything added is checked like written code: names, types, modes, borrows. A
+  message about it is shown where it was added and names the annotation and the
+  place: "in what `@watch` adds after line 12: expected `ref int`, found `ref
+  String`", "in the methods `@broken` adds to `Box`: ...", "in what `@timed` adds at
+  the end of `load`: ...". An annotation cannot make code that written code could not
+  be, so it cannot make unsafe code.
+- Hiding and skipping are checked: a hidden field that the program still uses is an
+  error at the use and at the field ("`@public_only` hides the field `password` of
+  `Account`, and this uses it", "`@public_only` hides this field, and line 27 uses
+  it"); so is `new Account(...)`, which gives every field a value. A skipped line that
+  declares a variable a later line uses is an error at both lines ("`count` is
+  declared on line 16, which `@dropped` skips").
+- `hklc expand file.hkl` prints the files of the program that are not of the standard
+  library as they are built: with what annotations add, without what they leave out.
+  The language server shows the same as notes in the text: the code added after or
+  before a line, at the start and end of a function, the methods and declarations
+  added, and what is skipped or hidden.
 
 ## Values of an interface
 

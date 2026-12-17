@@ -1,0 +1,21 @@
+check: 0
+tests/cases/annotate_changes.hkl: ok, 28 declarations
+--- messages
+--- run: 0
+x 1
+lock
+work 3 at depth 1
+unlock
+Account has owner, password, balance
+6 2
+now 2
+now 3
+now 7
+load_level: 10
+b
+load_level: 10
+10 1
+checked: 10
+uses_checked: 30
+failed
+--- messages

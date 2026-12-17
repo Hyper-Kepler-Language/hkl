@@ -56,10 +56,23 @@ public type Annotated {
     public String outline;
     // Whether they changed the program.
     public bool changed;
+    // What they changed, as changes of the text of the files, for `hklc expand`.
+    public List<TextEdit> edits;
+    // Short notes of what they changed, each at the place it is about (`start`), for
+    // the language server to show.
+    public List<TextEdit> hints;
+}
+
+// A change of the text of the program: what stands from `start` to `end` (positions
+// of the whole program, as spans have them) becomes `text`.
+public type TextEdit {
+    public int start;
+    public int end;
+    public String text;
 }
 
 private Annotated nothing_annotated(move List<Diag> diags) {
-    return new Annotated(move diags, new String(""), false);
+    return new Annotated(move diags, new String(""), false, new List<TextEdit>(), new List<TextEdit>());
 }
 
 // Whether some annotation of the program has a body: then `apply_annotations` has
@@ -98,10 +111,45 @@ public Annotated apply_annotations(borrow Module module, ref List<String> texts)
         return nothing_annotated(new List<Diag>());
     }
     // The code runs as a task with a stack of its own, as that of constants does.
-    return wait invoke annotate_on_own_stack(borrow module, ref texts);
+    // What it asks for is done here: reading pieces of code asks what the target is.
+    mut Ran ran = wait invoke annotate_on_own_stack(borrow module, ref texts);
+    mut List<Diag> diags = replace(borrow ran.diags, new List<Diag>());
+    if ran.changes {
+        switch by ran.program {
+            some p => {
+                switch by ran.machine {
+                    some m => {
+                        switch by ran.maker {
+                            some k => { return apply_changes(borrow module, ref texts, ref p, ref m, ref k, ref ran.sites, ref ran.declared, move diags); }
+                            none => {}
+                        }
+                    }
+                    none => {}
+                }
+            }
+            none => {}
+        }
+    }
+    return nothing_annotated(move diags);
 }
 
-private routine<none><1048576> Annotated annotate_on_own_stack(borrow Module module, ref List<String> texts) {
+// What running the annotations gave, before anything is changed: the messages, and
+// what is needed to do what was asked, if something was.
+private type Ran {
+    List<Diag> diags;
+    bool changes;
+    Program? program;
+    Machine? machine;
+    Maker? maker;
+    List<Site> sites;
+    List<Declared> declared;
+}
+
+private Ran ran_with(move List<Diag> diags) {
+    return new Ran(move diags, false, none, none, none, new List<Site>(), new List<Declared>());
+}
+
+private routine<none><1048576> Ran annotate_on_own_stack(borrow Module module, ref List<String> texts) {
     return annotate_now(borrow module, ref texts);
 }
 
@@ -1495,23 +1543,57 @@ private List<Diag> check_trial(ref Module module, borrow Module trial, borrow Ty
     return trial_messages(ref module, ref trial, move found);
 }
 
-private Annotated annotate_now(borrow Module module, ref List<String> texts) {
+private Ran annotate_now(borrow Module module, ref List<String> texts) {
+    // Written code may use what annotations add, which the copy does not have yet: the
+    // body of a function that is not `compile` and that does not check is left out of
+    // the copy, and the copy is checked again. The program itself is checked once the
+    // annotations have changed it.
+    mut List<Span> stubbed = new List<Span>();
     mut List<Declared> declared = new List<Declared>();
     mut List<Diag> shape = new List<Diag>();
     mut Module trial = trial_of(ref module, borrow declared, borrow shape);
     mut TypeInfo info = empty_info();
     mut List<Diag> diags = check_trial(ref module, borrow trial, borrow info);
+    mut int round = 0;
+    while !only_warnings(ref diags) && round < 8 {
+        mut List<Span> more = new List<Span>();
+        mut bool all_left_out = true;
+        for (int i in 0..(ref diags).len()) {
+            if diags[i].is_warning {
+                continue;
+            }
+            Span owner = stubbable_at(ref module, copy diags[i].span.start);
+            if owner.start < 0 {
+                all_left_out = false;
+            } else if !has_span(ref stubbed, ref owner) && !has_span(ref more, ref owner) {
+                (borrow more).push(copy owner);
+            }
+        }
+        if !all_left_out || (ref more).len() == 0 {
+            break;
+        }
+        while (ref more).len() > 0 {
+            (borrow stubbed).push((borrow more).remove(0));
+        }
+        declared = new List<Declared>();
+        shape = new List<Diag>();
+        trial = trial_of(ref module, borrow declared, borrow shape);
+        stub_bodies(borrow trial, ref stubbed);
+        info = empty_info();
+        diags = check_trial(ref module, borrow trial, borrow info);
+        round += 1;
+    }
     while (ref shape).len() > 0 {
         (borrow diags).push((borrow shape).remove(0));
     }
     name_bodies(borrow diags, ref declared);
     if !only_warnings(ref diags) {
         sort_messages(borrow diags);
-        return nothing_annotated(move diags);
+        return ran_with(move diags);
     }
     List<Site> sites = sites_of(ref module, ref declared);
     if (ref sites).len() == 0 {
-        return nothing_annotated(move diags);
+        return ran_with(move diags);
     }
     List<Annotation> values = annotations_of(ref trial);
     mut Program p = program_of(move trial, move info, ref new List<String>());
@@ -1559,18 +1641,13 @@ private Annotated annotate_now(borrow Module module, ref List<String> texts) {
         }
     }
     if !only_warnings(ref diags) {
-        return nothing_annotated(move diags);
+        return ran_with(move diags);
     }
     if !changes {
-        return nothing_annotated(move diags);
+        return ran_with(move diags);
     }
-    for (int i in 0..(ref m.requests).len()) {
-        ref Request r = ref m.requests[i];
-        if r.what != "error" && r.what != "warning" {
-            (borrow diags).push(problem(ref format "`{r.what}` changes the program, which annotations do not do yet", copy r.span));
-        }
-    }
-    return nothing_annotated(move diags);
+    // Then what changes the program.
+    return new Ran(move diags, true, move p, move m, move k, move sites, move declared);
 }
 
 // In the order of where they are; messages at one place keep their order.
@@ -1627,4 +1704,2371 @@ private void name_bodies(borrow List<Diag> diags, ref List<Declared> declared) {
         String message = body_names(ref diags[i].message, ref declared);
         diags[i].message = move message;
     }
+}
+
+// ----- the code that annotations add -----
+
+// Where the next piece of added code goes: past the end of every file, so that what
+// is there is nothing else.
+private type Placer {
+    int next;
+}
+
+private Placer placer_of(ref Module module, ref List<String> texts) {
+    mut int end = 0;
+    for (int i in 0..(ref module.file_starts).len()) {
+        int size = if i < (ref texts).len() { (ref texts[i]).len(); } else { 0; };
+        if module.file_starts[i] + size > end {
+            end = module.file_starts[i] + size;
+        }
+    }
+    return new Placer(end + 4096);
+}
+
+// A token at the next place, as wide as it was where it was written.
+private Token placed_token(borrow Placer pl, ref Token token) {
+    mut int width = token.span.end - token.span.start;
+    if width < 1 || width > 64 {
+        width = 1;
+    }
+    switch by token.tok {
+        Tok::FormatStr pieces => {
+            int start = copy pl.next;
+            pl.next += 1;
+            mut List<FormatPiece> made = new List<FormatPiece>();
+            for (int i in 0..(ref pieces).len()) {
+                switch by pieces[i] {
+                    FormatPiece::Text text => {
+                        pl.next += (ref text).len();
+                        (borrow made).push(FormatPiece::Text(new String(ref text)));
+                    }
+                    FormatPiece::Code code => {
+                        pl.next += 1;
+                        mut List<Token> inner = new List<Token>();
+                        for (int k in 0..(ref code).len()) {
+                            (borrow inner).push(placed_token(borrow pl, ref code[k]));
+                        }
+                        pl.next += 1;
+                        (borrow made).push(FormatPiece::Code(move inner));
+                    }
+                    FormatPiece::Form (form, at) => {
+                        int here = copy pl.next;
+                        pl.next += (ref form).len() + 1;
+                        (borrow made).push(FormatPiece::Form(new String(ref form), copy here));
+                    }
+                }
+            }
+            Span span = new Span(copy start, pl.next + 1);
+            pl.next += 3;
+            return new Token(Tok::FormatStr(move made), copy span);
+        }
+        default => {}
+    }
+    Span span = new Span(copy pl.next, pl.next + width);
+    pl.next += width + 1;
+    return new Token(deep token.tok, copy span);
+}
+
+private List<Token> placed_tokens(borrow Placer pl, ref List<Token> tokens) {
+    mut List<Token> out = new List<Token>();
+    for (int i in 0..(ref tokens).len()) {
+        (borrow out).push(placed_token(borrow pl, ref tokens[i]));
+    }
+    return out;
+}
+
+private Span fresh(borrow Placer pl) {
+    Span span = new Span(copy pl.next, pl.next + 1);
+    pl.next += 2;
+    return span;
+}
+
+// ----- names in added code -----
+//
+// Linking gave the declarations of the program the names they have inside the
+// compiler before annotations ran. A name in added code is found as linking would
+// find it in the file the code is put in: a declaration of that file, else one of a
+// file it imports. A local variable keeps its name.
+
+private type Linking {
+    // Every declaration at the top: its name inside the compiler, as a program writes
+    // it, and its file.
+    List<String> internal;
+    List<String> shown;
+    List<int> files;
+    // The file the code is put in, the files it imports, and the local names there.
+    int file;
+    List<int> imported;
+    List<String> locals;
+}
+
+private void declared_name(borrow Linking l, ref Module module, copy int item, ref str name) {
+    (borrow l.internal).push(new String(ref name));
+    (borrow l.shown).push(shown_name(ref name));
+    (borrow l.files).push(file_of(ref module, copy module.items[item].span.start));
+}
+
+private Linking linking_of(ref Module module) {
+    mut Linking l = new Linking(new List<String>(), new List<String>(), new List<int>(), 0, new List<int>(), new List<String>());
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Fn decl => { declared_name(borrow l, ref module, copy i, ref decl.name); }
+            ItemKind::Type decl => { declared_name(borrow l, ref module, copy i, ref decl.name); }
+            ItemKind::Enum decl => { declared_name(borrow l, ref module, copy i, ref decl.name); }
+            ItemKind::Interface decl => { declared_name(borrow l, ref module, copy i, ref decl.name); }
+            ItemKind::Alias decl => { declared_name(borrow l, ref module, copy i, ref decl.name); }
+            ItemKind::Global decl => { declared_name(borrow l, ref module, copy i, ref decl.name); }
+            ItemKind::Extern block => {
+                for (int k in 0..(ref block.fns).len()) {
+                    declared_name(borrow l, ref module, copy i, ref block.fns[k].name);
+                }
+            }
+            default => {}
+        }
+    }
+    return l;
+}
+
+// Where linking is to find names: in the file `file`, with these local names.
+private void link_in(borrow Linking l, ref Module module, copy int file, move List<String> locals) {
+    l.file = copy file;
+    l.imported = new List<int>();
+    if file < (ref module.file_imports).len() {
+        for (int i in 0..(ref module.file_imports[file]).len()) {
+            (borrow l.imported).push(copy module.file_imports[file][i].file);
+        }
+    }
+    if module.builtin_file >= 0 {
+        (borrow l.imported).push(copy module.builtin_file);
+    }
+    l.locals = move locals;
+}
+
+private String linked(ref Linking l, ref str name) {
+    if (ref name).len() == 0 || (ref name).byte(0) == '$' || has_name(ref l.locals, ref name) {
+        return new String(ref name);
+    }
+    for (int i in 0..(ref l.internal).len()) {
+        if (ref l.internal[i]).equals(ref name) {
+            return new String(ref name);
+        }
+    }
+    for (int i in 0..(ref l.shown).len()) {
+        if (ref l.shown[i]).equals(ref name) && l.files[i] == l.file {
+            return new String(ref l.internal[i]);
+        }
+    }
+    for (int i in 0..(ref l.shown).len()) {
+        if (ref l.shown[i]).equals(ref name) && (ref l.imported).contains(ref l.files[i]) {
+            return new String(ref l.internal[i]);
+        }
+    }
+    return new String(ref name);
+}
+
+private void link_type(ref Linking l, borrow Type ty) {
+    switch by borrow ty.kind {
+        TypeKind::Path path => {
+            if (ref path.segments).len() == 1 {
+                String name = linked(ref l, ref path.segments[0]);
+                path.segments[0] = move name;
+            }
+            for (int i in 0..(ref path.generics).len()) {
+                link_type(ref l, borrow path.generics[i]);
+            }
+        }
+        TypeKind::Failable inner => { link_type(ref l, borrow inner); }
+        TypeKind::Errorable (value, wrong) => {
+            link_type(ref l, borrow value);
+            switch by borrow wrong {
+                some error_type => { link_type(ref l, borrow error_type); }
+                none => {}
+            }
+        }
+        TypeKind::Heap inner => { link_type(ref l, borrow inner); }
+        TypeKind::Ptr inner => { link_type(ref l, borrow inner); }
+        TypeKind::Slice inner => { link_type(ref l, borrow inner); }
+        TypeKind::Array (inner, length) => { link_type(ref l, borrow inner); }
+        TypeKind::ArrayNamed (inner, length) => { link_type(ref l, borrow inner); }
+        TypeKind::Ref (lifetime, inner) => { link_type(ref l, borrow inner); }
+        TypeKind::Borrow (lifetime, inner) => { link_type(ref l, borrow inner); }
+        TypeKind::Dynamic items => {
+            for (int i in 0..(ref items).len()) {
+                link_type(ref l, borrow items[i]);
+            }
+        }
+        TypeKind::Tuple items => {
+            for (int i in 0..(ref items).len()) {
+                link_type(ref l, borrow items[i]);
+            }
+        }
+        TypeKind::Function function_type => {
+            for (int i in 0..(ref function_type.params).len()) {
+                link_type(ref l, borrow function_type.params[i].ty);
+            }
+            link_type(ref l, borrow function_type.ret);
+        }
+        default => {}
+    }
+}
+
+private void link_segments(ref Linking l, borrow List<PathSegment> segments) {
+    int count = (ref segments).len();
+    if count == 1 || (count > 1 && (ref segments[0].name).len() > 0 && (ref segments[0].name).as_str().byte(0) >= 'A' && (ref segments[0].name).as_str().byte(0) <= 'Z') {
+        String name = linked(ref l, ref segments[0].name);
+        segments[0].name = move name;
+    }
+    for (int i in 0..count) {
+        for (int k in 0..(ref segments[i].generics).len()) {
+            link_type(ref l, borrow segments[i].generics[k]);
+        }
+    }
+}
+
+private void link_pattern(ref Linking l, borrow Pattern pattern) {
+    switch by borrow pattern.kind {
+        PatternKind::Variant (path, parts) => {
+            if (ref path.segments).len() > 0 {
+                String name = linked(ref l, ref path.segments[0]);
+                path.segments[0] = move name;
+            }
+            for (int i in 0..(ref parts).len()) {
+                link_pattern(ref l, borrow parts[i]);
+            }
+        }
+        PatternKind::Case (outcome, held) => {
+            switch by borrow held {
+                some inner => { link_pattern(ref l, borrow inner); }
+                none => {}
+            }
+        }
+        PatternKind::Tuple parts => {
+            for (int i in 0..(ref parts).len()) {
+                link_pattern(ref l, borrow parts[i]);
+            }
+        }
+        PatternKind::Literal value => { link_expr(ref l, borrow value); }
+        default => {}
+    }
+}
+
+private void link_block(ref Linking l, borrow Block block) {
+    for (int i in 0..(ref block.stmts).len()) {
+        switch by borrow block.stmts[i] {
+            Stmt::Let decl => {
+                link_type(ref l, borrow decl.ty);
+                switch by borrow decl.init {
+                    some init => { link_expr(ref l, borrow init); }
+                    none => {}
+                }
+            }
+            Stmt::Run value => { link_expr(ref l, borrow value); }
+        }
+    }
+}
+
+private void link_exprs(ref Linking l, borrow List<Expr> items) {
+    for (int i in 0..(ref items).len()) {
+        link_expr(ref l, borrow items[i]);
+    }
+}
+
+private void link_params(ref Linking l, borrow List<Param> params) {
+    for (int i in 0..(ref params).len()) {
+        switch by borrow params[i].kind {
+            ParamKind::Named (ty, name) => { link_type(ref l, borrow ty); }
+            default => {}
+        }
+    }
+}
+
+private void link_expr(ref Linking l, borrow Expr expr) {
+    switch by borrow expr.kind {
+        ExprKind::Path segments => { link_segments(ref l, borrow segments); }
+        ExprKind::New (ty, args) => {
+            link_type(ref l, borrow ty);
+            link_exprs(ref l, borrow args);
+        }
+        ExprKind::Init (ty, fields) => {
+            link_type(ref l, borrow ty);
+            for (int i in 0..(ref fields).len()) {
+                link_expr(ref l, borrow fields[i].value);
+            }
+        }
+        ExprKind::Call (callee, args) => {
+            link_expr(ref l, borrow callee);
+            link_exprs(ref l, borrow args);
+        }
+        ExprKind::MethodCall (receiver, name, generics, args) => {
+            link_expr(ref l, borrow receiver);
+            for (int i in 0..(ref generics).len()) {
+                link_type(ref l, borrow generics[i]);
+            }
+            link_exprs(ref l, borrow args);
+        }
+        ExprKind::Field (inner, name) => { link_expr(ref l, borrow inner); }
+        ExprKind::TupleField (inner, index) => { link_expr(ref l, borrow inner); }
+        ExprKind::Index (inner, index) => {
+            link_expr(ref l, borrow inner);
+            link_expr(ref l, borrow index);
+        }
+        ExprKind::Try inner => { link_expr(ref l, borrow inner); }
+        ExprKind::Cast (inner, ty) => {
+            link_expr(ref l, borrow inner);
+            link_type(ref l, borrow ty);
+        }
+        ExprKind::Passed (passing, inner) => { link_expr(ref l, borrow inner); }
+        ExprKind::Heap inner => { link_expr(ref l, borrow inner); }
+        ExprKind::Unary (op, inner) => { link_expr(ref l, borrow inner); }
+        ExprKind::Binary (op, left, right) => {
+            link_expr(ref l, borrow left);
+            link_expr(ref l, borrow right);
+        }
+        ExprKind::Assign (op, left, right) => {
+            link_expr(ref l, borrow left);
+            link_expr(ref l, borrow right);
+        }
+        ExprKind::Range (from, to) => {
+            link_expr(ref l, borrow from);
+            link_expr(ref l, borrow to);
+        }
+        ExprKind::Tuple items => { link_exprs(ref l, borrow items); }
+        ExprKind::Array items => { link_exprs(ref l, borrow items); }
+        ExprKind::Repeat (value, count) => {
+            link_expr(ref l, borrow value);
+            link_expr(ref l, borrow count);
+        }
+        ExprKind::Nested block => { link_block(ref l, borrow block); }
+        ExprKind::Unsafe block => { link_block(ref l, borrow block); }
+        ExprKind::ModeBlock (passing, names, block) => { link_block(ref l, borrow block); }
+        ExprKind::If (cond, then, otherwise) => {
+            link_expr(ref l, borrow cond);
+            link_block(ref l, borrow then);
+            switch by borrow otherwise {
+                some other => { link_expr(ref l, borrow other); }
+                none => {}
+            }
+        }
+        ExprKind::While (cond, body) => {
+            link_expr(ref l, borrow cond);
+            link_block(ref l, borrow body);
+        }
+        ExprKind::For loop => {
+            link_type(ref l, borrow loop.ty);
+            link_expr(ref l, borrow loop.iter);
+            link_block(ref l, borrow loop.body);
+        }
+        ExprKind::Switch (subject, arms) => {
+            link_expr(ref l, borrow subject);
+            for (int i in 0..(ref arms).len()) {
+                link_pattern(ref l, borrow arms[i].pattern);
+                link_expr(ref l, borrow arms[i].body);
+            }
+        }
+        ExprKind::Return (asks, value) => {
+            switch by borrow value {
+                some given => { link_expr(ref l, borrow given); }
+                none => {}
+            }
+        }
+        ExprKind::Closure closure => {
+            link_exprs(ref l, borrow closure.captures);
+            link_params(ref l, borrow closure.params);
+            link_type(ref l, borrow closure.ret.ty);
+            link_block(ref l, borrow closure.body);
+        }
+        ExprKind::Invoke (call, tasks, lives) => {
+            link_exprs(ref l, borrow lives);
+            link_expr(ref l, borrow call);
+            switch by borrow tasks {
+                some started => { link_expr(ref l, borrow started); }
+                none => {}
+            }
+        }
+        ExprKind::Wait inner => { link_expr(ref l, borrow inner); }
+        ExprKind::Format parts => {
+            for (int i in 0..(ref parts).len()) {
+                switch by borrow parts[i] {
+                    FormatPart::Value value => { link_expr(ref l, borrow value); }
+                    FormatPart::Formed (value, form) => { link_expr(ref l, borrow value); }
+                    default => {}
+                }
+            }
+        }
+        default => {}
+    }
+}
+
+private void link_function(ref Linking l, borrow FnDecl decl) {
+    link_params(ref l, borrow decl.params);
+    link_type(ref l, borrow decl.ret.ty);
+    switch by borrow decl.body {
+        some body => { link_block(ref l, borrow body); }
+        none => {}
+    }
+}
+
+private void link_item(ref Linking l, borrow Item item) {
+    switch by borrow item.kind {
+        ItemKind::Fn decl => { link_function(ref l, borrow decl); }
+        ItemKind::Type decl => {
+            for (int i in 0..(ref decl.fields).len()) {
+                link_type(ref l, borrow decl.fields[i].ty);
+            }
+        }
+        ItemKind::Enum decl => {
+            for (int i in 0..(ref decl.variants).len()) {
+                for (int k in 0..(ref decl.variants[i].payload).len()) {
+                    link_type(ref l, borrow decl.variants[i].payload[k]);
+                }
+            }
+        }
+        ItemKind::Global decl => {
+            link_type(ref l, borrow decl.ty);
+            switch by borrow decl.init {
+                some init => { link_expr(ref l, borrow init); }
+                none => {}
+            }
+        }
+        ItemKind::Extend decl => {
+            link_type(ref l, borrow decl.target);
+            for (int i in 0..(ref decl.methods).len()) {
+                link_function(ref l, borrow decl.methods[i]);
+            }
+        }
+        default => {}
+    }
+}
+
+// The local names of a function: its parameters, and every variable, loop variable,
+// name of a pattern and parameter of a closure in its body.
+private type LocalNames {
+    List<String> names;
+}
+
+private void block_locals(borrow LocalNames n, ref Block block) {
+    for (int i in 0..(ref block.stmts).len()) {
+        switch by block.stmts[i] {
+            Stmt::Let decl => { (borrow n.names).push(new String(ref decl.name)); }
+            default => {}
+        }
+    }
+}
+
+private void pattern_locals(borrow LocalNames n, ref Pattern pattern) {
+    switch by pattern.kind {
+        PatternKind::Binding name => { (borrow n.names).push(new String(ref name)); }
+        PatternKind::Variant (path, parts) => {
+            for (int i in 0..(ref parts).len()) {
+                pattern_locals(borrow n, ref parts[i]);
+            }
+        }
+        PatternKind::Case (outcome, held) => {
+            switch by held {
+                some inner => { pattern_locals(borrow n, ref inner); }
+                none => {}
+            }
+        }
+        PatternKind::Tuple parts => {
+            for (int i in 0..(ref parts).len()) {
+                pattern_locals(borrow n, ref parts[i]);
+            }
+        }
+        default => {}
+    }
+}
+
+extend LocalNames with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by expr.kind {
+            ExprKind::Nested block => { block_locals(borrow self, ref block); }
+            ExprKind::Unsafe block => { block_locals(borrow self, ref block); }
+            ExprKind::ModeBlock (passing, names, block) => { block_locals(borrow self, ref block); }
+            ExprKind::If (cond, then, otherwise) => { block_locals(borrow self, ref then); }
+            ExprKind::While (cond, body) => { block_locals(borrow self, ref body); }
+            ExprKind::For loop => {
+                (borrow self.names).push(new String(ref loop.name));
+                block_locals(borrow self, ref loop.body);
+            }
+            ExprKind::Switch (subject, arms) => {
+                for (int i in 0..(ref arms).len()) {
+                    pattern_locals(borrow self, ref arms[i].pattern);
+                }
+            }
+            ExprKind::Closure closure => {
+                for (int i in 0..(ref closure.params).len()) {
+                    switch by closure.params[i].kind {
+                        ParamKind::Named (ty, name) => { (borrow self.names).push(new String(ref name)); }
+                        default => {}
+                    }
+                }
+                block_locals(borrow self, ref closure.body);
+            }
+            default => {}
+        }
+        return false;
+    }
+}
+
+private void statements_locals(borrow LocalNames n, ref List<Stmt> stmts) {
+    mut Block block = new Block(deep stmts, new Span(0, 0));
+    block_locals(borrow n, ref block);
+    walk_block(borrow n, borrow block);
+}
+
+private void function_locals(borrow LocalNames n, ref FnDecl decl) {
+    for (int i in 0..(ref decl.params).len()) {
+        switch by decl.params[i].kind {
+            ParamKind::Named (ty, name) => { (borrow n.names).push(new String(ref name)); }
+            default => {}
+        }
+    }
+    switch by decl.body {
+        some body => { statements_locals(borrow n, ref body.stmts); }
+        none => {}
+    }
+}
+
+// ----- code as text, for `hklc expand` and the cache -----
+
+private bool is_word_token(ref Tok tok) {
+    return switch by tok {
+        Tok::Ident name => true,
+        Tok::TypeIdent name => true,
+        Tok::Keyword kw => true,
+        Tok::Primitive prim => true,
+        Tok::Int value => true,
+        Tok::Float value => true,
+        Tok::Str value => true,
+        Tok::Char value => true,
+        Tok::FormatStr pieces => true,
+        default => false,
+    };
+}
+
+private bool is_sign(ref Tok tok, copy Punct sign) {
+    return switch by tok {
+        Tok::Sign found => found == sign,
+        default => false,
+    };
+}
+
+private String token_text(ref Tok tok) {
+    switch by tok {
+        Tok::Ident name => { return new String(ref name); }
+        Tok::TypeIdent name => { return new String(ref name); }
+        Tok::Keyword kw => { return new String(kw_word(copy kw)); }
+        Tok::Primitive prim => { return new String(prim_word(copy prim)); }
+        Tok::Int value => { return format "{value}"; }
+        Tok::Float value => {
+            mut String out = new String("");
+            (borrow out).push_float(copy value);
+            return out;
+        }
+        Tok::Str value => { return quoted(ref value, '"'); }
+        Tok::Char value => {
+            mut String one = new String("");
+            (borrow one).push_char(copy value);
+            return quoted(ref one, '\'');
+        }
+        Tok::FormatStr pieces => {
+            mut String out = new String("\"");
+            for (int i in 0..(ref pieces).len()) {
+                switch by pieces[i] {
+                    FormatPiece::Text text => {
+                        String inside = quoted(ref text, '"');
+                        str bare_text = inside[1..(ref inside).len() - 1];
+                        for (int k in 0..(ref bare_text).len()) {
+                            uint8 b = (ref bare_text).byte(copy k);
+                            if b == '{' || b == '}' {
+                                (borrow out).push_byte(copy b);
+                            }
+                            (borrow out).push_byte(copy b);
+                        }
+                    }
+                    FormatPiece::Code code => {
+                        (borrow out).push_str("{");
+                        (borrow out).push_str(ref inline_text(ref code));
+                        bool formed = i + 1 < (ref pieces).len() && switch by pieces[i + 1] {
+                            FormatPiece::Form (form, at) => true,
+                            default => false,
+                        };
+                        if !formed {
+                            (borrow out).push_str("}");
+                        }
+                    }
+                    FormatPiece::Form (form, at) => {
+                        (borrow out).push_str(":");
+                        (borrow out).push_str(ref form);
+                        (borrow out).push_str("}");
+                    }
+                }
+            }
+            (borrow out).push_str("\"");
+            return out;
+        }
+        Tok::Sign sign => { return new String(punct_text(copy sign)); }
+        Tok::Eof => { return new String(""); }
+    }
+    return new String("");
+}
+
+// Whether a space goes between two tokens written on one line.
+private bool spaced(ref Tok before, ref Tok after, copy int angles) {
+    if is_sign(ref after, Punct::RParen) || is_sign(ref after, Punct::RBracket) || is_sign(ref after, Punct::Comma) || is_sign(ref after, Punct::Semi) || is_sign(ref after, Punct::Dot) || is_sign(ref after, Punct::ColonColon) || is_sign(ref after, Punct::Question) {
+        return false;
+    }
+    if is_sign(ref before, Punct::LParen) || is_sign(ref before, Punct::LBracket) || is_sign(ref before, Punct::Dot) || is_sign(ref before, Punct::ColonColon) || is_sign(ref before, Punct::At) || is_sign(ref before, Punct::Bang) || is_sign(ref before, Punct::Tilde) {
+        return false;
+    }
+    if is_sign(ref after, Punct::LParen) || is_sign(ref after, Punct::LBracket) {
+        bool word = switch by before {
+            Tok::Ident name => true,
+            Tok::TypeIdent name => true,
+            default => false,
+        };
+        return !(word || is_sign(ref before, Punct::RParen) || is_sign(ref before, Punct::RBracket) || is_sign(ref before, Punct::Gt) && angles >= 0);
+    }
+    if is_sign(ref after, Punct::Lt) {
+        bool type_name = switch by before {
+            Tok::TypeIdent name => true,
+            default => false,
+        };
+        return !type_name;
+    }
+    if is_sign(ref before, Punct::Lt) && angles > 0 {
+        return false;
+    }
+    if is_sign(ref after, Punct::Gt) && angles > 0 {
+        return false;
+    }
+    if is_sign(ref before, Punct::Minus) || is_sign(ref before, Punct::Star) {
+        return true;
+    }
+    return true;
+}
+
+// Tokens written on one line.
+private String inline_text(ref List<Token> tokens) {
+    mut String out = new String("");
+    mut int angles = 0;
+    for (int i in 0..(ref tokens).len()) {
+        ref Tok tok = ref tokens[i].tok;
+        switch by tok {
+            Tok::Eof => { continue; }
+            default => {}
+        }
+        if is_sign(ref tok, Punct::Lt) && i > 0 && switch by tokens[i - 1].tok {
+            Tok::TypeIdent name => true,
+            default => false,
+        } {
+            angles += 1;
+        } else if is_sign(ref tok, Punct::Gt) && angles > 0 {
+            angles -= 1;
+        }
+        if i > 0 && (ref out).len() > 0 && spaced(ref tokens[i - 1].tok, ref tok, copy angles) {
+            (borrow out).push_str(" ");
+        }
+        (borrow out).push_str(ref token_text(ref tok));
+    }
+    return out;
+}
+
+// Code as lines, from its tokens: a statement a line, a block's inside indented by
+// four spaces. `body` is what stands for the body of a function put in with
+// `$(m.function.body)`.
+private List<String> token_lines(ref List<Token> tokens, ref str body) {
+    mut List<String> lines = new List<String>();
+    mut List<Token> line = new List<Token>();
+    mut int depth = 0;
+    mut int parens = 0;
+    int count = (ref tokens).len();
+    mut int i = 0;
+    while i < count {
+        ref Tok tok = ref tokens[i].tok;
+        // `{ $body; }`: the body of the function.
+        if is_sign(ref tok, Punct::LBrace) && i + 3 < count + 0 && i + 3 <= count - 1 && is_body_mark(ref tokens[i + 1].tok) {
+            flush_line(borrow lines, borrow line, copy depth);
+            List<String> body_lines = split_lines(ref body);
+            for (int k in 0..(ref body_lines).len()) {
+                (borrow lines).push(format "{indent_of(copy depth)}{body_lines[k]}");
+            }
+            i += 4;
+            continue;
+        }
+        if is_sign(ref tok, Punct::LParen) || is_sign(ref tok, Punct::LBracket) {
+            parens += 1;
+        } else if is_sign(ref tok, Punct::RParen) || is_sign(ref tok, Punct::RBracket) {
+            parens -= 1;
+        }
+        if is_sign(ref tok, Punct::LBrace) && parens == 0 {
+            (borrow line).push(deep tokens[i]);
+            flush_line(borrow lines, borrow line, copy depth);
+            depth += 1;
+        } else if is_sign(ref tok, Punct::RBrace) && parens == 0 {
+            flush_line(borrow lines, borrow line, copy depth);
+            depth -= 1;
+            (borrow line).push(deep tokens[i]);
+            bool goes_on = i + 1 < count && (is_sign(ref tokens[i + 1].tok, Punct::Semi) || is_sign(ref tokens[i + 1].tok, Punct::Comma) || is_sign(ref tokens[i + 1].tok, Punct::RParen) || switch by tokens[i + 1].tok {
+                Tok::Keyword kw => kw == Kw::Else,
+                default => false,
+            });
+            if !goes_on {
+                flush_line(borrow lines, borrow line, copy depth);
+            }
+        } else if is_sign(ref tok, Punct::Semi) && parens == 0 {
+            (borrow line).push(deep tokens[i]);
+            flush_line(borrow lines, borrow line, copy depth);
+        } else {
+            switch by tok {
+                Tok::Eof => {}
+                default => { (borrow line).push(deep tokens[i]); }
+            }
+        }
+        i += 1;
+    }
+    flush_line(borrow lines, borrow line, copy depth);
+    return lines;
+}
+
+private bool is_body_mark(ref Tok tok) {
+    return switch by tok {
+        Tok::Ident name => (ref name).equals("$body"),
+        default => false,
+    };
+}
+
+private String indent_of(copy int depth) {
+    mut String out = new String("");
+    for (int i in 0..depth) {
+        (borrow out).push_str("    ");
+    }
+    return out;
+}
+
+private void flush_line(borrow List<String> lines, borrow List<Token> line, copy int depth) {
+    if (ref line).len() == 0 {
+        return;
+    }
+    String text = inline_text(ref line);
+    (borrow lines).push(format "{indent_of(copy depth)}{text}");
+    (borrow line).clear();
+}
+
+private List<String> split_lines(ref str text) {
+    mut List<String> out = new List<String>();
+    mut int start = 0;
+    for (int i in 0..(ref text).len()) {
+        if (ref text).byte(copy i) == '\n' {
+            mut int end = copy i;
+            if end > start && (ref text).byte(end - 1) == '\r' {
+                end -= 1;
+            }
+            (borrow out).push(new String(text[start..end]));
+            start = i + 1;
+        }
+    }
+    if start < (ref text).len() {
+        (borrow out).push(new String(text[start..(ref text).len()]));
+    }
+    return out;
+}
+
+private bool has_name(ref List<String> names, ref str name) {
+    for (int i in 0..(ref names).len()) {
+        if (ref names[i]).equals(ref name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+private bool is_type_token(ref Tok tok) {
+    return switch by tok {
+        Tok::TypeIdent name => true,
+        default => false,
+    };
+}
+
+private bool is_form_piece(ref FormatPiece piece) {
+    return switch by piece {
+        FormatPiece::Form (form, at) => true,
+        default => false,
+    };
+}
+
+// ----- doing what was asked -----
+
+// What is done to one statement: statements before and after it, or leaving it out.
+private type StatementEdit {
+    Span statement;
+    List<Stmt> before;
+    List<Stmt> after;
+    bool skip;
+    // The same as text, for `hklc expand`.
+    List<String> before_lines;
+    List<String> after_lines;
+    // The annotation that skips it, as messages name it.
+    String skipper;
+}
+
+// What is done to one function.
+private type FunctionEdit {
+    int item;
+    int index;
+    // The use of the annotation that asked first, for messages.
+    int site;
+    List<Stmt> entry;
+    List<Stmt> exit;
+    // What `wrap` gives, in the order it was asked, and where it was asked.
+    List<List<Stmt>> wraps;
+    List<Span> wrap_spans;
+    // Where `on_exit` was asked first.
+    Span exit_span;
+    // The same as text.
+    List<String> entry_lines;
+    List<String> exit_lines;
+    List<List<Token>> wrap_tokens;
+}
+
+// A field that is left out of its type.
+private type Hidden {
+    int item;
+    int field;
+    int site;
+    Span asked;
+}
+
+private type Applier {
+    Placer placer;
+    Linking linking;
+    List<Added> added;
+    List<Diag> diags;
+    List<StatementEdit> statements;
+    List<FunctionEdit> functions;
+    List<Hidden> hidden;
+    // New declarations, each after the item it follows.
+    List<int> after_items;
+    List<Item> new_items;
+    // New declarations as text: where they go and what they are.
+    List<TextEdit> edits;
+    String outline;
+}
+
+private Span stmt_key(ref Stmt stmt) {
+    return switch by stmt {
+        Stmt::Let decl => copy decl.span,
+        Stmt::Run value => copy value.span,
+    };
+}
+
+private bool same_span(ref Span a, ref Span b) {
+    return a.start == b.start && a.end == b.end;
+}
+
+// Whether a function holds the statement `wanted`, in its body or a block of it.
+private type KeySearch {
+    Span wanted;
+    bool found;
+}
+
+private void search_block(borrow KeySearch k, ref Block block) {
+    for (int i in 0..(ref block.stmts).len()) {
+        if same_span(ref stmt_key(ref block.stmts[i]), ref k.wanted) {
+            k.found = true;
+        }
+    }
+}
+
+extend KeySearch with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by expr.kind {
+            ExprKind::Nested block => { search_block(borrow self, ref block); }
+            ExprKind::Unsafe block => { search_block(borrow self, ref block); }
+            ExprKind::ModeBlock (passing, names, block) => { search_block(borrow self, ref block); }
+            ExprKind::If (cond, then, otherwise) => { search_block(borrow self, ref then); }
+            ExprKind::While (cond, body) => { search_block(borrow self, ref body); }
+            ExprKind::For loop => { search_block(borrow self, ref loop.body); }
+            ExprKind::Closure closure => { search_block(borrow self, ref closure.body); }
+            default => {}
+        }
+        return false;
+    }
+}
+
+private bool holds_statement(ref FnDecl decl, ref Span wanted) {
+    switch by decl.body {
+        some body => {
+            mut KeySearch k = new KeySearch(copy wanted, false);
+            search_block(borrow k, ref body);
+            if !k.found {
+                mut Block walked = deep body;
+                walk_block(borrow k, borrow walked);
+            }
+            return k.found;
+        }
+        none => {}
+    }
+    return false;
+}
+
+// The function that holds a statement: its item and its place in an `extend` block,
+// or (-1, -1).
+private (int, int) function_holding(ref Module module, ref Span statement) {
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Fn decl => {
+                if holds_statement(ref decl, ref statement) {
+                    return (copy i, -1);
+                }
+            }
+            ItemKind::Extend decl => {
+                for (int k in 0..(ref decl.methods).len()) {
+                    if holds_statement(ref decl.methods[k], ref statement) {
+                        return (copy i, copy k);
+                    }
+                }
+            }
+            default => {}
+        }
+    }
+    return (-1, -1);
+}
+
+private ref FnDecl function_of(ref Module module, copy int item, copy int index) {
+    return function_at(ref module, copy item, if index < 0 { 0; } else { copy index; });
+}
+
+// ----- places in the text, for `hklc expand` -----
+
+private int line_start_at(ref Module module, ref List<String> texts, copy int position) {
+    int file = file_of(ref module, copy position);
+    if file >= (ref texts).len() {
+        return position;
+    }
+    int base = copy module.file_starts[file];
+    mut int at = position - base;
+    while at > 0 && (ref texts[file]).as_str().byte(at - 1) != '\n' {
+        at -= 1;
+    }
+    return base + at;
+}
+
+// Where the line that holds `position` ends, past its line break.
+private int line_end_at(ref Module module, ref List<String> texts, copy int position) {
+    int file = file_of(ref module, copy position);
+    if file >= (ref texts).len() {
+        return position;
+    }
+    int base = copy module.file_starts[file];
+    int size = (ref texts[file]).len();
+    mut int at = position - base;
+    while at < size && (ref texts[file]).as_str().byte(copy at) != '\n' {
+        at += 1;
+    }
+    if at < size {
+        at += 1;
+    }
+    return base + at;
+}
+
+private String indent_at(ref Module module, ref List<String> texts, copy int position) {
+    int start = line_start_at(ref module, ref texts, copy position);
+    int file = file_of(ref module, copy position);
+    if file >= (ref texts).len() {
+        return new String("");
+    }
+    int base = copy module.file_starts[file];
+    mut String out = new String("");
+    mut int at = start - base;
+    while at < (ref texts[file]).len() && ((ref texts[file]).as_str().byte(copy at) == ' ' || (ref texts[file]).as_str().byte(copy at) == '\t') {
+        (borrow out).push_byte((ref texts[file]).as_str().byte(copy at));
+        at += 1;
+    }
+    return out;
+}
+
+private String joined_lines(ref List<String> lines, ref str indent) {
+    mut String out = new String("");
+    for (int i in 0..(ref lines).len()) {
+        (borrow out).push_str(ref indent);
+        (borrow out).push_str(ref lines[i]);
+        (borrow out).push_str("\n");
+    }
+    return out;
+}
+
+// ----- reading the pieces -----
+
+// The pieces of code of a request, placed and read as statements, with their names
+// linked as in the file `file`. `what` names it in messages, which are shown at `at`.
+private List<Stmt>? fragment_statements(borrow Applier a, ref Module module, ref Machine m, copy int fragment, ref str what, copy Span at, copy int file, move List<String> locals) {
+    if fragment < 0 || fragment >= (ref m.fragments).len() {
+        return none;
+    }
+    // Pieces lie apart, so that a place in one is never taken for one in the next.
+    a.placer.next += 1024;
+    int start = copy a.placer.next;
+    List<Token> tokens = placed_tokens(borrow a.placer, ref m.fragments[fragment].tokens);
+    Span end = fresh(borrow a.placer);
+    (borrow a.added).push(new Added(new Span(copy start, copy a.placer.next), copy at, new String(ref what)));
+    switch by parse_fragment_statements(ref tokens, copy end) {
+        ok stmts => {
+            mut LocalNames n = new LocalNames(move locals);
+            statements_locals(borrow n, ref stmts);
+            link_in(borrow a.linking, ref module, copy file, replace(borrow n.names, new List<String>()));
+            mut Block block = new Block(move stmts, copy end);
+            link_block(ref a.linking, borrow block);
+            return replace(borrow block.stmts, new List<Stmt>());
+        }
+        error wrong => {
+            String message = new String(ref wrong.message);
+            (borrow a.diags).push(problem(ref format "in {what}: {message}: what is put there are statements", copy at));
+        }
+    }
+    return none;
+}
+
+private List<String> fragment_lines(ref Machine m, copy int fragment, ref str body) {
+    if fragment < 0 || fragment >= (ref m.fragments).len() {
+        return new List<String>();
+    }
+    return token_lines(ref m.fragments[fragment].tokens, ref body);
+}
+
+private int statement_edit(borrow Applier a, copy Span statement) {
+    for (int i in 0..(ref a.statements).len()) {
+        if same_span(ref a.statements[i].statement, ref statement) {
+            return i;
+        }
+    }
+    (borrow a.statements).push(new StatementEdit(copy statement, new List<Stmt>(), new List<Stmt>(), false, new List<String>(), new List<String>(), new String("")));
+    return (ref a.statements).len() - 1;
+}
+
+private int function_edit(borrow Applier a, copy int item, copy int index, copy int site) {
+    for (int i in 0..(ref a.functions).len()) {
+        if a.functions[i].item == item && a.functions[i].index == index {
+            return i;
+        }
+    }
+    (borrow a.functions).push(new FunctionEdit(copy item, copy index, copy site, new List<Stmt>(), new List<Stmt>(), new List<List<Stmt>>(), new List<Span>(), new Span(-1, -1), new List<String>(), new List<String>(), new List<List<Token>>()));
+    return (ref a.functions).len() - 1;
+}
+
+// The span of a declaration that annotations add: no width, at `position` in the file
+// it is added to, so that it belongs to that file.
+private Span declaration_span(copy int position) {
+    return new Span(copy position, copy position);
+}
+
+// Puts every function of added declarations into the file of `position`.
+private void place_declarations(borrow List<Item> items, copy int position) {
+    for (int i in 0..(ref items).len()) {
+        items[i].span = declaration_span(copy position);
+        switch by borrow items[i].kind {
+            ItemKind::Fn decl => { decl.span = declaration_span(copy position); }
+            ItemKind::Extend decl => {
+                for (int k in 0..(ref decl.methods).len()) {
+                    decl.methods[k].span = declaration_span(copy position);
+                }
+            }
+            default => {}
+        }
+    }
+}
+
+// The pieces of code of `add_declaration` and `add_method`, placed and read as
+// declarations.
+private List<Item>? fragment_items(borrow Applier a, ref Module module, ref Machine m, copy int fragment, ref str what, copy Span at, copy int file, copy bool methods) {
+    if fragment < 0 || fragment >= (ref m.fragments).len() {
+        return none;
+    }
+    // Pieces lie apart, so that a place in one is never taken for one in the next.
+    a.placer.next += 1024;
+    int start = copy a.placer.next;
+    List<Token> tokens = placed_tokens(borrow a.placer, ref m.fragments[fragment].tokens);
+    Span end = fresh(borrow a.placer);
+    (borrow a.added).push(new Added(new Span(copy start, copy a.placer.next), copy at, new String(ref what)));
+    (borrow a.added).push(new Added(declaration_span(copy at.start), copy at, new String(ref what)));
+    mut List<Item> items = new List<Item>();
+    if methods {
+        switch by parse_fragment_methods(ref tokens, copy end) {
+            ok found => {
+                mut ExtendDecl block = new ExtendDecl(new List<GenericParam>(), new Type(TypeKind::Primitive(Prim::Void), copy end), none, false, move found, false);
+                (borrow items).push(new Item(Visibility::Package, ItemKind::Extend(move block), copy end));
+            }
+            error wrong => {
+                String message = new String(ref wrong.message);
+                (borrow a.diags).push(problem(ref format "in {what}: {message}: what is put there are methods", copy at));
+                return none;
+            }
+        }
+    } else {
+        switch by parse_fragment_items(ref tokens, copy end) {
+            ok found => { items = move found; }
+            error wrong => {
+                String message = new String(ref wrong.message);
+                (borrow a.diags).push(problem(ref format "in {what}: {message}: what is put there are declarations", copy at));
+                return none;
+            }
+        }
+    }
+    for (int i in 0..(ref items).len()) {
+        mut LocalNames n = new LocalNames(new List<String>());
+        switch by items[i].kind {
+            ItemKind::Fn decl => { function_locals(borrow n, ref decl); }
+            ItemKind::Extend decl => {
+                for (int k in 0..(ref decl.methods).len()) {
+                    function_locals(borrow n, ref decl.methods[k]);
+                }
+            }
+            default => {}
+        }
+        link_in(borrow a.linking, ref module, copy file, replace(borrow n.names, new List<String>()));
+        link_item(ref a.linking, borrow items[i]);
+    }
+    return items;
+}
+
+// ----- what each request does -----
+
+private void ask_statement(borrow Applier a, ref Module module, ref List<String> texts, ref Machine m, ref Request r, ref Target t, ref str shown) {
+    Span statement = copy t.statement;
+    (int, int) holder = function_holding(ref module, ref statement);
+    if holder.0 < 0 {
+        return;
+    }
+    int line = line_of(ref module, ref texts, copy statement.start);
+    int file = file_of(ref module, copy statement.start);
+    int at = statement_edit(borrow a, copy statement);
+    if r.what == "skip" {
+        a.statements[at].skip = true;
+        a.statements[at].skipper = new String(ref shown);
+        (borrow a.outline).push_str(ref format "skip {statement.start}\n");
+        return;
+    }
+    mut LocalNames n = new LocalNames(new List<String>());
+    function_locals(borrow n, ref function_of(ref module, copy holder.0, copy holder.1));
+    String where = if r.what == "after" { new String("after"); } else { new String("before"); };
+    String what = format "what `@{shown}` adds {where} line {line}";
+    switch by fragment_statements(borrow a, ref module, ref m, copy r.given, ref what, copy t.at, copy file, replace(borrow n.names, new List<String>())) {
+        some stmts => {
+            List<String> lines = fragment_lines(ref m, copy r.given, "");
+            mut List<Stmt> made = move stmts;
+            while (ref made).len() > 0 {
+                Stmt one = (borrow made).remove(0);
+                if r.what == "after" {
+                    (borrow a.statements[at].after).push(move one);
+                } else {
+                    (borrow a.statements[at].before).push(move one);
+                }
+            }
+            for (int i in 0..(ref lines).len()) {
+                (borrow a.outline).push_str(ref format "{where} {statement.start}: {lines[i]}\n");
+                if r.what == "after" {
+                    (borrow a.statements[at].after_lines).push(new String(ref lines[i]));
+                } else {
+                    (borrow a.statements[at].before_lines).push(new String(ref lines[i]));
+                }
+            }
+        }
+        none => {}
+    }
+}
+
+private void ask_function(borrow Applier a, ref Module module, ref List<String> texts, ref Machine m, ref Request r, ref Target t, ref str shown, copy int function_id) {
+    ref FnDecl decl = ref function_of(ref module, copy t.item, copy t.index);
+    String name = shown_name(ref decl.name);
+    int file = file_of(ref module, copy decl.span.start);
+    int at = function_edit(borrow a, copy t.item, copy t.index, copy t.site);
+    mut LocalNames n = new LocalNames(new List<String>());
+    function_locals(borrow n, ref decl);
+    String what = if r.what == "on_entry" {
+        format "what `@{shown}` adds at the start of `{name}`";
+    } else if r.what == "on_exit" {
+        format "what `@{shown}` adds at the end of `{name}`";
+    } else {
+        format "what `@{shown}` wraps around the body of `{name}`";
+    };
+    Span shown_at = copy decl.span;
+    if r.what == "on_exit" {
+        String why = exit_problem(ref decl);
+        if (ref why).len() > 0 {
+            (borrow a.diags).push(problem(ref format "`@{shown}`: `on_exit` is not put on `{name}`: {why}", copy r.span));
+            return;
+        }
+    }
+    if r.what == "wrap" && r.given >= 0 && r.given < (ref m.fragments).len() {
+        int body = copy m.fragments[r.given].body;
+        if body != function_id {
+            if body < 0 {
+                (borrow a.diags).push(problem(ref format "`@{shown}`: what `wrap` gives `{name}` puts its body in with `$(m.function.body)`, and this has none", copy r.span));
+            } else {
+                (borrow a.diags).push(problem(ref format "`@{shown}`: what `wrap` gives `{name}` puts in the body of another function", copy r.span));
+            }
+            return;
+        }
+    }
+    switch by fragment_statements(borrow a, ref module, ref m, copy r.given, ref what, copy shown_at, copy file, replace(borrow n.names, new List<String>())) {
+        some stmts => {
+            if r.what == "on_entry" {
+                List<String> lines = fragment_lines(ref m, copy r.given, "");
+                mut List<Stmt> made = move stmts;
+                while (ref made).len() > 0 {
+                    (borrow a.functions[at].entry).push((borrow made).remove(0));
+                }
+                for (int i in 0..(ref lines).len()) {
+                    (borrow a.outline).push_str(ref format "entry {decl.span.start}: {lines[i]}\n");
+                    (borrow a.functions[at].entry_lines).push(new String(ref lines[i]));
+                }
+            } else if r.what == "on_exit" {
+                List<String> lines = fragment_lines(ref m, copy r.given, "");
+                mut List<Stmt> made = move stmts;
+                while (ref made).len() > 0 {
+                    (borrow a.functions[at].exit).push((borrow made).remove(0));
+                }
+                if a.functions[at].exit_span.start < 0 {
+                    a.functions[at].exit_span = copy r.span;
+                }
+                for (int i in 0..(ref lines).len()) {
+                    (borrow a.outline).push_str(ref format "exit {decl.span.start}: {lines[i]}\n");
+                    (borrow a.functions[at].exit_lines).push(new String(ref lines[i]));
+                }
+            } else {
+                (borrow a.functions[at].wraps).push(move stmts);
+                (borrow a.functions[at].wrap_spans).push(copy r.span);
+                (borrow a.functions[at].wrap_tokens).push(deep m.fragments[r.given].tokens);
+                List<String> lines = fragment_lines(ref m, copy r.given, "$body");
+                for (int i in 0..(ref lines).len()) {
+                    (borrow a.outline).push_str(ref format "wrap {decl.span.start}: {lines[i]}\n");
+                }
+            }
+        }
+        none => {}
+    }
+}
+
+// The item that declarations added for a use go after: the declaration it is on, or
+// the function or `extend` block a variable is in.
+private void ask_declarations(borrow Applier a, ref Module module, ref List<String> texts, ref Machine m, ref Request r, ref Site s, ref str shown, copy bool methods, copy int type_item) {
+    int anchor = if methods { copy type_item; } else { copy s.item; };
+    Span item_span = copy module.items[anchor].span;
+    int file = file_of(ref module, copy item_span.start);
+    int line = line_of(ref module, ref texts, copy s.span.start);
+    String what = if methods {
+        String type_name = switch by module.items[anchor].kind {
+            ItemKind::Type decl => shown_name(ref decl.name),
+            ItemKind::Enum decl => shown_name(ref decl.name),
+            default => new String(""),
+        };
+        format "the methods `@{shown}` adds to `{type_name}`";
+    } else {
+        format "the declarations `@{shown}` adds at line {line}";
+    };
+    switch by fragment_items(borrow a, ref module, ref m, copy r.given, ref what, copy s.span, copy file, copy methods) {
+        some found => {
+            mut List<Item> items = move found;
+            List<String> lines = fragment_lines(ref m, copy r.given, "");
+            mut List<String> shown_lines = new List<String>();
+            if methods {
+                // `extend Type { ... }` for the type, with its generic parameters.
+                switch by borrow items[0].kind {
+                    ItemKind::Extend block => {
+                        switch by module.items[anchor].kind {
+                            ItemKind::Type decl => {
+                                block.generics = deep decl.generics;
+                                block.target = type_of_declared(ref decl.name, ref decl.generics, copy item_span);
+                            }
+                            ItemKind::Enum decl => {
+                                block.generics = deep decl.generics;
+                                block.target = type_of_declared(ref decl.name, ref decl.generics, copy item_span);
+                            }
+                            default => {}
+                        }
+                    }
+                    default => {}
+                }
+                String type_name = type_header(ref module, copy anchor);
+                (borrow shown_lines).push(format "extend {type_name} {{");
+                for (int i in 0..(ref lines).len()) {
+                    (borrow shown_lines).push(format "    {lines[i]}");
+                }
+                (borrow shown_lines).push(new String("}"));
+            } else {
+                for (int i in 0..(ref lines).len()) {
+                    (borrow shown_lines).push(new String(ref lines[i]));
+                }
+            }
+            place_declarations(borrow items, copy s.span.start);
+            while (ref items).len() > 0 {
+                (borrow a.after_items).push(copy anchor);
+                (borrow a.new_items).push((borrow items).remove(0));
+            }
+            mut String text = new String("\n");
+            for (int i in 0..(ref shown_lines).len()) {
+                (borrow a.outline).push_str(ref format "declare {anchor}: {shown_lines[i]}\n");
+                (borrow text).push_str(ref shown_lines[i]);
+                (borrow text).push_str("\n");
+            }
+            int end = line_end_at(ref module, ref texts, item_span.end - 1);
+            (borrow a.edits).push(new TextEdit(copy end, copy end, move text));
+        }
+        none => {}
+    }
+}
+
+// The type a declaration names, with its generic parameters: `Box<T>`.
+private Type type_of_declared(ref str name, ref List<GenericParam> generics, copy Span span) {
+    mut List<Type> args = new List<Type>();
+    for (int i in 0..(ref generics).len()) {
+        if generics[i].is_lifetime {
+            (borrow args).push(new Type(TypeKind::Lifetime(new String(ref generics[i].name)), copy span));
+        } else if generics[i].is_number {
+            (borrow args).push(new Type(TypeKind::NumberNamed(new String(ref generics[i].name)), copy span));
+        } else {
+            mut List<String> segments = new List<String>();
+            (borrow segments).push(new String(ref generics[i].name));
+            (borrow args).push(new Type(TypeKind::Path(new TypePath(move segments, new List<Type>(), false)), copy span));
+        }
+    }
+    mut List<String> segments = new List<String>();
+    (borrow segments).push(new String(ref name));
+    return new Type(TypeKind::Path(new TypePath(move segments, move args, false)), copy span);
+}
+
+// The type as `extend` names it in text: `Box<T>`.
+private String type_header(ref Module module, copy int item) {
+    mut String out = new String("");
+    switch by module.items[item].kind {
+        ItemKind::Type decl => {
+            out = shown_name(ref decl.name);
+            if (ref decl.generics).len() > 0 {
+                (borrow out).push_str("<");
+                for (int i in 0..(ref decl.generics).len()) {
+                    if i > 0 {
+                        (borrow out).push_str(", ");
+                    }
+                    (borrow out).push_str(ref decl.generics[i].name);
+                }
+                (borrow out).push_str(">");
+            }
+        }
+        ItemKind::Enum decl => { out = shown_name(ref decl.name); }
+        default => {}
+    }
+    return out;
+}
+
+private void ask_hide(borrow Applier a, ref Module module, ref List<String> texts, ref Request r, ref Target type_target, ref Target field_target, ref str shown) {
+    if field_target.kind != 5 || field_target.item != type_target.item {
+        (borrow a.diags).push(problem(ref format "`@{shown}`: `hide` leaves out a field of the type it is asked of", copy r.span));
+        return;
+    }
+    for (int i in 0..(ref a.hidden).len()) {
+        if a.hidden[i].item == field_target.item && a.hidden[i].field == field_target.index {
+            return;
+        }
+    }
+    (borrow a.hidden).push(new Hidden(copy field_target.item, copy field_target.index, copy type_target.site, copy r.span));
+    (borrow a.outline).push_str(ref format "hide {field_target.item} {field_target.index}\n");
+    switch by module.items[field_target.item].kind {
+        ItemKind::Type decl => {
+            Span span = copy decl.fields[field_target.index].span;
+            int start = line_start_at(ref module, ref texts, copy span.start);
+            int end = line_end_at(ref module, ref texts, span.end - 1);
+            (borrow a.edits).push(new TextEdit(copy start, copy end, new String("")));
+        }
+        default => {}
+    }
+}
+
+// ----- what hiding and skipping take away -----
+
+// What uses a field: reading it, giving it a value field by field, and `new` with a
+// value for every field.
+private type FieldUses {
+    String field;
+    // For each: where the type to look at is, where the use is shown, and what it is
+    // (1 reading, 2 a value given by name, 3 `new` with every field).
+    List<Span> typed;
+    List<Span> shown;
+    List<int> kinds;
+    List<int> counts;
+}
+
+extend FieldUses with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by expr.kind {
+            ExprKind::Field (inner, name) => {
+                if (ref name).equals(ref self.field) {
+                    (borrow self.typed).push(copy inner.span);
+                    (borrow self.shown).push(copy expr.span);
+                    (borrow self.kinds).push(1);
+                    (borrow self.counts).push(0);
+                }
+            }
+            ExprKind::Init (ty, fields) => {
+                for (int i in 0..(ref fields).len()) {
+                    if (ref fields[i].name).equals(ref self.field) {
+                        (borrow self.typed).push(copy expr.span);
+                        (borrow self.shown).push(copy fields[i].span);
+                        (borrow self.kinds).push(2);
+                        (borrow self.counts).push(0);
+                    }
+                }
+            }
+            ExprKind::New (ty, args) => {
+                (borrow self.typed).push(copy expr.span);
+                (borrow self.shown).push(copy expr.span);
+                (borrow self.kinds).push(3);
+                (borrow self.counts).push((ref args).len());
+            }
+            default => {}
+        }
+        return false;
+    }
+}
+
+private void collect_field_uses(borrow FieldUses uses, ref FnDecl decl) {
+    if find_text((ref decl.name).as_str(), ".", 0) >= 0 {
+        return;
+    }
+    switch by decl.body {
+        some body => {
+            mut Block walked = deep body;
+            walk_block(borrow uses, borrow walked);
+        }
+        none => {}
+    }
+}
+
+// A field that is hidden and still used is an error where it is used, and at the field.
+private void check_hidden(borrow Applier a, ref Module module, ref List<String> texts, ref Program p, ref List<Site> sites, ref List<Declared> declared) {
+    for (int h in 0..(ref a.hidden).len()) {
+        ref Hidden hidden = ref a.hidden[h];
+        String shown = new String(ref declared[sites[hidden.site].declared].shown);
+        mut String type_name = new String("");
+        mut String field = new String("");
+        mut Span field_span = new Span(0, 0);
+        mut int field_count = 0;
+        switch by module.items[hidden.item].kind {
+            ItemKind::Type decl => {
+                type_name = new String(ref decl.name);
+                field = new String(ref decl.fields[hidden.field].name);
+                field_span = copy decl.fields[hidden.field].span;
+                field_count = (ref decl.fields).len();
+            }
+            default => {}
+        }
+        mut FieldUses uses = new FieldUses(new String(ref field), new List<Span>(), new List<Span>(), new List<int>(), new List<int>());
+        for (int i in 0..(ref p.module.items).len()) {
+            switch by p.module.items[i].kind {
+                ItemKind::Fn decl => { collect_field_uses(borrow uses, ref decl); }
+                ItemKind::Extend decl => {
+                    for (int k in 0..(ref decl.methods).len()) {
+                        collect_field_uses(borrow uses, ref decl.methods[k]);
+                    }
+                }
+                default => {}
+            }
+        }
+        String type_shown = shown_name(ref type_name);
+        mut int first_line = -1;
+        for (int u in 0..(ref uses.kinds).len()) {
+            // What `auto` writes for the type leaves the field out once it is hidden.
+            if uses.shown[u].end - uses.shown[u].start >= 1048576 || !(ref p.info.types).contains(ref uses.typed[u]) {
+                continue;
+            }
+            Ty found = stripped(ref (ref p.info.types).at(ref uses.typed[u]));
+            bool of_type = switch by found {
+                Ty::Named (name, args) => (ref name).equals(ref type_name),
+                default => false,
+            };
+            if !of_type {
+                continue;
+            }
+            if uses.kinds[u] == 3 && ((ref p.info.callees).contains(ref uses.typed[u]) || uses.counts[u] != field_count) {
+                continue;
+            }
+            String message = if uses.kinds[u] == 3 {
+                format "`@{shown}` hides the field `{field}` of `{type_shown}`, and this gives it a value: `new {type_shown}(...)` gives a value to every field";
+            } else {
+                format "`@{shown}` hides the field `{field}` of `{type_shown}`, and this uses it";
+            };
+            (borrow a.diags).push(problem(ref message, copy uses.shown[u]));
+            if first_line < 0 {
+                first_line = line_of(ref module, ref texts, copy uses.shown[u].start);
+            }
+        }
+        if first_line >= 0 {
+            (borrow a.diags).push(problem(ref format "`@{shown}` hides this field, and line {first_line} uses it", copy field_span));
+        }
+    }
+}
+
+// Finds the declaration of a variable among the statements of a function.
+private type LetSearch {
+    Span wanted;
+    String name;
+}
+
+private void let_search_block(borrow LetSearch k, ref Block block) {
+    for (int i in 0..(ref block.stmts).len()) {
+        switch by block.stmts[i] {
+            Stmt::Let decl => {
+                if same_span(ref decl.span, ref k.wanted) {
+                    k.name = new String(ref decl.name);
+                }
+            }
+            default => {}
+        }
+    }
+}
+
+extend LetSearch with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by expr.kind {
+            ExprKind::Nested block => { let_search_block(borrow self, ref block); }
+            ExprKind::Unsafe block => { let_search_block(borrow self, ref block); }
+            ExprKind::ModeBlock (passing, names, block) => { let_search_block(borrow self, ref block); }
+            ExprKind::If (cond, then, otherwise) => { let_search_block(borrow self, ref then); }
+            ExprKind::While (cond, body) => { let_search_block(borrow self, ref body); }
+            ExprKind::For loop => { let_search_block(borrow self, ref loop.body); }
+            ExprKind::Closure closure => { let_search_block(borrow self, ref closure.body); }
+            default => {}
+        }
+        return false;
+    }
+}
+
+// A skipped line that declares a variable used after it is an error where it is used,
+// and at the line.
+private void check_skipped(borrow Applier a, ref Module module, ref List<String> texts) {
+    for (int s in 0..(ref a.statements).len()) {
+        if !a.statements[s].skip {
+            continue;
+        }
+        Span statement = copy a.statements[s].statement;
+        (int, int) holder = function_holding(ref module, ref statement);
+        if holder.0 < 0 {
+            continue;
+        }
+        ref FnDecl decl = ref function_of(ref module, copy holder.0, copy holder.1);
+        mut LetSearch k = new LetSearch(copy statement, new String(""));
+        switch by decl.body {
+            some body => {
+                let_search_block(borrow k, ref body);
+                mut Block walked = deep body;
+                walk_block(borrow k, borrow walked);
+            }
+            none => {}
+        }
+        if (ref k.name).len() == 0 {
+            continue;
+        }
+        mut Finder f = finder(ref k.name, copy statement, false, false);
+        find_in_function(borrow f, ref decl);
+        int line = line_of(ref module, ref texts, copy statement.start);
+        String name = shown_name(ref k.name);
+        String shown = new String(ref a.statements[s].skipper);
+        mut int first_line = -1;
+        for (int u in 0..(ref f.found).len()) {
+            if f.found[u].kind == 0 {
+                continue;
+            }
+            (borrow a.diags).push(problem(ref format "`{name}` is declared on line {line}, which `@{shown}` skips", copy f.found[u].at));
+            if first_line < 0 {
+                first_line = line_of(ref module, ref texts, copy f.found[u].at.start);
+            }
+        }
+        if first_line >= 0 {
+            (borrow a.diags).push(problem(ref format "`@{shown}` skips this line, and line {first_line} uses `{name}`, which it declares", copy statement));
+        }
+    }
+}
+
+// ----- putting it in -----
+
+// Puts the statements asked for before and after statements, and leaves out those
+// that are skipped.
+private type StatementEditor {
+    List<StatementEdit> edits;
+}
+
+private void edit_statements(borrow StatementEditor e, borrow Block block) {
+    mut List<Stmt> old = replace(borrow block.stmts, new List<Stmt>());
+    (borrow old).reverse();
+    while (ref old).len() > 0 {
+        Stmt stmt = (borrow old).remove((ref old).len() - 1);
+        Span key = stmt_key(ref stmt);
+        mut int at = -1;
+        for (int i in 0..(ref e.edits).len()) {
+            if same_span(ref e.edits[i].statement, ref key) {
+                at = copy i;
+            }
+        }
+        if at < 0 {
+            (borrow block.stmts).push(move stmt);
+            continue;
+        }
+        while (ref e.edits[at].before).len() > 0 {
+            (borrow block.stmts).push((borrow e.edits[at].before).remove(0));
+        }
+        if !e.edits[at].skip {
+            (borrow block.stmts).push(move stmt);
+        }
+        while (ref e.edits[at].after).len() > 0 {
+            (borrow block.stmts).push((borrow e.edits[at].after).remove(0));
+        }
+    }
+}
+
+extend StatementEditor with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by borrow expr.kind {
+            ExprKind::Nested block => { edit_statements(borrow self, borrow block); }
+            ExprKind::Unsafe block => { edit_statements(borrow self, borrow block); }
+            ExprKind::ModeBlock (passing, names, block) => { edit_statements(borrow self, borrow block); }
+            ExprKind::If (cond, then, otherwise) => { edit_statements(borrow self, borrow then); }
+            ExprKind::While (cond, body) => { edit_statements(borrow self, borrow body); }
+            ExprKind::For loop => { edit_statements(borrow self, borrow loop.body); }
+            ExprKind::Closure closure => { edit_statements(borrow self, borrow closure.body); }
+            default => {}
+        }
+        return false;
+    }
+}
+
+private void edit_function_statements(borrow StatementEditor e, borrow FnDecl decl) {
+    switch by borrow decl.body {
+        some body => {
+            edit_statements(borrow e, borrow body);
+            walk_block(borrow e, borrow body);
+        }
+        none => {}
+    }
+}
+
+// Puts the body of a function where `$(m.function.body)` stands in what `wrap` gave.
+private type BodyPutter {
+    List<Stmt> body;
+    int found;
+}
+
+extend BodyPutter with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by borrow expr.kind {
+            ExprKind::Nested block => {
+                if (ref block.stmts).len() == 1 {
+                    bool mark = switch by block.stmts[0] {
+                        Stmt::Run value => switch by value.kind {
+                            ExprKind::Path segments => (ref segments).len() == 1 && (ref segments[0].name).equals("$body"),
+                            default => false,
+                        },
+                        default => false,
+                    };
+                    if mark {
+                        self.found += 1;
+                        block.stmts = replace(borrow self.body, new List<Stmt>());
+                        return true;
+                    }
+                }
+            }
+            default => {}
+        }
+        return false;
+    }
+}
+
+private Expr made(move ExprKind kind, borrow Placer pl) {
+    return new Expr(move kind, fresh(borrow pl));
+}
+
+private Expr named_value(ref str name, borrow Placer pl) {
+    mut List<PathSegment> segments = new List<PathSegment>();
+    (borrow segments).push(new PathSegment(new String(ref name), new List<Type>()));
+    return made(ExprKind::Path(move segments), borrow pl);
+}
+
+// What a function's own generic parameters are as arguments, if they are all types.
+private List<Type>? generic_arguments(ref List<GenericParam> generics, copy Span span) {
+    mut List<Type> out = new List<Type>();
+    for (int i in 0..(ref generics).len()) {
+        if generics[i].is_lifetime || generics[i].is_number {
+            return none;
+        }
+        mut List<String> segments = new List<String>();
+        (borrow segments).push(new String(ref generics[i].name));
+        (borrow out).push(new Type(TypeKind::Path(new TypePath(move segments, new List<Type>(), false)), copy span));
+    }
+    return out;
+}
+
+// What `on_exit` makes of a function: the body moves to a function of its own,
+// `name__body`, and the function calls it between what `on_entry` and `on_exit` add,
+// so that what `on_exit` adds runs however the body ends. The function of its own is
+// given back.
+private FnDecl wrapped_function(borrow Applier a, borrow FnDecl decl, borrow FunctionEdit e, ref Type? self_type) {
+    mut FnDecl inner = deep decl;
+    String inner_name = format "{decl.name}__body";
+    inner.name = new String(ref inner_name);
+    inner.visibility = Visibility::Private;
+    inner.annotations = new List<Annotation>();
+    inner.span = declaration_span(copy decl.span.start);
+    // Pieces lie apart, so that a place in one is never taken for one in the next.
+    a.placer.next += 1024;
+    int start = copy a.placer.next;
+    Span at = fresh(borrow a.placer);
+    // The arguments: every parameter, passed the way it is taken.
+    mut List<Expr> args = new List<Expr>();
+    mut Mode self_mode = Mode::Ref;
+    mut bool has_self = false;
+    for (int i in 0..(ref decl.params).len()) {
+        decl.params[i].mutable = false;
+        // Each is passed with the mode it is taken with.
+        Mode passing = copy decl.params[i].passing;
+        switch by decl.params[i].kind {
+            ParamKind::SelfParam => {
+                has_self = true;
+                self_mode = copy passing;
+            }
+            ParamKind::Named (ty, name) => {
+                Expr value = named_value(ref name, borrow a.placer);
+                (borrow args).push(made(ExprKind::Passed(copy passing, heap move value), borrow a.placer));
+            }
+        }
+    }
+    List<Type> generics = switch by generic_arguments(ref decl.generics, copy at) {
+        some found => found,
+        none => new List<Type>(),
+    };
+    mut Expr call = named_value("", borrow a.placer);
+    if has_self {
+        Expr receiver = made(ExprKind::Passed(copy self_mode, heap made(ExprKind::SelfValue, borrow a.placer)), borrow a.placer);
+        call = made(ExprKind::MethodCall(heap move receiver, new String(ref inner_name), move generics, move args), borrow a.placer);
+    } else {
+        mut List<PathSegment> segments = new List<PathSegment>();
+        switch by self_type {
+            some owner => {
+                switch by owner.kind {
+                    TypeKind::Path path => {
+                        (borrow segments).push(new PathSegment(new String(ref path.segments[(ref path.segments).len() - 1]), deep path.generics));
+                    }
+                    default => {}
+                }
+            }
+            none => {}
+        }
+        (borrow segments).push(new PathSegment(new String(ref inner_name), move generics));
+        Expr callee = made(ExprKind::Path(move segments), borrow a.placer);
+        call = made(ExprKind::Call(heap move callee, move args), borrow a.placer);
+    }
+    bool gives_nothing = switch by decl.ret.ty.kind {
+        TypeKind::Primitive prim => prim == Prim::Void,
+        default => false,
+    };
+    mut List<Stmt> stmts = replace(borrow e.entry, new List<Stmt>());
+    if gives_nothing {
+        (borrow stmts).push(Stmt::Run(move call));
+    } else {
+        Span let_span = fresh(borrow a.placer);
+        (borrow stmts).push(Stmt::Let(new VarDecl(false, false, Storage::Auto, deep decl.ret.ty, new String("body_result"), move call, copy let_span, none, false, new List<Annotation>())));
+    }
+    while (ref e.exit).len() > 0 {
+        (borrow stmts).push((borrow e.exit).remove(0));
+    }
+    if !gives_nothing {
+        Expr result = named_value("body_result", borrow a.placer);
+        (borrow stmts).push(Stmt::Run(made(ExprKind::Return(false, heap move result), borrow a.placer)));
+    }
+    Span body_span = fresh(borrow a.placer);
+    decl.body = new Block(move stmts, copy body_span);
+    String shown_fn = shown_name(ref decl.name);
+    (borrow a.added).push(new Added(new Span(copy start, copy a.placer.next), copy decl.span, format "what `on_exit` puts around the body of `{shown_fn}`"));
+    return inner;
+}
+
+// Whether `on_exit` can be put on a function: one that hands back its result as a
+// value, and is no routine, no function of C and not `unsafe`.
+private String exit_problem(ref FnDecl decl) {
+    if decl.ret.passing == Mode::Ref || decl.ret.passing == Mode::Borrow {
+        return new String("it hands back a reference, which what `on_exit` adds would run after");
+    }
+    switch by decl.as_routine {
+        some spec => { return new String("it is a routine"); }
+        none => {}
+    }
+    if decl.c_callable || decl.is_unsafe || decl.variadic {
+        return new String("it is a function of C or `unsafe`");
+    }
+    return new String("");
+}
+
+// What `wrap`, `on_entry` and `on_exit` do to one function. Gives the function its
+// body moved to, for `on_exit`.
+private FnDecl? edit_function(borrow Applier a, borrow FnDecl decl, borrow FunctionEdit e, ref Type? self_type, ref str shown) {
+    String name = shown_name(ref decl.name);
+    for (int w in 0..(ref e.wraps).len()) {
+        mut List<Stmt> body = switch by borrow decl.body {
+            some found => replace(borrow found.stmts, new List<Stmt>()),
+            none => new List<Stmt>(),
+        };
+        mut BodyPutter putter = new BodyPutter(move body, 0);
+        mut Block wrapped = new Block(replace(borrow e.wraps[w], new List<Stmt>()), fresh(borrow a.placer));
+        walk_block(borrow putter, borrow wrapped);
+        if putter.found != 1 {
+            (borrow a.diags).push(problem(ref format "`@{shown}`: what `wrap` gives `{name}` has `$(m.function.body)` once, where its body goes", copy e.wrap_spans[w]));
+            return none;
+        }
+        switch by borrow decl.body {
+            some found => { found.stmts = replace(borrow wrapped.stmts, new List<Stmt>()); }
+            none => {}
+        }
+    }
+    if (ref e.exit).len() > 0 {
+        String why = exit_problem(ref decl);
+        if (ref why).len() > 0 {
+            (borrow a.diags).push(problem(ref format "`@{shown}`: `on_exit` is not put on `{name}`: {why}", copy e.exit_span));
+            return none;
+        }
+        return wrapped_function(borrow a, borrow decl, borrow e, ref self_type);
+    }
+    if (ref e.entry).len() > 0 {
+        switch by borrow decl.body {
+            some found => {
+                mut List<Stmt> stmts = new List<Stmt>();
+                Block entry = new Block(replace(borrow e.entry, new List<Stmt>()), fresh(borrow a.placer));
+                (borrow stmts).push(Stmt::Run(made(ExprKind::Nested(move entry), borrow a.placer)));
+                while (ref found.stmts).len() > 0 {
+                    (borrow stmts).push((borrow found.stmts).remove(0));
+                }
+                found.stmts = move stmts;
+            }
+            none => {}
+        }
+    }
+    return none;
+}
+
+// ----- the program as text, for `hklc expand` -----
+
+// The text from `start` to `end` with the edits that are inside it made.
+private String edited_text(ref Module module, ref List<String> texts, copy int start, copy int end, ref List<TextEdit> edits) {
+    String text = text_at(ref module, ref texts, new Span(copy start, copy end));
+    return apply_text_edits(ref text, copy start, ref edits);
+}
+
+// `text`, which starts at `base`, with the edits inside it made; edits that overlap one
+// made before are left out.
+public String apply_text_edits(ref str text, copy int base, ref List<TextEdit> edits) {
+    int end = base + (ref text).len();
+    mut List<int> order = new List<int>();
+    for (int i in 0..(ref edits).len()) {
+        if edits[i].start >= base && edits[i].end <= end {
+            (borrow order).push(copy i);
+        }
+    }
+    // By where they start; those at one place in the order they were made.
+    int count = (ref order).len();
+    for (int a in 1..count) {
+        mut int at = copy a;
+        while at > 0 && edits[order[at - 1]].start > edits[order[at]].start {
+            (borrow order).swap(at - 1, copy at);
+            at -= 1;
+        }
+    }
+    mut String out = new String("");
+    mut int done = copy base;
+    for (int i in 0..count) {
+        ref TextEdit edit = ref edits[order[i]];
+        if edit.start < done {
+            continue;
+        }
+        (borrow out).push_str(text[done - base..edit.start - base]);
+        (borrow out).push_str(ref edit.text);
+        done = copy edit.end;
+    }
+    (borrow out).push_str(text[done - base..(ref text).len()]);
+    return out;
+}
+
+private void statement_texts(borrow Applier a, ref Module module, ref List<String> texts, borrow List<TextEdit> out) {
+    for (int s in 0..(ref a.statements).len()) {
+        ref StatementEdit edit = ref a.statements[s];
+        int start = line_start_at(ref module, ref texts, copy edit.statement.start);
+        int end = line_end_at(ref module, ref texts, edit.statement.end - 1);
+        String indent = indent_at(ref module, ref texts, copy edit.statement.start);
+        String before = joined_lines(ref edit.before_lines, ref indent);
+        String after = joined_lines(ref edit.after_lines, ref indent);
+        if edit.skip {
+            (borrow out).push(new TextEdit(copy start, copy end, format "{before}{after}"));
+        } else {
+            if (ref before).len() > 0 {
+                (borrow out).push(new TextEdit(copy start, copy start, move before));
+            }
+            if (ref after).len() > 0 {
+                (borrow out).push(new TextEdit(copy end, copy end, move after));
+            }
+        }
+    }
+}
+
+// The lines of a text after the first, with `indent` taken from the front of each.
+private String dedented(ref str text, ref str indent) {
+    List<String> lines = split_lines(ref text);
+    mut String out = new String("");
+    for (int i in 0..(ref lines).len()) {
+        if i > 0 {
+            (borrow out).push_str("\n");
+        }
+        str line = (ref lines[i]).as_str();
+        if i > 0 && (ref line).len() >= (ref indent).len() && line[0..(ref indent).len()] == indent {
+            (borrow out).push_str(line[(ref indent).len()..(ref line).len()]);
+        } else {
+            (borrow out).push_str(ref line);
+        }
+    }
+    return out;
+}
+
+private String mode_word(copy Mode passing) {
+    return switch by passing {
+        Mode::Copy => new String("copy"),
+        Mode::Deep => new String("deep"),
+        Mode::Ref => new String("ref"),
+        Mode::Borrow => new String("borrow"),
+        Mode::Move => new String("move"),
+    };
+}
+
+// A function as text after `wrap`, `on_entry` and `on_exit`.
+private void function_text(ref Module module, ref List<String> texts, ref FunctionEdit e, borrow List<TextEdit> edits) {
+    ref FnDecl decl = ref function_of(ref module, copy e.item, copy e.index);
+    Span body = switch by decl.body {
+        some found => copy found.span,
+        none => copy decl.span,
+    };
+    String indent = indent_at(ref module, ref texts, copy decl.span.start);
+    String inner_indent = format "{indent}    ";
+    // What is done inside the body comes first.
+    mut List<TextEdit> outside = new List<TextEdit>();
+    mut List<TextEdit> inside = new List<TextEdit>();
+    while (ref edits).len() > 0 {
+        TextEdit edit = (borrow edits).remove(0);
+        if edit.start >= body.start && edit.end <= body.end {
+            (borrow inside).push(move edit);
+        } else {
+            (borrow outside).push(move edit);
+        }
+    }
+    edits = move outside;
+    mut String body_text = edited_text(ref module, ref texts, copy body.start, copy body.end, ref inside);
+    for (int w in 0..(ref e.wrap_tokens).len()) {
+        String inner_body = dedented(ref body_text, ref indent);
+        List<String> lines = token_lines(ref e.wrap_tokens[w], ref inner_body);
+        body_text = format "{{\n{joined_lines(ref lines, ref inner_indent)}{indent}}}";
+    }
+    if (ref e.exit_lines).len() == 0 {
+        if (ref e.entry_lines).len() > 0 && (ref body_text).len() > 0 {
+            String entry = joined_lines(ref e.entry_lines, ref format "{inner_indent}    ");
+            String rest = new String(body_text[1..(ref body_text).len()]);
+            body_text = format "{{\n{inner_indent}{{\n{entry}{inner_indent}}}{rest}";
+        }
+        (borrow edits).push(new TextEdit(copy body.start, copy body.end, move body_text));
+        return;
+    }
+    // The function calls its body, which moves to a function of its own.
+    String header = text_at(ref module, ref texts, new Span(copy decl.span.start, copy body.start));
+    String result_type = text_at(ref module, ref texts, copy decl.ret.ty.span);
+    String inner_header = text_at(ref module, ref texts, new Span(copy decl.ret.ty.span.start, copy body.start));
+    String name = shown_name(ref decl.name);
+    int named_at = find_text((ref inner_header).as_str(), ref format " {name}", 0);
+    mut String renamed = new String(ref inner_header);
+    if named_at >= 0 {
+        int cut = named_at + 1 + (ref name).len();
+        renamed = format "{inner_header[0..cut]}__body{inner_header[cut..(ref inner_header).len()]}";
+    }
+    mut String args = new String("");
+    mut String receiver = new String("");
+    for (int i in 0..(ref decl.params).len()) {
+        switch by decl.params[i].kind {
+            ParamKind::SelfParam => { receiver = format "({mode_word(copy decl.params[i].passing)} self)."; }
+            ParamKind::Named (ty, param) => {
+                if (ref args).len() > 0 {
+                    (borrow args).push_str(", ");
+                }
+                (borrow args).push_str(ref format "{mode_word(copy decl.params[i].passing)} {param}");
+            }
+        }
+    }
+    String call = format "{receiver}{name}__body({args})";
+    mut String text = format "{header}{{\n{joined_lines(ref e.entry_lines, ref inner_indent)}";
+    bool gives_nothing = result_type == "void";
+    if gives_nothing {
+        (borrow text).push_str(ref format "{inner_indent}{call};\n");
+    } else {
+        (borrow text).push_str(ref format "{inner_indent}{result_type} body_result = {call};\n");
+    }
+    (borrow text).push_str(ref joined_lines(ref e.exit_lines, ref inner_indent));
+    if !gives_nothing {
+        (borrow text).push_str(ref format "{inner_indent}return body_result;\n");
+    }
+    (borrow text).push_str(ref format "{indent}}}\n\n{indent}private {renamed}{body_text}");
+    (borrow edits).push(new TextEdit(copy decl.span.start, copy decl.span.end, move text));
+}
+
+// ----- doing it -----
+
+private Annotated apply_changes(borrow Module module, ref List<String> texts, ref Program p, ref Machine m, ref Maker k, ref List<Site> sites, ref List<Declared> declared, move List<Diag> said) {
+    mut Applier a = new Applier(placer_of(ref module, ref texts), linking_of(ref module), new List<Added>(), move said, new List<StatementEdit>(), new List<FunctionEdit>(), new List<Hidden>(), new List<int>(), new List<Item>(), new List<TextEdit>(), new String(""));
+    int first_place = copy a.placer.next;
+    for (int i in 0..(ref m.requests).len()) {
+        ref Request r = ref m.requests[i];
+        if r.what == "error" || r.what == "warning" || r.target < 0 || r.target >= (ref k.targets).len() {
+            continue;
+        }
+        ref Target t = ref k.targets[r.target];
+        ref Site s = ref sites[t.site];
+        String shown = new String(ref declared[s.declared].shown);
+        if r.what == "after" || r.what == "before" || r.what == "skip" {
+            ask_statement(borrow a, ref module, ref texts, ref m, ref r, ref t, ref shown);
+        } else if r.what == "on_entry" || r.what == "on_exit" || r.what == "wrap" {
+            ask_function(borrow a, ref module, ref texts, ref m, ref r, ref t, ref shown, copy r.target);
+        } else if r.what == "add_declaration" {
+            ask_declarations(borrow a, ref module, ref texts, ref m, ref r, ref s, ref shown, false, -1);
+        } else if r.what == "add_method" {
+            ask_declarations(borrow a, ref module, ref texts, ref m, ref r, ref s, ref shown, true, copy t.item);
+        } else if r.what == "hide" && r.given >= 0 && r.given < (ref k.targets).len() {
+            ask_hide(borrow a, ref module, ref texts, ref r, ref t, ref k.targets[r.given], ref shown);
+        }
+    }
+    if only_warnings(ref a.diags) {
+        check_hidden(borrow a, ref module, ref texts, ref p, ref sites, ref declared);
+        check_skipped(borrow a, ref module, ref texts);
+    }
+    if !only_warnings(ref a.diags) {
+        mut List<Diag> found = replace(borrow a.diags, new List<Diag>());
+        relocate_added(ref a.added, borrow found);
+        sort_messages(borrow found);
+        return nothing_annotated(move found);
+    }
+    // What the language server shows of it.
+    List<TextEdit> hints = hints_of(ref a, ref module, ref texts, ref sites, ref declared);
+    // The program as text.
+    mut List<TextEdit> edits = replace(borrow a.edits, new List<TextEdit>());
+    statement_texts(borrow a, ref module, ref texts, borrow edits);
+    for (int f in 0..(ref a.functions).len()) {
+        function_text(ref module, ref texts, ref a.functions[f], borrow edits);
+    }
+    // The statements.
+    mut StatementEditor editor = new StatementEditor(replace(borrow a.statements, new List<StatementEdit>()));
+    for (int i in 0..(ref module.items).len()) {
+        switch by borrow module.items[i].kind {
+            ItemKind::Fn decl => { edit_function_statements(borrow editor, borrow decl); }
+            ItemKind::Extend block => {
+                for (int k2 in 0..(ref block.methods).len()) {
+                    edit_function_statements(borrow editor, borrow block.methods[k2]);
+                }
+            }
+            default => {}
+        }
+    }
+    // The functions.
+    for (int f in 0..(ref a.functions).len()) {
+        int item = copy a.functions[f].item;
+        int index = copy a.functions[f].index;
+        ref Site s = ref sites[a.functions[f].site];
+        String shown = new String(ref declared[s.declared].shown);
+        mut FunctionEdit e = replace(borrow a.functions[f], new FunctionEdit(-1, -1, 0, new List<Stmt>(), new List<Stmt>(), new List<List<Stmt>>(), new List<Span>(), new Span(-1, -1), new List<String>(), new List<String>(), new List<List<Token>>()));
+        mut Item? moved = none;
+        switch by borrow module.items[item].kind {
+            ItemKind::Fn decl => {
+                Type? no_type = none;
+                switch by edit_function(borrow a, borrow decl, borrow e, ref no_type, ref shown) {
+                    some inner => {
+                        Span span = copy inner.span;
+                        moved = new Item(Visibility::Private, ItemKind::Fn(move inner), copy span);
+                    }
+                    none => {}
+                }
+            }
+            ItemKind::Extend block => {
+                Type? owner = deep block.target;
+                List<GenericParam> generics = deep block.generics;
+                switch by edit_function(borrow a, borrow block.methods[index], borrow e, ref owner, ref shown) {
+                    some inner => {
+                        Span span = copy inner.span;
+                        mut List<FnDecl> methods = new List<FnDecl>();
+                        (borrow methods).push(move inner);
+                        moved = new Item(Visibility::Package, ItemKind::Extend(new ExtendDecl(move generics, deep block.target, none, false, move methods, false)), copy span);
+                    }
+                    none => {}
+                }
+            }
+            default => {}
+        }
+        switch by replace(borrow moved, none) {
+            some found => {
+                (borrow a.after_items).push(copy item);
+                (borrow a.new_items).push(move found);
+            }
+            none => {}
+        }
+    }
+    if !only_warnings(ref a.diags) {
+        mut List<Diag> found = replace(borrow a.diags, new List<Diag>());
+        relocate_added(ref a.added, borrow found);
+        sort_messages(borrow found);
+        return nothing_annotated(move found);
+    }
+    // The fields that are hidden, the last of a type first.
+    for (int h in 0..(ref a.hidden).len()) {
+        mut int highest = copy h;
+        for (int o in h + 1..(ref a.hidden).len()) {
+            if a.hidden[o].field > a.hidden[highest].field {
+                highest = copy o;
+            }
+        }
+        if highest != h {
+            (borrow a.hidden).swap(copy h, copy highest);
+        }
+    }
+    for (int h in 0..(ref a.hidden).len()) {
+        int field = copy a.hidden[h].field;
+        switch by borrow module.items[a.hidden[h].item].kind {
+            ItemKind::Type decl => { (borrow decl.fields).remove(copy field); }
+            default => {}
+        }
+    }
+    // The new declarations, each after the one it follows.
+    if (ref a.new_items).len() > 0 {
+        mut List<Item> old = replace(borrow module.items, new List<Item>());
+        (borrow old).reverse();
+        mut int index = 0;
+        while (ref old).len() > 0 {
+            (borrow module.items).push((borrow old).remove((ref old).len() - 1));
+            for (int n in 0..(ref a.new_items).len()) {
+                if a.after_items[n] == index {
+                    (borrow module.items).push(replace(borrow a.new_items[n], new Item(Visibility::Private, ItemKind::Global(new VarDecl(false, false, Storage::Auto, new Type(TypeKind::Primitive(Prim::Void), new Span(0, 0)), new String(""), none, new Span(0, 0), none, false, new List<Annotation>())), new Span(0, 0))));
+                }
+            }
+            index += 1;
+        }
+    }
+    // Every place of added code belongs to a piece; what the pieces above leave, the
+    // blocks that hold what `on_entry` and `wrap` add, to this one.
+    if (ref sites).len() > 0 {
+        (borrow a.added).push(new Added(new Span(copy first_place, a.placer.next + 1), copy sites[0].span, new String("what annotations add")));
+    }
+    while (ref a.added).len() > 0 {
+        (borrow module.added).push((borrow a.added).remove(0));
+    }
+    mut List<Diag> warnings = replace(borrow a.diags, new List<Diag>());
+    sort_messages(borrow warnings);
+    return new Annotated(move warnings, replace(borrow a.outline, new String("")), true, move edits, move hints);
+}
+
+// A message about added code is shown where it was added.
+private void relocate_added(ref List<Added> added, borrow List<Diag> diags) {
+    for (int i in 0..(ref diags).len()) {
+        for (int k in 0..(ref added).len()) {
+            ref Added piece = ref added[k];
+            bool inside = diags[i].span.start >= piece.span.start && diags[i].span.start < piece.span.end;
+            if inside || same_span(ref diags[i].span, ref piece.span) {
+                String message = new String(ref diags[i].message);
+                diags[i].message = format "in {piece.what}: {message}";
+                diags[i].span = copy piece.at;
+                break;
+            }
+        }
+    }
+}
+
+private bool has_span(ref List<Span> spans, ref Span wanted) {
+    for (int i in 0..(ref spans).len()) {
+        if same_span(ref spans[i], ref wanted) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A body the copy does without: it does nothing, and checks for every result.
+private void stub_body(borrow FnDecl decl) {
+    switch by decl.body {
+        some body => {
+            Span at = copy body.span;
+            Expr test = new Expr(ExprKind::Bool(true), new Span(copy at.start, at.start + 1));
+            Expr forever = new Expr(ExprKind::While(heap move test, new Block(new List<Stmt>(), copy at)), copy at);
+            mut List<Stmt> stmts = new List<Stmt>();
+            (borrow stmts).push(Stmt::Run(move forever));
+            decl.body = new Block(move stmts, copy at);
+        }
+        none => {}
+    }
+}
+
+private void stub_bodies(borrow Module trial, ref List<Span> stubbed) {
+    for (int i in 0..(ref trial.items).len()) {
+        switch by borrow trial.items[i].kind {
+            ItemKind::Fn decl => {
+                if has_span(ref stubbed, ref decl.span) {
+                    stub_body(borrow decl);
+                }
+            }
+            ItemKind::Extend block => {
+                for (int k in 0..(ref block.methods).len()) {
+                    if has_span(ref stubbed, ref block.methods[k].span) {
+                        stub_body(borrow block.methods[k]);
+                    }
+                }
+            }
+            default => {}
+        }
+    }
+}
+
+private bool body_holds(ref FnDecl decl, copy int position) {
+    if decl.is_compile {
+        return false;
+    }
+    return switch by decl.body {
+        some body => body.span.start <= position && position < body.span.end,
+        none => false,
+    };
+}
+
+// The function of the program whose body holds a place, if the copy can do without
+// it: one that is not `compile` and not of the standard library. Its span, or (-1, -1).
+private Span stubbable_at(ref Module module, copy int position) {
+    for (int i in 0..(ref module.items).len()) {
+        int file = file_of(ref module, copy module.items[i].span.start);
+        if file < (ref module.file_packages).len() && module.file_packages[file] == -1 {
+            continue;
+        }
+        switch by module.items[i].kind {
+            ItemKind::Fn decl => {
+                if body_holds(ref decl, copy position) {
+                    return copy decl.span;
+                }
+            }
+            ItemKind::Extend block => {
+                for (int k in 0..(ref block.methods).len()) {
+                    if body_holds(ref block.methods[k], copy position) {
+                        return copy block.methods[k].span;
+                    }
+                }
+            }
+            default => {}
+        }
+    }
+    return new Span(-1, -1);
+}
+
+// ----- notes for the language server -----
+
+// Lines as one short line.
+private String short_text(ref List<String> lines) {
+    mut String out = new String("");
+    for (int i in 0..(ref lines).len()) {
+        str line = (ref lines[i]).as_str();
+        mut int start = 0;
+        while start < (ref line).len() && (ref line).byte(copy start) == ' ' {
+            start += 1;
+        }
+        if start == (ref line).len() {
+            continue;
+        }
+        if (ref out).len() > 0 {
+            (borrow out).push_str(" ");
+        }
+        (borrow out).push_str(line[start..(ref line).len()]);
+    }
+    if (ref out).len() > 80 {
+        mut int cut = 77;
+        while cut > 0 && ((ref out).as_str().byte(copy cut) & 0xC0) == 0x80 {
+            cut -= 1;
+        }
+        String head = new String(out[0..cut]);
+        return format "{head}...";
+    }
+    return out;
+}
+
+private TextEdit hint(copy int at, move String label) {
+    return new TextEdit(copy at, copy at, move label);
+}
+
+// Where the line of `position` ends, before its line break.
+private int before_line_break(ref Module module, ref List<String> texts, copy int position) {
+    int end = line_end_at(ref module, ref texts, copy position);
+    int file = file_of(ref module, copy position);
+    if file >= (ref texts).len() {
+        return end;
+    }
+    int base = copy module.file_starts[file];
+    mut int at = copy end;
+    while at > position && (((ref texts[file]).as_str().byte(at - 1 - base) == '\n') || ((ref texts[file]).as_str().byte(at - 1 - base) == '\r')) {
+        at -= 1;
+    }
+    return at;
+}
+
+private List<TextEdit> hints_of(ref Applier a, ref Module module, ref List<String> texts, ref List<Site> sites, ref List<Declared> declared) {
+    mut List<TextEdit> out = new List<TextEdit>();
+    for (int i in 0..(ref a.statements).len()) {
+        ref StatementEdit edit = ref a.statements[i];
+        if edit.skip {
+            (borrow out).push(hint(copy edit.statement.start, format "skipped by `@{edit.skipper}`:"));
+        }
+        if (ref edit.before_lines).len() > 0 {
+            (borrow out).push(hint(copy edit.statement.start, short_text(ref edit.before_lines)));
+        }
+        if (ref edit.after_lines).len() > 0 {
+            (borrow out).push(hint(before_line_break(ref module, ref texts, edit.statement.end - 1), short_text(ref edit.after_lines)));
+        }
+    }
+    for (int i in 0..(ref a.functions).len()) {
+        ref FunctionEdit edit = ref a.functions[i];
+        ref FnDecl decl = ref function_of(ref module, copy edit.item, copy edit.index);
+        String shown = new String(ref declared[sites[edit.site].declared].shown);
+        mut List<String> parts = new List<String>();
+        if (ref edit.entry_lines).len() > 0 {
+            (borrow parts).push(format "on entry: {short_text(ref edit.entry_lines)}");
+        }
+        if (ref edit.exit_lines).len() > 0 {
+            (borrow parts).push(format "on exit: {short_text(ref edit.exit_lines)}");
+        }
+        if (ref edit.wrap_tokens).len() > 0 {
+            (borrow parts).push(new String("its body wrapped"));
+        }
+        mut String label = format "`@{shown}`";
+        for (int k in 0..(ref parts).len()) {
+            (borrow label).push_str(if k == 0 { " "; } else { "; "; });
+            (borrow label).push_str(ref parts[k]);
+        }
+        int at = switch by decl.body {
+            some body => body.span.start + 1,
+            none => copy decl.span.start,
+        };
+        (borrow out).push(hint(copy at, move label));
+    }
+    for (int i in 0..(ref a.hidden).len()) {
+        ref Hidden hidden = ref a.hidden[i];
+        String shown = new String(ref declared[sites[hidden.site].declared].shown);
+        switch by module.items[hidden.item].kind {
+            ItemKind::Type decl => { (borrow out).push(hint(copy decl.fields[hidden.field].span.start, format "hidden by `@{shown}`:")); }
+            default => {}
+        }
+    }
+    // Added declarations: the text edits that only add.
+    for (int i in 0..(ref a.edits).len()) {
+        ref TextEdit edit = ref a.edits[i];
+        if edit.start == edit.end && (ref edit.text).len() > 0 {
+            List<String> lines = split_lines(ref edit.text);
+            (borrow out).push(hint(before_line_break(ref module, ref texts, edit.start - 1), short_text(ref lines)));
+        }
+    }
+    return out;
 }

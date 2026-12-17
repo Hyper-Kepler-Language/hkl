@@ -3575,7 +3575,7 @@ private Pattern!Diag parse_sub_pattern(borrow Parser p) {
 // fragment: a name `$0`, `$1`, ... that no program can write.
 private bool is_splice(ref Parser p, copy int ahead) {
     return switch by p.toks[index_ahead(ref p, copy ahead)].tok {
-        Tok::Ident name => (ref name).len() > 0 && (ref name).as_str().byte(0) == '$',
+        Tok::Ident name => (ref name).len() > 1 && (ref name).as_str().byte(0) == '$' && (ref name).as_str().byte(1) >= '0' && (ref name).as_str().byte(1) <= '9',
         default => false,
     };
 }

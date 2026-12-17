@@ -1,0 +1,18 @@
+// A line that an annotation skips and that a later line needs is an error at both.
+
+import std::io;
+import std::meta;
+import std::string;
+
+annotation dropped on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            (ref use).skip();
+        }
+    }
+}
+
+void main() {
+    @dropped int count = 3;
+    println(ref format "{count}");
+}

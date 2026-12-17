@@ -1,0 +1,37 @@
+// Code that an annotation adds is checked like written code; a mistake in it is shown
+// where it is added, and names the annotation.
+
+import std::io;
+import std::meta;
+import std::string;
+
+public annotation watch on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            (ref use).after(code { show(ref $(m.variable)); });
+        }
+    }
+}
+
+void show(ref int value) {
+    println(ref format "now {value}");
+}
+
+// Adds a function whose body does not check.
+annotation broken on type {
+    compile void annotate(ref Meta m) {
+        (ref m.type).add_method(code {
+            int size(ref self) {
+                return "large";
+            }
+        });
+    }
+}
+
+@broken
+type Box { int a; }
+
+void main() {
+    @watch mut String name = new String("a");
+    name = new String("b");
+}

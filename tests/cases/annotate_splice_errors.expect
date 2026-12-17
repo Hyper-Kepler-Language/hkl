@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/annotate_splice_errors.hkl:11:38: error: running `@listed` on `two`, `annotate` of `@listed` puts a `List<int>` into code, and `$(...)` puts in a name (a `Variable`, `Field`, `Function`, `Parameter`, `TypeDescription` or `Name`), a number, a `bool`, a `char`, a text or a `Code`
+    |
+ 11 |         Code made = code { int c = $(numbers); };
+    |                                      ^^^^^^^
+
+tests/cases/annotate_splice_errors.hkl:18:34: error: running `@badly_named` on `two`, `annotate` of `@badly_named` puts "two words" into code as a name, and it is none: a name is letters, digits and `_`, not a digit first, and no reserved word
+    |
+ 18 |         Code made = code { int $(new Name(new String("two words"))) = 1; };
+    |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+2 errors

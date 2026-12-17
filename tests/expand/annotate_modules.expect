@@ -1,0 +1,27 @@
+// ----- tests/cases/annotate_modules/main.hkl
+import std::io;
+import marks;
+
+@marks::named(prefix = "the function ")
+void go() {}
+
+@named
+type Ab { int a; }
+
+void main() {
+    go();
+    println("done");
+}
+// ----- marks.hkl
+// Annotations declared in a module of their own, used in another.
+
+import std::meta;
+import std::string;
+
+public annotation named(str prefix = "") on function, type {
+    compile void annotate(ref Meta m) {
+        if (ref m.name).as_str().len() < 3 {
+            (ref m).warning(ref format "{m.values.prefix}`{m.name}` has a short name");
+        }
+    }
+}

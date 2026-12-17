@@ -1,0 +1,23 @@
+check: 1
+--- messages
+tests/cases/annotate_request_errors.hkl:17:9: error: `@lost`: what `wrap` gives `one` puts its body in with `$(m.function.body)`, and this has none
+    |
+ 17 |         (ref m.function).wrap(code { int a = 1; });
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_request_errors.hkl:24:9: error: `@late`: `on_exit` is not put on `first`: it hands back a reference, which what `on_exit` adds would run after
+    |
+ 24 |         (ref m.function).on_exit(code { int b = 2; });
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_request_errors.hkl:31:1: error: in the declarations `@mixed` adds at line 31: expected a declaration, found `println`: what is put there are declarations
+    |
+ 31 | @mixed
+    | ^^^^^^
+
+tests/cases/annotate_request_errors.hkl:32:1: error: in what `@mixed` adds at the start of `work`: expected `=` or `;`, found `(`: what is put there are statements
+    |
+ 32 | void work() {}
+    | ^^^^^^^^^^^^^^
+
+4 errors

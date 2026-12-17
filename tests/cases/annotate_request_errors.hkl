@@ -1,0 +1,39 @@
+// What an annotation asks for that cannot be done.
+
+import std::meta;
+import std::string;
+
+// Adds a statement where a declaration is wanted, and the other way round.
+annotation mixed on function {
+    compile void annotate(ref Meta m) {
+        (ref m).add_declaration(code { println("not a declaration"); });
+        (ref m.function).on_entry(code { int helper() { return 1; } });
+    }
+}
+
+// `wrap` without the body.
+annotation lost on function {
+    compile void annotate(ref Meta m) {
+        (ref m.function).wrap(code { int a = 1; });
+    }
+}
+
+// `on_exit` of a function that hands back a reference.
+annotation late on function {
+    compile void annotate(ref Meta m) {
+        (ref m.function).on_exit(code { int b = 2; });
+    }
+}
+
+@lost
+void one() {}
+
+@mixed
+void work() {}
+
+@late
+ref int first(ref int[2] pair) {
+    return ref pair[0];
+}
+
+void main() {}

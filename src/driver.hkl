@@ -306,12 +306,13 @@ private CheckRun check_run(borrow Loaded loaded, ref CacheUse cache) {
             remember_checks(ref recall, ref loaded.module, ref result, ref kept);
         }
         add_diags(borrow diags, replace(borrow result.diags, new List<Diag>()));
-        // A message about code that `extend ... auto;` wrote is shown at the `extend`.
-        relocate(ref loaded.module, borrow diags);
-        sort_by_start(borrow diags);
         info = replace(borrow result.info, move info);
         later = replace(borrow result.later, move later);
     }
+    // A message about code that `extend ... auto;` wrote is shown at the `extend`, one
+    // about code an annotation added where it was added.
+    relocate(ref loaded.module, borrow diags);
+    sort_by_start(borrow diags);
     bool ok = only_warnings(ref diags);
     return new CheckRun(move diags, copy ok, new Checked(move info, replace(borrow names.block_modes, new List<BlockMode>()), move later));
 }
@@ -744,6 +745,49 @@ private List<DebugFile> debug_files(ref Loaded loaded) {
         }
         (borrow out).push(new DebugFile(copy start, move path, move line_starts));
     }
+    // Code that an annotation added is past the end of every file: a place in it is the
+    // place it was added at.
+    int files = (ref out).len();
+    mut List<DebugFile> pieces = new List<DebugFile>();
+    for (int i in 0..(ref loaded.module.added).len()) {
+        ref Added piece = ref loaded.module.added[i];
+        if piece.span.end <= piece.span.start {
+            continue;
+        }
+        mut int file = -1;
+        for (int f in 0..files) {
+            if out[f].start <= piece.at.start {
+                file = copy f;
+            }
+        }
+        if file < 0 {
+            continue;
+        }
+        mut List<int> line_starts = new List<int>();
+        mut int line = 0;
+        while line < (ref out[file].line_starts).len() && out[file].line_starts[line] <= piece.at.start {
+            line += 1;
+        }
+        for (int k in 0..line - 1) {
+            (borrow line_starts).push(copy out[file].line_starts[k]);
+        }
+        int column = if line > 0 { piece.at.start - out[file].line_starts[line - 1]; } else { 0; };
+        (borrow line_starts).push(piece.span.start - column);
+        String path = new String(ref out[file].path);
+        (borrow pieces).push(new DebugFile(piece.span.start - column, move path, move line_starts));
+    }
+    // In the order of where they start, as the files are: a place belongs to the last
+    // one that starts before it.
+    for (int i in 1..(ref pieces).len()) {
+        mut int at = copy i;
+        while at > 0 && pieces[at - 1].start > pieces[at].start {
+            (borrow pieces).swap(at - 1, copy at);
+            at -= 1;
+        }
+    }
+    while (ref pieces).len() > 0 {
+        (borrow out).push((borrow pieces).remove(0));
+    }
     return out;
 }
 
@@ -942,6 +986,8 @@ private Generated? compile_program(borrow Loaded loaded, ref str file, ref str a
     if run.ok {
         Checked checked = replace(borrow run.checked, new Checked(empty_info(), new List<BlockMode>(), no_later()));
         made = generate_checked(borrow loaded, move checked, copy kind, copy opaque, copy split, copy whole, copy everything, copy sanitizer);
+        // What the code generator says of code an annotation added is shown where it was added.
+        relocate(ref loaded.module, borrow made.diags);
     }
     if verify && !verify_cache(ref loaded, ref run, ref made, ref file, ref added, ref cache, copy kind, copy opaque, copy split, copy whole, copy everything, copy sanitizer) {
         return none;
@@ -2837,4 +2883,43 @@ public int test_command(ref str path, ref BuildSetup setup) {
     }
     println(ref format "{ran} {plural}, {failed} failed");
     return 1;
+}
+
+// `hklc expand file.hkl`: the files of the program that are not of the standard library,
+// as they are built once the `annotate` of their annotations has changed them. Each
+// file is printed after a line with its name when the program has several.
+public int expand_command(ref str file) {
+    mut Loaded loaded = load(ref file);
+    if (ref loaded.errors).len() > 0 {
+        report(ref loaded.errors, ref loaded);
+        return 1;
+    }
+    CompileTime worked = work_out_constants(borrow loaded.module);
+    if !only_warnings(ref worked.diags) {
+        report(ref worked.diags, ref loaded);
+        return 1;
+    }
+    Annotated annotated = annotations_of_loaded(borrow loaded);
+    if (ref annotated.diags).len() > 0 {
+        report(ref annotated.diags, ref loaded);
+    }
+    if !only_warnings(ref annotated.diags) {
+        return 1;
+    }
+    mut List<int> own = new List<int>();
+    for (int i in 0..(ref loaded.files).len()) {
+        bool of_std = i < (ref loaded.module.file_packages).len() && loaded.module.file_packages[i] == -1;
+        if !of_std && i != loaded.module.builtin_file {
+            (borrow own).push(copy i);
+        }
+    }
+    for (int k in 0..(ref own).len()) {
+        ref SourceFile source = ref loaded.files[own[k]];
+        String text = apply_text_edits(ref source.text, copy source.start, ref annotated.edits);
+        if (ref own).len() > 1 {
+            println(ref format "// ----- {source.name}");
+        }
+        print(ref text);
+    }
+    return 0;
 }

@@ -2796,6 +2796,18 @@ private void instantiate(borrow Block body, ref Shape shape, ref str type_name, 
 // `extend`, and say which part of the type they are about.
 public void relocate(ref Module module, borrow List<Diag> diags) {
     for (int i in 0..(ref diags).len()) {
+        // Code that an annotation added is shown where it was added.
+        for (int k in 0..(ref module.added).len()) {
+            ref Added piece = ref module.added[k];
+            bool inside = diags[i].span.start >= piece.span.start && diags[i].span.start < piece.span.end;
+            bool declared = piece.span.start == piece.span.end && diags[i].span.start == piece.span.start && diags[i].span.end == piece.span.end;
+            if inside || declared {
+                String message = new String(ref diags[i].message);
+                diags[i].message = format "in {piece.what}: {message}";
+                diags[i].span = copy piece.at;
+                break;
+            }
+        }
         int piece = (diags[i].span.end - diags[i].span.start) / mark - 1;
         if piece >= 0 && piece < (ref module.written).len() {
             String message = new String(ref diags[i].message);

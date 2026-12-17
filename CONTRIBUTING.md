@@ -74,6 +74,9 @@ standard library inside itself otherwise.
   (`HKL_LEAK_CHECK=1`). With `--accept` it writes the `.expect` files anew; look at
   the changes with `git diff` before you keep them. A new case gets its `.expect`
   that way.
+- `tests/expand` holds, for some of the cases, what `hklc expand` prints of them: the
+  program as its annotations build it. The script compares it with `name.expect`;
+  after a change, write it anew with `build/hklc expand tests/cases/name.hkl`.
 - The script then checks that the compiler accepts every example in `examples/`,
   runs `tests/libraries.sh` (`tests/libraries.ps1`): libraries built by `hklc` and used
   from C and from hkl; `tests/bind.sh` (`tests/bind.ps1`): `hklc bind` makes a
