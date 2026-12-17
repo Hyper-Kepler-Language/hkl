@@ -1,0 +1,91 @@
+// The pure functions of the standard library are `compile`: a constant may call them
+// (at module level and in a function), and gives what a call while the program runs
+// gives. Each line is printed twice: the constants, then the same calls at run time.
+import std::io;
+import std::string;
+import std::text;
+import std::math;
+import std::bits;
+import std::time;
+import std::sort;
+import std::random;
+import std::list;
+
+compile int word_total(ref str text) {
+    return (ref words(ref text)).len();
+}
+
+compile int found_at() {
+    int[6] sorted = [1, 3, 5, 7, 9, 11];
+    return binary_search(ref sorted, ref 7).or(-1) * 100 + lower_bound(ref sorted, ref 6);
+}
+
+compile int rolls(copy uint64 seed) {
+    mut Random random = new Random(copy seed);
+    mut int total = 0;
+    for (int i in 0..5) {
+        total = total * 10 + (borrow random).next_int(0, 10);
+    }
+    return total;
+}
+
+const int? parsed = parse_int("-1234");
+const int? hex = parse_int_base("ff", 16);
+const int missing = parse_int("12x").or(-1);
+const str binary = int_to_text_base(-5, 2);
+const str trimmed = trim("  hi \n");
+const str shouted = to_upper("Hi there");
+const str padded = pad_left("7", 3, '0');
+const str replaced = replace_all("a-b-c", "-", "+");
+const int? found = find("hello", "l");
+const int counted = occurrences("abababa", "aba");
+const int characters = char_count("hé𝄞");
+const bool same = equal_ignoring_case("HeLLo", "hello");
+
+const int divisor = gcd(84, -36);
+const int multiple = lcm(4, 6);
+const int clamped = clamp(15, 0, 10);
+const int power = pow_whole(3, 4);
+const int rest = modulo(-1, 5);
+const int8? overflowed = checked_add(120 as int8, 10 as int8);
+const uint8 saturated = saturating_add(200 as uint8, 100 as uint8);
+const float between = lerp(2.0, 4.0, 0.25);
+
+const int ones = count_ones(0xF0F0 as uint16);
+const int leading = leading_zeros(1 as uint32);
+const uint8 rotated = rotate_left(0x81 as uint8, 1);
+const uint32 swapped = byte_swap(0x11223344 as uint32);
+const uint32 next_power = next_power_of_two(65 as uint32);
+const uint32 aligned = align_up(13 as uint32, 8 as uint32);
+const uint32 got = field(0xABCD as uint32, 4, 8);
+
+const bool leap = is_leap_year(2000);
+const int february = days_in_month(2024, 2);
+const int days = days_from_date(2024, 3, 1);
+const (int, int, int) date = date_from_days(19783);
+const Weekday weekday = weekday_of_days(19783);
+const int frame = Duration::milliseconds(16).whole_microseconds();
+const DateTime landing = DateTime::from_unix(-14182940);
+const DateTime? parsed_date = DateTime::parse("2024-06-01T14:30:00+02:00");
+const int unix = DateTime::parse("2024-06-01T14:30:00+02:00").or(landing).to_unix();
+
+const int search = found_at();
+const int rolled = rolls(42);
+
+void main() {
+    // In a function, too.
+    const int words = word_total(" a  bb c ");
+    const uint64 wrapped = wrapping_add(18446744073709551615 as uint64, 2 as uint64);
+    const bool is_set = parse_int("5").is_some();
+
+    println(ref format "{parsed} {hex} {missing} {binary} [{trimmed}] {shouted} {padded} {replaced} {found} {counted} {characters} {same}");
+    println(ref format "{parse_int("-1234")} {parse_int_base("ff", 16)} {parse_int("12x").or(-1)} {int_to_text_base(-5, 2)} [{trim("  hi \n")}] {to_upper("Hi there")} {pad_left("7", 3, '0')} {replace_all("a-b-c", "-", "+")} {find("hello", "l")} {occurrences("abababa", "aba")} {char_count("hé𝄞")} {equal_ignoring_case("HeLLo", "hello")}");
+    println(ref format "{divisor} {multiple} {clamped} {power} {rest} {overflowed} {saturated} {between}");
+    println(ref format "{gcd(84, -36)} {lcm(4, 6)} {clamp(15, 0, 10)} {pow_whole(3, 4)} {modulo(-1, 5)} {checked_add(120 as int8, 10 as int8)} {saturating_add(200 as uint8, 100 as uint8)} {lerp(2.0, 4.0, 0.25)}");
+    println(ref format "{ones} {leading} {rotated} {swapped} {next_power} {aligned} {got}");
+    println(ref format "{count_ones(0xF0F0 as uint16)} {leading_zeros(1 as uint32)} {rotate_left(0x81 as uint8, 1)} {byte_swap(0x11223344 as uint32)} {next_power_of_two(65 as uint32)} {align_up(13 as uint32, 8 as uint32)} {field(0xABCD as uint32, 4, 8)}");
+    println(ref format "{leap} {february} {days} {date} {weekday} {frame} {landing} {parsed_date} {unix}");
+    println(ref format "{is_leap_year(2000)} {days_in_month(2024, 2)} {days_from_date(2024, 3, 1)} {date_from_days(19783)} {weekday_of_days(19783)} {Duration::milliseconds(16).whole_microseconds()} {DateTime::from_unix(-14182940)} {DateTime::parse("2024-06-01T14:30:00+02:00")} {DateTime::parse("2024-06-01T14:30:00+02:00").or(DateTime::from_unix(-14182940)).to_unix()}");
+    println(ref format "{search} {rolled} {words} {wrapped} {is_set}");
+    println(ref format "{found_at()} {rolls(42)} {word_total(" a  bb c ")} {wrapping_add(18446744073709551615 as uint64, 2 as uint64)} {parse_int("5").is_some()}");
+}

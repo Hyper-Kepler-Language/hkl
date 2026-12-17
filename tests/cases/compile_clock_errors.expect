@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_clock_errors.hkl:11:12: error: `stamped` is a `compile` function and may not reach outside the compiler (files, the network, the clock, the environment, programs, output): `now_ms` of `std::time` does
+    |
+ 11 |     return now_ms() + days_until(2030);
+    |            ^^^^^^^^
+
