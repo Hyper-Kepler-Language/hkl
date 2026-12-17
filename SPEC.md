@@ -475,6 +475,21 @@ const VkFormat undefined = 0;
   declared type is an error too: `const uint8
   sum = 200 + 100;` ("300 does not fit in a `uint8`, which holds 0 to 255"), and
   `const float32 huge = 1e40;`.
+- A `const` may also be declared in a function or a block: `const int k = twice(21);`.
+  It is worked out when the program is compiled exactly like a module-level one: the
+  same types and values, the same errors, the same limits of a run. Its value may use
+  the constants of the module and the constants declared before it in the function,
+  and works wherever a constant does (the length of an array, `[value; count]`, a
+  number argument, a pattern). It is seen from its declaration to the end of its
+  block, and is declared once in it, like a variable; an inner block may declare its
+  name again, as a constant or a variable, and hides it there. It cannot use a
+  variable or a parameter around it, also `self` or a variable that hides a constant:
+  "the constant `k` cannot use `n`: a constant is known when the program is compiled,
+  and `n` is known only while it runs". In a generic function it is one value for
+  every use of the function, so it cannot use the function's generic parameters or
+  `Self` ("the constant `k` cannot use `T`: a constant declared in a generic function
+  is one value for every use of the function, and `T` differs from one use to
+  another"). A `compile` function may declare constants too.
 - With an alias as its type, also an alias of an alias (`const VkFormat undefined =
   0;`), the constant has the type the alias stands for, so `undefined` is an `int32`
   like any other, and works wherever a constant does: in arithmetic, as a pattern, as

@@ -1,0 +1,7 @@
+// A constant in a function must fit its type.
+import std::io;
+
+void main() {
+    const uint8 too_large = 200 + 100;
+    println("unreachable");
+}

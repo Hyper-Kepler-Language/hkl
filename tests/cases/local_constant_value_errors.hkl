@@ -1,0 +1,12 @@
+// A constant in a function has the values a module-level one has: no call of a
+// function that is not `compile`.
+import std::io;
+
+int plain() {
+    return 2;
+}
+
+void main() {
+    const int from_plain = plain();
+    println("unreachable");
+}

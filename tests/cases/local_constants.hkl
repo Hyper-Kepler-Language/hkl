@@ -1,0 +1,83 @@
+// A `const` in a function or a block is worked out when the program is compiled,
+// like one at module level, and is seen by the rest of its block.
+import std::io;
+import std::string;
+
+const int width = 4;
+
+type Lanes<T, const int count> {
+    T[count] values;
+}
+
+type Point {
+    int x;
+    int y;
+}
+
+compile int twice(copy int n) {
+    // In a `compile` function too.
+    const int factor = 2;
+    return n * factor;
+}
+
+compile int[4] doubled() {
+    const int size = width;
+    mut int[size] out = [0; size];
+    for (int i in 0..size) {
+        out[i] = twice(copy i);
+    }
+    return out;
+}
+
+// In a generic function: one value for every use.
+T at_start<T>(ref T[4] values) {
+    const int first = width - 4;
+    return copy values[first];
+}
+
+extend Point {
+    int shifted(ref self) {
+        const int shift = twice(5);
+        return self.x + shift;
+    }
+}
+
+void main() {
+    const int k = twice(21);
+    // Earlier constants of the function and constants of the module.
+    const int cells = k * width;
+    int[cells] grid = [1; cells];
+    const int[4] table = doubled();
+    const (str, bool) pair = ("seven", true);
+    const Point corner = new Point(3, 4);
+    println(ref format "{k} {cells} {(ref grid).len()} {table[3]} {pair.0} {pair.1} {corner.y}");
+
+    // A pattern, a number argument and the count of `[value; count]`.
+    switch by 42 {
+        k => { println("forty-two"); }
+        default => { println("other"); }
+    }
+    const int lanes = 3;
+    Lanes<int, lanes> l = new Lanes<int, lanes>([4; lanes]);
+    println(ref format "{l.values[2]} {(ref l.values).len()}");
+
+    // An inner block may use the name again; a variable there hides it.
+    {
+        const str k = "inner";
+        println(ref k);
+    }
+    {
+        int k = 5;
+        println(ref format "{k}");
+    }
+    println(ref format "{k}");
+
+    for (int i in 0..2) {
+        const int step = cells / 16;
+        println(ref format "{i * step}");
+    }
+    function<int(copy int)> add = function int(copy int x) { return x + k; };
+    int[4] values = [7, 8, 9, 10];
+    Point p = new Point(1, 2);
+    println(ref format "{add(copy 2)} {at_start(ref values)} {(ref p).shifted()}");
+}

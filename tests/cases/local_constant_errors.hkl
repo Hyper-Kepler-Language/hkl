@@ -1,0 +1,51 @@
+// A constant in a function is known when the program is compiled: it cannot use a
+// variable, a parameter, `self` or a generic parameter around it, and its name is
+// declared once in its block.
+import std::io;
+
+const int limit = 9;
+
+type Box {
+    int size;
+}
+
+extend Box {
+    int grown(ref self) {
+        const int more = self.size + 1;
+        return more;
+    }
+}
+
+extend Box {
+    int bytes(ref self) {
+        const int all = size_of::<Self>();
+        return all;
+    }
+}
+
+int count<T, const int lanes>(ref T[lanes] values) {
+    const int doubled = lanes * 2;
+    const int bytes = size_of::<T>();
+    return doubled;
+}
+
+void main() {
+    int n = 3;
+    const int from_variable = n + 1;
+    const int twice = 1;
+    const int twice = 2;
+    int twice = 3;
+    for (int i in 0..3) {
+        const int from_loop = i;
+    }
+    {
+        // A variable that hides a constant is a variable too.
+        int limit = 4;
+        const int from_hiding = limit;
+    }
+}
+
+void more(copy int size) {
+    const int from_parameter = size;
+    const int[size] lengths = [0; 3];
+}

@@ -2399,6 +2399,18 @@ private Stmt!Diag parse_stmt(borrow Parser p) {
     if at_kw(ref p, Kw::Mut) || at_kw(ref p, Kw::Stack) || (at_kw(ref p, Kw::Heap) && !at_ahead(ref p, 1, Punct::Lt)) {
         return Stmt::Let(parse_var_decl(borrow p)?);
     }
+    // `const int cells = width * 8;`: a constant, worked out when the program is
+    // compiled like one declared at module level.
+    if at_kw(ref p, Kw::Const) {
+        Span start = span(ref p);
+        bump(borrow p);
+        Type ty = parse_type(borrow p)?;
+        String name = ident(borrow p, "a name for the constant")?;
+        if !at(ref p, Punct::Eq) {
+            return expected(ref p, "`=` and the value of the constant");
+        }
+        return Stmt::Let(var_decl_rest(borrow p, copy start, true, false, Storage::Auto, move ty, move name)?);
+    }
 
     // `Type name = ...` and an expression can start with the same tokens
     // (`Shape s = ...` versus `Shape::Circle(1.0);`), so try the declaration
