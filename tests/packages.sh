@@ -402,7 +402,7 @@ next:
 names_are 'new writes three files' "$app" '.gitignore hkl.toml main.hkl'
 file_is 'hkl.toml of a new package' "$app/hkl.toml" "$new_toml"
 file_is 'main.hkl of a new package' "$app/main.hkl" 'import std::io;\n\nint main() {\n    println("hello from app");\n    return 0;\n}\n'
-file_is '.gitignore of a new package' "$app/.gitignore" '# What `hklc build` makes.\nbuild/\n/main\n*.exe\n*.pdb\n*.ll\n'
+file_is '.gitignore of a new package' "$app/.gitignore" '# What `hklc build` makes.\nbuild/\n/main\n*.exe\n*.pdb\n*.ilk\n*.ll\n'
 cd "$app"
 says 'check of a new package, without a warning' 'check main.hkl' 'main.hkl: ok, 1 declarations'
 says 'run of a new package' 'run main.hkl' 'hello from app'
