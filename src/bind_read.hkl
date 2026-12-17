@@ -21,8 +21,20 @@ import std::string;
 import std::text;
 
 // Why a `va_list` is a `c_unknown`: a function that takes one is left out, also where
-// C passes it as a pointer (x64 Linux).
+// C passes it as a pointer (x64 Linux). A pointer to a `va_list` is a `ptr<uint8>`,
+// like a pointer to anything else hkl cannot write: C takes NULL there, or a `va_list`
+// that C made.
 const str va_list_why = "a `va_list`, which hkl cannot make";
+
+// Whether C's type of this name is a `va_list`.
+bool is_va_list_name(ref str t) {
+    return t == "va_list" || t == "__builtin_va_list" || t == "__gnuc_va_list" || t == "__va_list" || t == "__builtin_ms_va_list";
+}
+
+// Why `struct __va_list_tag` is a `c_unknown`. The `va_list` of x64 Linux is an array
+// of one of it, so a function that takes a `va_list` takes a pointer to it: that is
+// the `va_list` itself, not a pointer to one (see `map_type`).
+const str va_tag_why = "the element of a `va_list` of x64 Linux";
 
 // The kinds of `CType`.
 const int c_void = 0;
@@ -743,7 +755,7 @@ private int parse_specifiers(borrow Bind b, borrow CParser p) {
     if tag != 0 {
         // A `va_list` of x64 Linux, as a parameter: `struct __va_list_tag *`.
         if (ref tag_name).as_str() == "__va_list_tag" {
-            return unknown_type(borrow b, va_list_why);
+            return unknown_type(borrow b, va_tag_why);
         }
         if tag == 3 {
             if (ref tag_name).len() == 0 {
@@ -775,7 +787,7 @@ private int parse_specifiers(borrow Bind b, borrow CParser p) {
     }
     if (ref typedef_name).len() > 0 {
         str t = (ref typedef_name).as_str();
-        if t == "va_list" || t == "__builtin_va_list" || t == "__gnuc_va_list" || t == "__va_list" || t == "__builtin_ms_va_list" {
+        if is_va_list_name(ref t) {
             return unknown_type(borrow b, va_list_why);
         }
         // What clang 22 writes for the type of `sizeof` and of a difference of pointers.
@@ -1005,9 +1017,11 @@ int parse_type(borrow Bind b, ref str text, copy int anon_record, copy int anon_
 
 // The type of a declaration of the dump (its member `type`): as clang writes it, or
 // with every typedef taken away (`desugaredQualType`) where the first is not understood.
+// A `va_list` stays one: without its typedef it is a `char *` on Windows, which hkl
+// would take as text.
 int node_type(borrow Bind b, ref JsonValue node, copy int anon_record, copy int anon_enum) {
     int ty = parse_type(borrow b, json_text(json_path(ref node, "type.qualType")), copy anon_record, copy anon_enum);
-    if b.types[ty].kind == c_unknown && json_has(json_get(ref node, "type"), "desugaredQualType") {
+    if b.types[ty].kind == c_unknown && (ref b.types[ty].name).as_str() != va_list_why && json_has(json_get(ref node, "type"), "desugaredQualType") {
         int plain = parse_type(borrow b, json_text(json_path(ref node, "type.desugaredQualType")), copy anon_record, copy anon_enum);
         if b.types[plain].kind != c_unknown {
             return plain;
@@ -1215,7 +1229,13 @@ private void read_typedef(borrow Bind b, ref JsonValue node, ref str file, copy 
             anon_enum = find_in(ref b.enum_ids, (ref id).as_str());
         }
     }
-    int ty = node_type(borrow b, ref node, copy anon_record, copy anon_enum);
+    // The `va_list` of C itself (`typedef char *va_list;` on Windows) is no pointer
+    // hkl can use: it stays a `va_list`.
+    int ty = if is_va_list_name(ref name) {
+        unknown_type(borrow b, va_list_why);
+    } else {
+        node_type(borrow b, ref node, copy anon_record, copy anon_enum);
+    };
     // A typedef that names a struct or an enum directly gives it its name.
     if b.types[ty].kind == c_record {
         int r = copy b.types[ty].decl;

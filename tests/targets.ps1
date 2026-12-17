@@ -14,6 +14,17 @@
 #   mistake in its file, and the next for linux-x64 is fine again;
 # - `doc --target` writes the page of `raw` from the file for that target.
 #
+# tests\targets\when imports `console` under `when windows` and `terminal` under
+# `else`, and has a mistake under `when linux`:
+# - a check for windows-x64 or macos-arm64 is fine, one for linux-x64 finds it;
+# - `check --all-targets` checks for all six targets, puts the target in front of
+#   what it reports and fails for linux-x64 and linux-arm64 only; the same again with
+#   one cache says the same, and a check for windows-x64 with that cache is fine;
+# - `check --all-targets` of tests\targets\app fails for windows-arm64 and
+#   linux-arm64, which have no fitting file or a mistake in it;
+# - every branch of tests\cases\when_blocks.hkl is fine for every target;
+# - `--all-targets` is only for `check`, and not with `--target`.
+#
 # Everything is written into build\targets.
 
 param(
@@ -78,6 +89,35 @@ try {
     Report 'with the same cache, the file for windows-arm64 is checked for it' ($arm.code -eq 1 -and $arm.said.StartsWith($mistake)) $arm.said
     Report 'and the check for linux-x64 is fine again' ($again.code -eq 0) $again.said
     if ($null -eq $savedCache) { Remove-Item Env:HKL_CACHE } else { $env:HKL_CACHE = $savedCache }
+
+    $when = 'tests/targets/when/main.hkl'
+    $r = Invoke-Hklc @('check', '--target', 'x86_64-windows-msvc', $when)
+    Report 'when: the branches for windows-x64 are fine' ($r.code -eq 0) $r.said
+    $r = Invoke-Hklc @('check', '--target', 'aarch64-apple-macos', $when)
+    Report 'when: the branches for macos-arm64 are fine' ($r.code -eq 0) $r.said
+    $mistake = 'tests/targets/when/main.hkl:15:25: error: this value is not a `int`'
+    $r = Invoke-Hklc @('check', '--target', 'x86_64-linux-gnu', $when)
+    Report 'when: the branch for linux has a mistake' ($r.code -eq 1 -and $r.said.StartsWith($mistake)) $r.said
+    $env:HKL_CACHE = Join-Path $out 'cache-when'
+    $all = Invoke-Hklc @('check', '--all-targets', $when)
+    $fine = $all.code -eq 1 -and $all.said.Contains("for linux-x64: $mistake") -and $all.said.Contains("for linux-arm64: $mistake") -and $all.said.Contains('tests/targets/when/main.hkl fails for 2 of the 6 targets: linux-x64 and linux-arm64')
+    foreach ($ok in @('windows-x64', 'windows-arm64', 'macos-x64', 'macos-arm64')) {
+        $fine = $fine -and $all.said.Contains("for ${ok}: tests/targets/when/main.hkl: ok, 2 declarations") -and -not $all.said.Contains("for ${ok}: $mistake")
+    }
+    Report 'when: check --all-targets finds the mistake for linux-x64 and linux-arm64 only' $fine $all.said
+    $again = Invoke-Hklc @('check', '--all-targets', $when)
+    Report 'when: with the same cache it says the same again' ($again.code -eq 1 -and $again.said -eq $all.said) $again.said
+    $r = Invoke-Hklc @('check', '--target', 'x86_64-windows-msvc', $when)
+    Report 'when: and a check for windows-x64 with that cache is fine' ($r.code -eq 0) $r.said
+    if ($null -eq $savedCache) { Remove-Item Env:HKL_CACHE } else { $env:HKL_CACHE = $savedCache }
+    $r = Invoke-Hklc @('check', '--all-targets', $app)
+    Report 'check --all-targets of app fails for windows-arm64 and linux-arm64' ($r.code -eq 1 -and $r.said.Contains('tests/targets/app/main.hkl fails for 2 of the 6 targets: windows-arm64 and linux-arm64')) $r.said
+    $r = Invoke-Hklc @('check', '--all-targets', 'tests/cases/when_blocks.hkl')
+    Report 'every branch of tests/cases/when_blocks.hkl is fine for every target' ($r.code -eq 0 -and ([regex]::Matches($r.said, ': ok, ')).Count -eq 6) $r.said
+    $r = Invoke-Hklc @('check', '--all-targets', '--target', 'x86_64-linux-gnu', $when)
+    Report '--all-targets is not given with --target' ($r.code -eq 2) $r.said
+    $r = Invoke-Hklc @('build', '--all-targets', $when)
+    Report '--all-targets is only for check' ($r.code -eq 2) $r.said
 
     $docs = Join-Path $out 'doc'
     $r = Invoke-Hklc @('doc', 'tests/targets/zlibish', '-o', $docs, '--target', 'x86_64-linux-gnu')

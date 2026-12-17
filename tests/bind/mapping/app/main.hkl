@@ -105,6 +105,12 @@ int main() {
     int32 kept = unsafe { clamp_to(7, anon_limit); };
     println(ref format "clamped {clamped} {kept}");
 
+    // A pointer to a `va_list` is a `ptr<uint8>`, also behind a typedef: NULL here.
+    int32 maybe = unsafe { args_maybe(3, null<uint8>); };
+    int32 named = unsafe { args_maybe_named(null<uint8>); };
+    int32 hidden = unsafe { args_maybe_typedef(null<uint8>); };
+    println(ref format "va_list pointers {maybe} {named} {hidden}");
+
     // Text goes to C as it is: a pointer to `char` is a `ptr<uint8>`.
     int32 count = unsafe { count_char(str_start("banana"), 'a' as int8); };
     ptr<uint8>[2] texts = [str_start("one"), str_start("three")];

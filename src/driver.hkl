@@ -10,12 +10,14 @@ import std::process;
 import std::string;
 import std::sync;
 import std::time;
+import annotate;
 import ast;
 import borrowck;
 import checked;
 import codegen;
 import digest;
 import expand;
+import interpret;
 import library;
 import load;
 import packages;
@@ -178,20 +180,25 @@ void hide_infos() {
     infos_hidden = true;
 }
 
+// What is written in front of every message, and of the number of errors: the
+// target, as in `for linux-arm64: `, while `check --all-targets` checks for it.
+private mut String reported_for = new String("");
+
 private void report(ref List<Diag> diags, ref Loaded loaded) {
     mut int errors = 0;
     for (int i in 0..(ref diags).len()) {
         if diags[i].is_info && infos_hidden {
             continue;
         }
-        eprintln(ref render(ref loaded, ref diags[i]));
+        String shown = render(ref loaded, ref diags[i]);
+        eprintln(ref format "{reported_for}{shown}");
         eprintln("");
         if !diags[i].is_warning {
             errors += 1;
         }
     }
     if errors > 1 {
-        eprintln(ref format "{errors} errors");
+        eprintln(ref format "{reported_for}{errors} errors");
     }
 }
 
@@ -244,13 +251,27 @@ private CheckRun check_run(borrow Loaded loaded, ref CacheUse cache) {
     if (ref loaded.errors).len() > 0 {
         return new CheckRun(copied_diags(ref loaded.errors), false, new Checked(empty_info(), new List<BlockMode>(), no_later()));
     }
-    // The outline of the program is taken before constants and `auto` are put in.
+    // The constants whose value calls a `compile` function are worked out first, by
+    // running it; their values are then in the program as if they were written there.
+    CompileTime worked = work_out_constants(borrow loaded.module);
+    if !only_warnings(ref worked.diags) {
+        return new CheckRun(copied_diags(ref worked.diags), false, new Checked(empty_info(), new List<BlockMode>(), no_later()));
+    }
+    // What annotations check and add, by the `annotate` of their bodies.
+    Annotated annotated = annotations_of_loaded(borrow loaded);
+    if !only_warnings(ref annotated.diags) {
+        return new CheckRun(copied_diags(ref annotated.diags), false, new Checked(empty_info(), new List<BlockMode>(), no_later()));
+    }
+    // The outline of the program is taken before constants and `auto` are put in. A
+    // program that annotations changed is checked anew: the cache knows its files as
+    // they are written.
     mut Recall recall = no_recall();
-    if cache.on {
-        recall = recall_program(ref loaded, ref cache.dir, ref cache.fresh);
+    if cache.on && !annotated.changed {
+        recall = recall_program(ref loaded, ref cache.dir, ref cache.fresh, ref worked.outline);
     }
     mut Resolved names = resolve(ref loaded.module);
     mut List<Diag> diags = replace(borrow names.diags, new List<Diag>());
+    add_diags(borrow diags, copied_diags(ref annotated.diags));
     // With every name known, constants and type aliases are put in where they are used.
     if only_warnings(ref diags) {
         add_diags(borrow diags, expand(borrow loaded.module));
@@ -276,6 +297,8 @@ private CheckRun check_run(borrow Loaded loaded, ref CacheUse cache) {
             add_diags(borrow diags, check_borrows_known(ref loaded.module, borrow result.info, ref names.block_modes, ref known, copy recall.on, borrow result.later, borrow kept));
             // What tasks get to through function values, interfaces and `drop`.
             add_diags(borrow diags, check_tasks_known(ref loaded.module, ref result.info, ref names.block_modes, borrow result.tasks, ref kept));
+            // What `compile` functions do that the compiler does not run.
+            add_diags(borrow diags, compile_problems(ref loaded.module, borrow result.info, borrow result.later, ref worked.globals));
             // A library is called by C through its exports, and has no `main`.
             if (ref loaded.library).len() > 0 && only_warnings(ref diags) {
                 add_diags(borrow diags, library_problems(ref loaded.module, ref loaded.package_name));
@@ -283,12 +306,13 @@ private CheckRun check_run(borrow Loaded loaded, ref CacheUse cache) {
             remember_checks(ref recall, ref loaded.module, ref result, ref kept);
         }
         add_diags(borrow diags, replace(borrow result.diags, new List<Diag>()));
-        // A message about code that `extend ... auto;` wrote is shown at the `extend`.
-        relocate(ref loaded.module, borrow diags);
-        sort_by_start(borrow diags);
         info = replace(borrow result.info, move info);
         later = replace(borrow result.later, move later);
     }
+    // A message about code that `extend ... auto;` wrote is shown at the `extend`, one
+    // about code an annotation added where it was added.
+    relocate(ref loaded.module, borrow diags);
+    sort_by_start(borrow diags);
     bool ok = only_warnings(ref diags);
     return new CheckRun(move diags, copy ok, new Checked(move info, replace(borrow names.block_modes, new List<BlockMode>()), move later));
 }
@@ -721,6 +745,49 @@ private List<DebugFile> debug_files(ref Loaded loaded) {
         }
         (borrow out).push(new DebugFile(copy start, move path, move line_starts));
     }
+    // Code that an annotation added is past the end of every file: a place in it is the
+    // place it was added at.
+    int files = (ref out).len();
+    mut List<DebugFile> pieces = new List<DebugFile>();
+    for (int i in 0..(ref loaded.module.added).len()) {
+        ref Added piece = ref loaded.module.added[i];
+        if piece.span.end <= piece.span.start {
+            continue;
+        }
+        mut int file = -1;
+        for (int f in 0..files) {
+            if out[f].start <= piece.at.start {
+                file = copy f;
+            }
+        }
+        if file < 0 {
+            continue;
+        }
+        mut List<int> line_starts = new List<int>();
+        mut int line = 0;
+        while line < (ref out[file].line_starts).len() && out[file].line_starts[line] <= piece.at.start {
+            line += 1;
+        }
+        for (int k in 0..line - 1) {
+            (borrow line_starts).push(copy out[file].line_starts[k]);
+        }
+        int column = if line > 0 { piece.at.start - out[file].line_starts[line - 1]; } else { 0; };
+        (borrow line_starts).push(piece.span.start - column);
+        String path = new String(ref out[file].path);
+        (borrow pieces).push(new DebugFile(piece.span.start - column, move path, move line_starts));
+    }
+    // In the order of where they start, as the files are: a place belongs to the last
+    // one that starts before it.
+    for (int i in 1..(ref pieces).len()) {
+        mut int at = copy i;
+        while at > 0 && pieces[at - 1].start > pieces[at].start {
+            (borrow pieces).swap(at - 1, copy at);
+            at -= 1;
+        }
+    }
+    while (ref pieces).len() > 0 {
+        (borrow out).push((borrow pieces).remove(0));
+    }
     return out;
 }
 
@@ -909,7 +976,7 @@ public type BuildSetup {
 // nothing if that did not work. Only what the program reaches is generated, unless
 // `everything` asks for every function: then what the code generator cannot compile
 // is said wherever it is, also in a function that this program does not use.
-private Generated? compile(borrow Loaded loaded, ref str file, ref str added, copy BuildKind kind, copy bool opaque, copy bool split, copy bool whole, copy bool everything, copy bool cached, copy Sanitizer sanitizer) {
+private Generated? compile_program(borrow Loaded loaded, ref str file, ref str added, copy BuildKind kind, copy bool opaque, copy bool split, copy bool whole, copy bool everything, copy bool cached, copy Sanitizer sanitizer) {
     CacheUse cache = cache_use(copy cached);
     // To verify the cache, the program is checked anew, and that is what is used.
     bool verify = cache.on && cache_verified();
@@ -919,6 +986,8 @@ private Generated? compile(borrow Loaded loaded, ref str file, ref str added, co
     if run.ok {
         Checked checked = replace(borrow run.checked, new Checked(empty_info(), new List<BlockMode>(), no_later()));
         made = generate_checked(borrow loaded, move checked, copy kind, copy opaque, copy split, copy whole, copy everything, copy sanitizer);
+        // What the code generator says of code an annotation added is shown where it was added.
+        relocate(ref loaded.module, borrow made.diags);
     }
     if verify && !verify_cache(ref loaded, ref run, ref made, ref file, ref added, ref cache, copy kind, copy opaque, copy split, copy whole, copy everything, copy sanitizer) {
         return none;
@@ -2455,7 +2524,7 @@ private bool build_with(ref str file, ref str exe, ref BuildSetup given, ref str
     }
     bool whole_only = is_library || setup.kind == BuildKind::Debug || (setup.kind == BuildKind::Release && way == 0);
     Clang clang = ask_clang(!whole_only, !setup.no_cache);
-    switch by compile(borrow loaded, ref file, ref added, copy setup.kind, copy clang.opaque, !whole_only, whole_only || setup.keep, purpose == 2, !setup.no_cache, copy setup.sanitizer) {
+    switch by compile_program(borrow loaded, ref file, ref added, copy setup.kind, copy clang.opaque, !whole_only, whole_only || setup.keep, purpose == 2, !setup.no_cache, copy setup.sanitizer) {
         some made => {
             if setup.verbose {
                 int took = now_ms() - started;
@@ -2494,7 +2563,7 @@ public int check_command(ref str file, ref BuildSetup setup) {
     // Besides the checks, what the code generator says of every function, as the
     // language server shows it: a function that cannot be compiled is a mistake
     // whether or not the program at hand uses it. No code is made.
-    switch by compile(borrow loaded, ref file, "", BuildKind::Plain, true, false, false, true, !cache_off(ref setup), Sanitizer::None) {
+    switch by compile_program(borrow loaded, ref file, "", BuildKind::Plain, true, false, false, true, !cache_off(ref setup), Sanitizer::None) {
         some made => {
             mut int own = 0;
             for (int i in 0..(ref loaded.module.items).len()) {
@@ -2510,11 +2579,58 @@ public int check_command(ref str file, ref BuildSetup setup) {
     return 1;
 }
 
+// `check --all-targets`: checks the program as `check --target` does, once for each
+// target that hkl knows, so that the branches of `when` and the files of modules for
+// other targets are checked too, wherever this runs. Nothing is linked and no C
+// compiler is asked. Every line it reports has the target in front, as in
+// `for linux-arm64: `; it fails if the program fails for any target.
+public int check_all_command(ref str file, ref BuildSetup setup) {
+    str[] triples = ["x86_64-windows-msvc", "aarch64-windows-msvc", "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-apple-macos", "aarch64-apple-macos"];
+    mut List<String> failed = new List<String>();
+    for (int i in 0..(ref triples).len()) {
+        set_target(ref triples[i]);
+        String name = file_target();
+        reported_for = format "for {name}: ";
+        mut Loaded loaded = load(ref file);
+        switch by compile_program(borrow loaded, ref file, "", BuildKind::Plain, true, false, false, true, !cache_off(ref setup), Sanitizer::None) {
+            some made => {
+                mut int own = 0;
+                for (int k in 0..(ref loaded.module.items).len()) {
+                    if (ref loaded.module.file_starts).len() < 2 || loaded.module.items[k].span.start < loaded.module.file_starts[1] {
+                        own += 1;
+                    }
+                }
+                println(ref format "for {name}: {file}: ok, {own} declarations");
+            }
+            none => {
+                (borrow failed).push(move name);
+            }
+        }
+    }
+    reported_for = new String("");
+    int count = (ref failed).len();
+    if count == 0 {
+        return 0;
+    }
+    mut String names = new String("");
+    for (int i in 0..count) {
+        if i > 0 && i == count - 1 {
+            (borrow names).push_str(" and ");
+        } else if i > 0 {
+            (borrow names).push_str(", ");
+        }
+        (borrow names).push_str(ref failed[i]);
+    }
+    int all = (ref triples).len();
+    eprintln(ref format "{file} fails for {count} of the {all} targets: {names}");
+    return 1;
+}
+
 // `emit-llvm`: prints the generated LLVM IR of the whole program.
 public int emit_command(ref str file, ref BuildSetup setup) {
     mut Loaded loaded = load(ref file);
     Clang clang = ask_clang(false, !cache_off(ref setup));
-    switch by compile(borrow loaded, ref file, "", copy setup.kind, copy clang.opaque, false, true, false, !cache_off(ref setup), copy setup.sanitizer) {
+    switch by compile_program(borrow loaded, ref file, "", copy setup.kind, copy clang.opaque, false, true, false, !cache_off(ref setup), copy setup.sanitizer) {
         some made => {
             println(ref made.text);
             return 0;
@@ -2529,7 +2645,7 @@ public int emit_command(ref str file, ref BuildSetup setup) {
 public int units_command(ref str file, ref str dir, ref BuildSetup setup) {
     mut Loaded loaded = load(ref file);
     Clang clang = ask_clang(false, !cache_off(ref setup));
-    switch by compile(borrow loaded, ref file, "", copy setup.kind, copy clang.opaque, true, false, false, !cache_off(ref setup), copy setup.sanitizer) {
+    switch by compile_program(borrow loaded, ref file, "", copy setup.kind, copy clang.opaque, true, false, false, !cache_off(ref setup), copy setup.sanitizer) {
         some made => {
             String where = native_path(ref dir);
             if on_windows() {
@@ -2767,4 +2883,43 @@ public int test_command(ref str path, ref BuildSetup setup) {
     }
     println(ref format "{ran} {plural}, {failed} failed");
     return 1;
+}
+
+// `hklc expand file.hkl`: the files of the program that are not of the standard library,
+// as they are built once the `annotate` of their annotations has changed them. Each
+// file is printed after a line with its name when the program has several.
+public int expand_command(ref str file) {
+    mut Loaded loaded = load(ref file);
+    if (ref loaded.errors).len() > 0 {
+        report(ref loaded.errors, ref loaded);
+        return 1;
+    }
+    CompileTime worked = work_out_constants(borrow loaded.module);
+    if !only_warnings(ref worked.diags) {
+        report(ref worked.diags, ref loaded);
+        return 1;
+    }
+    Annotated annotated = annotations_of_loaded(borrow loaded);
+    if (ref annotated.diags).len() > 0 {
+        report(ref annotated.diags, ref loaded);
+    }
+    if !only_warnings(ref annotated.diags) {
+        return 1;
+    }
+    mut List<int> own = new List<int>();
+    for (int i in 0..(ref loaded.files).len()) {
+        bool of_std = i < (ref loaded.module.file_packages).len() && loaded.module.file_packages[i] == -1;
+        if !of_std && i != loaded.module.builtin_file {
+            (borrow own).push(copy i);
+        }
+    }
+    for (int k in 0..(ref own).len()) {
+        ref SourceFile source = ref loaded.files[own[k]];
+        String text = apply_text_edits(ref source.text, copy source.start, ref annotated.edits);
+        if (ref own).len() > 1 {
+            println(ref format "// ----- {source.name}");
+        }
+        print(ref text);
+    }
+    return 0;
 }

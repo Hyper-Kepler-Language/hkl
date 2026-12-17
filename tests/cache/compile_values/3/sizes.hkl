@@ -1,0 +1,10 @@
+// The body of `count_of` decides the length of an array in another file.
+public compile int count_of() {
+    mut int n = 0;
+    for (int i in 0..2) {
+        n += 1;
+    }
+    return n;
+}
+
+public const int count = count_of();

@@ -1,5 +1,5 @@
-// `ref none` and `borrow none` as arguments: the `none` is of the type that the
-// parameter refers to.
+// `ref none` as an argument: the `none` is of the type that the parameter refers
+// to. (`borrow none` is no place to change: see borrow_temporary_errors.)
 import std::io;
 import std::string;
 
@@ -35,7 +35,8 @@ int main() {
     Holder h = new Holder(7);
     print_int(size_of(ref none));
     println("");
-    print_int((ref h).count(ref none, borrow none));
+    mut int? slot = none;
+    print_int((ref h).count(ref none, borrow slot));
     println("");
     print_int(pick::<int>(ref none));
     println("");

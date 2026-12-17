@@ -55,6 +55,8 @@ private enum Sort {
     Constant,
     // A `type`, an enum, an interface or an alias.
     Kind,
+    // An annotation: `@json` names it.
+    Annotation,
 }
 
 private type Decl {
@@ -114,6 +116,8 @@ private type Linker {
     List<Diag> diags;
     // The name in the generated code of each declaration that gets one of its own.
     Map<String, String> symbols;
+    // The names of the `for field in self` loops around the current point.
+    List<String> field_vars;
 }
 
 // Links the files. `builtin` is the file with the built-in declarations, or -1.
@@ -126,7 +130,7 @@ public void link(borrow List<LinkFile> files, copy int builtin, ref List<String>
 // `units` names the unit of each file (`app.geometry.shapes`) and `spans` says where
 // each file is; without them a file is named after its module.
 public CodeUnits link_units(borrow List<LinkFile> files, copy int builtin, ref List<String> names, ref List<String> units, ref List<Span> spans, borrow List<Diag> diags) {
-    mut Linker l = new Linker(new List<Space>(), new List<Decl>(), new Map<String, bool>(), new List<Map<String, bool>>(), copy builtin, new List<List<LinkImport>>(), new List<int>(), new List<int>(), 0, 0, 0, new List<List<String>>(), new List<String>(), new List<Diag>(), new Map<String, String>());
+    mut Linker l = new Linker(new List<Space>(), new List<Decl>(), new Map<String, bool>(), new List<Map<String, bool>>(), copy builtin, new List<List<LinkImport>>(), new List<int>(), new List<int>(), 0, 0, 0, new List<List<String>>(), new List<String>(), new List<Diag>(), new Map<String, String>(), new List<String>());
 
     for (int i in 0..(ref files).len()) {
         (borrow l.packages).push(copy files[i].package);
@@ -291,6 +295,7 @@ private void top_names(ref List<Item> items, borrow Map<String, bool> names) {
             ItemKind::Alias decl => { (borrow names).insert(new String(ref decl.name), true); }
             ItemKind::Fn decl => { (borrow names).insert(new String(ref decl.name), true); }
             ItemKind::Global decl => { (borrow names).insert(new String(ref decl.name), true); }
+            ItemKind::Annotation decl => { (borrow names).insert(new String(ref decl.name), true); }
             ItemKind::Extern block => {
                 for (int k in 0..(ref block.fns).len()) {
                     (borrow names).insert(new String(ref block.fns[k].name), true);
@@ -377,6 +382,7 @@ private void declare_items(borrow Linker l, copy int space, ref List<Item> items
             ItemKind::Interface decl => { declare(borrow l, copy space, ref decl.name, copy visibility, Sort::Kind); }
             ItemKind::Alias decl => { declare(borrow l, copy space, ref decl.name, copy visibility, Sort::Kind); }
             ItemKind::Fn decl => { declare(borrow l, copy space, ref decl.name, copy visibility, Sort::Value); }
+            ItemKind::Annotation decl => { declare(borrow l, copy space, ref decl.name, copy visibility, Sort::Annotation); }
             ItemKind::Global decl => {
                 Sort sort = if decl.constant { Sort::Constant; } else { Sort::Value; };
                 declare(borrow l, copy space, ref decl.name, copy visibility, copy sort);
@@ -908,6 +914,64 @@ private String internal_name(ref Linker l, copy int decl) {
     return new String(ref l.decls[decl].internal);
 }
 
+// ----- annotations -----
+
+// The name of an annotation, as `@json`, `field has json` or `field.json.name` write
+// it: the annotation it means here. A name that is no annotation is left as it is,
+// and name resolution says so.
+private void link_annotation_name(borrow Linker l, borrow String name, copy Span span) {
+    if name == "name" || name == "value" {
+        return;
+    }
+    // `marks::json`: the names in front say which module or namespace.
+    mut List<String> parts = new List<String>();
+    mut int from = 0;
+    str text = (ref name).as_str();
+    int size = (ref text).len();
+    for (int i in 0..size) {
+        if i + 1 < size && (ref text).byte(copy i) == ':' && (ref text).byte(i + 1) == ':' {
+            (borrow parts).push(new String(text[from..i]));
+            from = i + 2;
+        }
+    }
+    mut int found = -1;
+    if (ref parts).len() > 0 {
+        String member = new String(text[from..size]);
+        found = find_qualified(borrow l, ref parts, ref member, copy span);
+    } else {
+        found = find_plain(borrow l, ref name, copy span, false, true);
+    }
+    if found >= 0 && l.decls[found].sort == Sort::Annotation {
+        String internal = internal_name(ref l, copy found);
+        name = move internal;
+    }
+}
+
+private void link_annotations(borrow Linker l, borrow List<Annotation> annotations) {
+    for (int i in 0..(ref annotations).len()) {
+        Span span = copy annotations[i].span;
+        link_annotation_name(borrow l, borrow annotations[i].name, copy span);
+        for (int k in 0..(ref annotations[i].args).len()) {
+            link_expr(borrow l, borrow annotations[i].args[k].value);
+        }
+    }
+}
+
+// Whether an expression is what the annotations are read of in an `auto` method:
+// `type`, or the name of a loop over the fields.
+private bool reads_annotations(ref Linker l, ref Expr subject) {
+    switch by subject.kind {
+        ExprKind::Path segments => {
+            if (ref segments).len() != 1 {
+                return false;
+            }
+            return segments[0].name == "type" || (ref l.field_vars).contains(ref segments[0].name);
+        }
+        default => {}
+    }
+    return false;
+}
+
 // ----- local names -----
 
 private bool is_local(ref Linker l, ref str name) {
@@ -1043,15 +1107,18 @@ private void link_item(borrow Linker l, borrow Item item) {
         ItemKind::Type decl => {
             String name = own(ref l, ref decl.name);
             decl.name = move name;
+            link_annotations(borrow l, borrow decl.annotations);
             push_type_params(borrow l, ref decl.generics);
             link_generics(borrow l, borrow decl.generics);
             for (int i in 0..(ref decl.fields).len()) {
                 link_type(borrow l, borrow decl.fields[i].ty);
+                link_annotations(borrow l, borrow decl.fields[i].annotations);
             }
         }
         ItemKind::Enum decl => {
             String name = own(ref l, ref decl.name);
             decl.name = move name;
+            link_annotations(borrow l, borrow decl.annotations);
             push_type_params(borrow l, ref decl.generics);
             link_generics(borrow l, borrow decl.generics);
             for (int i in 0..(ref decl.variants).len()) {
@@ -1090,11 +1157,24 @@ private void link_item(borrow Linker l, borrow Item item) {
         ItemKind::Global decl => {
             String name = own(ref l, ref decl.name);
             decl.name = move name;
+            link_annotations(borrow l, borrow decl.annotations);
             link_type(borrow l, borrow decl.ty);
             switch by borrow decl.init {
                 some init => { link_expr(borrow l, borrow init); }
                 none => {}
             }
+        }
+        ItemKind::Annotation decl => {
+            String name = own(ref l, ref decl.name);
+            decl.name = move name;
+            for (int i in 0..(ref decl.params).len()) {
+                link_type(borrow l, borrow decl.params[i].ty);
+                switch by borrow decl.params[i].fallback {
+                    some value => { link_expr(borrow l, borrow value); }
+                    none => {}
+                }
+            }
+            link_functions(borrow l, borrow decl.methods);
         }
         ItemKind::Extern block => {
             for (int i in 0..(ref block.fns).len()) {
@@ -1157,6 +1237,7 @@ private void link_params(borrow Linker l, borrow List<Param> params) {
 
 private void link_function(borrow Linker l, borrow FnDecl decl) {
     int outer = (ref l.type_params).len();
+    link_annotations(borrow l, borrow decl.annotations);
     push_type_params(borrow l, ref decl.generics);
     link_generics(borrow l, borrow decl.generics);
     link_type(borrow l, borrow decl.ret.ty);
@@ -1371,6 +1452,7 @@ private void link_block(borrow Linker l, borrow Block block) {
         switch by borrow block.stmts[i] {
             Stmt::Let decl => {
                 link_type(borrow l, borrow decl.ty);
+                link_annotations(borrow l, borrow decl.annotations);
                 // The value first: `int x = x;` does not see the new `x`.
                 switch by borrow decl.init {
                     some init => { link_expr(borrow l, borrow init); }
@@ -1498,7 +1580,29 @@ private void link_expr(borrow Linker l, borrow Expr expr) {
             link_expr(borrow l, borrow value);
             link_type(borrow l, borrow ty);
         }
-        ExprKind::Field (receiver, name) => { link_expr(borrow l, borrow receiver); }
+        ExprKind::Field (receiver, name) => {
+            // `field.json.name`: `json` is the name of an annotation.
+            switch by borrow receiver.kind {
+                ExprKind::Field (subject, of) => {
+                    if reads_annotations(ref l, ref subject) {
+                        link_annotation_name(borrow l, borrow of, copy receiver.span);
+                    }
+                }
+                default => {}
+            }
+            link_expr(borrow l, borrow receiver);
+        }
+        ExprKind::Has (subject, name) => {
+            link_expr(borrow l, borrow subject);
+            link_annotation_name(borrow l, borrow name, copy span);
+        }
+        // What a piece of code names is found where it is put; the values put into it
+        // belong here.
+        ExprKind::Code fragment => {
+            for (int i in 0..(ref fragment.splices).len()) {
+                link_expr(borrow l, borrow fragment.splices[i]);
+            }
+        }
         ExprKind::TupleField (receiver, index) => { link_expr(borrow l, borrow receiver); }
         ExprKind::Try value => { link_expr(borrow l, borrow value); }
         ExprKind::Passed (passing, value) => { link_expr(borrow l, borrow value); }
@@ -1577,7 +1681,9 @@ private void link_expr(borrow Linker l, borrow Expr expr) {
         ExprKind::FieldLoop (name, body) => {
             open_scope(borrow l);
             (borrow l.locals[(ref l.locals).len() - 1]).push(new String(ref name));
+            (borrow l.field_vars).push(new String(ref name));
             link_block(borrow l, borrow body);
+            (borrow l.field_vars).remove((ref l.field_vars).len() - 1);
             close_scope(borrow l);
         }
         ExprKind::Format parts => {

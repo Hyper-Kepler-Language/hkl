@@ -1,0 +1,24 @@
+// Two `when` whose conditions both hold declare the same name twice for the target:
+// every target is on one of the systems, and on one of the processors.
+import std::io;
+import std::string;
+
+when windows or linux or macos {
+    const int value = 1;
+}
+
+when x64 or arm64 {
+    const int value = 2;
+}
+
+// In one chain only the first branch that holds counts: no duplicate here.
+when windows or linux or macos {
+    const int other = 1;
+} else when x64 or arm64 {
+    const int other = 2;
+}
+
+int main() {
+    println(ref format "{value} {other}");
+    return 0;
+}

@@ -3,6 +3,7 @@
 #ifndef MAPPING_H
 #define MAPPING_H
 
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -201,6 +202,18 @@ quad quad_sum(quad a, quad b);
 union bits bits_flip(union bits b);
 float number_part(union number n);
 bool check_twice(check_fn f, int value);
+
+/* A `va_list`: one as a value is left out, since hkl cannot make one; also behind a
+   typedef, and where C passes it as a pointer (x64 Linux). A pointer to one is a
+   `ptr<uint8>`, also behind a typedef: C takes NULL there, as FormatMessage of
+   Windows does. */
+typedef va_list mapping_args;
+typedef va_list *mapping_args_ptr;
+int args_value(int count, va_list args);
+int args_named(int count, mapping_args args);
+int args_maybe(int count, va_list *args);
+int args_maybe_named(mapping_args *args);
+int args_maybe_typedef(mapping_args_ptr args);
 
 /* What hkl cannot declare. */
 static inline int helper(int x) { return x + 1; }

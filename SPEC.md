@@ -30,8 +30,9 @@ Guiding rules:
 - A source file is UTF-8. A byte order mark at its start (which Windows PowerShell
   writes) is skipped.
 - Paths use `::` (`Shape::Circle`, `std::io`).
+- `@` stands before the name of an annotation: `@json(name = "port")` (see "Annotations").
 - All keywords are reserved, so `new`, `type`, `heap`, `stack`, `by`, `with`, `auto`, `in`,
-  `public`, `private`, `null` and the mode words cannot be used as names. Construction is always `new T(...)`.
+  `public`, `private`, `null`, `when`, `annotation`, `has` and the mode words cannot be used as names. Construction is always `new T(...)`.
 - Operators: `+ - * / %`, `== != < > <= >=`, `&& || !`, `& | ^ ~ << >>`, `as`,
   `= += -= *= /= %=`, unary `*` to reach what a `ptr<T>` or a `heap<T>` points at.
 - Strings use `"..."` with `\n \t \r \0 \\ \" \' \xNN \u{...}` and cannot span lines.
@@ -467,8 +468,11 @@ const VkFormat undefined = 0;
 - `const Type name = value;` is a module-level value that is worked out when the
   program is compiled. Its type is a number, `bool`, `char`, `str`, `ptr<T>` or
   `extern function<...>`, or an alias of one of those. The value is made of literals,
-  other constants, arithmetic, comparisons and `as`; anything else, like a call, is an
-  error. A value that does not fit the declared type is an error too: `const uint8
+  other constants, arithmetic, comparisons and `as`. A value that calls a `compile`
+  function, and a constant that is an array, a tuple or a value of a `type` or an
+  `enum`, are worked out by running code (see "Compile-time functions"); anything
+  else, like a call of another function, is an error. A value that does not fit the
+  declared type is an error too: `const uint8
   sum = 200 + 100;` ("300 does not fit in a `uint8`, which holds 0 to 255"), and
   `const float32 huge = 1e40;`.
 - With an alias as its type, also an alias of an alias (`const VkFormat undefined =
@@ -533,6 +537,84 @@ const VkFormat undefined = 0;
   lone name, also one of a constant that this file cannot see, is a new name for the
   value. Where a parameter, a variable or a number parameter of the constant's name
   hides it, the name could be either, and a lone name of it in a pattern is an error.
+
+## Compile-time functions
+
+```
+compile uint32[256] crc_table() {
+    mut uint32[256] table = [0; 256];
+    for (int i in 0..256) {
+        mut uint32 c = i as uint32;
+        for (int k in 0..8) {
+            c = if (c & 1) == 1 { 0xEDB88320 ^ (c >> 1); } else { c >> 1; };
+        }
+        table[i] = copy c;
+    }
+    return table;
+}
+
+const uint32[256] crc = crc_table();      // run while the program is compiled
+const int fib20 = fib(20);
+const str banner = shout("ready");        // a `String` it gives becomes the text
+```
+
+- `compile` in front of a function or a method, after `public` or `private`, makes
+  it one the compiler can run while it compiles. It is also an ordinary function: a
+  call while the program runs is a call like any other. Only a function or a method
+  is `compile`, and it is not `unsafe`, a `routine` or `extern "C"`.
+- The compiler runs it where a constant is needed: the value of a `const` may call
+  `compile` functions and methods (`const int n = fib(20) + 1;`), and `compile` code
+  may call other `compile` functions and use other constants. A call of a function
+  that is not `compile` in the value of a constant is an error ("the value of the
+  constant `a` is worked out when the program is compiled, but `plain` is not a
+  `compile` function"). A constant whose value is an array, a tuple or a value of a
+  `type` or an `enum` (`const Pair<int> p = new Pair<int>(5, 6);`, `const uint8[4]
+  bytes = [1, 2, 3, 4];`) is worked out the same way, with nothing to call.
+- `compile` code is safe hkl: numbers, `bool`, `char`, `str`, `String`, `List`,
+  `Map`, types, enums, tuples, arrays, `T?`, `T!E`, loops, recursion, generic
+  functions, interfaces, methods, `format`, and the functions of the standard library
+  that are made of these. It may not do what would make the same source build
+  differently, or reach outside the compiler: `unsafe`, calls of C, `ptr`, `invoke`
+  and `wait`, module-level variables (they get their values when the program starts),
+  and the standard library's files, network, clock, environment, programs, locks and
+  output (`std::io`, `std::fs`, `std::net`, `std::process`, `std::env`, `std::time`,
+  `std::sync`, `std::library`, `std::test`, and `system_seed` of `std::random`; a
+  `Random` with a seed of its own gives the same numbers every time).
+  This is checked where the function is declared, also through the functions of the
+  program it calls: "`prints` is a `compile` function and may not reach outside the
+  compiler (files, the network, the clock, the environment, programs, output):
+  `println` of `std::io` does", "... and may not use `unsafe`: it calls `helper`, where
+  ...". What it reaches only through a function value or an interface is stopped
+  when it runs, with the same words.
+- The compiler runs the code after the program is checked, on the checked program
+  with its types. A `panic`, an index out of range, a whole number that leaves its
+  type, a division by zero and everything else that stops a program stops the run
+  and is an error at the place it happened: "working out the constant `wrong` at
+  compile time, `checked` stopped: n is too large". The compiler runs no closures
+  yet; making one is such an error too ("cannot run: it makes a closure, which the
+  compiler does not run yet"), and so is a type of the program with a `drop` of its
+  own, as the compiler does not release values while it runs code.
+- A run has limits, so that the compiler cannot hang or run out of memory:
+  10,000,000 steps (an expression or a statement is one), 256 MB of values, 10,000
+  calls in each other, and 40,000 calls and expressions in each other. Going past one
+  is an error at the constant: "working out the constant `forever` at compile time,
+  `spin` ran for more than 10000000 steps".
+- What a run gives is written into the program as if it were written there: a
+  number, a `bool`, a `char` or a `str` (a `String` the function gives, for a `const
+  str`) stays a constant and is put in where it is used, also as the length of an
+  array, a number argument or a pattern; an array, a tuple, a `T?` or a value of a
+  `type` or an `enum` made of those is a module-level variable without `mut` that the
+  program has once. A constant of a type that holds memory the compiler made
+  (`String`, `List`, `Map`, `heap`, a slice) is an error before anything runs: "a
+  `List<int>` holds memory that is gone when the compiler is done".
+- A function that needs such a constant where only a constant goes (the length of an
+  array, `[value; count]`, a number argument, a pattern) cannot itself run before the
+  constant is worked out; calling it from `compile` code for that constant is an
+  error that names the constant. A constant that needs its own value is an error.
+- The values that runs give are part of what the cache of checked units keys on (see
+  "The compiler"), so a change in a `compile` function, or in anything it calls,
+  checks the program again where it matters. The same source always gives the same
+  values.
 
 ## Text with values in it
 
@@ -641,7 +723,8 @@ UTF-8, and every position and length counts bytes.
 - `chars(ref text)` hands out the characters of a text one by one, for a `for` loop,
   without allocating; `char_count` counts them. `to_utf16` gives the text as the
   16-bit numbers that the functions of Windows take, and `from_utf16` reads such
-  numbers, failing with `Error::InvalidData` where half of a pair stands alone.
+  numbers, failing with `Error::InvalidData` where half of a pair stands alone;
+  `from_utf16_lossy` puts the character U+FFFD in the place of such a half.
 - `parse_int` and `parse_float` read a number and give `none` for anything that is not
   one as a whole: no spaces, no `+`, no `0x`. A float is digits with an optional `-`,
   fraction and power of ten (`-1.5`, `2`, `6.02e23`), or `inf`, `-inf`, `nan`.
@@ -757,6 +840,21 @@ consume(move buf);
   type that the parameter refers to: a `float32` for `ref float32`, and for `ref T`
   where `T` is a `float32`.
 - Nothing can be changed through a `ref`; a method with `borrow self` needs a `borrow` receiver.
+- A `borrow` parameter changes what it is given, so it takes a place that the caller
+  keeps: a variable, a part of one or an element (`borrow w`, `borrow p.x`,
+  `borrow items[i]`), what a `heap` value, a pointer or a `borrow` leads to, or what a
+  call gives by `borrow`. A value made right there is no such place: arithmetic
+  (`setb(w + 0.0)`), a number, `none`, a cast, what a call gives by value, the value
+  of an `if` or a block, an array written out. Passing one, with `borrow` in front or
+  without a mode, is an error, because the change would be lost: "this is no
+  variable: a `borrow` parameter changes what it is given, so it takes a variable, a
+  part of one or an element; this would change a value nobody keeps". The same holds
+  for a receiver: `new List<int>().push(1)` and `(borrow make()).push(1)` are errors,
+  and inside a `mode borrow` block, where `setb(w + 0.0)` borrows `w` but still makes
+  the sum right there. A slice made right there (`(borrow list).as_mut_slice()`) and a
+  value with a `borrow` in it (a cursor made with `borrow list`) are fine: what is
+  changed through them is the caller's. A `ref` parameter only reads, so it takes a
+  value made right there (`look(make())`).
 - `copy` is rejected for a type that implements `Drop` or contains `String`, `List`, `Error`,
   a `heap<T>` or a `borrow`. `deep` needs `Deepcopy`.
 
@@ -981,9 +1079,9 @@ Holder held = new Holder(copy step, fresh());   // `fresh()` belongs to `held`
 - What a call gives back refers to the arguments its declaration says (see
   "Lifetimes"): `(ref table).get(ref key)` refers to the values of `table`, not to
   `key`, and does not keep `table` borrowed when `get` hands out a copy of a value. A
-  value made right there and given without a mode where the call takes `ref` or
-  `borrow` (`look(make())`, `make().as_str()`, a `ref` field in `new`) is a temporary
-  that the result may refer to. A value given by `copy` or `move` belongs to the
+  value made right there and given without a mode where the call takes `ref`
+  (`look(make())`, `make().as_str()`, a `ref` field in `new`) is a temporary that the
+  result may refer to. A value given by `copy` or `move` belongs to the
   callee, or to what `new` makes: nothing refers to it. `new`, tuples and arrays refer
   to all their values; a call of a function value to what all its arguments refer to
   (and to the places they hand over, if its result is a view that no generic parameter
@@ -1660,6 +1758,294 @@ type Vehicle<P: Parts> { int number; P parts; }
   line that names the field, as for every `auto`.
 - `examples/components.hkl` shows both ways side by side.
 
+## Annotations
+
+```
+public annotation json(str name = "", bool skip = false) on type, field;
+
+@json(name = "config-v1")
+public type Config {
+    @json(name = "listen-port") int port;
+    @json(skip = true) String cache;
+    int retries;
+}
+```
+
+An annotation is data that a program writes on its declarations, for code that
+`auto` writes to read. With an `annotate` function in its body, it also checks what
+it is written on, and adds code to the program, while the program is compiled.
+
+### Declaring
+
+- `annotation name(parameters) on places;` declares one. Its name is lowercase, and
+  it is among the names of values of its module: no function or variable there has
+  the same one. `public` and `private` work as for every declaration, and so does
+  importing: a file reaches an annotation through its own imports and what they pass
+  on with `public import`, as it reaches a type.
+- A parameter has a type, a name, and maybe a default after `=`: `str name = ""`. It
+  has no mode: its value is written where the annotation is used. The types are the
+  numbers, `bool`, `char`, `str`, and an enum whose variants are numbers (see "Type
+  declarations"). A default is a constant of the type of the parameter.
+- An annotation without parameters leaves out the parentheses: `annotation marker on
+  field;`.
+- `on` lists where it may be written, with commas between them: `variable` (a
+  module-level variable or one in a function), `field`, `type` (a `type` or an
+  `enum`) and `function` (also a method in an `extend` block). `on` is a word of its
+  own only there.
+- A declaration ends with `;`, or has a body after the places: `compile void
+  annotate(ref Meta m) { ... }`, and other `compile` functions that help it, which
+  the compiler runs where the annotation is used (see "What an annotation does:
+  `annotate`" below). Every function in the body is `compile`.
+
+### Using
+
+```
+@note(text = "runs it")
+@marker
+void run() {
+    @limit(low = 2) mut int count = 3;
+}
+
+extend Point {
+    @marker
+    int sum(ref self) { return self.x + self.y; }
+}
+```
+
+- `@name` or `@name(values)` stands before a declaration, a field or a variable,
+  before `public` and `private`; several may stand one after another. An annotation
+  of another module may be written with the module in front: `@marks::tag`.
+- The values are positional, in the order of the parameters, or named, `name =
+  value`; positional ones come first. Every parameter without a default gets a value,
+  none gets two.
+- A value is a constant: a literal, a `const`, or their arithmetic, worked out when
+  the program is compiled, as the value of a `const` is. It must fit the type of the
+  parameter: `@sized(300)` for a `uint8` is "300 does not fit in a `uint8`, which
+  holds 0 to 255". A parameter that is an enum gets one of its variants:
+  `@limit(case = Case::Upper)`.
+- Each of these is an error: a name that is no annotation, or one that this file
+  cannot reach; an annotation on a place its `on` does not list ("`@range` is not
+  written on a variable: it is declared `on field`"); the same annotation twice on
+  one place; a value too many, a name that is no parameter, a parameter given twice,
+  one without a default and without a value; a value that is not a constant or not
+  of the type. An annotation is not written on an `import`, an alias, an interface or
+  its methods, an `extend` block (but on the methods in it), a declaration of C or a
+  namespace, nor before a `when`: on the declarations inside it.
+
+### Reading from `auto`
+
+```
+interface Keys {
+    String keys(ref self);
+
+    auto String keys(ref self) {
+        mut String out = new String("");
+        if type has json {
+            (borrow out).push_str(type.json.name);
+        }
+        for field in self {
+            if !(field has json && field.json.skip) {
+                (borrow out).push_str(" ");
+                if field has json && (ref field.json.name).len() > 0 {
+                    (borrow out).push_str(field.json.name);
+                } else {
+                    (borrow out).push_str(field.name);
+                }
+            }
+        }
+        return out;
+    }
+}
+
+extend Config with Keys auto;   // "config-v1 listen-port retries"
+```
+
+- In an `auto` method, `field has json` says whether the field of a `for field in
+  self` loop carries `@json`, and `type has json` whether the type does. Both are
+  known when the program is compiled: what `auto` writes for each field has `true` or
+  `false` there.
+- `field.json.name` is the value `@json` gives its parameter `name` on that field,
+  the value written or the default, as a literal of the parameter's type;
+  `type.json.name` is that of the type. A value is read only where the code runs for
+  a field or type that carries the annotation: in the body of an `if` whose condition
+  is `field has json`, or has it joined with `&&` (`if field has json &&
+  field.json.skip`), and after `field has json &&`. Anywhere else it is an error:
+  "`field.json` is read only where `field` is known to carry `@json`: inside `if
+  field has json { ... }`". A field has no defaults of an annotation it does not
+  carry.
+- Where a field does not carry the annotation, that code is left out of what `auto`
+  writes for it: the body of such an `if`, and what follows `field has json &&`. So
+  it is not checked for that field either.
+- What the variants of an enum carry has no annotations: `field has json` is
+  `false` there. The enum itself carries them as a type.
+- `type` stands for the type in these two forms only; `has` is a keyword, and asks
+  only of the field of a loop over the fields or of `type`. The annotation is named
+  as in the file of the interface, which imports the module that declares it.
+- An annotation with an `annotate` (below) is read in the same way.
+
+### What an annotation does: `annotate`
+
+```
+import std::meta;
+import std::text;
+
+public annotation json(str name = "", bool skip = false) on type, field {
+    compile void annotate(ref Meta m) {
+        if (ref m).is_field() && starts_with(ref m.field.type_name, "ptr") {
+            (ref m).error("a pointer cannot be written as JSON");
+        }
+    }
+}
+
+type Handle {
+    @json ptr<int> raw;     // error: `@json`: a pointer cannot be written as JSON
+}
+```
+
+- `compile void annotate(ref Meta m)` in the body of an annotation is run by the
+  compiler once for every use of the annotation, after the program is checked, with
+  `m` describing the place the annotation is written on. Its file imports
+  `std::meta`, which declares `Meta` and what it holds. It is `compile` code (see
+  "Compile-time functions"): it does not use `unsafe` or reach outside the compiler,
+  and a run has the same limits. What stops a run is an error at the annotation:
+  "running `@stops` on `a`, `annotate` of `@stops` stopped: index out of range".
+- The other functions of the body are `compile` too, and are called by their names
+  from the functions of the body. Messages name them as the program does: "`helper`
+  of `@sneaky` is a `compile` function and may not use `unsafe`".
+- A body without `annotate`, or an `annotate` of another shape, is an error: "the body
+  of `@empty` has no `annotate`: ...", "`annotate` of `@shaped` is declared `compile
+  void annotate(ref Meta m)`: ...".
+- In the functions of the body, `Meta` is `Meta<V>` of `std::meta` for that
+  annotation: `m.values` holds the values the use gives the parameters, or their
+  defaults, a field each, with the parameter's name and type: `m.values.skip` is a
+  `bool`, `m.values.name` a `str`.
+- `m` is read only. `(ref m).is_variable()`, `is_field()`, `is_type()` and
+  `is_function()` say what the annotation is on; `m.name` is its name and `m.line` the
+  line the annotation is written on. Of the four parts `m.variable`, `m.field`,
+  `m.type` and `m.function`, those that do not describe the place are empty: no name,
+  nothing in their lists.
+- `m.variable` (a `Variable`): `name`, `type_name` (as written), `mutable`, `changes`
+  and `reads`, each a `List<Use>`. A change is the declaration with a value, `=`,
+  `+=` and the like on the variable or a part of it (`x.count = 1`, `x[0] = 2`), and
+  handing it on with `borrow` or `move`, also where a `mode` block gives it the mode;
+  every other use is a read. They are the uses in the order they are written, after
+  the declaration and where no other variable of the name hides it: in the function
+  for a variable of a function, in every function of the program for a module-level
+  one.
+- A `Use`: `kind` (a `UseKind`: `Set`, `Assign`, `Borrow`, `Move`, `Read`, or `Return`
+  for a `return`), `line` and `column`.
+- `m.field` (a `Field`): `name`, `type_name`, and `annotations`, what it carries, each
+  an `Annotation` with its `name`, its `parameters` and their `values` written as in
+  the program (`"port"`, `3`, `true`). `(ref field).carries("json")` asks for one. On
+  a field, `m.type` is the type it belongs to.
+- `m.type` (a `TypeDescription`): `name`, `is_enum`, `fields` (a `List<Field>`, empty
+  for an enum), `methods` (the methods of the program's `extend` blocks for it, each a
+  `Function`) and `annotations`. On a method, `m.type` is the type the method is for,
+  if the program declares it.
+- `m.function` (a `Function`): `name`, `parameters` (each a `Parameter` with `name`,
+  `type_name` and `passing`, a `Passing`; `self` is not among them), `result` (its type
+  as written, `void` if there is none) and `returns`, a `Use` for each `return` of its
+  body, not those of a closure in it.
+- `(ref m).error(text)` and `(ref m).warning(text)` say something at the annotation;
+  `(ref use).error(text)` and `(ref use).warning(text)` at a use. The message names the
+  annotation: "`@json`: a pointer cannot be written as JSON". An error stops the
+  program from being built; `hklc check` and the language server show both.
+- The functions of `std::meta` work only while the compiler runs `annotate`: run in a
+  program, or for the value of a constant, they stop it.
+- `type` and `function` are words of their own, but name a field: `m.type`,
+  `m.function`, also in a type of a program.
+
+### What an annotation adds: `code { ... }`
+
+```
+public annotation watch on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            (ref use).after(code { show(ref $(m.variable)); });
+        }
+    }
+}
+
+public annotation timed on function {
+    compile void annotate(ref Meta m) {
+        (ref m.function).on_entry(code { Instant started = now(); });
+        (ref m.function).on_exit(code { println(ref format "{$(m.function.name)}: {elapsed(ref started)}"); });
+    }
+}
+
+void foo() {
+    @watch mut int x = 2;     // built as: mut int x = 2;
+    x = 3;                    //           show(ref x);
+}                             //           x = 3;
+                              //           show(ref x);
+```
+
+- `code { ... }` in the body of an annotation is a piece of code, a `Code` of
+  `std::meta`. It is read where it is written, as statements or as declarations; a
+  mistake there is an error there: "in this `code { ... }`: expected an expression,
+  found `;`". It is never made of text.
+- `$(value)` in it puts something in, where it is written, also between the braces of
+  a `format` text: a `Variable`, `Field`, `Function`, `TypeDescription` or `Parameter`
+  puts its name; a `Name` (`new Name(format "{m.function.name}_calls")`) puts its text
+  as a name, which must be one; a number, a `bool`, a `char` or a text puts a literal
+  of it; a `Code` puts its tokens. `$(m.function.body)` is the body of the function,
+  and goes only into what `wrap` gets. Anything else stops `annotate`: "`annotate` of
+  `@listed` puts a `List<int>` into code, and `$(...)` puts in a name ...". At the
+  start of a statement, `$(...)` that nothing follows as an expression stands for
+  statements: `lock(); $(m.function.body) unlock();`.
+- What a piece of code names is found where it is put, as if it were written there:
+  `show` in the code of `@watch` is the `show` that the file of `foo` sees. A name
+  that a file of another module has is reached as that file reaches it.
+- What `annotate` asks for is done once every `annotate` has run, to the program as it
+  is written; then the program is checked:
+  - `(ref use).after(code)` and `(ref use).before(code)`: statements after or before
+    the statement that holds the use. `(ref use).skip()` leaves that statement out.
+  - `(ref m.function).on_entry(code)`: statements that run first. They are in a block
+    of their own, so the body does not see what they declare; what `on_exit` adds
+    does.
+  - `(ref m.function).on_exit(code)`: statements that run whenever the function ends,
+    at a `return`, at the end of its body and at a `?` that leaves it. The body moves
+    into a function of its own, `name__body`, which the function calls with its
+    parameters, each passed with its mode, between what `on_entry` and `on_exit` add,
+    and whose result it hands back. A function that hands back a reference, a routine,
+    a function of C and an `unsafe` one are not given an `on_exit`: "`@late`: `on_exit`
+    is not put on `first`: it hands back a reference, which what `on_exit` adds would
+    run after".
+  - `(ref m.function).wrap(code)`: the body becomes `code`, with the body where
+    `$(m.function.body)` stands, as a block of its own; it stands there once. A
+    `return` in the body leaves the function there.
+  - `(ref m).add_declaration(code)`: declarations after the declaration the
+    annotation is on (for a variable of a function, after the function), in its file.
+  - `(ref m.type).add_method(code)`: methods of the type, in an `extend` block of their
+    own, with the type's generic parameters.
+  - `(ref m.type).hide(ref field)`: the field is left out of the type. A field of
+    another type is an error.
+  Requests are done in the order the annotations are written, and in the order each
+  asked: two statements after one line stand in that order.
+- Each `annotate` sees the program as it is written: not what another annotation adds,
+  and not a field another one hides.
+- Code that written code uses before an annotation adds it (a method that
+  `add_method` adds, a variable that `add_declaration` adds) is there when the
+  program is checked: the copy that `annotate` runs in leaves out the bodies of
+  functions that are not `compile` where they do not check without it.
+- Everything added is checked like written code: names, types, modes, borrows. A
+  message about it is shown where it was added and names the annotation and the
+  place: "in what `@watch` adds after line 12: expected `ref int`, found `ref
+  String`", "in the methods `@broken` adds to `Box`: ...", "in what `@timed` adds at
+  the end of `load`: ...". An annotation cannot make code that written code could not
+  be, so it cannot make unsafe code.
+- Hiding and skipping are checked: a hidden field that the program still uses is an
+  error at the use and at the field ("`@public_only` hides the field `password` of
+  `Account`, and this uses it", "`@public_only` hides this field, and line 27 uses
+  it"); so is `new Account(...)`, which gives every field a value. A skipped line that
+  declares a variable a later line uses is an error at both lines ("`count` is
+  declared on line 16, which `@dropped` skips").
+- `hklc expand file.hkl` prints the files of the program that are not of the standard
+  library as they are built: with what annotations add, without what they leave out.
+  The language server shows the same as notes in the text: the code added after or
+  before a line, at the start and end of a function, the methods and declarations
+  added, and what is skipped or hidden.
+
 ## Values of an interface
 
 ```
@@ -2001,6 +2387,13 @@ Files for one target:
   of another module (`rawer.hkl`, `raw_extra.linux.hkl`) is no file of `raw`.
 - The language server checks for the machine it runs on. `hklc doc` writes the page
   of a module from its file for the target, once.
+- A file for each target is for a module that differs as a whole; a few declarations
+  that differ inside one file are chosen with `when` (see "Declarations for some
+  targets: `when`"). `hklc check --all-targets` checks the files of every target.
+- The packages of others are built on machines their authors have not: the CI of a
+  package runs `hklc check --all-targets` on its main file, or on a program that
+  imports what it offers, so that every file and every branch of `when` is checked
+  for every target on one machine.
 
 Packages:
 
@@ -2240,7 +2633,7 @@ The standard library:
 | `std::set` | `Set<T>`: elements that are each there once; `both`, `either`, `without` |
 | `std::sort` | `sort`, `stable_sort`, `sort_by`, `sort_by_key`, `sort_with`, `select_nth`, `is_sorted`, `lower_bound`, `upper_bound`, `binary_search`, `reverse`; the orders `Natural`, `Descending`, `ByFunction`, `ByKey` and the interface `Order<T>`; the interface `Sortable<T>`; see "Containers" |
 | `std::string` | `String` with `push_str`, `push_byte`, `push_bytes`, `push_char`, `push_int`, `push_uint`, `push_float`, `insert`, `remove`, `truncate`, `pop`, `reserve`, `as_bytes`; `String::with_capacity`, `String::from_bytes`, `String::from_bytes_lossy`; `is_utf8`; the interface `Show` behind `format` |
-| `std::text` | numbers: `int_to_text`, `float_to_text`, `parse_int`, `parse_float`, and in other bases `parse_int_base`, `int_to_text_base`, `uint_to_text_base`; looking: `starts_with`, `ends_with`, `find`, `find_last`, `contains`, `occurrences`, `equal_ignoring_case`; cutting: `trim`, `trim_start`, `trim_end`, `split`, `split_on`, `lines`, `words`; building: `concat`, `join`, `replace_all`, `replace_first`, `repeat`, `pad_left`, `pad_right`, `to_upper`, `to_lower`; characters: `chars`, `char_count`, `to_utf16`, `from_utf16`; `is_digit`, `is_letter`, `is_space`; `str.to_string`, `str.as_bytes` |
+| `std::text` | numbers: `int_to_text`, `float_to_text`, `parse_int`, `parse_float`, and in other bases `parse_int_base`, `int_to_text_base`, `uint_to_text_base`; looking: `starts_with`, `ends_with`, `find`, `find_last`, `contains`, `occurrences`, `equal_ignoring_case`; cutting: `trim`, `trim_start`, `trim_end`, `split`, `split_on`, `lines`, `words`; building: `concat`, `join`, `replace_all`, `replace_first`, `repeat`, `pad_left`, `pad_right`, `to_upper`, `to_lower`; characters: `chars`, `char_count`, `to_utf16`, `from_utf16`, `from_utf16_lossy`; `is_digit`, `is_letter`, `is_space`; `str.to_string`, `str.as_bytes` |
 | `std::fs` | whole files: `read_file`, `write_file`, `append_file`, and the same for bytes (`read_file_bytes`, `write_file_bytes`, `append_file_bytes`); `File`, a file that is open, with `SeekFrom`; `file_reader` for lines and `file_writer` (a `BufferedReader<File>` and a `BufferedWriter<File>`); `file_info`, `exists`, `is_file`, `is_dir`, `file_exists`; `copy_file`, `rename`, `remove_file`; directories: `create_dir`, `create_dir_all`, `remove_dir`, `remove_dir_all`, `list_dir`, `list_entries`, `walk_dir`, `current_dir`, `set_current_dir`, `temp_dir`; paths as text: `path_join`, `path_parent`, `path_name`, `path_stem`, `path_extension`, `path_with_extension`, `path_is_absolute`, `path_normalize`, `path_parts`; see "Files" |
 | `std::env` | `args`, `env_var`, `set_env_var`, `remove_env_var`, `env_vars`, `program_path` |
 | `std::process` | `exit`, `run`; `Command`, `Process`, `Stream`, `ProcessInput`, `ProcessOutput`; `capture` and `Finished`; see "Programs that are started" |
@@ -2289,17 +2682,123 @@ The standard library:
   found `Entry<int, int>`".
 - `set_env_var(name, value)` (`std::env`) gives a variable of the environment a value,
   for this program and for the programs it starts from then on; `remove_env_var(name)`
-  takes one out. A name that is empty or has `=` in it fails with
-  `Error::InvalidArgument`. `set_env_var` and `remove_env_var` are `unsafe`: the
+  takes one out. An empty value is a value: the variable stays set, to nothing. A
+  name that is empty or has `=` in it fails with `Error::InvalidArgument`. `set_env_var` and `remove_env_var` are `unsafe`: the
   environment belongs to the whole program, and the C library reads it without a lock,
   also inside other functions of C, so changing it while another task runs is
   undefined. A program sets its variables in `unsafe`, before it starts tasks.
   `env_vars()` gives every variable with its value as a `Map<String, String>`.
   `program_path()` is the path of the file of the running program, where `args()[0]`
-  is the word it was started with.
+  is the word it was started with. Names, values, arguments and paths are UTF-8 in the
+  program on every system: on Windows `std::env`, `std::fs`, `std::process` and
+  `program_args()` hand them to the system and take them from it as UTF-16, through
+  the functions of Windows that take that, and not in the code page of the system.
 - All of it is written in hkl, the runtime included. There is no C code in the
   compiler or in a program: where something needs the operating system, it calls the
   C library (`malloc`, `putchar`, `fopen`, ...) through `extern "C"`.
+
+## Declarations for some targets: `when`
+
+What differs between systems inside one file is chosen with `when`, in the syntax of
+the language, while the file is read. There is no preprocessor.
+
+```hkl
+// declarations per system, at the top of a file
+when windows {
+    public type Handle = ptr<uint8>;
+} else {
+    public type Handle = int32;
+}
+
+// a type that differs per system
+public type Key = when windows { int32 } else { uint32 };
+
+// a field only some systems have
+public type Window {
+    public int32 width;
+    when windows {
+        public ptr<uint8> hwnd;
+    }
+}
+
+// functions of C for one system
+extern "C" {
+    when windows {
+        uint32 current_process_id() as "GetCurrentProcessId";
+    } else {
+        int32 getpid();
+    }
+}
+```
+
+- The condition is made of the target words that `as "name"` takes and the names of
+  the files of a module say: the systems `windows`, `linux` and `macos`, and the
+  processors `x64` and `arm64`, joined with `and`, `or`, `not` and parentheses:
+  `when linux and not arm64`, `when (windows or macos) and x64`. `not` binds tightest,
+  then `and`, then `or`. A system word holds when the program is built for that
+  system, a processor word when it is built for that processor. The target is what
+  `--target` names, or the machine the compiler runs on; a `--target` that names no
+  processor, like `--target linux`, makes both `x64` and `arm64` false.
+- A word that is no target word is an error that names them: "`freebsd` names no
+  target that hkl knows: a condition of `when` takes `windows`, `linux`, `macos`,
+  `x64` and `arm64`, with `and`, `or`, `not` and parentheses". `&&`, `||` and `!` are
+  the operators of values, not of conditions of `when`, and are an error there that
+  says so; so are two words without `and` or `or` between them.
+- The grammar, where a branch holds what may stand where the `when` stands:
+
+  ```
+  when      = "when" condition "{" branch "}" { "else" "when" condition "{" branch "}" } [ "else" "{" branch "}" ]
+  condition = all { "or" all }
+  all       = single { "and" single }
+  single    = "not" single | "(" condition ")" | "windows" | "linux" | "macos" | "x64" | "arm64"
+  ```
+
+- Where `when` stands:
+  - at the top of a file, and in a namespace, around declarations of every kind: types,
+    enums, interfaces, `extend` blocks, functions, constants, module-level variables,
+    `extern` blocks and namespaces. At the top of a file also around `import`: a
+    module that only some systems have is imported in their branch. In a namespace an
+    `import` is an error there as everywhere else in it;
+  - in the body of a type, around fields;
+  - in an `extern` block, around functions and variables of C;
+  - in place of a type, wherever a type is written: `when windows { int32 } else {
+    uint32 }`. Each branch holds one type, and `else` is always there, so that the
+    type names one for every target: without it, "a type chosen with `when` has
+    `else`, so that it names a type for every target".
+- `when` around declarations needs no `else`: where no condition holds, none of the
+  branches is there. `else when` goes on with another condition; the first branch
+  whose condition holds is taken, and no other of the same `when`.
+- `public`, `private` and `unsafe` are written on each declaration inside a branch,
+  not in front of `when`, and `public` and `private` on each field.
+- Not around statements in a body: there, what is done on one system only is chosen
+  with `if on_windows()` or `if on_macos()` (see "Unsafe and C interop"), whose side
+  that does not hold is not generated. Unlike a branch of `when`, the other side of
+  such an `if` is checked like any code, so names in it exist on every target. A
+  `when` that stands as a statement is an error that says this. In a body `when`
+  chooses only a type: `when windows { int32 } else { int64 } handle = 0;`.
+- Not around the methods of an `extend` block or an interface, or the variants of an
+  enum: the whole declaration goes under `when`.
+- At the top of a file, in a type and in an `extern` block, `when` in front of a type
+  with a name after it is that type: `when windows { int32 } else { int64 } counter =
+  0;` is a module-level variable. A `when` that holds declarations is told apart by
+  what is in its braces.
+- A branch that is not taken for the target is read, so its syntax errors are
+  reported on every machine, and then left out: its names are not looked up, its
+  types not checked, and it may name what this target does not have, a function of
+  another system's C library or a module of its own. It is not checked when the
+  program is built or checked for this target; `hklc check --all-targets` checks
+  every target (see "The compiler").
+- The same name declared in two `when` whose conditions both hold for a target (`when
+  windows` and `when x64` on windows-x64) is declared twice for that target: the error
+  of any name declared twice, reported where both are there.
+- What the program is then is what the taken branches hold, as if the others were not
+  written: `hklc tree` shows the taken ones, `hklc doc` documents them, and the cache
+  of checked units keeps what it found for each target apart.
+- `when` or files for one target (see "Modules and packages"): a whole module that
+  differs between targets, like the raw layer of C bindings that `hklc bind --target`
+  writes for each, is a file per target, `raw.linux-x64.hkl`. A few declarations,
+  fields or functions of C that differ inside a module are written with `when`, in
+  the one file.
 
 ## Containers
 
@@ -4654,13 +5153,24 @@ How C becomes hkl:
   hides (see "Variables and mutability"); two parameters of one function with the
   same name, or one named by a word of the language, get `_` too.
 - An enum of C is open: C may give a value that none of its names has, and flags are
-  combined with `|`. So it is an alias of its type of number, which clang gives (an
-  `enum` of C is `int` on Windows, and `unsigned int` elsewhere when no value is
-  negative), and a constant for each name. Two names for one number are two
-  constants. An enum with numbers of hkl would hold an unknown value safely too, but
-  hkl could not make a combination of flags or a value that only a newer library
-  knows, and the names would be written `E::Name` instead of C's `NAME`. The safe
-  layer can make one where the values are known.
+  combined with `|`. So it is an alias of a type of number and a constant for each
+  name. Two names for one number are two constants. An enum with numbers of hkl would
+  hold an unknown value safely too, but hkl could not make a combination of flags or
+  a value that only a newer library knows, and the names would be written `E::Name`
+  instead of C's `NAME`. The safe layer can make one where the values are known.
+- The type of number is the same on every system. C leaves the sign of an enum
+  without a fixed type to the compiler: MSVC makes it `int`, GCC and clang `unsigned
+  int` when no value is negative. Only the sign differs, not the size, and C gives
+  each name the type `int`. So an enum of 4 bytes is `int32` when all its values fit
+  one, else `uint32` when none is negative, on every system; a comment says so where
+  the compiler of the target gives it the other sign. The bits C gets and gives are
+  the same either way: a 32-bit number goes to C and comes back as its 32 bits, and a
+  value of C above the largest `int32` that no name has is negative in hkl, which `as
+  uint32` gives back. So one `lib.hkl` passes the constants to C, and compares what C
+  gives with them, the same way for every target. An enum with a fixed type (`enum E :
+  uint8_t`) has that type, and one whose values need more than 4 bytes, or that has
+  negative values and values above the largest `int32`, has the type the compiler of
+  the target gives it.
 - A macro without parameters whose value clang works out to a whole number, a number
   with a fraction or a text is a constant, of the type C gives the value. So is one
   whose value is a whole number made a pointer or a pointer to a function, like
@@ -4715,16 +5225,18 @@ How C becomes hkl:
   a value is left out.
 - Left out, and listed at the end of `raw.hkl` with the reason: a function that takes
   or gives as a value what hkl would not pass as C does (above), one that takes a
-  `va_list`, one whose body is in the header (`static inline`: the library has no
-  such function), a variable of each thread (`_Thread_local`, which hkl has no
-  declaration for) or of the header itself (`static`), a typedef of a type hkl cannot
-  write (a function type itself, not a pointer to one), and a function or a variable
-  that needs one.
+  `va_list` (a pointer to one, `va_list *`, is a `ptr<uint8>` like a pointer to
+  anything else hkl cannot write: C takes NULL there), one whose body is in the
+  header (`static inline`: the library has no such function), a variable of each
+  thread (`_Thread_local`, which hkl has no declaration for) or of the header itself
+  (`static`), a typedef of a type hkl cannot write (a function type itself, not a
+  pointer to one), and a function or a variable that needs one.
 
 The target:
 
-- `raw.hkl` is made for one target: the size of `long`, whether `char` has a sign, the
-  type of an enum and the layout of structs differ between systems, and a header may
+- `raw.hkl` is made for one target: the size of `long`, whether `char` has a sign and
+  the layout of structs differ between systems (the type of an enum does not, see
+  above), and a header may
   declare other things for another one. It is made for the system the command runs
   on, or for what `--target` names, as `hklc build --target` does: `hklc bind
   --target x86_64-linux-gnu zlib.h`.
@@ -4905,16 +5417,16 @@ String[1] kept = [move text];          // written out: a move
 ```
 String text = new String("x");
 show_all(ref [text, new String("y")]);   // `text` is shown; the made one is released after the call
-change_all(borrow [text]);                // error: write `move text`, or `deep text`
-change_all(borrow [move text]);           // fine
+change_all(borrow [move text]);           // error: the array is made here, and nobody keeps it
+mut String[1] texts = [move text];
+change_all(borrow texts);                 // fine
 ```
 
 - `ref [...]` and `ref (...)` show the parts for the call without taking them:
   `ref [text]` is fine for a `String text` and for a `ref String text`. The variable
   keeps its value; what was made in the literal is released after the statement.
-- `borrow [...]` takes its parts as any array does: the call may change them, which
-  a variable that is only shown would not see. A part that owns something is written
-  with `move` or `deep`.
+- `borrow [...]` is an error: the array is made right there, so what the call changes
+  in it would be lost (see "Passing modes"). An array to change is kept in a variable.
 - `(ref xs).len()` works on arrays and slices.
 - A `ptr<T>` can be indexed inside `unsafe`: `data[i]`. There is no check.
 - What a raw pointer leads to is not tracked. Writing through one does not release the old
@@ -5111,7 +5623,9 @@ built and tested is described in `CONTRIBUTING.md`.
   gives every declaration in a namespace, and every name that more than one file
   declares, a name of its own that ends in the file and the namespaces, such as
   `area__m3__shapes__geo`, and puts the declarations of each `namespace` among the
-  others), name resolution, putting in constants, aliases, `format` and `auto`, the type checker, the
+  others), working out the constants that `compile` functions give, by running them on
+  a copy of the program that is checked first (see "Compile-time functions"), name
+  resolution, putting in constants, aliases, `format` and `auto`, the type checker, the
   borrow checker, and code generation to LLVM IR, which clang compiles. A program
   relies on the C library and nothing else; the runtime is written in hkl, in
   `std/builtin.hkl`. Checking is done for the whole program at once; only compiling
@@ -5175,7 +5689,8 @@ built and tested is described in `CONTRIBUTING.md`.
   whole program: every file, by the name of the file that was read for the target
   (`raw.linux-x64.hkl`, not `raw`), without the bodies of its functions and methods, with
   every declaration, import, type, interface (with its bodies, which `auto` copies),
-  module-level variable and constant, what the files embed, and the packages they
+  module-level variable and constant, the values that `compile` functions gave the
+  constants, what the files embed, and the packages they
   belong to. In it, every function, `extend` block and interface is kept with the
   digest of its own text, so that a change in the body of one function checks only
   that one again, and a change of a declaration anywhere checks everything again.
@@ -5213,7 +5728,18 @@ built and tested is described in `CONTRIBUTING.md`.
   commit. `hklc import <package>` adds a package taken with git to `hkl.toml`, a
   common package of Hyper-Kepler-Language by its name (or one of the place
   `HKL_COMMON` names) or another with `git:<address>`, and `hklc update [name]` takes
-  newer versions of the packages taken with git (see "Modules and packages"). Every message of the compiler is an
+  newer versions of the packages taken with git (see "Modules and packages").
+  `hklc check --all-targets <file>` checks the program once for each target hkl
+  knows, as `check --target` would: windows-x64, windows-arm64, linux-x64,
+  linux-arm64, macos-x64 and macos-arm64, so that the branches of `when` and the
+  files of modules for other targets are checked on any machine. It links nothing
+  and needs no C compiler. Every message has the target in front, `for linux-arm64:
+  main.hkl:15:25: error: ...`, and so has the line of each target that is fine, `for
+  windows-x64: main.hkl: ok, 2 declarations`; at the end it says which targets
+  failed, "main.hkl fails for 2 of the 6 targets: linux-x64 and linux-arm64", and
+  exits with 1 if any did. It is only for `check`, and not given with `--target`.
+  The cache of checked units keeps what it finds for each target apart, as for
+  `--target`. Every message of the compiler is an
   error, a warning or an info. An error stops `check` and a build; a warning says that
   something is likely not meant, and an info says what the compiler did where the
   program left it open, like a value that is not given and is zero. Neither stops
@@ -5287,4 +5813,7 @@ built and tested is described in `CONTRIBUTING.md`.
   directory, it is read from there instead.
 - **The language server** for editors is written in hkl too, on top of the
   compiler's own stages. It hands every message to the editor at its level: an
-  error, a warning, or an info as "information".
+  error, a warning, or an info as "information". It checks for the machine it runs
+  on: a branch of `when` that is not taken there shows its syntax errors and nothing
+  else, and hover in it shows no types. Its declarations are still highlighted, found
+  by going to a definition and shown by hover, as the scan of the tokens finds them.

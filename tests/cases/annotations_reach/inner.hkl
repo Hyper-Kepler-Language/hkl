@@ -1,0 +1,3 @@
+// Annotations that only the file that imports this one sees.
+
+public annotation inside on field;

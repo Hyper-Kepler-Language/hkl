@@ -74,6 +74,9 @@ standard library inside itself otherwise.
   (`HKL_LEAK_CHECK=1`). With `--accept` it writes the `.expect` files anew; look at
   the changes with `git diff` before you keep them. A new case gets its `.expect`
   that way.
+- `tests/expand` holds, for some of the cases, what `hklc expand` prints of them: the
+  program as its annotations build it. The script compares it with `name.expect`;
+  after a change, write it anew with `build/hklc expand tests/cases/name.hkl`.
 - The script then checks that the compiler accepts every example in `examples/`,
   runs `tests/libraries.sh` (`tests/libraries.ps1`): libraries built by `hklc` and used
   from C and from hkl; `tests/bind.sh` (`tests/bind.ps1`): `hklc bind` makes a
@@ -86,7 +89,9 @@ standard library inside itself otherwise.
   or `raw.windows-x64.hkl`, and compares that with its `.expect` too;
   `tests/targets.sh` (`tests/targets.ps1`): a package with a file of `raw` for some
   targets only, checked and turned into IR for several with `--target`, so that
-  every target is asked for on every machine; `tests/packages.sh`
+  every target is asked for on every machine, and a program with `when` whose branch
+  for Linux has a mistake, which `check --all-targets` finds on every machine;
+  `tests/packages.sh`
   (`tests/packages.ps1`): packages taken with git from repositories that it makes,
   with tags, reached with `file://`, and `hklc import` with `HKL_COMMON` pointing at
   them. It needs `git`, and no network; and

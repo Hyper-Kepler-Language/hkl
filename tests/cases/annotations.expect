@@ -1,0 +1,11 @@
+check: 0
+tests/cases/annotations.hkl: ok, 19 declarations
+--- messages
+--- run: 0
+config-v1 (settings of the server): listen-port[1..65535] retries[0..100]! verbose*
+Plain: a b-renamed
+count 4
+3
+shape: 0
+runs 1
+--- messages

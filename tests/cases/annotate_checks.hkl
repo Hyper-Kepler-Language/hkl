@@ -1,0 +1,121 @@
+// Annotations whose `annotate` reads what they are written on and says what it finds:
+// the place, the values of the parameters, the variable and its uses, the field and
+// its type, the type with its fields and methods, the function and its `return`s.
+
+import std::io;
+import std::list;
+import std::meta;
+import std::string;
+import std::text;
+
+// Data that `auto` reads, and a check: no pointer is written as JSON.
+public annotation json(str name = "", bool skip = false) on type, field {
+    compile void annotate(ref Meta m) {
+        if (ref m).is_field() && starts_with(ref m.field.type_name, "ptr") {
+            (ref m).error("a pointer cannot be written as JSON");
+        }
+        if (ref m).is_field() && m.values.skip {
+            (ref m).warning(ref format "`{m.field.name}` of `{m.type.name}` is left out");
+        }
+    }
+}
+
+// Where a variable is changed and read, with the kind of each use.
+annotation uses(int most = 9) on variable {
+    compile void annotate(ref Meta m) {
+        for (int i in 0..(ref m.variable.changes).len()) {
+            ref Use use = ref m.variable.changes[i];
+            (ref use).warning(ref format "`{m.variable.name}` ({m.variable.type_name}): {kind_name(copy use.kind)} at {use.line}:{use.column}");
+        }
+        for (int i in 0..(ref m.variable.reads).len()) {
+            ref Use use = ref m.variable.reads[i];
+            (ref use).warning(ref format "`{m.variable.name}`: read at {use.line}:{use.column}");
+        }
+        if (ref m.variable.changes).len() > m.values.most {
+            (ref m).error("changed too often");
+        }
+    }
+
+    compile str kind_name(copy UseKind kind) {
+        return switch by kind {
+            UseKind::Set => "set",
+            UseKind::Assign => "assigned",
+            UseKind::Borrow => "borrowed",
+            UseKind::Move => "moved",
+            UseKind::Read => "read",
+            UseKind::Return => "returned",
+        };
+    }
+}
+
+// What a function takes and gives.
+annotation shape on function {
+    compile void annotate(ref Meta m) {
+        mut String text = format "`{m.function.name}` gives `{m.function.result}` from";
+        for (int i in 0..(ref m.function.parameters).len()) {
+            ref Parameter one = ref m.function.parameters[i];
+            (borrow text).push_str(ref format " {one.name}: {one.type_name}");
+        }
+        (borrow text).push_str(ref format ", with {(ref m.function.returns).len()} `return`s");
+        (ref m).warning(ref text);
+    }
+}
+
+// The fields of a type, what they carry, and its methods.
+annotation fields on type {
+    compile void annotate(ref Meta m) {
+        mut String text = format "`{m.type.name}`:";
+        for (int i in 0..(ref m.type.fields).len()) {
+            ref Field one = ref m.type.fields[i];
+            (borrow text).push_str(ref format " {one.name} {one.type_name}");
+            if (ref one).carries("json") {
+                (borrow text).push_str(ref format " (json {one.annotations[0].parameters[0]} = {one.annotations[0].values[0]})");
+            }
+        }
+        (borrow text).push_str(ref format "; {(ref m.type.methods).len()} methods");
+        (ref m).warning(ref text);
+    }
+}
+
+@fields
+type Config {
+    @json(name = "listen-port") int port;
+    @json(skip = true) String cache;
+    int retries;
+}
+
+extend Config {
+    @shape
+    int port_or(ref self, copy int fallback) {
+        if self.port == 0 {
+            return fallback;
+        }
+        return copy self.port;
+    }
+}
+
+void add(borrow List<int> list) {
+    (borrow list).push(1);
+}
+
+@uses(most = 4)
+mut int total = 0;
+
+int count() {
+    total += 1;
+    int total = 5;
+    return total;
+}
+
+void main() {
+    @uses mut List<int> items = new List<int>();
+    add(borrow items);
+    items = new List<int>();
+    mode borrow (items) {
+        add(items);
+    }
+    List<int> kept = move items;
+    println(ref format "{(ref kept).len()} {count()}");
+    Config config = new Config(8080, new String(""), 3);
+    println(ref format "{(ref config).port_or(1)}");
+}

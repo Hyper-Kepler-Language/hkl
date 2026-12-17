@@ -37,7 +37,7 @@ void fill<G: Growable<int>>(borrow G target, copy int count) {
     }
 }
 
-bool has<K, L: Lookup<K>>(ref L lookup, ref K key) {
+bool found_in<K, L: Lookup<K>>(ref L lookup, ref K key) {
     return (ref lookup).contains(ref key);
 }
 
@@ -96,12 +96,12 @@ int main() {
     for (Entry<int, int> e in (borrow numbers).drain()) {
         drained += e.value;
     }
-    println(ref format "drained {drained}, left {(ref numbers).len()}, contains {has(ref numbers, 7)}");
+    println(ref format "drained {drained}, left {(ref numbers).len()}, contains {found_in(ref numbers, 7)}");
 
     // ----- set -----
     mut Set<String> seen = new Set<String>();
     println(ref format "{(borrow seen).insert(new String("x"))} {(borrow seen).insert(new String("y"))} {(borrow seen).insert(new String("x"))} {(ref seen).len()}");
-    println(ref format "{has(ref seen, new String("y"))} {(borrow seen).remove(new String("x"))} {seen[0]} {howMany(ref seen)}");
+    println(ref format "{found_in(ref seen, new String("y"))} {(borrow seen).remove(new String("x"))} {seen[0]} {howMany(ref seen)}");
     for (String s in (borrow seen).drain()) {
         println(ref format "set drained {s}");
     }

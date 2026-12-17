@@ -69,6 +69,8 @@ best of 2: 40
 ```
 hklc run hello.hkl            # build and run
 hklc check hello.hkl          # check without building
+hklc check --all-targets hello.hkl   # check for every system and processor hkl knows
+hklc expand hello.hkl         # print the program as its annotations build it
 hklc build hello.hkl -o hello
 hklc test                     # run the tests of the _test.hkl files below this directory
 hklc import sqlite3           # add a common package to the hkl.toml of this package

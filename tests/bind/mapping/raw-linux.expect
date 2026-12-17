@@ -381,7 +381,9 @@ extend Number {
 }
 
 // enum color
-public type Color = uint32;
+// C leaves the sign of an enum to the compiler: `unsigned int` here. It is `int32`
+// on every system, and C gets the same bits.
+public type Color = int32;
 
 // typedef mode
 public type Mode = int32;
@@ -390,7 +392,9 @@ public type Mode = int32;
 public type Big = uint32;
 
 // enum flags
-public type Flags = uint32;
+// C leaves the sign of an enum to the compiler: `unsigned int` here. It is `int32`
+// on every system, and C gets the same bits.
+public type Flags = int32;
 
 // typedef byte_t
 public type Byte_t = uint8;
@@ -411,6 +415,10 @@ public type Log_fn = ptr<uint8>;
 
 // typedef check_fn
 public type Check_fn = extern function<bool(copy int32)>;
+
+// typedef mapping_args_ptr
+// a pointer to a `va_list`, which hkl cannot make: it is a `ptr<uint8>`
+public type Mapping_args_ptr = ptr<uint8>;
 
 // ----- constants -----
 
@@ -489,6 +497,12 @@ public extern "C" {
     Quad quad_sum(copy Quad a, copy Quad b);
     Bits bits_flip(copy Bits b);
     bool check_twice(copy Check_fn f, copy int32 value);
+    // a pointer to a `va_list`, which hkl cannot make: it is a `ptr<uint8>`
+    int32 args_maybe(copy int32 count, copy ptr<uint8> args);
+    // a pointer to a `va_list`, which hkl cannot make: it is a `ptr<uint8>`
+    int32 args_maybe_named(copy ptr<uint8> args);
+    // a pointer to a `va_list`, which hkl cannot make: it is a `ptr<uint8>`
+    int32 args_maybe_typedef(copy Mapping_args_ptr args);
 }
 
 // ----- variables -----
@@ -511,9 +525,12 @@ public extern "C" {
 // Declarations that hkl cannot write:
 //   typedef callback_fn: a function type, not a pointer to one (a pointer to it is an
 //   `extern function<...>`)
+//   typedef mapping_args: a `va_list`, which hkl cannot make
 //   number_part: it takes a union as a value that hkl cannot pass as C does: a union
 //   with a number with a fraction in it, which C passes in other registers than whole
 //   numbers
+//   args_value: it takes a `va_list`, which hkl cannot make
+//   args_named: it takes a `va_list`, which hkl cannot make
 //   helper: its body is in the header (`inline`), so the library has no function to
 //   call
 //   the variable mapping_per_thread: a variable of each thread (`_Thread_local`), which

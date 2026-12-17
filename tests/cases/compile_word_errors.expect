@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_word_errors.hkl:2:1: error: only a function or a method is declared `compile`
+   |
+ 2 | compile type Point {
+   | ^^^^^^^
+

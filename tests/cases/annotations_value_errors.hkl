@@ -1,0 +1,40 @@
+// The values given to annotations are constants of the types of their parameters.
+
+import std::list;
+
+enum Level: uint8 {
+    Low,
+    High,
+}
+
+enum Shape {
+    Empty,
+    int Square,
+}
+
+const int base = 10;
+int counter = 0;
+
+annotation sized(uint8 size, Level level = Level::Low, char mark = 'x') on field, variable;
+annotation listed(List<int> values) on field;
+annotation shaped(Shape shape) on field;
+annotation off(int number = counter) on field;
+
+int count() { return 3; }
+
+type Holder {
+    @sized(300) int a;
+    @sized("big") int b;
+    @sized(base * 2, Level::High) int c;
+    @sized(count()) int d;
+    @sized(1, Shape::Empty) int e;
+    @sized(1, mark = 7) int f;
+    @sized(1, level = 1) int g;
+    @sized(counter) int h;
+}
+
+void work() {
+    @sized(base * 30) int x = 1;
+}
+
+void main() {}

@@ -1,0 +1,5 @@
+// What main.hkl imports on Linux and macOS.
+
+str greeting() {
+    return "hello from the terminal";
+}

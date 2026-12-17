@@ -20,17 +20,17 @@
     "lsp": {
       "flake": false,
       "locked": {
-        "lastModified": 1797452085,
-        "narHash": "sha256-5om/XYslSmRMoOj+npr4oZe65bKEEkRxJH3QeVTQUMw=",
+        "lastModified": 1797469763,
+        "narHash": "sha256-hwNjO7BUFLarn87c1N2QGRBY/ej/u8DKn3jnXlyZSHI=",
         "owner": "Hyper-Kepler-Language",
         "repo": "hkl-lsp",
-        "rev": "f5c681af671000ee9d3f7a286cf4cb8be026dfca",
+        "rev": "ea71027fb3380f6d316048a4e0f6b574f0311ef1",
         "type": "github"
       },
       "original": {
         "owner": "Hyper-Kepler-Language",
         "repo": "hkl-lsp",
-        "rev": "f5c681af671000ee9d3f7a286cf4cb8be026dfca",
+        "rev": "ea71027fb3380f6d316048a4e0f6b574f0311ef1",
         "type": "github"
       }
     },
@@ -61,17 +61,17 @@
     "std": {
       "flake": false,
       "locked": {
-        "lastModified": 1797452077,
-        "narHash": "sha256-PGNNwJSogr4gL1xp9YckQVdFAgr/x1uiXPICqyAJYrI=",
+        "lastModified": 1797469758,
+        "narHash": "sha256-xLQrWuDzqMFgeRQ/aqE+sVXhP3WMssC7tuSF8v3uAdE=",
         "owner": "Hyper-Kepler-Language",
         "repo": "hkl-stdlib",
-        "rev": "0657eaa15d50a688a753dc4e15362db24d2ded48",
+        "rev": "7c1ae7822f9139d5f3282ab7b7701714f40bba1f",
         "type": "github"
       },
       "original": {
         "owner": "Hyper-Kepler-Language",
         "repo": "hkl-stdlib",
-        "rev": "0657eaa15d50a688a753dc4e15362db24d2ded48",
+        "rev": "7c1ae7822f9139d5f3282ab7b7701714f40bba1f",
         "type": "github"
       }
     }

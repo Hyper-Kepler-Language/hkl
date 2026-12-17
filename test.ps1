@@ -72,6 +72,23 @@ try {
         }
     }
 
+    # What `hklc expand` prints of the cases in tests\expand: the program as its
+    # annotations build it.
+    foreach ($expect in Get-ChildItem tests\expand -Filter *.expect) {
+        $name = $expect.BaseName
+        $case = if (Test-Path "tests\cases\$name.hkl") { "tests/cases/$name.hkl" } else { "tests/cases/$name/main.hkl" }
+        $wanted = [System.IO.File]::ReadAllText($expect.FullName) -replace "`r", ''
+        # What it says on the error output, warnings of the annotations, is not compared.
+        $stopping = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $found = (& $hklc expand $case 2> $null | Out-String) -replace "`r", ''
+        $ErrorActionPreference = $stopping
+        if ($found -ne $wanted) {
+            Write-Host "FAILED hklc expand $case does not print what tests/expand/$name.expect says"
+            $bad += 1
+        }
+    }
+
     # Libraries built by the compiler, used from C and from hkl (tests\libraries.ps1).
     & (Join-Path $root 'tests\libraries.ps1') -Hklc $hklc
     $libraries = $LASTEXITCODE -ne 0

@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_value_call_errors.hkl:6:5: error: working out the constant `said` at compile time, `say` cannot run: it calls `println`, which reaches outside the compiler
+   |
+ 6 |     println(ref text);
+   |     ^^^^^^^^^^^^^^^^^
+

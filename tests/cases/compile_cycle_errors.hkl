@@ -1,0 +1,10 @@
+// A constant that needs its own value cannot be worked out.
+compile int twice(copy int n) {
+    return n * 2;
+}
+
+const int a = twice(b);
+const int b = twice(a);
+
+void main() {
+}

@@ -2443,6 +2443,7 @@ private void reach_scan(ref Borrows c, ref TypeInfo info, ref Expr expr, borrow 
         ExprKind::Unsafe block => { reach_scan_block(ref c, ref info, ref block, borrow scan); }
         ExprKind::ModeBlock (passing, vars, body) => { reach_scan_block(ref c, ref info, ref body, borrow scan); }
         ExprKind::FieldLoop (name, body) => { reach_scan_block(ref c, ref info, ref body, borrow scan); }
+        ExprKind::Has (subject, name) => {}
         ExprKind::If (cond, then, otherwise) => {
             reach_scan(ref c, ref info, ref cond, borrow scan);
             reach_scan_block(ref c, ref info, ref then, borrow scan);

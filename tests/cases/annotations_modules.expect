@@ -1,0 +1,6 @@
+check: 0
+tests/cases/annotations_modules/main.hkl: ok, 4 declarations
+--- messages
+--- run: 0
+user user-name# age
+--- messages

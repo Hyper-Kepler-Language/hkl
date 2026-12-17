@@ -1,0 +1,41 @@
+// How annotations are written, and what the parser says when they are not.
+
+import std::string;
+
+annotation plain on type;
+annotation nowhere(int a);
+annotation odd on types;
+annotation doubled on field, field;
+annotation moded(ref int a) on field;
+annotation json(str name = "") on type, field {
+    void helper() { }
+}
+annotation broken on field {
+    compile void annotate(ref Meta m) {
+        Code made = code { int x = ; };
+    }
+}
+
+@plain
+import std::list;
+
+@plain
+extend String {
+    int twice(ref self) { return 2; }
+}
+
+@plain
+interface Sized {
+    @plain
+    int size(ref self);
+}
+
+@Plain
+type Box { int a; }
+
+void work() {
+    @plain
+    work();
+}
+
+type Kept { int a; }

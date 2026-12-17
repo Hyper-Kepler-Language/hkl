@@ -1,0 +1,9 @@
+check: 0
+tests/cases/compile_crc.hkl: ok, 4 declarations
+--- messages
+--- run: 0
+0 77073096 ee0e612c edb88320 2d02ef8d
+cbf43926
+414fa339
+true true
+--- messages

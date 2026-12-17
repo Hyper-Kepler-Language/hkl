@@ -192,6 +192,21 @@ public type Module {
     // dependency `geometry`, `std::list`; an empty text where that package cannot.
     // Empty when it is not known.
     public List<List<String>> import_paths;
+    // The pieces of code that annotations added to the program, in the order they
+    // were added (see `annotate`).
+    public List<Added> added;
+}
+
+// A piece of code that the `annotate` function of an annotation added to the program.
+public type Added {
+    // Where its code is: the places of its tokens, past the end of every file, so that
+    // nothing else is there. A declaration it adds is at the place it was added at,
+    // with no width.
+    public Span span;
+    // Where messages about it are shown: the place it was added at.
+    public Span at;
+    // How a message names it: "what `@watch` adds after line 12".
+    public String what;
 }
 
 // A piece of code written by `extend Type with Interface auto;`.
@@ -233,7 +248,7 @@ public type FileImport {
 
 // The module of a single text that starts at `base`.
 public Module module_of(move List<Item> items) {
-    return new Module(move items, new List<int>(), new List<List<FileImport>>(), new List<String>(), new List<int>(), -1, new List<Written>(), new List<List<String>>());
+    return new Module(move items, new List<int>(), new List<List<FileImport>>(), new List<String>(), new List<int>(), -1, new List<Written>(), new List<List<String>>(), new List<Added>());
 }
 
 // A module with other declarations, for the same files as `like`.
@@ -254,7 +269,7 @@ public Module module_like(ref Module like, move List<Item> items, move List<Writ
     for (int i in 0..(ref like.file_packages).len()) {
         (borrow file_packages).push(copy like.file_packages[i]);
     }
-    return new Module(move items, move file_starts, move file_imports, move file_names, move file_packages, copy like.builtin_file, move written, deep like.import_paths);
+    return new Module(move items, move file_starts, move file_imports, move file_names, move file_packages, copy like.builtin_file, move written, deep like.import_paths, deep like.added);
 }
 
 // Who may use a declaration: its own file (`private`), the files of its package (no
@@ -343,6 +358,8 @@ public enum ItemKind {
     // `namespace geo { ... }`. Linking puts its declarations among the others, each
     // under a name of its own, so the stages after it never see one.
     NamespaceDecl Namespace,
+    // `annotation json(str name = "", bool skip = false) on type, field;`
+    AnnotationDecl Annotation,
 }
 
 // `namespace geo { ... }`: declarations whose names are written `geo::name` outside it.
@@ -382,6 +399,8 @@ public type TypeDecl {
     // `type Header pack 1 { ... }`: no field is aligned to more than this many bytes,
     // as C's `#pragma pack(1)`; 0 for a type that is not packed.
     public int pack;
+    // The annotations written before it: `@json(name = "config") type Config { ... }`.
+    public List<Annotation> annotations;
 }
 
 public type Field {
@@ -389,6 +408,7 @@ public type Field {
     public Type ty;
     public String name;
     public Span span;
+    public List<Annotation> annotations;
 }
 
 public type EnumDecl {
@@ -398,6 +418,7 @@ public type EnumDecl {
     // `enum Flags: uint32 { ... }`: the type of number its variants are, if one is
     // written.
     public Prim? number;
+    public List<Annotation> annotations;
 }
 
 public type Variant {
@@ -446,6 +467,49 @@ public type InterfaceDecl {
     public List<FnDecl> methods;
     // `auto` versions of methods: how `extend T with I auto;` writes them for a type.
     public List<FnDecl> autos;
+}
+
+// `annotation json(str name = "", bool skip = false) on type, field;`: data that a
+// program writes on its declarations with `@json(name = "port")`, and that `auto`
+// methods read. It changes nothing about what the program does.
+public type AnnotationDecl {
+    public String name;
+    public List<AnnotationParam> params;
+    // Where it may be written, as `on` lists them: `variable`, `field`, `type`,
+    // `function`.
+    public List<String> places;
+    // `compile void annotate(ref Meta m) { ... }` and the other `compile` functions
+    // of its body: what the annotation checks and adds where it is used (see
+    // `annotate`). Empty for an annotation that is data only.
+    public List<FnDecl> methods;
+}
+
+// One parameter of an annotation: `str name = ""`.
+public type AnnotationParam {
+    public Type ty;
+    public String name;
+    // The value it has where a use does not give one; a constant.
+    public Expr? fallback;
+    public Span span;
+}
+
+// `@json(name = "port", skip = false)` before a declaration.
+public type Annotation {
+    public String name;
+    public List<AnnotationArg> args;
+    public Span span;
+    // Once constants are put in: the value of every parameter of the annotation, in
+    // the order the declaration has them, each named and a literal of the parameter's
+    // type.
+    public List<AnnotationArg> values;
+}
+
+// One value given to an annotation: `"port"` or `name = "port"`.
+public type AnnotationArg {
+    // The parameter it is for, if it is named.
+    public String? name;
+    public Expr value;
+    public Span span;
 }
 
 public type ExtendDecl {
@@ -511,6 +575,11 @@ public type FnDecl {
     // `public unsafe void atomic_store(...)`: a call of it needs an `unsafe` block,
     // and its body is one.
     public bool is_unsafe;
+    public List<Annotation> annotations;
+    // `compile uint32[256] crc_table() { ... }`: the compiler can run it while it
+    // compiles, for the value of a `const` (see `interpret`). It is also an ordinary
+    // function.
+    public bool is_compile;
 }
 
 public type Param {
@@ -615,6 +684,10 @@ extend Variant with Deepcopy auto;
 extend EnumNumber with Deepcopy auto;
 extend AliasDecl with Deepcopy auto;
 extend InterfaceDecl with Deepcopy auto;
+extend AnnotationDecl with Deepcopy auto;
+extend AnnotationParam with Deepcopy auto;
+extend Annotation with Deepcopy auto;
+extend AnnotationArg with Deepcopy auto;
 extend ExtendDecl with Deepcopy auto;
 extend RetSpec with Deepcopy auto;
 extend FnDecl with Deepcopy auto;
@@ -630,6 +703,8 @@ extend Storage with Deepcopy auto;
 extend Expr with Deepcopy auto;
 extend ExprKind with Deepcopy auto;
 extend ForLoop with Deepcopy auto;
+extend CodeFragment with Deepcopy auto;
+extend Added with Deepcopy auto;
 extend FormatPart with Deepcopy auto;
 extend ValueForm with Deepcopy auto;
 extend Closure with Deepcopy auto;
@@ -672,6 +747,8 @@ public type VarDecl {
     // `dynamic int32 counter;`: a variable of C that a dynamic library has, which
     // Windows reaches only through the library's pointer to it.
     public bool c_dynamic;
+    // The annotations written before a variable: `@watch mut int x = 2;`.
+    public List<Annotation> annotations;
 }
 
 // Whether a module-level variable is one of C.
@@ -758,8 +835,23 @@ public enum ExprKind {
     // `for field in self { ... }` in an `auto` method: the body, once for every
     // field of the type the method is written for.
     (String, Block) FieldLoop,
+    // `field has json`, `type has json` in an `auto` method: whether the field or the
+    // type carries the annotation. It is known when the program is compiled.
+    (heap<Expr>, String) Has,
     // `format "sum: {a + b}"`: a new `String` made of the text and the values.
     List<FormatPart> Format,
+    // `code { show(ref $(m.variable)); }` in the body of an annotation: a piece of code
+    // that `annotate` makes, to be put into the program.
+    CodeFragment Code,
+}
+
+// What `code { ... }` holds: the tokens between its braces, read once where it is
+// written, and the values of its `$(value)`. Each `$(value)` is one token among the
+// others, a name `$0`, `$1`, ... that no program can write, by the place of its value
+// in `splices`; inside a `format` text too.
+public type CodeFragment {
+    public List<Token> tokens;
+    public List<Expr> splices;
 }
 
 public type ForLoop {

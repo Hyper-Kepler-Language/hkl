@@ -1,0 +1,50 @@
+// A `borrow` parameter changes what it is given: a value made right there, which
+// nobody keeps, is no place for that. The change would be lost.
+import std::io;
+import std::list;
+
+void setb(borrow float32 x) {
+    x = 5.0;
+}
+
+float32 make() {
+    return 1.0;
+}
+
+type Pair {
+    float32 a;
+    float32 b;
+}
+
+Pair make_pair() {
+    return new Pair(1.0, 2.0);
+}
+
+void fill(borrow int[3] items) {
+    items[0] = 7;
+}
+
+void clear(borrow int? slot) {
+    slot = none;
+}
+
+void main() {
+    mut float32 w = 1.0;
+    setb(w + 0.0);                      // arithmetic
+    setb(make());                       // what a call gives
+    setb(2.0);                          // a number
+    setb(w as float32);                 // a cast
+    setb(if w > 0.0 { 1.0; } else { 2.0; });   // the value of an `if`
+    setb(make_pair().a);                // a part of what a call gives
+    setb(borrow (w + 0.0));             // `borrow` in front changes nothing
+    fill(borrow [1, 2, 3]);             // an array written out
+    clear(borrow none);                 // a `none`
+    (borrow new List<int>()).push(1);   // a receiver made right there
+    new List<int>().push(2);            // also without a mode
+    mode borrow {
+        setb(w + 0.0);                  // `w` is borrowed, the sum is still made here
+    }
+    function<void(borrow float32)> f = setb;
+    f(w * 2.0);                         // through a function value
+    setb(borrow w);
+}

@@ -1,0 +1,90 @@
+// Text worked out by the compiler: a `const str` may take the `String` a `compile`
+// function makes, which the program then has as a text of its own.
+import std::io;
+import std::string;
+import std::list;
+import std::map;
+
+// The words of a text, each with how often it is there, in the order they first come.
+compile String count_words(ref str text) {
+    mut Map<String, int> counts = new Map<String, int>();
+    mut List<String> order = new List<String>();
+    mut int start = 0;
+    for (int i in 0..(ref text).len() + 1) {
+        if i == (ref text).len() || (ref text).byte(copy i) == ' ' {
+            if i > start {
+                String word = new String(text[start..i]);
+                if (ref counts).contains(ref word) {
+                    int now = copy (ref counts).at(ref word);
+                    (borrow counts).insert(move word, now + 1);
+                } else {
+                    (borrow order).push(deep word);
+                    (borrow counts).insert(move word, 1);
+                }
+            }
+            start = i + 1;
+        }
+    }
+    mut String out = new String("");
+    for (ref String word in ref order) {
+        if (ref out).len() > 0 {
+            (borrow out).push_str(", ");
+        }
+        int count = copy (ref counts).at(ref word);
+        (borrow out).push_str(ref format "{word}={count}");
+    }
+    return out;
+}
+
+compile String shout(ref str text) {
+    mut String out = new String("");
+    for (int i in 0..(ref text).len()) {
+        uint8 b = (ref text).byte(copy i);
+        if b >= 'a' && b <= 'z' {
+            (borrow out).push_byte(b - 32);
+        } else {
+            (borrow out).push_byte(copy b);
+        }
+    }
+    (borrow out).push_char('!');
+    return out;
+}
+
+compile str pick(copy bool first) {
+    if first {
+        return "first";
+    }
+    return "second";
+}
+
+compile int parse(ref str digits) {
+    mut int value = 0;
+    for (int i in 0..(ref digits).len()) {
+        value = value * 10 + ((ref digits).byte(copy i) - '0') as int;
+    }
+    return value;
+}
+
+compile int sorted_last() {
+    mut List<int> numbers = List::of([5, 3, 9, 1]);
+    (borrow numbers).sort();
+    return copy numbers[(ref numbers).len() - 1] * 100 + numbers[0];
+}
+
+const str counted = count_words("the cat and the hat and the bat");
+const str loud = shout("hello, world");
+const str chosen = pick(false);
+const int number = parse("90210");
+const int last = sorted_last();
+const str greeting = format "hi {number}";
+
+void main() {
+    println(ref counted);
+    println(ref loud);
+    println(ref format "{chosen} {number} {last} {greeting}");
+    // A constant `str` works wherever a `str` does.
+    switch by "SECOND" {
+        "SECOND" => { println(ref shout(ref chosen)); }
+        default => {}
+    }
+}

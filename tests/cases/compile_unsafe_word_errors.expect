@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_unsafe_word_errors.hkl:2:8: error: a `compile` function is not `unsafe`: the compiler runs it, and code it runs does not use `unsafe`
+   |
+ 2 | unsafe compile int raw() {
+   |        ^^^^^^^
+

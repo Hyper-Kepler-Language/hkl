@@ -33,6 +33,8 @@ public str std_text(ref str name) {
         "test" => embed "../std/test.hkl",
         "bits" => embed "../std/bits.hkl",
         "library" => embed "../std/library.hkl",
+        "meta" => embed "../std/meta.hkl",
+        "meta" => embed "../std/meta.hkl",
         default => "",
     };
 }

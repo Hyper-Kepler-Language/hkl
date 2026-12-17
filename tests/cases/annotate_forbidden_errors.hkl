@@ -1,0 +1,29 @@
+// `annotate` is `compile` code: it does not reach outside the compiler, and uses no
+// `unsafe`, also through the functions it calls.
+
+import std::io;
+import std::meta;
+
+annotation loud on field {
+    compile void annotate(ref Meta m) {
+        println("checking");
+    }
+}
+
+annotation sneaky on field {
+    compile void annotate(ref Meta m) {
+        helper(ref m);
+    }
+
+    compile void helper(ref Meta m) {
+        unsafe {
+            int a = 1;
+        }
+    }
+}
+
+type Thing {
+    @loud @sneaky int a;
+}
+
+void main() {}

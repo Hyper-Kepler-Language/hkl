@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/annotate_hide_errors.hkl:23:13: error: `@public_only` hides this field, and line 27 uses it
+    |
+ 23 |     @secret String password;
+    |             ^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_hide_errors.hkl:27:23: error: `@public_only` hides the field `password` of `Account`, and this gives it a value: `new Account(...)` gives a value to every field
+    |
+ 27 |     Account account = new Account(new String("ann"), new String("x"));
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_hide_errors.hkl:28:17: error: `@public_only` hides the field `password` of `Account`, and this uses it
+    |
+ 28 |     println(ref account.password);
+    |                 ^^^^^^^^^^^^^^^^
+
+3 errors

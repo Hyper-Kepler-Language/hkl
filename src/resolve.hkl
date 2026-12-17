@@ -163,6 +163,12 @@ private type Resolver {
     List<int> file_packages;
     // How a file of each package imports each file (see `Module.import_paths`).
     List<List<String>> import_paths;
+    // The annotations of the program, by name.
+    Map<String, int> annotation_at;
+    List<AnnotationDecl> annotations;
+    // In an `auto` method: what is known to carry an annotation where the code being
+    // looked at runs, as `field json` for the code under `if field has json`.
+    List<String> guards;
 }
 
 // Checks the names of a module.
@@ -190,7 +196,7 @@ public Resolved resolve(ref Module module) {
         new String(""), false, false, false, new List<String>(), false, false,
         false, new List<String>(), new List<String>(),
         new List<String>(), 0, new List<Cover>(), 0, new List<BlockMode>(),
-        move file_starts, move imports, move file_names, copy module.builtin_file, 0, new Map<String, Home>(), 0, new List<String>(), false, move file_packages, deep module.import_paths);
+        move file_starts, move imports, move file_names, copy module.builtin_file, 0, new Map<String, Home>(), 0, new List<String>(), false, move file_packages, deep module.import_paths, new Map<String, int>(), new List<AnnotationDecl>(), new List<String>());
     collect(borrow r, ref module);
     for (int i in 0..(ref module.items).len()) {
         resolve_item(borrow r, ref module.items[i]);
@@ -392,6 +398,14 @@ private void collect(borrow Resolver r, ref Module module) {
                 for (int k in 0..(ref block.fns).len()) {
                     note_home(borrow r, ref block.fns[k].name, copy file, copy item.visibility);
                 }
+            }
+            ItemKind::Annotation decl => {
+                note_home(borrow r, ref decl.name, copy file, copy item.visibility);
+                // An annotation has a name among those of values: no function or
+                // variable of its module has the same one.
+                declare_value(borrow r, ref decl.name, copy no_meaning, copy item.span);
+                (borrow r.annotation_at).insert(new String(ref decl.name), (ref r.annotations).len());
+                (borrow r.annotations).push(deep decl);
             }
             default => {}
         }
@@ -682,9 +696,11 @@ private void resolve_item(borrow Resolver r, ref Item item) {
         }
         ItemKind::Type decl => {
             resolve_generics(borrow r, ref decl.generics);
+            resolve_annotations(borrow r, ref decl.annotations, "type");
             mut List<String> seen = new List<String>();
             for (int i in 0..(ref decl.fields).len()) {
                 ref Field field = ref decl.fields[i];
+                resolve_annotations(borrow r, ref field.annotations, "field");
                 if has_name(ref seen, ref field.name) {
                     str owner = (ref decl.name).as_str();
                     str name = (ref field.name).as_str();
@@ -697,6 +713,7 @@ private void resolve_item(borrow Resolver r, ref Item item) {
         }
         ItemKind::Enum decl => {
             resolve_generics(borrow r, ref decl.generics);
+            resolve_annotations(borrow r, ref decl.annotations, "type");
             mut List<String> seen = new List<String>();
             for (int i in 0..(ref decl.variants).len()) {
                 ref Variant variant = ref decl.variants[i];
@@ -749,6 +766,7 @@ private void resolve_item(borrow Resolver r, ref Item item) {
             resolve_type(borrow r, ref decl.target);
         }
         ItemKind::Global decl => {
+            resolve_annotations(borrow r, ref decl.annotations, "variable");
             resolve_type(borrow r, ref decl.ty);
             switch by decl.init {
                 some init => { resolve_stored(borrow r, ref init); }
@@ -760,11 +778,250 @@ private void resolve_item(borrow Resolver r, ref Item item) {
                 resolve_function(borrow r, ref block.fns[i]);
             }
         }
+        ItemKind::Annotation decl => {
+            str owner = (ref decl.name).as_str();
+            mut List<String> seen = new List<String>();
+            for (int i in 0..(ref decl.params).len()) {
+                ref AnnotationParam param = ref decl.params[i];
+                if has_name(ref seen, ref param.name) {
+                    str name = (ref param.name).as_str();
+                    fail(borrow r, ref format "`@{owner}` already has a parameter named `{name}`", copy param.span);
+                } else {
+                    (borrow seen).push(new String(ref param.name));
+                }
+                resolve_type(borrow r, ref param.ty);
+                switch by param.fallback {
+                    some value => { resolve_expr(borrow r, ref value, false); }
+                    none => {}
+                }
+            }
+        }
         // Linking has put its declarations among the others.
         ItemKind::Namespace decl => {}
     }
     cut(borrow r.type_params, copy types);
     cut(borrow r.lifetimes, copy lifetimes);
+}
+
+// ----- annotations -----
+
+// The annotation with this name: where it is in `annotations`, or -1.
+private int annotation_of(ref Resolver r, ref str name) {
+    String key = new String(ref name);
+    if !(ref r.annotation_at).contains(ref key) {
+        return -1;
+    }
+    int at = (ref r.annotation_at).at(ref key);
+    return at;
+}
+
+// The annotation a name written after `@` or `has` stands for: where it is in
+// `annotations`, or -1 when it stands for none here, which is said.
+private int annotation_named(borrow Resolver r, ref str name, copy Span span) {
+    int at = annotation_of(ref r, ref name);
+    if at < 0 {
+        if value_of(ref r, ref name) != no_meaning || type_of(ref r, ref name) >= 0 {
+            fail(borrow r, ref format "`{name}` is not an annotation", copy span);
+        } else {
+            fail(borrow r, ref format "there is no annotation named `{name}`", copy span);
+        }
+        return -1;
+    }
+    String unreachable = out_of_reach(ref r, ref name);
+    if (ref unreachable).len() > 0 {
+        fail(borrow r, ref unreachable, copy span);
+        return -1;
+    }
+    return at;
+}
+
+// Words with commas between them: `type, field`.
+private String places_text(ref List<String> places) {
+    mut String out = new String("");
+    for (int i in 0..(ref places).len()) {
+        if i > 0 {
+            (borrow out).push_str(", ");
+        }
+        (borrow out).push_str(ref places[i]);
+    }
+    return out;
+}
+
+// The annotations written on a `place`: a `type`, a `field`, a `function` or a
+// `variable`. Each one names an annotation that this file can use, is declared for
+// such a place, is written once, and gives a value to every parameter that has no
+// default, positional ones first, then named ones. Whether the values are constants
+// of the right types is seen once constants are put in.
+private void resolve_annotations(borrow Resolver r, ref List<Annotation> annotations, ref str place) {
+    mut List<String> seen = new List<String>();
+    for (int i in 0..(ref annotations).len()) {
+        ref Annotation used = ref annotations[i];
+        str name = (ref used.name).as_str();
+        Span span = copy used.span;
+        for (int k in 0..(ref used.args).len()) {
+            resolve_expr(borrow r, ref used.args[k].value, false);
+        }
+        int at = annotation_named(borrow r, ref name, copy span);
+        if at < 0 {
+            continue;
+        }
+        if has_name(ref seen, ref name) {
+            fail(borrow r, ref format "`@{name}` is written twice here", copy span);
+            continue;
+        }
+        (borrow seen).push(new String(ref name));
+        AnnotationDecl decl = deep r.annotations[at];
+        if !has_name(ref decl.places, ref place) {
+            String places = places_text(ref decl.places);
+            fail(borrow r, ref format "`@{name}` is not written on a {place}: it is declared `on {places}`", copy span);
+        }
+        int count = (ref decl.params).len();
+        mut List<bool> given = new List<bool>();
+        for (int k in 0..count) {
+            (borrow given).push(false);
+        }
+        mut int position = 0;
+        mut bool named = false;
+        // After a value in the wrong place, which values are missing is not clear.
+        mut bool misplaced = false;
+        for (int k in 0..(ref used.args).len()) {
+            ref AnnotationArg arg = ref used.args[k];
+            switch by arg.name {
+                some param => {
+                    named = true;
+                    mut int found = -1;
+                    for (int m in 0..count) {
+                        if decl.params[m].name == param {
+                            found = copy m;
+                        }
+                    }
+                    if found < 0 {
+                        fail(borrow r, ref format "`@{name}` has no parameter named `{param}`", copy arg.span);
+                    } else if given[found] {
+                        fail(borrow r, ref format "`{param}` of `@{name}` is given a value twice", copy arg.span);
+                    } else {
+                        given[found] = true;
+                    }
+                }
+                none => {
+                    if named {
+                        fail(borrow r, ref format "the values of `@{name}` without a name come first, then the named ones", copy arg.span);
+                        misplaced = true;
+                    } else if position >= count {
+                        String takes = plural(copy count, "value");
+                        int written = (ref used.args).len();
+                        fail(borrow r, ref format "`@{name}` takes {takes}, but {written} are given", copy arg.span);
+                        break;
+                    } else {
+                        given[position] = true;
+                        position += 1;
+                    }
+                }
+            }
+        }
+        for (int k in 0..count) {
+            bool has_fallback = switch by decl.params[k].fallback {
+                some value => true,
+                none => false,
+            };
+            if !given[k] && !has_fallback && !misplaced {
+                String param = new String(ref decl.params[k].name);
+                fail(borrow r, ref format "`@{name}` needs a value for `{param}`, which has no default: `@{name}({param} = ...)`", copy span);
+            }
+        }
+    }
+}
+
+// What a read of annotations in an `auto` method is of: `type`, or the variable of
+// a loop over the fields. An empty text for anything else.
+private String annotation_subject(ref Resolver r, ref Expr subject) {
+    switch by subject.kind {
+        ExprKind::Path segments => {
+            if (ref segments).len() == 1 && (segments[0].name == "type" || has_name(ref r.field_vars, ref segments[0].name)) {
+                return new String(ref segments[0].name);
+            }
+        }
+        default => {}
+    }
+    return new String("");
+}
+
+// What a condition makes known about annotations to the code that runs only when it
+// holds: every `x has json` in it that is joined to the rest with `&&`.
+private void push_guards(ref Resolver r, ref Expr cond, borrow List<String> out) {
+    switch by cond.kind {
+        ExprKind::Has (subject, name) => {
+            String of = annotation_subject(ref r, ref subject);
+            if (ref of).len() > 0 {
+                (borrow out).push(format "{of} {name}");
+            }
+        }
+        ExprKind::Binary (op, left, right) => {
+            if op == BinOp::And {
+                push_guards(ref r, ref left, borrow out);
+                push_guards(ref r, ref right, borrow out);
+            }
+        }
+        default => {}
+    }
+}
+
+private void add_guards(borrow Resolver r, ref Expr cond) {
+    mut List<String> found = new List<String>();
+    push_guards(ref r, ref cond, borrow found);
+    while (ref found).len() > 0 {
+        (borrow r.guards).push((borrow found).remove(0));
+    }
+}
+
+// `field has json`.
+private void resolve_has(borrow Resolver r, ref Expr subject, ref str name, copy Span span) {
+    String of = annotation_subject(ref r, ref subject);
+    if (ref of).len() == 0 || !r.in_auto {
+        fail(borrow r, "`has` asks whether the field of a `for field in self` loop, or `type`, carries an annotation: `field has json`; it belongs in an `auto` method of an interface", copy span);
+        return;
+    }
+    annotation_named(borrow r, ref name, copy span);
+}
+
+// `field.json.name`: the value that the annotation `json` of the field gives its
+// parameter `name`. It is read where the code runs only for a field that carries the
+// annotation: under `if field has json { ... }`. True if `receiver.param` is such a
+// read, also a wrong one, which is said.
+private bool resolve_annotation_read(borrow Resolver r, ref Expr receiver, ref str param, copy Span span) {
+    mut String of = new String("");
+    mut String name = new String("");
+    switch by receiver.kind {
+        ExprKind::Field (subject, used) => {
+            of = annotation_subject(ref r, ref subject);
+            name = new String(ref used);
+        }
+        default => {}
+    }
+    if (ref of).len() == 0 || name == "name" || name == "value" {
+        return false;
+    }
+    if !r.in_auto {
+        return false;
+    }
+    int at = annotation_named(borrow r, ref name, copy receiver.span);
+    if at < 0 {
+        return true;
+    }
+    if !has_name(ref r.guards, ref format "{of} {name}") {
+        fail(borrow r, ref format "`{of}.{name}` is read only where `{of}` is known to carry `@{name}`: inside `if {of} has {name} {{ ... }}`", copy span);
+        return true;
+    }
+    mut bool found = false;
+    for (int i in 0..(ref r.annotations[at].params).len()) {
+        if r.annotations[at].params[i].name == param {
+            found = true;
+        }
+    }
+    if !found {
+        fail(borrow r, ref format "`@{name}` has no parameter named `{param}`", copy span);
+    }
+    return true;
 }
 
 private void resolve_generics(borrow Resolver r, ref List<GenericParam> generics) {
@@ -870,6 +1127,7 @@ private void conformance(borrow Resolver r, ref Type interface_type, ref List<Fn
 }
 
 private void resolve_function(borrow Resolver r, ref FnDecl decl) {
+    resolve_annotations(borrow r, ref decl.annotations, "function");
     int types = (ref r.type_params).len();
     int lifetimes = (ref r.lifetimes).len();
     resolve_generics(borrow r, ref decl.generics);
@@ -1329,6 +1587,7 @@ private void resolve_block(borrow Resolver r, ref Block block) {
     for (int i in 0..(ref block.stmts).len()) {
         switch by block.stmts[i] {
             Stmt::Let decl => {
+                resolve_annotations(borrow r, ref decl.annotations, "variable");
                 resolve_type(borrow r, ref decl.ty);
                 // The value is checked first: `int x = x;` must not see the new `x`.
                 switch by decl.init {
@@ -1517,7 +1776,13 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
         ExprKind::Char value => {}
         ExprKind::Bool value => {}
         ExprKind::None => {}
-        ExprKind::Path segments => { value_path(borrow r, ref segments, copy span, -1); }
+        ExprKind::Path segments => {
+            if (ref segments).len() == 1 && segments[0].name == "type" {
+                fail(borrow r, "`type` in an `auto` method is read for its annotations: `type has json`, `type.json.name`", copy span);
+            } else {
+                value_path(borrow r, ref segments, copy span, -1);
+            }
+        }
         ExprKind::SelfValue => {
             if !r.has_self {
                 fail(borrow r, "`self` is not available here: the function has no `self` parameter", copy span);
@@ -1584,7 +1849,19 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
             }
             resolve_args(borrow r, ref args, -1);
         }
-        ExprKind::Field (receiver, name) => { resolve_expr(borrow r, ref receiver, false); }
+        ExprKind::Field (receiver, name) => {
+            if !resolve_annotation_read(borrow r, ref receiver, ref name, copy span) {
+                resolve_expr(borrow r, ref receiver, false);
+            }
+        }
+        ExprKind::Has (subject, name) => { resolve_has(borrow r, ref subject, ref name, copy span); }
+        // The values put into a piece of code are worked out by `annotate`; what the
+        // piece names is found where it is put.
+        ExprKind::Code fragment => {
+            for (int i in 0..(ref fragment.splices).len()) {
+                resolve_expr(borrow r, ref fragment.splices[i], false);
+            }
+        }
         ExprKind::TupleField (receiver, index) => { resolve_expr(borrow r, ref receiver, false); }
         ExprKind::Index (receiver, index) => {
             resolve_expr(borrow r, ref receiver, false);
@@ -1606,7 +1883,13 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
         }
         ExprKind::Binary (op, left, right) => {
             resolve_expr(borrow r, ref left, false);
+            // The right side of `&&` runs only when the left one holds.
+            int known = (ref r.guards).len();
+            if op == BinOp::And {
+                add_guards(borrow r, ref left);
+            }
             resolve_expr(borrow r, ref right, false);
+            cut(borrow r.guards, copy known);
         }
         ExprKind::Range (lo, hi) => {
             resolve_expr(borrow r, ref lo, false);
@@ -1683,7 +1966,10 @@ private void resolve_expr(borrow Resolver r, ref Expr expr, copy bool under_heap
         }
         ExprKind::If (cond, then, otherwise) => {
             resolve_expr(borrow r, ref cond, false);
+            int known = (ref r.guards).len();
+            add_guards(borrow r, ref cond);
             resolve_block(borrow r, ref then);
+            cut(borrow r.guards, copy known);
             switch by otherwise {
                 some value => { resolve_expr(borrow r, ref value, false); }
                 none => {}
@@ -2039,6 +2325,8 @@ private int value_path(borrow Resolver r, ref List<PathSegment> segments, copy S
         if meaning == no_meaning {
             if has_name(ref r.outer_locals, ref first) {
                 fail(borrow r, ref format "`{first}` belongs to the function around this closure: capture it, as in `with (copy {first})` or `with (ref {first})`", copy span);
+            } else if annotation_of(ref r, ref first) >= 0 {
+                fail(borrow r, ref format "`{first}` is an annotation, which is no value: it is written `@{first}` before a declaration", copy span);
             } else {
                 str hint = std_hint(ref first);
                 fail(borrow r, ref format "cannot find `{first}`{hint}", copy span);

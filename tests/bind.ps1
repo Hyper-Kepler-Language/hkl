@@ -11,7 +11,8 @@
 # - binds again over a lib.hkl of its own: lib.hkl stays as it is, raw.hkl is made
 #   anew and is the same (but for its head, which has the command line).
 # - binds for another target with `--target x86_64-linux-gnu`: raw.linux-x64.hkl, the
-#   same as raw-linux.expect, beside raw.hkl, and taken for that target only.
+#   same as raw-linux.expect, beside raw.hkl, and taken for that target only. Its
+#   enums are those of raw.hkl: the same types and constants on every system.
 # - a header that is not there, and a name that cannot be a package, are refused.
 #
 # Everything is written into build\bind.
@@ -47,6 +48,17 @@ function Get-Body([string]$Path) {
     $at = $text.IndexOf('// ----- types -----')
     if ($at -lt 0) { return $text }
     return $text.Substring($at)
+}
+
+# The enums of a raw file: the alias of each type that constants have, and the
+# constants. They are the same for every system (C leaves only their sign to the
+# compiler, and bind writes one for all).
+function Get-Enums([string]$Path) {
+    $lines = ((Get-Content -Raw $Path) -replace "`r", '') -split "`n"
+    $constants = @($lines | Where-Object { $_ -match '^public const [A-Z]' })
+    $names = @($constants | ForEach-Object { ($_ -split ' ')[2] } | Sort-Object -Unique -CaseSensitive)
+    $aliases = foreach ($name in $names) { $lines | Where-Object { $_.StartsWith("public type $name = ") } }
+    return (@($aliases) + $constants) -join "`n"
 }
 
 Push-Location $root
@@ -103,7 +115,10 @@ try {
         $expected = (Get-Content -Raw (Join-Path $here 'mapping\raw-linux.expect')) -replace "`r", ''
         $head = (Get-Content -Raw $other) -replace "`r", ''
         $kept = ([System.IO.File]::ReadAllText($lib) -eq $mine) -and ((Get-Body $raw) -eq $before)
-        Report 'raw.linux-x64.hkl is as on Linux, and raw.hkl and lib.hkl stay' ((Get-Body $other) -eq $expected -and $kept -and $head.Contains('So it is raw.linux-x64.hkl')) ''
+        Report 'raw.linux-x64.hkl is as on Linux, and raw.hkl and lib.hkl stay' ((Get-Body $other) -eq $expected -and $kept -and ($head -replace '\s*\n// ', ' ').Contains('So it is raw.linux-x64.hkl')) ''
+        $mine_enums = Get-Enums $raw
+        $other_enums = Get-Enums $other
+        Report 'the enums of raw.hkl and raw.linux-x64.hkl are the same' ($mine_enums.Length -gt 0 -and $mine_enums -ceq $other_enums) ''
         $said = & $Hklc linked --target x86_64-linux-gnu $lib 2>&1 | Out-String
         Report 'built for linux-x64, the package takes raw.linux-x64.hkl' ($said -match 'file \d+ raw\.linux-x64\.hkl' -and $said -notmatch 'file \d+ raw\.hkl') ''
         $said = & $Hklc check --target x86_64-linux-gnu $lib 2>&1 | Out-String

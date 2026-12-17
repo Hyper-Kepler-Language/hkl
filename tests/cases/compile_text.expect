@@ -1,0 +1,9 @@
+check: 0
+tests/cases/compile_text.hkl: ok, 12 declarations
+--- messages
+--- run: 0
+the=3, cat=1, and=2, hat=1, bat=1
+HELLO, WORLD!
+second 90210 901 hi 90210
+SECOND!
+--- messages

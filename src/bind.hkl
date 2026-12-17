@@ -329,9 +329,9 @@ private int bind_with(ref BindOptions o, ref List<String> clang, ref str whole, 
     (borrow head).push_str(ref format "// C compiler: {version}\n");
     if o.has_target {
         String target = file_target();
-        push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign, the type of an enum and the layout of structs differ between systems. So it is {raw_name}, the file of the module `raw` that `import raw;` takes when a program is built for {target}; another target gets a file made for it (`--target`).");
+        push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign and the layout of structs differ between systems. So it is {raw_name}, the file of the module `raw` that `import raw;` takes when a program is built for {target}; another target gets a file made for it (`--target`).");
     } else {
-        push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign, the type of an enum and the layout of structs differ between systems, so another one gets a file of its own made for it with `--target`, such as raw.linux-x64.hkl, which `import raw;` takes for that target.");
+        push_wrapped(borrow head, "//", ref format "Target: {triple}. It is made for this target: the size of C's `long`, whether `char` has a sign and the layout of structs differ between systems, so another one gets a file of its own made for it with `--target`, such as raw.linux-x64.hkl, which `import raw;` takes for that target.");
     }
     mut List<CheckLine> checks = new List<CheckLine>();
     mut List<String> left_out = new List<String>();
@@ -607,12 +607,12 @@ private int check_in(ref str dir, ref List<String> clang, ref str whole, ref str
         eprintln("hklc bind --check: the program of hkl that measures the structs does not build");
         return 1;
     }
-    mut List<String> compile = deep clang;
-    (borrow compile).push(new String("-w"));
-    (borrow compile).push(deep c_path);
-    (borrow compile).push(new String("-o"));
-    (borrow compile).push(deep c_program);
-    if run_words(ref compile, "") != 0 {
+    mut List<String> compiling = deep clang;
+    (borrow compiling).push(new String("-w"));
+    (borrow compiling).push(deep c_path);
+    (borrow compiling).push(new String("-o"));
+    (borrow compiling).push(deep c_program);
+    if run_words(ref compiling, "") != 0 {
         eprintln("hklc bind --check: the program of C that measures the structs does not build");
         return 1;
     }

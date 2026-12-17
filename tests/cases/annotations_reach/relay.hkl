@@ -1,0 +1,6 @@
+// Uses `inner` for itself, and passes `passed` on to the files that import it.
+
+import inner;
+public import passed;
+
+type Relayed { @inside @passed_on int a; }

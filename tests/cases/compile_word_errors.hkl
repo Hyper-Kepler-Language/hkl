@@ -1,0 +1,7 @@
+// `compile` is written in front of a function or a method, and nowhere else.
+compile type Point {
+    int x;
+}
+
+void main() {
+}

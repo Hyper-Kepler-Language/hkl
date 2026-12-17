@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/annotate_body_errors.hkl:7:1: error: the body of `@empty` has no `annotate`: it is the function the compiler runs where the annotation is used, `compile void annotate(ref Meta m) { ... }`
+   |
+ 7 | annotation empty on field {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_body_errors.hkl:12:5: error: `annotate` of `@shaped` is declared `compile void annotate(ref Meta m)`: the compiler hands it the place the annotation is written on
+    |
+ 12 |     compile int annotate(copy int a) { return a; }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_body_errors.hkl:17:21: error: a variable needs a mode here: write `move`, `copy`, `deep`, `ref` or `borrow` in front of it
+    |
+ 17 |         int wrong = m.name;
+    |                     ^^^^^^
+
+3 errors

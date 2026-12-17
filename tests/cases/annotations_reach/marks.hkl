@@ -1,0 +1,4 @@
+// Annotations to the files that import this one, and one only for itself.
+
+public annotation open on field;
+private annotation secret on field;

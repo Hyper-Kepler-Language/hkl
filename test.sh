@@ -56,6 +56,18 @@ for file in std/*.hkl; do
     fi
 done
 
+# What `hklc expand` prints of the cases in tests/expand: the program as its
+# annotations build it.
+for expect in tests/expand/*.expect; do
+    name=$(basename "$expect" .expect)
+    case_file="tests/cases/$name.hkl"
+    if [ ! -f "$case_file" ]; then case_file="tests/cases/$name/main.hkl"; fi
+    if ! "$hklc" expand "$case_file" 2> /dev/null | tr -d '\r' | cmp -s - "$expect"; then
+        echo "FAILED hklc expand $case_file does not print what $expect says"
+        bad=$((bad + 1))
+    fi
+done
+
 # Libraries built by the compiler, used from C and from hkl (tests/libraries.sh).
 libraries=0
 sh tests/libraries.sh "$hklc" || libraries=1

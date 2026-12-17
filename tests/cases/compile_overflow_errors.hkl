@@ -1,0 +1,11 @@
+// A whole number that leaves the range of its type stops code the compiler runs.
+compile uint8 grow() {
+    mut uint8 x = 200;
+    x += 100;
+    return x;
+}
+
+const uint8 big = grow();
+
+void main() {
+}

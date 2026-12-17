@@ -1,0 +1,22 @@
+// Annotations imported from another module, read there by an `auto` method. This
+// file has an annotation `tag` of its own: it is not the `tag` of `marks`.
+
+import marks;
+import std::io;
+import std::string;
+
+annotation tag on field;
+
+@json(name = "user")
+type User {
+    @json(name = "user-name") @marks::tag String name;
+    @json(skip = true) String password;
+    @tag int age;
+}
+
+extend User with Keys auto;
+
+void main() {
+    User user = new User(new String("ann"), new String("secret"), 30);
+    println(ref (ref user).keys());
+}

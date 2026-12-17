@@ -1,0 +1,116 @@
+// What a `compile` function gives may be a number, a `bool`, a `char`, a `str`, an
+// array, a tuple, a `type` or an `enum`, also of one another.
+import std::io;
+import std::string;
+import std::list;
+
+type Point {
+    int x;
+    int y;
+}
+
+type Box {
+    Point low;
+    Point high;
+    str label;
+}
+
+enum Shape {
+    float32 Circle,
+    (int, int) Rect,
+    Empty,
+}
+
+enum Level: uint8 {
+    Low = 1,
+    High = 9,
+}
+
+type Pair<T> {
+    T first;
+    T second;
+}
+
+compile Point corner(copy int size) {
+    return new Point(copy size, size * 2);
+}
+
+compile Box frame() {
+    return Box { low = corner(1); high = corner(-3); label = "frame"; };
+}
+
+compile Shape shape_of(copy int kind) {
+    return switch by kind {
+        0 => Shape::Circle(1.5),
+        1 => Shape::Rect(2, 3),
+        default => Shape::Empty,
+    };
+}
+
+compile Level level_of(copy int n) {
+    if n > 5 {
+        return Level::High;
+    }
+    return Level::Low;
+}
+
+compile int[5] squares() {
+    mut int[5] out = [0; 5];
+    for (int i in 0..5) {
+        out[i] = i * i;
+    }
+    return out;
+}
+
+compile Point[2] points() {
+    return [corner(2), corner(3)];
+}
+
+compile (int, bool, char) triple() {
+    return (-12, true, 'q');
+}
+
+compile float scaled(copy float value) {
+    return value * 2.5;
+}
+
+compile int? half(copy int n) {
+    if n % 2 == 1 {
+        return none;
+    }
+    return n / 2;
+}
+
+const Point near = corner(4);
+const Box box = frame();
+const Shape rect = shape_of(1);
+const Shape empty = shape_of(7);
+const Level high = level_of(8);
+const int[5] table = squares();
+const Point[2] both = points();
+const (int, bool, char) three = triple();
+const float scale = scaled(-1.25);
+const float32 small = 0.1;
+const int? even = half(10);
+const int? odd = half(7);
+const Pair<int> pair = new Pair<int>(5, 6);
+// Written out, an array, a tuple or a value of a `type` is a constant too.
+const uint8[4] bytes = [1, 2, 254, 255];
+const (str, int) named = ("seven", 7);
+const int64 smallest = -9223372036854775807 - 1;
+
+void main() {
+    println(ref format "{near.x} {near.y}");
+    println(ref format "{box.low.x} {box.high.y} {box.label}");
+    switch by rect {
+        Shape::Rect (w, h) => { println(ref format "rect {w} {h}"); }
+        default => { println("not a rect"); }
+    }
+    switch by empty {
+        Shape::Empty => { println("empty"); }
+        default => { println("not empty"); }
+    }
+    println(ref format "{high as int} {table[4]} {both[1].y} {three.0} {three.1} {three.2}");
+    println(ref format "{scale} {even} {odd} {pair.first + pair.second}");
+    println(ref format "{bytes[3]} {named.0} {named.1} {smallest}");
+}

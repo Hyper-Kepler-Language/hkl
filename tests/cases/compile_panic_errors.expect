@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_panic_errors.hkl:5:9: error: working out the constant `wrong` at compile time, `checked` stopped: n is too large
+   |
+ 5 |         panic("n is too large");
+   |         ^^^^^^^^^^^^^^^^^^^^^^^
+

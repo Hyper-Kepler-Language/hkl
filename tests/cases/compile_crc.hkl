@@ -1,0 +1,41 @@
+// A table that the compiler works out while it compiles: the CRC-32 of zlib. The
+// program only reads it.
+import std::io;
+import std::string;
+
+compile uint32[256] crc_table() {
+    mut uint32[256] table = [0; 256];
+    for (int i in 0..256) {
+        mut uint32 c = i as uint32;
+        for (int k in 0..8) {
+            if (c & 1) == 1 {
+                c = 0xEDB88320 ^ (c >> 1);
+            } else {
+                c = c >> 1;
+            }
+        }
+        table[i] = copy c;
+    }
+    return table;
+}
+
+const uint32[256] crc = crc_table();
+
+uint32 checksum(ref str text) {
+    mut uint32 c = 0xFFFFFFFF;
+    for (int i in 0..(ref text).len()) {
+        c = crc[((c ^ ((ref text).byte(copy i) as uint32)) & 0xFF) as int] ^ (c >> 8);
+    }
+    return c ^ 0xFFFFFFFF;
+}
+
+void main() {
+    // Known values of the table.
+    println(ref format "{crc[0]:x} {crc[1]:x} {crc[2]:x} {crc[128]:x} {crc[255]:x}");
+    // The check value of CRC-32: the checksum of "123456789".
+    println(ref format "{checksum("123456789"):x}");
+    println(ref format "{checksum("The quick brown fox jumps over the lazy dog"):x}");
+    // The function is an ordinary one too.
+    uint32[256] again = crc_table();
+    println(ref format "{again[1] == crc[1]} {again[200] == crc[200]}");
+}

@@ -1,0 +1,24 @@
+// What stops `annotate` while it runs is an error at the annotation.
+
+import std::meta;
+
+annotation stops(int at = 0) on variable {
+    compile void annotate(ref Meta m) {
+        int[2] numbers = [1, 2];
+        int picked = copy numbers[m.values.at];
+    }
+}
+
+annotation spins on variable {
+    compile void annotate(ref Meta m) {
+        mut int n = 0;
+        while true {
+            n += 1;
+        }
+    }
+}
+
+void main() {
+    @stops(at = 5) int a = 1;
+    @spins int b = 2;
+}

@@ -1,0 +1,58 @@
+check: 1
+--- messages
+tests/cases/annotations_syntax.hkl:6:26: error: expected `on` and where the annotation may be written, as in `on type, field`, found `;`
+   |
+ 6 | annotation nowhere(int a);
+   |                          ^
+
+tests/cases/annotations_syntax.hkl:7:19: error: an annotation is written on a `variable`, a `field`, a `type` or a `function`: `on` lists some of these, with commas between them
+   |
+ 7 | annotation odd on types;
+   |                   ^^^^^
+
+tests/cases/annotations_syntax.hkl:8:30: error: `field` is listed twice after `on`
+   |
+ 8 | annotation doubled on field, field;
+   |                              ^^^^^
+
+tests/cases/annotations_syntax.hkl:9:18: error: a parameter of an annotation is a value written where the annotation is used: it is not passed, so it has no mode
+   |
+ 9 | annotation moded(ref int a) on field;
+   |                  ^^^
+
+tests/cases/annotations_syntax.hkl:11:5: error: `helper` is in the body of an annotation, where every function is `compile`: the compiler runs it, as in `compile void annotate(ref Meta m) { ... }`
+    |
+ 11 |     void helper() { }
+    |     ^^^^^^^^^^^^^^^^^
+
+tests/cases/annotations_syntax.hkl:15:36: error: in this `code { ... }`: expected an expression, found `;`
+    |
+ 15 |         Code made = code { int x = ; };
+    |                                    ^
+
+tests/cases/annotations_syntax.hkl:20:1: error: an annotation is written on a variable, a field, a type or a function, not on an `import`
+    |
+ 20 | import std::list;
+    | ^^^^^^
+
+tests/cases/annotations_syntax.hkl:23:1: error: an annotation is written on a variable, a field, a type or a function, not on an `extend` block: it is written on the methods in it
+    |
+ 23 | extend String {
+    | ^^^^^^
+
+tests/cases/annotations_syntax.hkl:29:5: error: an annotation is written on a function with a body: on a method in an `extend` block, not in an interface
+    |
+ 29 |     @plain
+    |     ^
+
+tests/cases/annotations_syntax.hkl:33:2: error: expected the name of an annotation after `@`, found `Plain`: names of values and functions must start with a lowercase letter
+    |
+ 33 | @Plain
+    |  ^^^^^
+
+tests/cases/annotations_syntax.hkl:37:5: error: an annotation in a function is written on the declaration of a variable
+    |
+ 37 |     @plain
+    |     ^^^^^^
+
+11 errors

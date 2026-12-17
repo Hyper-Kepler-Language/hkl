@@ -1,0 +1,126 @@
+// `when` chooses, while the file is read, what is there for the target: declarations
+// at the top of a file and in a namespace, fields in a type, functions of C in an
+// `extern` block, and a type. Whatever machine runs this, what it prints is the same:
+// each choice is compared with what `on_windows()` and `on_macos()` say.
+import std::io;
+import std::string;
+
+// Declarations for some systems; a branch not taken may name what this target has not.
+when windows {
+    const str system = "windows";
+    type Handle = ptr<uint8>;
+} else when linux {
+    const str system = "linux";
+    type Handle = int32;
+} else {
+    const str system = "macos";
+    type Handle = int32;
+}
+
+// Names that exist on no target: never looked up, since the branch is never taken.
+when windows and linux {
+    NoSuchType nothing_here(copy NoSuchType value) {
+        return no_such_function(copy value);
+    }
+}
+
+// A type that differs per system.
+type Key = when windows { int32 } else { uint32 };
+
+// `and`, `or`, `not` and parentheses.
+when (windows or macos) and not linux {
+    const bool windows_or_macos = true;
+} else {
+    const bool windows_or_macos = false;
+}
+when not (x64 or arm64) {
+    const int processors = 0;
+} else when x64 {
+    const int processors = 1;
+} else {
+    const int processors = 2;
+}
+
+// A field only some systems have.
+type Window {
+    int32 width;
+    when windows {
+        ptr<uint8> hwnd;
+    } else {
+        int32 display;
+        when macos {
+            int32 layer;
+        }
+    }
+    int32 height;
+}
+
+// A field whose type is chosen with `when`.
+type Pair {
+    when windows { int32 } else { uint32 } first;
+    int32 second;
+}
+
+// Functions of C for one system, in an `extern` block.
+extern "C" {
+    when windows {
+        uint32 current_process_id() as "GetCurrentProcessId";
+    } else {
+        int32 getpid();
+    }
+}
+
+// In a namespace too.
+namespace platform {
+    when windows {
+        const str separator = "\\";
+    } else {
+        const str separator = "/";
+    }
+}
+
+// A function whose result, and a variable whose type, is chosen with `when`.
+when windows { int64 } else { int64 } doubled(copy int64 value) {
+    return value * 2;
+}
+when windows { int } else { int } counter = 3;
+
+int main() {
+    bool system_right = if on_windows() { system == "windows"; } else if on_macos() { system == "macos"; } else { system == "linux"; };
+    println(ref format "system chosen right: {system_right}");
+    println(ref format "or, and, not: {windows_or_macos == (on_windows() || on_macos())}");
+    println(ref format "a processor: {processors > 0}");
+    int key_size = size_of::<Key>();
+    println(ref format "Key has 4 bytes: {key_size == 4}");
+    int handle_size = size_of::<Handle>();
+    int handle_wanted = if on_windows() { 8; } else { 4; };
+    println(ref format "Handle chosen right: {handle_size == handle_wanted}");
+    int window_size = size_of::<Window>();
+    mut int window_wanted = 12;
+    if on_windows() {
+        window_wanted = 24;
+    } else if on_macos() {
+        window_wanted = 16;
+    }
+    println(ref format "Window has its fields: {window_size == window_wanted}");
+    Pair pair = new Pair(1, 2);
+    println(ref format "Pair: {size_of::<Pair>()} bytes, {pair.first + 1}");
+    when windows { uint32 } else { int32 } own = when_process();
+    int id = own as int;
+    println(ref format "a process id: {id > 0}");
+    str separator = platform::separator;
+    bool backslash = separator == "\\";
+    println(ref format "separator chosen right: {backslash == on_windows()}");
+    println(ref format "doubled: {doubled(21)}, counter: {counter}");
+    return 0;
+}
+
+when windows {
+    uint32 when_process() {
+        return unsafe { current_process_id(); };
+    }
+} else {
+    int32 when_process() {
+        return unsafe { getpid(); };
+    }
+}

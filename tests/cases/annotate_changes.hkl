@@ -1,0 +1,180 @@
+// Annotations that change the program: statements after changes of a variable, code
+// at the start and the end of a function, a body wrapped, a field hidden, a statement
+// skipped, a method and a declaration added. `hklc expand` prints the result.
+
+import std::io;
+import std::list;
+import std::meta;
+import std::string;
+
+// Leaves out every line that changes the variable after its declaration.
+annotation frozen on variable {
+    compile void annotate(ref Meta m) {
+        for (int i in 0..(ref m.variable.changes).len()) {
+            ref Use use = ref m.variable.changes[i];
+            if use.kind != UseKind::Set {
+                (ref use).skip();
+            }
+        }
+    }
+}
+
+// Runs the body between two calls.
+annotation locked on function {
+    compile void annotate(ref Meta m) {
+        (ref m.function).wrap(code {
+            lock();
+            $(m.function.body)
+            unlock();
+        });
+    }
+}
+
+// Leaves the fields that carry `@secret` out of the type.
+annotation secret on field;
+
+annotation public_only on type {
+    compile void annotate(ref Meta m) {
+        for (int i in 0..(ref m.type.fields).len()) {
+            if (ref m.type.fields[i]).carries("secret") {
+                (ref m.type).hide(ref m.type.fields[i]);
+            }
+        }
+    }
+}
+
+// A method that lists the fields.
+annotation described on type {
+    compile void annotate(ref Meta m) {
+        mut String names = new String("");
+        for (int i in 0..(ref m.type.fields).len()) {
+            if i > 0 {
+                (borrow names).push_str(", ");
+            }
+            (borrow names).push_str(ref m.type.fields[i].name);
+        }
+        (ref m.type).add_method(code {
+            String describe(ref self) {
+                return format "{$(m.type.name)} has {$(names)}";
+            }
+        });
+    }
+}
+
+// A function that says how often the function it is on is called.
+annotation counted on function {
+    compile void annotate(ref Meta m) {
+        Name counter = new Name(format "{m.function.name}_calls");
+        (ref m).add_declaration(code { mut int $(counter) = 0; });
+        (ref m.function).on_entry(code { $(counter) += 1; });
+    }
+}
+
+mut int depth = 0;
+
+void lock() {
+    depth += 1;
+    println("lock");
+}
+
+void unlock() {
+    depth -= 1;
+    println("unlock");
+}
+
+@locked
+void work(copy int n) {
+    println(ref format "work {n} at depth {depth}");
+}
+
+@public_only
+@described
+type Account {
+    String owner;
+    @secret String password;
+    int balance;
+}
+
+@counted
+int twice(copy int n) {
+    return n * 2;
+}
+
+void main() {
+    @frozen mut int x = 1;
+    x = 5;
+    x += 2;
+    println(ref format "x {x}");
+    work(3);
+    Account account = Account { owner = new String("ann"); balance = 10; };
+    println(ref (ref account).describe());
+    int a = twice(1) + twice(2);
+    println(ref format "{a} {twice_calls}");
+    watched();
+    timings();
+}
+
+// Shows the variable after every change.
+public annotation watch on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            (ref use).after(code { show(ref $(m.variable)); });
+        }
+    }
+}
+
+void show(ref int value) {
+    println(ref format "now {value}");
+}
+
+// Says how long a function took, however it ends.
+public annotation timed on function {
+    compile void annotate(ref Meta m) {
+        (ref m.function).on_entry(code { int started = clock(); });
+        (ref m.function).on_exit(code { println(ref format "{$(m.function.name)}: {clock() - started}"); });
+    }
+}
+
+mut int ticks = 0;
+
+int clock() {
+    ticks += 10;
+    return ticks;
+}
+
+@timed
+int load_level(ref str path, copy int size) {
+    if size > 3 {
+        return size * 2;
+    }
+    println(ref path);
+    return size;
+}
+
+@timed
+int! checked(copy int n) {
+    if n < 0 {
+        return Error::InvalidArgument;
+    }
+    return n;
+}
+
+@timed
+int! uses_checked(copy int n) {
+    int value = checked(copy n)?;
+    return value + 1;
+}
+
+void watched() {
+    @watch mut int x = 2;
+    x = 3;
+    x += 4;
+}
+
+void timings() {
+    println(ref format "{load_level("a", 5)} {load_level("b", 1)}");
+    switch by uses_checked(-1) {
+        ok value => { println(ref format "ok {value}"); }
+        error why => { println("failed"); }
+    }
+}

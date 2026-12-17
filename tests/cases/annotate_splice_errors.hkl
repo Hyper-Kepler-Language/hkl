@@ -1,0 +1,26 @@
+// `$(...)` puts a name, a value or code into code; anything else stops `annotate`.
+
+import std::list;
+import std::meta;
+import std::string;
+
+// A list is no name, no value and no code.
+annotation listed on function {
+    compile void annotate(ref Meta m) {
+        List<int> numbers = new List<int>();
+        Code made = code { int c = $(numbers); };
+    }
+}
+
+// A name that is none.
+annotation badly_named on function {
+    compile void annotate(ref Meta m) {
+        Code made = code { int $(new Name(new String("two words"))) = 1; };
+    }
+}
+
+@listed
+@badly_named
+void two() {}
+
+void main() {}

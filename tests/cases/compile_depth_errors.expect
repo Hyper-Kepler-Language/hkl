@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_depth_errors.hkl:3:12: error: working out the constant `bottom` at compile time, `down` went more than 10000 calls deep
+   |
+ 3 |     return down(n + 1);
+   |            ^^^^^^^^^^^
+

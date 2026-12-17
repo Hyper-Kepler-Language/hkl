@@ -1,0 +1,57 @@
+// What is wrong with the uses of annotations, as name resolution finds it.
+
+import std::string;
+
+annotation json(str name = "", bool skip = false) on type, field;
+annotation range(int low, int high) on field;
+annotation twice(int a, int a) on field;
+annotation tag on function;
+
+type Shape { int sides; }
+
+@json(name = "s", name = "t")
+type Bad {
+    @nothing int a;
+    @work int b;
+    @tag int c;
+    @json @json int d;
+    @range(1, 2, 3) int e;
+    @range(high = 3) int f;
+    @range(low = 1, 2) int g;
+    @json(size = 3) int h;
+    @range(1, 2) @json("x", true) int i;
+}
+
+@json
+void work() {
+    @range(1, 2) int x = 1;
+}
+
+int sorts = json;
+
+interface Reader {
+    str read(ref self);
+
+    auto str read(ref self) {
+        for field in self {
+            str early = field.json.name;
+            if field has json {
+                str fine = field.json.name;
+                str wrong = field.json.size;
+            }
+            if field has json || true {
+                str unguarded = field.json.name;
+            }
+            if field has nothing {}
+            bool asked = field has work;
+        }
+        str whole = type.json.name;
+        bool there = type has json;
+        return type_name;
+    }
+}
+
+void outside() {
+    bool has_it = sorts has json;
+    str named = type;
+}

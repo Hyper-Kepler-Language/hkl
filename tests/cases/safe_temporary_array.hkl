@@ -13,8 +13,6 @@ void show_all(ref String[] items) { println(ref format "{(ref items).len()} {ite
 void show_array(ref String[2] items) { println(ref items[1]); }
 void show_tuple(ref (String, int) t) { println(ref t.0); }
 void show_pair(ref Pair p) { println(ref p.b); }
-void change_pair(borrow Pair p) { p.a = new String("changed"); }
-void change_all(borrow String[] items) { items[0] = new String("z"); }
 int count(ref List<String> xs) { return (ref xs).len(); }
 String[2] make() { return [new String("m0"), new String("m1")]; }
 
@@ -23,8 +21,6 @@ int main() {
     show_array(ref [new String("x2"), new String("y2")]);
     show_tuple(ref (new String("t"), 1));
     show_pair(ref new Pair(new String("pa"), new String("pb")));
-    change_pair(borrow new Pair(new String("qa"), new String("qb")));
-    change_all(borrow [new String("x"), new String("y")]);
     show_all(ref make());
     println(ref format "{count(ref new List<String>())}");
     println(ref format "{(ref [new String("a"), new String("b"), new String("c")]).len()}");

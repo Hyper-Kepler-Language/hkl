@@ -1,0 +1,13 @@
+import std::io;
+import marks;
+
+@marks::named(prefix = "the function ")
+void go() {}
+
+@named
+type Ab { int a; }
+
+void main() {
+    go();
+    println("done");
+}

@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/annotate_added_errors.hkl:31:1: error: in the methods `@broken` adds to `Box`: expected `int`, found `str`
+    |
+ 31 | @broken
+    | ^^^^^^^
+
+tests/cases/annotate_added_errors.hkl:35:12: error: in what `@watch` adds after line 35: expected `ref int`, found `ref String`
+    |
+ 35 |     @watch mut String name = new String("a");
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/annotate_added_errors.hkl:36:5: error: in what `@watch` adds after line 36: expected `ref int`, found `ref String`
+    |
+ 36 |     name = new String("b");
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+
+3 errors

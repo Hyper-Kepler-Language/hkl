@@ -1,0 +1,108 @@
+check: 1
+--- messages
+tests/cases/annotations_errors.hkl:7:25: error: `@twice` already has a parameter named `a`
+   |
+ 7 | annotation twice(int a, int a) on field;
+   |                         ^^^^^
+
+tests/cases/annotations_errors.hkl:12:19: error: `name` of `@json` is given a value twice
+    |
+ 12 | @json(name = "s", name = "t")
+    |                   ^^^^^^^^^^
+
+tests/cases/annotations_errors.hkl:14:5: error: there is no annotation named `nothing`
+    |
+ 14 |     @nothing int a;
+    |     ^^^^^^^^
+
+tests/cases/annotations_errors.hkl:15:5: error: `work` is not an annotation
+    |
+ 15 |     @work int b;
+    |     ^^^^^
+
+tests/cases/annotations_errors.hkl:16:5: error: `@tag` is not written on a field: it is declared `on function`
+    |
+ 16 |     @tag int c;
+    |     ^^^^
+
+tests/cases/annotations_errors.hkl:17:11: error: `@json` is written twice here
+    |
+ 17 |     @json @json int d;
+    |           ^^^^^
+
+tests/cases/annotations_errors.hkl:18:18: error: `@range` takes 2 values, but 3 are given
+    |
+ 18 |     @range(1, 2, 3) int e;
+    |                  ^
+
+tests/cases/annotations_errors.hkl:19:5: error: `@range` needs a value for `low`, which has no default: `@range(low = ...)`
+    |
+ 19 |     @range(high = 3) int f;
+    |     ^^^^^^^^^^^^^^^^
+
+tests/cases/annotations_errors.hkl:20:21: error: the values of `@range` without a name come first, then the named ones
+    |
+ 20 |     @range(low = 1, 2) int g;
+    |                     ^
+
+tests/cases/annotations_errors.hkl:21:11: error: `@json` has no parameter named `size`
+    |
+ 21 |     @json(size = 3) int h;
+    |           ^^^^^^^^
+
+tests/cases/annotations_errors.hkl:25:1: error: `@json` is not written on a function: it is declared `on type, field`
+    |
+ 25 | @json
+    | ^^^^^
+
+tests/cases/annotations_errors.hkl:27:5: error: `@range` is not written on a variable: it is declared `on field`
+    |
+ 27 |     @range(1, 2) int x = 1;
+    |     ^^^^^^^^^^^^
+
+tests/cases/annotations_errors.hkl:30:13: error: `json` is an annotation, which is no value: it is written `@json` before a declaration
+    |
+ 30 | int sorts = json;
+    |             ^^^^
+
+tests/cases/annotations_errors.hkl:37:25: error: `field.json` is read only where `field` is known to carry `@json`: inside `if field has json { ... }`
+    |
+ 37 |             str early = field.json.name;
+    |                         ^^^^^^^^^^^^^^^
+
+tests/cases/annotations_errors.hkl:40:29: error: `@json` has no parameter named `size`
+    |
+ 40 |                 str wrong = field.json.size;
+    |                             ^^^^^^^^^^^^^^^
+
+tests/cases/annotations_errors.hkl:43:33: error: `field.json` is read only where `field` is known to carry `@json`: inside `if field has json { ... }`
+    |
+ 43 |                 str unguarded = field.json.name;
+    |                                 ^^^^^^^^^^^^^^^
+
+tests/cases/annotations_errors.hkl:45:16: error: there is no annotation named `nothing`
+    |
+ 45 |             if field has nothing {}
+    |                ^^^^^^^^^^^^^^^^^
+
+tests/cases/annotations_errors.hkl:46:26: error: `work` is not an annotation
+    |
+ 46 |             bool asked = field has work;
+    |                          ^^^^^^^^^^^^^^
+
+tests/cases/annotations_errors.hkl:48:21: error: `type.json` is read only where `type` is known to carry `@json`: inside `if type has json { ... }`
+    |
+ 48 |         str whole = type.json.name;
+    |                     ^^^^^^^^^^^^^^
+
+tests/cases/annotations_errors.hkl:55:19: error: `has` asks whether the field of a `for field in self` loop, or `type`, carries an annotation: `field has json`; it belongs in an `auto` method of an interface
+    |
+ 55 |     bool has_it = sorts has json;
+    |                   ^^^^^^^^^^^^^^
+
+tests/cases/annotations_errors.hkl:56:17: error: `type` in an `auto` method is read for its annotations: `type has json`, `type.json.name`
+    |
+ 56 |     str named = type;
+    |                 ^^^^
+
+21 errors

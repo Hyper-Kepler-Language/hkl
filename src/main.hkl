@@ -1,5 +1,7 @@
 // The hkl compiler, written in hkl. So far it has the lexer and the parser:
 //
+//   hklc check [--all-targets] <file.hkl>   check a program, for every target with --all-targets
+//   hklc expand <file.hkl>    print the program as it is built once its annotations have changed it
 //   hklc tokens <file.hkl>    print the tokens of a file
 //   hklc tree <file.hkl>      print the syntax tree of a file
 //   hklc linked <file.hkl>    print the tree of a program with all its modules
@@ -136,6 +138,7 @@ int! main(copy str[] args) {
     mut bool no_cache = false;
     mut bool verbose = false;
     mut bool header = false;
+    mut bool all_targets = false;
     // The text after `--target`, and whether one is still to come.
     mut bool wants_target = false;
     // The same for `--sanitize`.
@@ -161,6 +164,8 @@ int! main(copy str[] args) {
             }
         } else if args[i] == "--target" {
             wants_target = true;
+        } else if args[i] == "--all-targets" {
+            all_targets = true;
         } else if args[i] == "--sanitize" {
             wants_sanitizer = true;
         } else if args[i] == "--debug" {
@@ -201,9 +206,23 @@ int! main(copy str[] args) {
         some named => { shared_libc = false; }
         none => {}
     }
+    if all_targets && !((ref words).len() == 2 && (ref words[0]).equals("check")) {
+        eprintln("`--all-targets` is for `check`: `hklc check --all-targets <file.hkl>` checks the program for every target hkl knows");
+        return 2;
+    }
+    if all_targets && has_target() {
+        eprintln("`--all-targets` checks for every target already: leave out `--target`");
+        return 2;
+    }
     BuildSetup setup = new BuildSetup(copy kind, copy shared_libc, copy keep, copy no_cache, copy verbose, copy header, copy sanitizer);
+    if all_targets {
+        return check_all_command(ref words[1], ref setup);
+    }
     if (ref words).len() == 2 && (ref words[0]).equals("check") {
         return check_command(ref words[1], ref setup);
+    }
+    if (ref words).len() == 2 && (ref words[0]).equals("expand") {
+        return expand_command(ref words[1]);
     }
     if (ref words).len() == 2 && (ref words[0]).equals("emit-llvm") {
         return emit_command(ref words[1], ref setup);
@@ -257,6 +276,8 @@ int! main(copy str[] args) {
     bool is_ir = command == "ir" || command == "ir-all" || command == "ir-typed" || command == "ir-release" || command == "ir-debug";
     if command != "tokens" && command != "tree" && command != "linked" && command != "resolved" && command != "expanded" && command != "typed" && command != "borrowed" && !is_ir {
         eprintln("usage: hklc check <file.hkl>");
+        eprintln("       hklc check --all-targets <file.hkl>   (once for each of windows, linux and macos on x64 and arm64)");
+        eprintln("       hklc expand <file.hkl>   (the program as it is built once its annotations have changed it)");
         eprintln("       hklc emit-llvm <file.hkl>");
         eprintln("       hklc build <file.hkl> [-o <exe>]   (also --release, --debug, --shared-libc, --keep-llvm, --no-cache, --verbose)");
         eprintln("       hklc build <file.hkl> [-o <library>] [--header]   (a package with library = \"static\" or \"dynamic\" in hkl.toml)");
