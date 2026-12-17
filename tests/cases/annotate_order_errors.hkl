@@ -1,0 +1,43 @@
+// Messages of a later annotation about code that an earlier one added: they name both,
+// and the line that was written. An annotation in added code is not applied.
+
+import std::io;
+import std::list;
+import std::meta;
+import std::string;
+
+annotation adds on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            (ref use).after(code { $(m.variable) += 1; });
+        }
+    }
+}
+
+annotation checks on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            (ref use).warning(ref format "changed at {use.line}:{use.column}");
+            (ref use).after(code { nothing_there(); });
+        }
+    }
+}
+
+annotation empty on function {
+    compile void annotate(ref Meta m) {}
+}
+
+annotation spreads on function {
+    compile void annotate(ref Meta m) {
+        (ref m).add_declaration(code { @empty void extra() {} });
+    }
+}
+
+@spreads
+void work() {}
+
+void main() {
+    @checks @adds mut int x = 1;
+    x = 5;
+    println(ref format "{x}");
+}

@@ -113,6 +113,22 @@ try {
         }
     }
 
+    # The text that `hklc expand` prints is a program that does the same. In this case the
+    # annotations, which are still in the text, change nothing more.
+    $stopping = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $written = (& $hklc run tests\cases\annotate_one_line.hkl 2>&1 | Out-String)
+    $text = (& $hklc expand tests\cases\annotate_one_line.hkl 2> $null | Out-String)
+    [System.IO.File]::WriteAllText((Join-Path $root 'build\expanded.hkl'), $text)
+    $expanded = (& $hklc run build\expanded.hkl 2>&1 | Out-String)
+    $ran = $LASTEXITCODE -eq 0
+    $ErrorActionPreference = $stopping
+    if (-not $ran -or $expanded -ne $written) {
+        Write-Host "FAILED what hklc expand prints of tests/cases/annotate_one_line.hkl does not do the same:"
+        Write-Host $expanded
+        $bad += 1
+    }
+
     # Libraries built by the compiler, used from C and from hkl (tests\libraries.ps1).
     & (Join-Path $root 'tests\libraries.ps1') -Hklc $hklc
     $libraries = $LASTEXITCODE -ne 0

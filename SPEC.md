@@ -2107,8 +2107,8 @@ void foo() {
 - What a piece of code names is found where it is put, as if it were written there:
   `show` in the code of `@watch` is the `show` that the file of `foo` sees. A name
   that a file of another module has is reached as that file reaches it.
-- What `annotate` asks for is done once every `annotate` has run, to the program as it
-  is written; then the program is checked:
+- What an `annotate` asks for is done to the program before the next one runs; once
+  every one has run, the program is checked:
   - `(ref use).after(code)` and `(ref use).before(code)`: statements after or before
     the statement that holds the use. `(ref use).skip()` leaves that statement out.
   - `(ref m.function).on_entry(code)`: statements that run first. They are in a block
@@ -2116,9 +2116,9 @@ void foo() {
     does.
   - `(ref m.function).on_exit(code)`: statements that run whenever the function ends,
     at a `return`, at the end of its body and at a `?` that leaves it. The body moves
-    into a function of its own, `name__body`, which the function calls with its
-    parameters, each passed with its mode, between what `on_entry` and `on_exit` add,
-    and whose result it hands back. A function that hands back a reference, a routine,
+    into a function of its own, `name__body` (`name__body2` if there is one already),
+    which the function calls with its parameters, each passed with its mode, between
+    what `on_entry` and `on_exit` add, and whose result it hands back. A function that hands back a reference, a routine,
     a function of C and an `unsafe` one are not given an `on_exit`: "`@late`: `on_exit`
     is not put on `first`: it hands back a reference, which what `on_exit` adds would
     run after".
@@ -2131,10 +2131,42 @@ void foo() {
     own, with the type's generic parameters.
   - `(ref m.type).hide(ref field)`: the field is left out of the type. A field of
     another type is an error.
-  Requests are done in the order the annotations are written, and in the order each
-  asked: two statements after one line stand in that order.
-- Each `annotate` sees the program as it is written: not what another annotation adds,
-  and not a field another one hides.
+  What one `annotate` asks for is done in the order it asked: two statements after one
+  line stand in that order.
+- Annotations are applied one after another, each to the program as the ones before it
+  left it:
+  - Several on one place are applied nearest first: the one closest to the declaration,
+    then each one above it. So in
+
+    ```
+    @timed
+    @retry(times = 3)
+    void load() { ... }
+    ```
+
+    `@retry` wraps the body, and `@timed` then puts its `on_entry` and `on_exit` around
+    all attempts. Written the other way round, every attempt is timed.
+  - Between places, the one written first comes first: the declarations of a file from
+    top to bottom, those of a type before those of its fields, those of a function
+    before those of the variables in it. The files come in the order the program is
+    loaded, the main file first.
+- So `m` shows what the annotations before did: `m.type.fields` has no field that one
+  of them hid, `m.type.methods` has the methods they added, `m.variable.changes` and
+  `m.variable.reads` have the uses in code they added and none in a line they skipped,
+  and `m.function` is the function as it stands: its `body` is what `wrap` and
+  `on_entry` made of it, and after an `on_exit` it is the call of `load__body`, with
+  one `return` (none if it gives nothing back). `load__body` itself is not among the
+  methods of a type. The `line` and `column` of a use in added code are those of the
+  place it was added at, and a message about it says so: "in what `@adds` adds after
+  line 12: `@checks`: ...".
+- What a later annotation puts before and after a line goes around what earlier ones put
+  there.
+- An annotation on something that one before it left out, as a field that is hidden or
+  the declaration of a variable that is skipped, is not applied. An annotation in
+  added code is only data: where it has an `annotate`, a warning says that it does not
+  run.
+- The functions that run, `annotate` and the `compile` functions it calls, are those the
+  program has as it is written, whatever annotations do to them.
 - Code that written code uses before an annotation adds it (a method that
   `add_method` adds, a variable that `add_declaration` adds) is there when the
   program is checked: the copy that `annotate` runs in leaves out the bodies of
@@ -2153,6 +2185,8 @@ void foo() {
   declared on line 16, which `@dropped` skips").
 - `hklc expand file.hkl` prints the files of the program that are not of the standard
   library as they are built: with what annotations add, without what they leave out.
+  Of a line that holds more than what is left out, the rest stays. The annotations
+  themselves stay in the text too.
   The language server shows the same as notes in the text: the code added after or
   before a line, at the start and end of a function, the methods and declarations
   added, and what is skipped or hidden. A skipped line is struck through there and a

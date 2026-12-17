@@ -80,6 +80,16 @@ for expect in tests/expand/*.expect; do
     fi
 done
 
+# The text that `hklc expand` prints is a program that does the same. In this case the
+# annotations, which are still in the text, change nothing more.
+"$hklc" run tests/cases/annotate_one_line.hkl > build/written.txt 2>&1
+"$hklc" expand tests/cases/annotate_one_line.hkl > build/expanded.hkl 2> /dev/null
+if ! "$hklc" run build/expanded.hkl > build/expanded.txt 2>&1 || ! cmp -s build/written.txt build/expanded.txt; then
+    echo "FAILED what hklc expand prints of tests/cases/annotate_one_line.hkl does not do the same:"
+    cat build/expanded.txt
+    bad=$((bad + 1))
+fi
+
 # Libraries built by the compiler, used from C and from hkl (tests/libraries.sh).
 libraries=0
 sh tests/libraries.sh "$hklc" || libraries=1

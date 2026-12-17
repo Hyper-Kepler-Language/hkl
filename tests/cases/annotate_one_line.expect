@@ -1,0 +1,19 @@
+check: 0
+tests/cases/annotate_one_line.hkl: ok, 8 declarations
+--- messages
+--- run: 0
+kept
+also kept
+and this
+x 1
+now 1
+now 2
+between
+now 2
+now 3
+now 3
+now 4
+last
+y 4
+1 2 1 2 3
+--- messages
