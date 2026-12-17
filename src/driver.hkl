@@ -402,18 +402,18 @@ private String temp_dir() {
     return new String("/tmp");
 }
 
-private str path_separator() {
-    if on_windows() {
-        return "\\";
-    }
-    return "/";
+// What an object file of the cache ends with on this machine.
+when windows {
+    private const str object_ending = ".obj";
+} else {
+    private const str object_ending = ".o";
 }
 
 // A path for a temporary file whose name ends in `name`. No other run of the
 // compiler has the same.
 String temp_path(ref str name) {
     String dir = temp_dir();
-    str between = path_separator();
+    str between = path_separator;
     String run = run_name();
     return format "{dir}{between}hklc-{run}-{name}";
 }
@@ -561,7 +561,7 @@ private String find_program(ref str word) {
                     if i == (ref text).len() || (ref text).byte(copy i) == between {
                         if i > start {
                             str dir = text[start..i];
-                            str slash = path_separator();
+                            str slash = path_separator;
                             (borrow places).push(format "{dir}{slash}{word}");
                         }
                         start = i + 1;
@@ -611,7 +611,7 @@ private String version_file(ref List<String> words) {
     int size = file_size(ref program);
     String started = command_line(ref words, "");
     String key = short_digest(ref format "{started}\n{program}\n{size}");
-    str between = path_separator();
+    str between = path_separator;
     return format "{dir}{between}clang-{key}.txt";
 }
 
@@ -849,17 +849,9 @@ private void make_dir(ref str dir) {
     }
 }
 
-// What an object file of the cache ends with on this machine.
-private str object_ending() {
-    if on_windows() {
-        return ".obj";
-    }
-    return ".o";
-}
-
 // The file that marks the cache as such; backup programs leave such a directory out.
 private String cache_tag(ref str dir) {
-    str between = path_separator();
+    str between = path_separator;
     return format "{dir}{between}CACHEDIR.TAG";
 }
 
@@ -883,7 +875,7 @@ private bool open_cache(ref str dir) {
 public int cache_command(copy bool clear) {
     String dir = cache_dir();
     List<String> names = files_in(ref dir);
-    str between = path_separator();
+    str between = path_separator;
     mut int count = 0;
     mut int bytes = 0;
     mut int checked = 0;
@@ -901,7 +893,7 @@ public int cache_command(copy bool clear) {
             }
             continue;
         }
-        if ends_with_text(ref name, object_ending()) {
+        if ends_with_text(ref name, object_ending) {
             count += 1;
             bytes += file_size(ref path);
         }
@@ -1267,7 +1259,7 @@ private bool thin_lto_links(ref List<String> words) {
     }
     PathParts parts = path_parts(ref program);
     ref String dir = ref parts.dir;
-    str between = path_separator();
+    str between = path_separator;
     String beside = find_program(ref format "{dir}{between}{tool}");
     return (ref beside).len() > 0;
 }
@@ -1285,7 +1277,7 @@ private void push_thin_linking(borrow List<String> words, ref List<String> compi
     if !cached {
         return;
     }
-    str between = path_separator();
+    str between = path_separator;
     String cache = cache_dir();
     String dir = format "{cache}{between}lto";
     if target_macos() {
@@ -1354,7 +1346,7 @@ private bool place_sanitizer_runtime(ref Clang clang, ref str output, copy Sanit
     }
     PathParts parts = path_parts(ref output);
     ref String dir = ref parts.dir;
-    str between = path_separator();
+    str between = path_separator;
     String beside = format "{dir}{between}{file}";
     // A runtime that is there already may be in use by a program that runs: it is the
     // same file, and left as it is.
@@ -1534,7 +1526,7 @@ private List<String> resource_compiler(ref Clang clang) {
     if (ref program).len() > 0 {
         PathParts parts = path_parts(ref program);
         ref String dir = ref parts.dir;
-        str between = path_separator();
+        str between = path_separator;
         String beside = find_program(ref format "{dir}{between}llvm-rc");
         if (ref beside).len() > 0 {
             (borrow words).push(move beside);
@@ -1569,7 +1561,7 @@ private String? icon_resource(ref Loaded loaded, ref Clang clang, copy bool cach
     String tool = command_line(ref compiler, "");
     String key = digest(ref format "{bytes}\n{tool}");
     String dir = cache_dir();
-    str between = path_separator();
+    str between = path_separator;
     mut String resource = temp_path("icon.res");
     mut String made = new String(ref resource);
     bool keep = cached && open_cache(ref dir);
@@ -1633,7 +1625,7 @@ private bool build_whole(ref Loaded loaded, ref str ir, ref str exe, ref BuildSe
     PathParts parts = path_parts(ref exe);
     ref String dir = ref parts.dir;
     ref String stem = ref parts.stem;
-    str between = path_separator();
+    str between = path_separator;
     mut String ir_path = temp_path(ref format "{stem}.ll");
     if setup.keep {
         ir_path = format "{dir}{between}{stem}.ll";
@@ -1717,7 +1709,7 @@ private String beside_clang(ref Clang clang, ref str tool) {
     }
     PathParts parts = path_parts(ref program);
     ref String dir = ref parts.dir;
-    str between = path_separator();
+    str between = path_separator;
     return find_program(ref format "{dir}{between}{tool}");
 }
 
@@ -1770,7 +1762,7 @@ private String full_path(ref str path) {
         return new String(ref path);
     }
     String here = started_in();
-    str between = path_separator();
+    str between = path_separator;
     return format "{here}{between}{path}";
 }
 
@@ -1790,7 +1782,7 @@ private bool build_library(ref Loaded loaded, ref str ir, ref str output, ref Bu
     PathParts parts = path_parts(ref output);
     ref String dir = ref parts.dir;
     ref String stem = ref parts.stem;
-    str between = path_separator();
+    str between = path_separator;
     bool is_dynamic = (ref loaded.library).equals("dynamic");
     // The files on the way are made in a directory of this build under names of
     // their own: the IR, and the objects of a static library. So the library holds
@@ -1865,7 +1857,7 @@ private bool build_library(ref Loaded loaded, ref str ir, ref str output, ref Bu
         // Started in that directory, the IR and the object are named without a path,
         // which the object keeps.
         String go = if on_windows() { format "cd /d \"{place_native}\""; } else { format "cd \"{place_native}\""; };
-        str ending = object_ending();
+        str ending = object_ending;
         String object_name = format "{stem}{ending}";
         String object = format "{place}{between}{object_name}";
         String ir_name = if setup.keep { full_path(ref ir_path); } else { format "{stem}.ll"; };
@@ -2028,7 +2020,7 @@ private bool build_units(ref Loaded loaded, ref List<GenUnit> units, ref str exe
     // Where the files of this build go: next to each other, named after this run.
     String run = run_name();
     String prefix = temp_path("");
-    str between = path_separator();
+    str between = path_separator;
     // What decides the object besides the text.
     mut List<String> options = new List<String>();
     (borrow options).push(new String("-c"));
@@ -2053,7 +2045,7 @@ private bool build_units(ref Loaded loaded, ref List<GenUnit> units, ref str exe
         ref GenUnit unit = ref units[i];
         String text_key = digest(ref unit.text);
         String key = digest(ref format "{text_key}\n{compiler}\n{flags}\n{version}");
-        str ending = object_ending();
+        str ending = object_ending;
         mut String object_path = format "{prefix}{i}{ending}";
         if cached {
             object_path = format "{dir}{between}{key}{ending}";
@@ -2298,7 +2290,7 @@ private int link_directly(ref Clang clang, ref List<String> extra, ref str list,
     ref String version = ref clang.version;
     // The objects come first, before the libraries.
     String key = short_digest(ref format "{asked}\n{version}\nobjects first");
-    str between = path_separator();
+    str between = path_separator;
     String remembered = format "{dir}{between}link-{key}.txt";
     mut List<String> words = new List<String>();
     bool known = file_exists(ref remembered);
@@ -2318,7 +2310,7 @@ private int link_directly(ref Clang clang, ref List<String> extra, ref str list,
         }
     } else {
         // clang wants the object to be there, though it does not read it.
-        str ending = object_ending();
+        str ending = object_ending;
         String input = temp_path(ref format "input{ending}");
         switch by write_file(ref input, "") {
             ok => {}
@@ -2516,7 +2508,7 @@ private bool build_with(ref str file, ref str exe, ref BuildSetup given, ref str
                 PathParts parts = path_parts(ref output);
                 ref String dir = ref parts.dir;
                 ref String stem = ref parts.stem;
-                str between = path_separator();
+                str between = path_separator;
                 String ir_path = format "{dir}{between}{stem}.ll";
                 switch by write_file(ref ir_path, ref made.text) {
                     ok => {}
@@ -2621,7 +2613,7 @@ public int units_command(ref str file, ref str dir, ref BuildSetup setup) {
     switch by compile_program(borrow loaded, ref file, "", copy setup.kind, copy clang.opaque, true, false, false, !cache_off(ref setup), copy setup.sanitizer) {
         some made => {
             make_dir(ref dir);
-            str between = path_separator();
+            str between = path_separator;
             for (int i in 0..(ref made.units).len()) {
                 ref String name = ref made.units[i].name;
                 String path = format "{dir}{between}{name}.ll";
@@ -2655,8 +2647,8 @@ public int run_command(ref str file, ref BuildSetup setup) {
         eprintln("`run` builds a program for this machine and starts it: leave out `--target`, or use `build`");
         return 2;
     }
-    str ending = if on_windows() { "program.exe"; } else { "program"; };
-    String exe = temp_path(ref ending);
+    String name = format "program{program_ending}";
+    String exe = temp_path(ref name);
     if !build(ref file, ref exe, ref setup, 1) {
         return 1;
     }
@@ -2796,7 +2788,7 @@ public int test_command(ref str path, ref BuildSetup setup) {
         eprintln(ref format "there are no tests below `{path}`: a file of tests has a name that ends in `_test.hkl`");
         return 2;
     }
-    str ending = if on_windows() { "tests.exe"; } else { "tests"; };
+    String program_name = format "tests{program_ending}";
     hand_over_sanitizer_settings(copy setup.sanitizer);
     mut int ran = 0;
     mut int failed = 0;
@@ -2811,7 +2803,7 @@ public int test_command(ref str path, ref BuildSetup setup) {
             continue;
         }
         bool counts_checks = (ref first.files).len() > 0 && text_has(ref first.files[0].text, "import std::test");
-        String exe = temp_path(ref ending);
+        String exe = temp_path(ref program_name);
         if !build_with(ref file, ref exe, ref setup, ref test_main(ref tests, copy counts_checks), 2) {
             println(ref format "FAILED  {file}: it does not build");
             failed += 1;
