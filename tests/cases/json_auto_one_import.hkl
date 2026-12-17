@@ -1,0 +1,23 @@
+// What `extend ... with Json auto;` writes uses only names of std::json, so a file
+// that imports nothing else can use it.
+
+import std::io;
+import std::json;
+
+type Point {
+    @json(name = "x-axis") int x;
+    int y;
+    bool? hidden;
+}
+
+extend Point with Json auto;
+
+void main() {
+    Point point = new Point(3, -4, none);
+    println(ref json_encode(ref point));
+    switch by json_decode::<Point>("{\"x-axis\":1,\"y\":2,\"hidden\":true}") {
+        ok back => { print_int(back.x + back.y); }
+        error => {}
+    }
+    println("");
+}

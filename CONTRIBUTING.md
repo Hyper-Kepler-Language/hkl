@@ -78,8 +78,11 @@ standard library inside itself otherwise.
   program as its annotations build it. The script compares it with `name.expect`;
   after a change, write it anew with `build/hklc expand tests/cases/name.hkl`.
 - The script then checks that the compiler accepts every example in `examples/`,
-  runs `tests/libraries.sh` (`tests/libraries.ps1`): libraries built by `hklc` and used
-  from C and from hkl; `tests/bind.sh` (`tests/bind.ps1`): `hklc bind` makes a
+  and every file of `std/` for every target (`hklc check --all-targets`), so that a
+  mistake in a branch of `when` for another system is found on any machine; std
+  writes what differs between systems as "Declarations for some targets: `when`" in
+  `SPEC.md` says. It runs `tests/libraries.sh` (`tests/libraries.ps1`): libraries
+  built by `hklc` and used from C and from hkl; `tests/bind.sh` (`tests/bind.ps1`): `hklc bind` makes a
   package of `tests/bind/mapping/mapping.h` and checks its layouts against C, and a
   program calls `mapping.c` through it. raw.hkl differs between systems (`long`,
   `char`, how C types an enum), so it is compared with `raw-windows.expect` or
@@ -94,7 +97,8 @@ standard library inside itself otherwise.
   `tests/packages.sh`
   (`tests/packages.ps1`): packages taken with git from repositories that it makes,
   with tags, reached with `file://`, and `hklc import` with `HKL_COMMON` pointing at
-  them. It needs `git`, and no network; and
+  them, and `hklc new`: the files it writes, byte for byte, and the program in them. It
+  needs `git`, and no network; and
   `tests/cache.sh` (`tests/cache.ps1`): programs in `tests/cache` whose files change
   between checks, each checked with the cache of checked units and without it.
 - `HKL_CACHE_VERIFY=1 ./test.sh` runs everything with the cache of checked units

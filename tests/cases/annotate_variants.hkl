@@ -1,0 +1,77 @@
+// Annotations on the variants of an enum: `m.variant` of `annotate`, `m.type.variants`
+// of an annotation on the enum, the order they are applied in, and a variant put into
+// code with `$(...)`.
+
+import std::io;
+import std::list;
+import std::meta;
+import std::string;
+
+annotation tag(str name = "", int weight = 1) on variant;
+
+// Says what it is on.
+annotation seen on variant, type {
+    compile void annotate(ref Meta m) {
+        if (ref m).is_type() {
+            (ref m).warning(ref format "`{m.type.name}` has {(ref m.type.variants).len()} variants and {(ref m.type.fields).len()} fields; `{m.variant.name}`");
+            for (int i in 0..(ref m.type.variants).len()) {
+                (ref m).warning(ref described(ref m.type.variants[i]));
+            }
+            return;
+        }
+        if (ref m).is_variant() && !(ref m).is_field() && !(ref m).is_type() {
+            (ref m).warning(ref format "{m.name} of {m.type.name}: {described(ref m.variant)}");
+        }
+    }
+
+    compile String described(ref Variant variant) {
+        mut String out = format "`{variant.name}`";
+        for (int i in 0..(ref variant.payload).len()) {
+            (borrow out).push_str(ref format " {variant.payload[i]}");
+        }
+        if (ref variant.number).len() > 0 {
+            (borrow out).push_str(ref format " = {variant.number}");
+        }
+        if (ref variant).carries("tag") {
+            (borrow out).push_str(ref format " tag {variant.annotations[0].values[0]} {variant.annotations[0].values[1]}");
+        }
+        return out;
+    }
+}
+
+// A function for each variant that carries nothing.
+annotation makers on type {
+    compile void annotate(ref Meta m) {
+        for (int i in 0..(ref m.type.variants).len()) {
+            ref Variant variant = ref m.type.variants[i];
+            if (ref variant.payload).len() == 0 {
+                (ref m).add_declaration(code {
+                    Shape $(new Name(format "make_{i}"))() {
+                        return $(m.type)::$(variant);
+                    }
+                });
+            }
+        }
+    }
+}
+
+@seen
+enum Level: int8 {
+    @tag(name = "low") Low = -3,
+    @tag(weight = 4) @seen High = 7,
+}
+
+@seen
+@makers
+enum Shape {
+    @seen float32 Circle,
+    Empty,
+    (int, List<String>) Many,
+    Last,
+}
+
+extend Shape with Show auto;
+
+void main() {
+    println(ref format "{make_1()} {make_3()} {Level::High as int}");
+}

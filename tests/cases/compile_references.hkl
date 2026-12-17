@@ -1,0 +1,159 @@
+// References and comparisons in code that the compiler runs: a `switch by` over several
+// values by reference, a `borrow` kept in a type, a reference handed back out of a
+// `switch by`, methods of a generic interface, the entries of a map, and `==` of values
+// that hold others. Each line is printed twice: the constants, then the same calls at
+// run time.
+
+import std::container;
+import std::io;
+import std::list;
+import std::map;
+import std::string;
+
+interface Maker<T> {
+    T make(ref self);
+
+    // What is written in the interface knows what `T` is for each type.
+    T again(ref self) {
+        T first = (ref self).make();
+        return (ref self).make();
+    }
+}
+
+type Sum {
+    int total;
+}
+
+extend Sum with Maker<int> {
+    int make(ref self) {
+        return self.total + 1;
+    }
+}
+
+type Wrap<T> {
+    int number;
+}
+
+extend<T: Show> Wrap<T> with Maker<String> {
+    String make(ref self) {
+        return format "w{self.number}";
+    }
+}
+
+compile int doubled<M: Maker<int>>(ref M maker) {
+    return (ref maker).again() * 2;
+}
+
+compile int length<M: Maker<String>>(ref M maker) {
+    return (ref (ref maker).again()).len();
+}
+
+compile int makers() {
+    return doubled(ref new Sum(1)) * 100 + length(ref new Wrap<int>(95));
+}
+
+type Point {
+    int x;
+    int y;
+}
+
+compile int parts() {
+    Point point = new Point(1, 2);
+    mut int? number = 5;
+    switch by (ref point, borrow number) {
+        (p, some n) => { n += p.x; }
+        default => {}
+    }
+    mut int total = 0;
+    switch by number {
+        some n => { total = copy n; }
+        none => {}
+    }
+    (int, int?) pair = (3, 4);
+    switch by pair {
+        (x, some y) => { total = total * 100 + x * 10 + y; }
+        default => {}
+    }
+    return total;
+}
+
+type Cursor {
+    borrow int at;
+}
+
+compile int through_a_field() {
+    mut int number = 3;
+    {
+        mut Cursor cursor = new Cursor(borrow number);
+        cursor.at += 4;
+        cursor.at = cursor.at * 2;
+    }
+    return number;
+}
+
+enum Tree {
+    int Leaf,
+    (heap<Tree>, heap<Tree>) Node,
+}
+
+compile ref int value_of(ref Tree tree) {
+    switch by tree {
+        Tree::Leaf value => { return value; }
+        Tree::Node (left, right) => { return value_of(ref left); }
+    }
+}
+
+compile int references() {
+    Tree tree = Tree::Node(heap Tree::Leaf(8), heap Tree::Leaf(2));
+    ref int value = ref value_of(ref tree);
+    int other = 77;
+    return value * 100 + other;
+}
+
+compile bool equal_trees(copy int last) {
+    Tree first = Tree::Node(heap Tree::Leaf(1), heap Tree::Leaf(2));
+    Tree second = Tree::Node(heap Tree::Leaf(1), heap Tree::Leaf(copy last));
+    return first == second;
+}
+
+// A type with an `equal` of its own, in a list and in a tuple.
+type Word {
+    str text;
+}
+
+extend Word with Equal {
+    bool equal(ref self, ref Word other) {
+        return (ref self.text).len() == (ref other.text).len();
+    }
+}
+
+compile bool equal_words() {
+    List<Word> first = List<Word>::of([new Word("one"), new Word("four")]);
+    List<Word> second = List<Word>::of([new Word("two"), new Word("five")]);
+    return first == second && (ref first).contains(ref new Word("six")) && !(ref first).contains(ref new Word("seven"));
+}
+
+compile int entries() {
+    mut Map<String, int> map = new Map<String, int>();
+    (borrow map).insert(new String("a"), 1);
+    (borrow map).insert(new String("b"), 2);
+    mut int total = 0;
+    for (Entry<String, int> entry in ref map) {
+        total = total * 10 + entry.value;
+    }
+    return (ref map).values().fold(copy total, function int(move int sum, move View<int> view) { return sum * 10 + view.value; });
+}
+
+const int made = makers();
+const int parted = parts();
+const int changed = through_a_field();
+const int referred = references();
+const bool same_tree = equal_trees(2);
+const bool other_tree = equal_trees(3);
+const bool same_words = equal_words();
+const int entered = entries();
+
+void main() {
+    println(ref format "{made} {parted} {changed} {referred} {same_tree} {other_tree} {same_words} {entered}");
+    println(ref format "{makers()} {parts()} {through_a_field()} {references()} {equal_trees(2)} {equal_trees(3)} {equal_words()} {entries()}");
+}

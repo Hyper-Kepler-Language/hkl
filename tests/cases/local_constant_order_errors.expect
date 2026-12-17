@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/local_constant_order_errors.hkl:6:23: error: cannot find `ahead`
+   |
+ 6 |     const int later = ahead;
+   |                       ^^^^^
+
+tests/cases/local_constant_order_errors.hkl:8:24: error: cannot find `itself`
+   |
+ 8 |     const int itself = itself + 1;
+   |                        ^^^^^^
+
+tests/cases/local_constant_order_errors.hkl:12:25: error: cannot find `inner`
+    |
+ 12 |     const int outside = inner;
+    |                         ^^^^^
+
+3 errors

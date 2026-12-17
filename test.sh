@@ -3,7 +3,8 @@
 #
 #   ./test.sh                  all cases in tests/cases, the examples, the files of std,
 #                              the libraries, bind, the files for one target, the packages
-#                              taken with git and the cache of checked units
+#                              taken with git, the cache of checked units and paths
+#                              that are not ASCII
 #   ./test.sh --accept         write what the compiler does now to the .expect files
 #   ./test.sh switch           only the cases whose name contains "switch"
 #   ./test.sh --sanitize address   only the cases, every program built with --sanitize address
@@ -48,17 +49,19 @@ if ! "$hklc" check tests/fuzz/main.hkl > /dev/null 2>&1; then
     bad=$((bad + 1))
 fi
 
-# Every file of the standard library is accepted, checked as part of it.
+# Every file of the standard library is accepted, checked as part of it, for every
+# target: the branches of `when` for other systems are checked too.
 for file in std/*.hkl; do
-    if ! "$hklc" check "$file" > /dev/null 2>&1; then
-        echo "FAILED $file is not accepted"
+    if ! "$hklc" check --all-targets "$file" > /dev/null 2>&1; then
+        echo "FAILED $file is not accepted for every target"
         bad=$((bad + 1))
     fi
 done
 
 # A program that uses what std asks of the system (arguments, environment, files,
 # processes) links when it is built with --debug as well: nothing optimizes away the
-# functions of other systems there, so each must be asked only under `on_windows()`.
+# functions of other systems there, so each must be declared only under `when` for
+# its system.
 if ! "$hklc" build --debug tests/cases/system_unicode.hkl -o build/system-debug > build/system-debug.txt 2>&1; then
     echo "FAILED tests/cases/system_unicode.hkl does not build with --debug:"
     tail -5 build/system-debug.txt
@@ -76,6 +79,16 @@ for expect in tests/expand/*.expect; do
         bad=$((bad + 1))
     fi
 done
+
+# The text that `hklc expand` prints is a program that does the same. In this case the
+# annotations, which are still in the text, change nothing more.
+"$hklc" run tests/cases/annotate_one_line.hkl > build/written.txt 2>&1
+"$hklc" expand tests/cases/annotate_one_line.hkl > build/expanded.hkl 2> /dev/null
+if ! "$hklc" run build/expanded.hkl > build/expanded.txt 2>&1 || ! cmp -s build/written.txt build/expanded.txt; then
+    echo "FAILED what hklc expand prints of tests/cases/annotate_one_line.hkl does not do the same:"
+    cat build/expanded.txt
+    bad=$((bad + 1))
+fi
 
 # Libraries built by the compiler, used from C and from hkl (tests/libraries.sh).
 libraries=0
@@ -97,4 +110,9 @@ sh tests/packages.sh "$hklc" || packages=1
 cache=0
 sh tests/cache.sh "$hklc" || cache=1
 
-[ $failed -eq 0 ] && [ $bad -eq 0 ] && [ $libraries -eq 0 ] && [ $bind -eq 0 ] && [ $targets -eq 0 ] && [ $packages -eq 0 ] && [ $cache -eq 0 ]
+# A program in a directory whose name is not ASCII, with the cache and the temporary
+# files in such directories too (tests/paths.sh).
+paths=0
+sh tests/paths.sh "$hklc" || paths=1
+
+[ $failed -eq 0 ] && [ $bad -eq 0 ] && [ $libraries -eq 0 ] && [ $bind -eq 0 ] && [ $targets -eq 0 ] && [ $packages -eq 0 ] && [ $cache -eq 0 ] && [ $paths -eq 0 ]

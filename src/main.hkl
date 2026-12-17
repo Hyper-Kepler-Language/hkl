@@ -1,5 +1,6 @@
 // The hkl compiler, written in hkl. So far it has the lexer and the parser:
 //
+//   hklc new <name>           make a package in a new directory (packages.hkl)
 //   hklc check [--all-targets] <file.hkl>   check a program, for every target with --all-targets
 //   hklc expand <file.hkl>    print the program as it is built once its annotations have changed it
 //   hklc tokens <file.hkl>    print the tokens of a file
@@ -260,6 +261,9 @@ int! main(copy str[] args) {
     if (ref words).len() == 2 && (ref words[0]).equals("update") {
         return update_command(ref words[1]);
     }
+    if (ref words).len() == 2 && (ref words[0]).equals("new") {
+        return new_command(ref words[1]);
+    }
     if (ref words).len() == 2 && (ref words[0]).equals("import") {
         return import_command(ref words[1]);
     }
@@ -275,7 +279,8 @@ int! main(copy str[] args) {
     }
     bool is_ir = command == "ir" || command == "ir-all" || command == "ir-typed" || command == "ir-release" || command == "ir-debug";
     if command != "tokens" && command != "tree" && command != "linked" && command != "resolved" && command != "expanded" && command != "typed" && command != "borrowed" && !is_ir {
-        eprintln("usage: hklc check <file.hkl>");
+        eprintln("usage: hklc new <name>   (a package in a new directory <name>, with a program that runs)");
+        eprintln("       hklc check <file.hkl>");
         eprintln("       hklc check --all-targets <file.hkl>   (once for each of windows, linux and macos on x64 and arm64)");
         eprintln("       hklc expand <file.hkl>   (the program as it is built once its annotations have changed it)");
         eprintln("       hklc emit-llvm <file.hkl>");

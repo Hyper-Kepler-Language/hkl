@@ -1,0 +1,53 @@
+check: 1
+--- messages
+tests/cases/auto_variants_parts.hkl:34:1: error: expected `int`, found `bool`, in what `auto` writes for what `Shape::Circle` carries
+    |
+ 34 | extend Shape with Wrong auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_parts.hkl:34:1: error: expected `int`, found `bool`, in what `auto` writes for what `Shape::Rect` carries
+    |
+ 34 | extend Shape with Wrong auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_parts.hkl:34:1: error: expected `String`, found `bool`, in what `auto` writes for what `Shape::Rect` carries
+    |
+ 34 | extend Shape with Wrong auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_parts.hkl:34:1: error: expected `String`, found `bool`, in what `auto` writes for what `Shape::Texts` carries
+    |
+ 34 | extend Shape with Wrong auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_parts.hkl:34:1: error: expected `String`, found `bool`, in what `auto` writes for what `Shape::Texts` carries
+    |
+ 34 | extend Shape with Wrong auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_parts.hkl:35:1: error: this gives no value, and a `int` is wanted here, in what `auto` writes for what `Shape::Circle` carries
+    |
+ 35 | extend Shape with Nothing auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_parts.hkl:35:1: error: this gives no value, and a `int` is wanted here, in what `auto` writes for what `Shape::Rect` carries
+    |
+ 35 | extend Shape with Nothing auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_parts.hkl:35:1: error: this gives no value, and a `String` is wanted here, in what `auto` writes for what `Shape::Rect` carries
+    |
+ 35 | extend Shape with Nothing auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_parts.hkl:35:1: error: this gives no value, and a `String` is wanted here, in what `auto` writes for what `Shape::Texts` carries
+    |
+ 35 | extend Shape with Nothing auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_parts.hkl:35:1: error: this gives no value, and a `String` is wanted here, in what `auto` writes for what `Shape::Texts` carries
+    |
+ 35 | extend Shape with Nothing auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+10 errors

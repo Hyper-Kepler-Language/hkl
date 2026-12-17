@@ -1,0 +1,14 @@
+// `write` of C as Windows has it, `_write`, which gives an `int` of C there: an
+// `int32`. The standard library declares the same function, and on Linux and macOS
+// it gives a `ssize_t`, an `int`: there the two declarations differ.
+
+extern "C" {
+    int32 put_bytes(copy int32 file, copy ptr<uint8> data, copy uint64 count) as "write" windows "_write";
+}
+
+void main() {
+    str text = "hello\n";
+    unsafe {
+        put_bytes(1, str_start(ref text), (ref text).len() as uint64);
+    }
+}

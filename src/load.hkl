@@ -15,7 +15,7 @@ import target;
 import token;
 
 // The modules of the standard library: the name of each after `std::`.
-private const int std_count = 27;
+private const int std_count = 28;
 
 public str std_name(copy int index) {
     return switch by index {
@@ -46,6 +46,7 @@ public str std_name(copy int index) {
         24 => "bits",
         25 => "library",
         26 => "meta",
+        27 => "variants",
         default => "",
     };
 }
@@ -927,7 +928,11 @@ public Loaded load_with(ref str main_file, ref str added) {
     for (int i in 0..(ref read_files).len()) {
         (borrow import_paths).push(import_paths_of(ref read_files[i], ref packages));
     }
-    Module module = new Module(move items, move file_starts, move file_imports, move names, move file_packages, copy builtin_file, new List<Written>(), move import_paths, new List<Added>());
+    mut List<List<int>> line_starts = new List<List<int>>();
+    for (int i in 0..(ref sources).len()) {
+        (borrow line_starts).push(line_starts_of((ref sources[i].text).as_str(), copy sources[i].start));
+    }
+    Module module = new Module(move items, move file_starts, move file_imports, move names, move file_packages, copy builtin_file, new List<Written>(), move import_paths, new List<Added>(), move line_starts);
     String package_name = new String(ref package_list[0]);
     mut List<String> versions = new List<String>();
     for (int i in 0..(ref graph.versions).len()) {

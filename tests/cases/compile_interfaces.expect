@@ -1,0 +1,9 @@
+check: 0
+tests/cases/compile_interfaces.hkl: ok, 32 declarations
+--- messages
+--- run: 0
+9320830 497 the square, a label abcd, the box of 4, the box of text, 
+101014 19 432 12
+9320830 497 the square, a label abcd, the box of 4, the box of text, 
+101014 19 432 12
+--- messages

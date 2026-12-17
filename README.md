@@ -67,6 +67,7 @@ best of 2: 40
   highlighting, hover, go to definition, and build, run and debug from the editor.
 
 ```
+hklc new app                  # make a package in a new directory, with a program that runs
 hklc run hello.hkl            # build and run
 hklc check hello.hkl          # check without building
 hklc check --all-targets hello.hkl   # check for every system and processor hkl knows

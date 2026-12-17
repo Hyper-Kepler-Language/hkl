@@ -1,0 +1,14 @@
+// A constant in a function is seen from where it is declared to the end of its
+// block, so it does not use itself or one declared after it.
+import std::io;
+
+void main() {
+    const int later = ahead;
+    const int ahead = 5;
+    const int itself = itself + 1;
+    {
+        const int inner = 1;
+    }
+    const int outside = inner;
+    println("unreachable");
+}

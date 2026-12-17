@@ -1,0 +1,18 @@
+// What `extend ... auto;` writes is reached from the file of the interface: this file
+// imports neither `std::list` nor `std::string`, which the `auto` method uses. The
+// method still uses the private fields of the type, as one written here does.
+
+import std::io;
+import counted;
+
+type Point {
+    private int x;
+    private int y;
+}
+
+extend Point with Counted auto;
+
+void main() {
+    Point p = new Point(1, 2);
+    println(ref (ref p).summary());
+}

@@ -24,6 +24,9 @@
 # - `check --all-targets` of tests/targets/app fails for windows-arm64 and
 #   linux-arm64, which have no fitting file or a mistake in it;
 # - every branch of tests/cases/when_blocks.hkl is fine for every target;
+# - tests/targets/cnames declares `write` of C as std does on Windows and not as it
+#   does elsewhere: a check for windows-x64 is fine, `check --all-targets` fails for
+#   the four targets of Linux and macOS with the message that names both;
 # - `--all-targets` is only for `check`, and not with `--target`.
 #
 # Everything is written into build/targets.
@@ -136,6 +139,21 @@ report 'check --all-targets of app fails for windows-arm64 and linux-arm64' $fin
 said=$("$hklc" check --all-targets tests/cases/when_blocks.hkl 2>&1) && fine=yes || fine=no
 [ "$(printf '%s\n' "$said" | grep -c ': ok, ')" = 6 ] || fine=no
 report 'every branch of tests/cases/when_blocks.hkl is fine for every target' $fine "$said"
+cnames="tests/targets/cnames/main.hkl"
+said=$("$hklc" check --target x86_64-windows-msvc "$cnames" 2>&1) && fine=yes || fine=no
+report 'cnames: `write` declared as on Windows is fine for windows-x64' $fine "$said"
+said=$("$hklc" check --all-targets "$cnames" 2>&1 | tr -d '\r')
+"$hklc" check --all-targets "$cnames" > /dev/null 2>&1
+code=$?
+mistake='tests/targets/cnames/main.hkl:6:5: error: the C function `write` is declared twice with other types: here it gives `int32`, in std/builtin.hkl:'
+fine=no
+if [ $code -eq 1 ] && has "$said" 'tests/targets/cnames/main.hkl fails for 4 of the 6 targets: linux-x64, linux-arm64, macos-x64 and macos-arm64'; then
+    fine=yes
+    for name in linux-x64 linux-arm64 macos-x64 macos-arm64; do
+        has "$said" "for $name: $mistake" || fine=no
+    done
+fi
+report 'cnames: check --all-targets finds the other `write` for Linux and macOS' $fine "$said"
 said=$("$hklc" check --all-targets --target x86_64-linux-gnu "$when" 2>&1)
 [ $? -eq 2 ] && fine=yes || fine=no
 report '--all-targets is not given with --target' $fine "$said"

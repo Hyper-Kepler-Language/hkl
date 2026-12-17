@@ -388,7 +388,11 @@ count += 1;                                     // info at `int count;`: `count`
   value, naming every field that is left out and what its zero is. It is not a
   mistake, so it stops nothing.
 - `new T()` with no values is only for a type with the automatic constructor. Some
-  values but not all, as in `new Vec3(1.0)`, is still an error.
+  values but not all, as in `new Vec3(1.0)`, is still an error. In an `auto` method of
+  an interface, `new Self()` is the zero of the type on purpose, and gives no info
+  (see "`auto` for your own interfaces").
+- `new` makes a value of a `type`. An enum is made of its variants: `new Mode()`, and
+  `new Self()` where `Self` is an enum, are errors that say so.
 - A variable that is given a value on every path before it is used is not zero: it
   gets no info and no code. One that is given a value on some paths only is zero on
   the others: `int picked; if flag { picked = 7; } return picked;` gives 0 when
@@ -475,6 +479,21 @@ const VkFormat undefined = 0;
   declared type is an error too: `const uint8
   sum = 200 + 100;` ("300 does not fit in a `uint8`, which holds 0 to 255"), and
   `const float32 huge = 1e40;`.
+- A `const` may also be declared in a function or a block: `const int k = twice(21);`.
+  It is worked out when the program is compiled exactly like a module-level one: the
+  same types and values, the same errors, the same limits of a run. Its value may use
+  the constants of the module and the constants declared before it in the function,
+  and works wherever a constant does (the length of an array, `[value; count]`, a
+  number argument, a pattern). It is seen from its declaration to the end of its
+  block, and is declared once in it, like a variable; an inner block may declare its
+  name again, as a constant or a variable, and hides it there. It cannot use a
+  variable or a parameter around it, also `self` or a variable that hides a constant:
+  "the constant `k` cannot use `n`: a constant is known when the program is compiled,
+  and `n` is known only while it runs". In a generic function it is one value for
+  every use of the function, so it cannot use the function's generic parameters or
+  `Self` ("the constant `k` cannot use `T`: a constant declared in a generic function
+  is one value for every use of the function, and `T` differs from one use to
+  another"). A `compile` function may declare constants too.
 - With an alias as its type, also an alias of an alias (`const VkFormat undefined =
   0;`), the constant has the type the alias stands for, so `undefined` is an `int32`
   like any other, and works wherever a constant does: in arithmetic, as a pattern, as
@@ -572,31 +591,85 @@ const str banner = shout("ready");        // a `String` it gives becomes the tex
   bytes = [1, 2, 3, 4];`) is worked out the same way, with nothing to call.
 - `compile` code is safe hkl: numbers, `bool`, `char`, `str`, `String`, `List`,
   `Map`, types, enums, tuples, arrays, `T?`, `T!E`, loops, recursion, generic
-  functions, interfaces, methods, `format`, and the functions of the standard library
-  that are made of these. It may not do what would make the same source build
+  functions, function values and closures, interfaces and values of them, methods,
+  `format`, and the functions of the standard library that are made of these. It may not do what would make the same source build
   differently, or reach outside the compiler: `unsafe`, calls of C, `ptr`, `invoke`
   and `wait`, module-level variables (they get their values when the program starts),
   and the standard library's files, network, clock, environment, programs, locks and
   output (`std::io`, `std::fs`, `std::net`, `std::process`, `std::env`, `std::time`,
   `std::sync`, `std::library`, `std::test`, and `system_seed` of `std::random`; a
-  `Random` with a seed of its own gives the same numbers every time).
+  `Random` with a seed of its own gives the same numbers every time). Of these
+  modules, the functions that are `compile` themselves, the calendar of `std::time`,
+  may be called.
   This is checked where the function is declared, also through the functions of the
   program it calls: "`prints` is a `compile` function and may not reach outside the
   compiler (files, the network, the clock, the environment, programs, output):
   `println` of `std::io` does", "... and may not use `unsafe`: it calls `helper`, where
-  ...". What it reaches only through a function value or an interface is stopped
-  when it runs, with the same words.
+  ...". A closure is part of the code it is written in, and a function that the code
+  uses as a value counts like one it calls, as whoever gets the value may call it:
+  "... it passes on `helper`, where ...". What is reached only through a value of an
+  interface is stopped when it runs: "working out the constant `heard` at compile
+  time, `noise` cannot run: it calls `println`, which reaches outside the compiler".
+- Function values run as they do in the program: a function by its name, a closure
+  that captures with `copy`, `ref` or `borrow`, and one made with `heap`, which owns
+  what it captures. The value of a constant may have them too: `const int n =
+  apply(double, 21);`, where `double` must be `compile` like a function that is
+  called, and `const int n = apply(function int(copy int x) { return x * x; }, 12);`,
+  where the closure is `compile` code. In messages a closure is named by the function
+  that makes it: "a closure in `sorted` stopped: division by zero".
+- A method called on a value of an interface (`ref Shape`, `heap<Shape>`) is that of
+  the type behind the value, and a `switch by` over one asks for that type, as in the
+  program.
+- The pure functions of the standard library are `compile`, so the value of a
+  constant may call them: `const int? port = parse_int("8080");`, `const uint32 size
+  = next_power_of_two(1000 as uint32);`, `const int days = days_from_date(2024, 3,
+  1);`. These are:
+  - `std::text`: the bytes (`is_digit`, `is_letter`, `is_space`), numbers as text and
+    back (`int_to_text`, `parse_int`, `parse_int_base`, `int_to_text_base`,
+    `uint_to_text_base`), looking into text (`starts_with`, `ends_with`, `find`,
+    `find_last`, `occurrences`, `contains`, `equal_ignoring_case`), `trim` and its
+    two ends, `split`, `split_on`, `lines`, `words`, building text (`concat`, `join`,
+    `replace_all`, `replace_first`, `repeat`, `pad_left`, `pad_right`, `to_upper`,
+    `to_lower`, `to_string` of a `str`), and the characters (`chars`, `char_count`,
+    `to_utf16`, `from_utf16`, `from_utf16_lossy`);
+  - `std::math`: `min`, `max`, `clamp`, `abs`, `sign`, `pow_whole`, `gcd`, `lcm`,
+    `modulo`, the `checked_` and `saturating_` arithmetic, `to_radians`,
+    `to_degrees`, `lerp`, `smoothstep`, `is_nan` and `is_finite`; the functions that
+    the C library works out (`sqrt`, `sin`, `floor` and the others) are not;
+  - `std::bits`: every function on the bits of a number but the byte orders of the
+    machine (`is_little_endian`, `to_big_endian` and the others), the methods of
+    `Field`, and those of `BitSet`;
+  - `std::time`: the calendar (`is_leap_year`, `days_in_month`, `days_from_date`,
+    `date_from_days`, `weekday_of_days`), the methods of `Duration` and its `+`, `-`
+    and `<`, and the methods of `DateTime` that read no clock (all but `now_utc` and
+    `now_local`);
+  - `std::sort`: every function: `sort`, `stable_sort`, also `_by` a function,
+    `_by_key` and `_with` an order, `select_nth`, `reverse`, `is_sorted`,
+    `lower_bound`, `upper_bound` and `binary_search`, and `new` of the orders. While
+    the compiler runs them, `sort` too keeps equal elements in the order they had;
+  - `std::random`: the methods of `Random` that a seed decides (`new`, `next`,
+    `next_int`, `next_index`, the floats, `next_bool`, `chance`, `fill`, `split`),
+    and `pick` and `shuffle`;
+  - `std::container`: `each`, `copied`, `smallest`, `largest` and `total`; `sort`,
+    `stable_sort` and `each` of a `List`; `each`, `keys` and `values` of a `Map`;
+  - and the built-in methods of `T?` and `T!E` (`is_some`, `is_none`, `or`, `is_ok`,
+    `is_error`, `ok`, `error`), `len` and `is_empty` of a `str`, and `wrapping_add`,
+    `wrapping_sub` and `wrapping_mul`.
+  `compile` code itself may call every function of the standard library that is made
+  of what `compile` code may use, `compile` or not, and the methods of `String`,
+  `List` and `Map`, which the compiler runs itself; the value of a constant calls only
+  functions and methods that are `compile`.
 - The compiler runs the code after the program is checked, on the checked program
   with its types. A `panic`, an index out of range, a whole number that leaves its
   type, a division by zero and everything else that stops a program stops the run
   and is an error at the place it happened: "working out the constant `wrong` at
-  compile time, `checked` stopped: n is too large". The compiler runs no closures
-  yet; making one is such an error too ("cannot run: it makes a closure, which the
-  compiler does not run yet"), and so is a type of the program with a `drop` of its
-  own, as the compiler does not release values while it runs code.
+  compile time, `checked` stopped: n is too large". Making a value of a type of the
+  program with a `drop` of its own is such an error too, as the compiler does not
+  release values while it runs code.
 - A run has limits, so that the compiler cannot hang or run out of memory:
   10,000,000 steps (an expression or a statement is one), 256 MB of values, 10,000
-  calls in each other, and 40,000 calls and expressions in each other. Going past one
+  calls in each other, and 40,000 calls and expressions in each other. What closures
+  do and capture counts like everything else. Going past one
   is an error at the constant: "working out the constant `forever` at compile time,
   `spin` ran for more than 10000000 steps".
 - What a run gives is written into the program as if it were written there: a
@@ -606,7 +679,11 @@ const str banner = shout("ready");        // a `String` it gives becomes the tex
   `type` or an `enum` made of those is a module-level variable without `mut` that the
   program has once. A constant of a type that holds memory the compiler made
   (`String`, `List`, `Map`, `heap`, a slice) is an error before anything runs: "a
-  `List<int>` holds memory that is gone when the compiler is done".
+  `List<int>` holds memory that is gone when the compiler is done". As the value is
+  written there, a value of a type with a field that the constant's file may not use
+  (a `Duration` of `std::time`, a `Random`) is an error at that field; what such a
+  value gives is a constant (`const int frame = Duration::milliseconds(16)
+  .whole_microseconds();`).
 - A function that needs such a constant where only a constant goes (the length of an
   array, `[value; count]`, a number argument, a pattern) cannot itself run before the
   constant is worked out; calling it from `compile` code for that constant is an
@@ -1624,7 +1701,9 @@ extend Vec2 {
 - A generic extension declares its parameters after `extend`: `extend<T: Ordered> List<T> { ... }`.
 - An interface lists required interfaces after `:`: `interface Ordered: Equal { ... }`.
 - An `extend ... with I` block must contain exactly the methods of `I`; methods with a
-  body in the interface are optional.
+  body in the interface are optional. In such a body `Self` is the type the method is
+  used for, as in one written in the `extend`: `self = Self::made(n)?;` and `Self old
+  = replace(borrow self, ...)` work for every type that implements `I`.
 - Built-in interfaces: `Drop` (destructor), `Deepcopy` (enables `deep`), `From<E>` (error
   conversion), and `Zero` (every field zero is a value of the type; see "Zero").
 - `extend Player with Deepcopy auto;` asks the compiler to generate the implementation.
@@ -1698,6 +1777,25 @@ extend Player with Weight auto;
 - `type_name` is the name of the type as a `str`. For an enum, the loop runs over what
   the variant the value is in carries (`field.name` is "0", "1", ...), and
   `variant_name` is the name of that variant; for a `type` it is empty.
+- `type.is_enum` is `true` for an enum and `false` for a `type`, known when the
+  program is compiled: an `if` whose condition is made of it keeps only the branch
+  that is taken, so the other one is not checked for that type. `new Self()` makes a
+  value of a `type`; for an enum it is an error ("an enum value is made from a
+  variant, like `Mode::Variant(...)`, not with `new`: ..."), so an `auto` method that
+  is written for both says `if type.is_enum { ... } else { return new Self(); }`.
+- `new Self()` in an `auto` method is the zero of each type it is written for, made
+  on purpose: unlike `new T()` elsewhere (see "Zero") it gives no info about the
+  fields that are zero. A field without a zero is still an error.
+- `for variant in type { ... }` goes through the variants of an enum; see "The variants
+  of an enum" below.
+- The names in an `auto` method are those of the file of the interface, as in any
+  function written there: what it calls, the types it makes and the methods it uses
+  are reached through the imports of that file, not of the file with the `extend`.
+  It stands where the `extend` is, so it uses the fields of the type as a method
+  written there does.
+- A function or method that `auto` writes is one of the type like one written by
+  hand: `extend Pair with Fill auto;` gives `Pair::made(1)` when `Fill` has an `auto`
+  version of `made`.
 - The written method is checked like one you wrote yourself. If a field cannot do what
   the body asks of it, the message is shown at the `extend ... auto;` line and names
   the field: "a `ptr<int>` has no method named `show`, in what `auto` writes for the
@@ -1708,6 +1806,110 @@ extend Player with Weight auto;
   makes `format "{player}"` give `Player { name: Ann hp: 10 }`, and an enum
   `Shape::Circle { 0: 3 }`. A type without fields and a variant that carries nothing
   are their names alone: `Empty`, `Status::Ok`.
+
+### The variants of an enum
+
+```
+interface Choice {
+    Self? choice(ref str name);
+    String choices();
+
+    auto Self? choice(ref str name) {
+        for variant in type {
+            if variant.name == name {
+                return variant.value;
+            }
+        }
+        return none;
+    }
+
+    auto String choices() {
+        mut String out = new String("");
+        for variant in type {
+            (borrow out).push_str(ref format "{variant.name} = {variant.number};");
+        }
+        return out;
+    }
+}
+
+enum Level: uint8 { Low = 1, High = 9 }
+extend Level with Choice auto;
+
+Level? level = Level::choice("High");         // Level::High
+String all = Level::choices();                // "Low = 1;High = 9;"
+```
+
+- `for variant in type { ... }` in an `auto` method stands for its body once for every
+  variant of the enum the method is written for, in the order they are declared. It
+  needs no value of the enum, so a method without `self` can use it. The name before
+  `in` is yours to choose, and it is no value itself. Inside:
+  - `variant.name` is the name of the variant, a `str`.
+  - `variant.value_count` is how many values it carries, an `int`, 0 for none.
+  - `variant.number` is its number in an enum with numbers, of the type of number the
+    enum has. In any other enum it is an error.
+  - `variant.value` is the value of a variant that carries nothing, as `Level::High`
+    is. It is made there, so it has no mode.
+  - `variant has json` and `variant.json.name` read an annotation on the variant, as for
+    a field (see "Reading from `auto`").
+- A variant that carries something is made of what it carries, which the method has to
+  give. `for part in variant { ... }` inside the loop is an expression: its body gives,
+  as a block does with its last expression, the value for each thing the variant
+  carries, in their order, and the whole is the variant made of them:
+
+  ```
+  interface Made {
+      Self made(copy int start);
+
+      auto Self made(copy int start) {
+          for variant in type {
+              if variant.value_count > 0 {
+                  return for part in variant { value_for(start + part.index); };
+              }
+          }
+          panic("no variant carries anything");
+      }
+  }
+
+  T value_for<T: Start>(copy int n) { return T::start(copy n); }
+
+  enum Shape { Empty, (int, float) Circle }
+  extend Shape with Made auto;                // Shape::Circle(value_for(start), value_for(start + 1))
+  ```
+
+  `part.index` is the place of the part, from 0, and all there is to say about it. Its
+  type is not named: it is what the value must be, so a generic call in the body takes
+  its `T` from there, also through `?`. What the body gives is checked as in
+  `Shape::Circle(..., ...)` written out: its type, what it moves (a value moved into
+  one part is gone for the next), and `?` or `return` in it leaves the method, with the
+  parts made before released.
+- Each variant has one way to be made: `variant.value` for one that carries something is
+  an error at the `extend`, and so is `for part in variant` for one that carries
+  nothing: "`Shape::Circle` carries a value, and `variant.value` is the value of a
+  variant that carries nothing: ...". `variant.value_count` is known when the program is
+  compiled, so `if variant.value_count == 0 { ... } else { ... }` keeps for each variant
+  only the branch that fits it. A comparison of `variant.name` is made while the program
+  runs, and both branches are checked.
+- For a `type`, the loop over the variants is an error at the `extend`; `if type.is_enum
+  { ... }` keeps it for enums.
+- The loops over the fields and over the variants are not written inside one another;
+  `for part in variant` stands in the loop over the variants.
+- `Variants` of `std::variants` is such an interface, for programs that want the variants
+  as values:
+
+  ```
+  import std::variants;
+
+  enum Level { Low, High }
+  extend Level with Variants auto;
+
+  List<Level> all = Level::variants();               // in the order they are declared
+  Level? found = Level::variant_named("High");       // `none` for no such name
+  str name = (ref Level::High).variant_name();       // "High"
+  ```
+
+  It is for an enum whose variants carry nothing: the others are refused at the
+  `extend`. A number that is none of the variants, which an enum with numbers may hold
+  when its value comes from C, has an empty name.
 
 ### A type made of parts
 
@@ -1774,6 +1976,8 @@ public type Config {
 An annotation is data that a program writes on its declarations, for code that
 `auto` writes to read. With an `annotate` function in its body, it also checks what
 it is written on, and adds code to the program, while the program is compiled.
+The `@json` of `std::json` is such an annotation, read by the `auto` version of its
+interface `Json` (see "JSON"); the declarations here are examples of their own.
 
 ### Declaring
 
@@ -1789,8 +1993,8 @@ it is written on, and adds code to the program, while the program is compiled.
 - An annotation without parameters leaves out the parentheses: `annotation marker on
   field;`.
 - `on` lists where it may be written, with commas between them: `variable` (a
-  module-level variable or one in a function), `field`, `type` (a `type` or an
-  `enum`) and `function` (also a method in an `extend` block). `on` is a word of its
+  module-level variable or one in a function), `field`, `variant` (of an `enum`), `type`
+  (a `type` or an `enum`) and `function` (also a method in an `extend` block). `on` is a word of its
   own only there.
 - A declaration ends with `;`, or has a body after the places: `compile void
   annotate(ref Meta m) { ... }`, and other `compile` functions that help it, which
@@ -1812,7 +2016,8 @@ extend Point {
 }
 ```
 
-- `@name` or `@name(values)` stands before a declaration, a field or a variable,
+- `@name` or `@name(values)` stands before a declaration, a field, a variant of an enum
+  (`enum Level { @json(name = "low") Low, @json(name = "n") int Number }`) or a variable,
   before `public` and `private`; several may stand one after another. An annotation
   of another module may be written with the module in front: `@marks::tag`.
 - The values are positional, in the order of the parameters, or named, `name =
@@ -1876,10 +2081,21 @@ extend Config with Keys auto;   // "config-v1 listen-port retries"
 - Where a field does not carry the annotation, that code is left out of what `auto`
   writes for it: the body of such an `if`, and what follows `field has json &&`. So
   it is not checked for that field either.
+- In the loop over the variants of an enum, `variant has json` and `variant.json.name`
+  are the same for the variant (see "The variants of an enum").
+- More generally, a condition made of `field has json`, `variant has json`, `type has
+  json`, the values `field.json.name`, `variant.json.name` and `type.json.name` of an
+  annotation that is carried, `type.is_enum`, `variant.value_count`, `variant.number`,
+  literals, `!`, `&&`, `||`, `==`, `!=`, and `<`, `<=`, `>`, `>=` of whole numbers is known when the program
+  is compiled, for each field, variant and type: `auto` writes its value, and of an `if` with
+  such a condition only the branch that is taken. So `if !(field has json &&
+  field.json.skip) { (ref field.value).to_json(); }` is not checked for a field with
+  `@json(skip = true)`, whatever its type.
 - What the variants of an enum carry has no annotations: `field has json` is
-  `false` there. The enum itself carries them as a type.
-- `type` stands for the type in these two forms only; `has` is a keyword, and asks
-  only of the field of a loop over the fields or of `type`. The annotation is named
+  `false` there. The variants carry them, and the enum itself as a type.
+- `type` stands for the type in these forms only; `has` is a keyword, and asks
+  only of the field of a loop over the fields, the variant of a loop over the variants
+  or of `type`. The annotation is named
   as in the file of the interface, which imports the module that declares it.
 - An annotation with an `annotate` (below) is read in the same way.
 
@@ -1919,10 +2135,14 @@ type Handle {
   annotation: `m.values` holds the values the use gives the parameters, or their
   defaults, a field each, with the parameter's name and type: `m.values.skip` is a
   `bool`, `m.values.name` a `str`.
-- `m` is read only. `(ref m).is_variable()`, `is_field()`, `is_type()` and
-  `is_function()` say what the annotation is on; `m.name` is its name and `m.line` the
-  line the annotation is written on. Of the four parts `m.variable`, `m.field`,
-  `m.type` and `m.function`, those that do not describe the place are empty: no name,
+- `(ref m).written("name")` says whether the use writes a value for the parameter
+  `name`, by its place or by its name: `@json(name = "")` writes it, `@json` takes
+  the default. So a value written out that is the same as the default is told apart
+  from one that is not written.
+- `m` is read only. `(ref m).is_variable()`, `is_field()`, `is_variant()`, `is_type()`
+  and `is_function()` say what the annotation is on; `m.name` is its name and `m.line`
+  the line the annotation is written on. Of the five parts `m.variable`, `m.field`,
+  `m.variant`, `m.type` and `m.function`, those that do not describe the place are empty: no name,
   nothing in their lists.
 - `m.variable` (a `Variable`): `name`, `type_name` (as written), `mutable`, `changes`
   and `reads`, each a `List<Use>`. A change is the declaration with a value, `=`,
@@ -1938,8 +2158,12 @@ type Handle {
   an `Annotation` with its `name`, its `parameters` and their `values` written as in
   the program (`"port"`, `3`, `true`). `(ref field).carries("json")` asks for one. On
   a field, `m.type` is the type it belongs to.
+- `m.variant` (a `Variant`): `name`, `payload` (the types of what it carries, as
+  written), `number` (its number in an enum with numbers, as a text, `"-1"`; empty in
+  any other) and `annotations`; `(ref variant).carries("json")` asks for one. On a
+  variant, `m.type` is its enum.
 - `m.type` (a `TypeDescription`): `name`, `is_enum`, `fields` (a `List<Field>`, empty
-  for an enum), `methods` (the methods of the program's `extend` blocks for it, each a
+  for an enum), `variants` (a `List<Variant>`, empty for a `type`), `methods` (the methods of the program's `extend` blocks for it, each a
   `Function`) and `annotations`. On a method, `m.type` is the type the method is for,
   if the program declares it.
 - `m.function` (a `Function`): `name`, `parameters` (each a `Parameter` with `name`,
@@ -1985,10 +2209,12 @@ void foo() {
   mistake there is an error there: "in this `code { ... }`: expected an expression,
   found `;`". It is never made of text.
 - `$(value)` in it puts something in, where it is written, also between the braces of
-  a `format` text: a `Variable`, `Field`, `Function`, `TypeDescription` or `Parameter`
-  puts its name; a `Name` (`new Name(format "{m.function.name}_calls")`) puts its text
+  a `format` text: a `Variable`, `Field`, `Variant` (`$(m.type)::$(variant)`),
+  `Function`, `TypeDescription` or `Parameter` puts its name; a `Name` (`new Name(format "{m.function.name}_calls")`) puts its text
   as a name, which must be one; a number, a `bool`, a `char` or a text puts a literal
-  of it; a `Code` puts its tokens. `$(m.function.body)` is the body of the function,
+  of it; a `Code` puts its tokens. A `TypeDescription` stands also where a type is
+  written: `extend $(m.type) with Shown { ... }`, `new $(m.type)()`,
+  `List<$(m.type)>`. `$(m.function.body)` is the body of the function,
   and goes only into what `wrap` gets. Anything else stops `annotate`: "`annotate` of
   `@listed` puts a `List<int>` into code, and `$(...)` puts in a name ...". At the
   start of a statement, `$(...)` that nothing follows as an expression stands for
@@ -1996,8 +2222,8 @@ void foo() {
 - What a piece of code names is found where it is put, as if it were written there:
   `show` in the code of `@watch` is the `show` that the file of `foo` sees. A name
   that a file of another module has is reached as that file reaches it.
-- What `annotate` asks for is done once every `annotate` has run, to the program as it
-  is written; then the program is checked:
+- What an `annotate` asks for is done to the program before the next one runs; once
+  every one has run, the program is checked:
   - `(ref use).after(code)` and `(ref use).before(code)`: statements after or before
     the statement that holds the use. `(ref use).skip()` leaves that statement out.
   - `(ref m.function).on_entry(code)`: statements that run first. They are in a block
@@ -2005,9 +2231,9 @@ void foo() {
     does.
   - `(ref m.function).on_exit(code)`: statements that run whenever the function ends,
     at a `return`, at the end of its body and at a `?` that leaves it. The body moves
-    into a function of its own, `name__body`, which the function calls with its
-    parameters, each passed with its mode, between what `on_entry` and `on_exit` add,
-    and whose result it hands back. A function that hands back a reference, a routine,
+    into a function of its own, `name__body` (`name__body2` if there is one already),
+    which the function calls with its parameters, each passed with its mode, between
+    what `on_entry` and `on_exit` add, and whose result it hands back. A function that hands back a reference, a routine,
     a function of C and an `unsafe` one are not given an `on_exit`: "`@late`: `on_exit`
     is not put on `first`: it hands back a reference, which what `on_exit` adds would
     run after".
@@ -2020,10 +2246,42 @@ void foo() {
     own, with the type's generic parameters.
   - `(ref m.type).hide(ref field)`: the field is left out of the type. A field of
     another type is an error.
-  Requests are done in the order the annotations are written, and in the order each
-  asked: two statements after one line stand in that order.
-- Each `annotate` sees the program as it is written: not what another annotation adds,
-  and not a field another one hides.
+  What one `annotate` asks for is done in the order it asked: two statements after one
+  line stand in that order.
+- Annotations are applied one after another, each to the program as the ones before it
+  left it:
+  - Several on one place are applied nearest first: the one closest to the declaration,
+    then each one above it. So in
+
+    ```
+    @timed
+    @retry(times = 3)
+    void load() { ... }
+    ```
+
+    `@retry` wraps the body, and `@timed` then puts its `on_entry` and `on_exit` around
+    all attempts. Written the other way round, every attempt is timed.
+  - Between places, the one written first comes first: the declarations of a file from
+    top to bottom, those of a type before those of its fields or variants, those of a function
+    before those of the variables in it. The files come in the order the program is
+    loaded, the main file first.
+- So `m` shows what the annotations before did: `m.type.fields` has no field that one
+  of them hid, `m.type.methods` has the methods they added, `m.variable.changes` and
+  `m.variable.reads` have the uses in code they added and none in a line they skipped,
+  and `m.function` is the function as it stands: its `body` is what `wrap` and
+  `on_entry` made of it, and after an `on_exit` it is the call of `load__body`, with
+  one `return` (none if it gives nothing back). `load__body` itself is not among the
+  methods of a type. The `line` and `column` of a use in added code are those of the
+  place it was added at, and a message about it says so: "in what `@adds` adds after
+  line 12: `@checks`: ...".
+- What a later annotation puts before and after a line goes around what earlier ones put
+  there.
+- An annotation on something that one before it left out, as a field that is hidden or
+  the declaration of a variable that is skipped, is not applied. An annotation in
+  added code is only data: where it has an `annotate`, a warning says that it does not
+  run.
+- The functions that run, `annotate` and the `compile` functions it calls, are those the
+  program has as it is written, whatever annotations do to them.
 - Code that written code uses before an annotation adds it (a method that
   `add_method` adds, a variable that `add_declaration` adds) is there when the
   program is checked: the copy that `annotate` runs in leaves out the bodies of
@@ -2042,9 +2300,13 @@ void foo() {
   declared on line 16, which `@dropped` skips").
 - `hklc expand file.hkl` prints the files of the program that are not of the standard
   library as they are built: with what annotations add, without what they leave out.
+  Of a line that holds more than what is left out, the rest stays. The annotations
+  themselves stay in the text too.
   The language server shows the same as notes in the text: the code added after or
   before a line, at the start and end of a function, the methods and declarations
-  added, and what is skipped or hidden.
+  added, and what is skipped or hidden. A skipped line is struck through there and a
+  hidden field faded, with the annotation that did it: "`@public_only` on line 8 hides
+  this field".
 
 ## Values of an interface
 
@@ -2178,6 +2440,14 @@ boxed(new Talker((ref text).as_str()));         // error: `T` refers to `text`
   the type implements it. For a `List<int>` and `extend<T> List<T> with Seq<T>`, the
   `T` of a method of `Seq` is `int`. The same holds for the methods of an interface
   that the bound of a generic parameter requires.
+- A generic argument that the result of a call names follows from the type the
+  result is wanted as, also through `?`: in `List<int> items = json_decode(ref
+  text)?;` the call gives a `T!JsonReadError` whose value is wanted as a `List<int>`,
+  so `T` is a `List<int>`; the same for a `T?` and for an assignment, a `return` and
+  an argument. Where a `T?` is wanted, the value of a `T!E` is that `T?`: `int? port =
+  json_decode(ref text)?;` reads an `int?`, which may be `null`. A call that is the last
+  expression of a block takes it from what the block is wanted as: `String name = {
+  next_line()?; };`.
 - A generic argument that only a bound names follows from the others: with
   `int count<T, C: Seq<T>>(ref C c)`, `count(ref list)` for a `List<int>` makes `C` a
   `List<int>` and, through how a `List<int>` implements `Seq`, `T` an `int`. It also
@@ -2400,6 +2670,33 @@ Packages:
 - A package is a directory with a file `hkl.toml`. The package of a file is the nearest
   directory, going up from the file, that has one. Without any, the directory of the main
   file is the package, with no dependencies.
+- `hklc new <name>` makes a package in the directory `<name>` of the current
+  directory, with a program that runs:
+
+  ```
+  $ hklc new app
+  wrote app/hkl.toml
+  wrote app/main.hkl
+  wrote app/.gitignore
+
+  next:
+      cd app
+      hklc run main.hkl      (build the program and run it)
+      hklc import sqlite3    (add a common package, here the one for SQLite)
+  ```
+
+  - `hkl.toml` has the name and `version = "0.1.0"` under `[package]`, `main.hkl`
+    prints "hello from app", and `.gitignore` names what `hklc build` makes beside the
+    files: the program, what the debugger reads, and what `--keep-llvm` keeps.
+    Libraries are not in it, as a package may hold those of others. The files are the
+    same on every system, with `\n` at the end of each line.
+  - The name of a package is that of a module: a small letter first, then small
+    letters, digits and `_`, and no reserved word. `std` is not one either, as it is
+    the standard library. Another name is an error.
+  - The directory is made, or is there already and empty. One that has anything in it,
+    hidden files too, is an error, and so is a file of that name; nothing is written
+    then. The directory always has the name of the package, so there is no
+    `hklc new .` for the current one.
 - `hkl.toml` names the package and the packages it may import from, by path:
 
 ```
@@ -2624,7 +2921,7 @@ The standard library:
 
 | Module | What it has |
 |---|---|
-| `std::io` | `print`, `println`, `print_int`, `print_float`, `print_char`, `flush`, `eprint`, `eprintln`; `read_line`, `read_bytes`, `input_as_bytes`, `output_as_bytes`; the interfaces `Reader` and `Writer`; `standard_input`, `standard_output`, `standard_error`; `BufferedReader<R>` and `BufferedWriter<W>`; see "Readers and writers" |
+| `std::io` | `print`, `println`, `print_int`, `print_float`, `print_char`, `flush`, `eprint`, `eprintln`; `read_line`, `read_bytes`, `input_as_bytes`, `output_as_bytes`, `set_unicode`; the interfaces `Reader` and `Writer`; `standard_input`, `standard_output`, `standard_error`; `BufferedReader<R>` and `BufferedWriter<W>`; see "Readers and writers" |
 | `std::bytes` | `Bytes`, a buffer of bytes with a reading place, and `ByteOrder`: numbers of a fixed size written and read in either byte order; `bits_of_int`, `int_of_bits`, `bits_of_float32`, `float32_of_bits`, `bits_of_float`, `float_of_bits`; see "Readers and writers" |
 | `std::container` | the interfaces of all containers: `Container`, `Sequence<T>`, `Contiguous<T>`, `Growable<T>`, `Lookup<K>`, `Associative<K, V>`, `Iterator<T>` with the steps and ends of a chain (`map`, `filter`, `enumerate`, `zip`, `take`, `skip`, `chain`, `fold`, `any`, `all`, `find`, `count`, `collect`); `smallest`, `largest`, `total`; `View<T>`, `each`, `copied`; see "Containers" |
 | `std::list` | `List<T>` with `List::of([...])`; `Drain<T>`, which takes its elements out; `each()`, which looks at them |
@@ -2644,7 +2941,8 @@ The standard library:
 | `std::sync` | `Atomic`, `AtomicBool`, `Lock<T>`, `ReadWriteLock<T>`, `Once<T>`, `Channel<T>` with `Sender<T>` and `Receiver<T>`, `Shared<T>` and `Weak<T>`, `cancelled`; see "Concurrency" and "Values with several owners" |
 | `std::memory` | `Checked<T>`; `Arena`, memory handed out piece after piece and given back at once; `Pool<T>` and `Handle<T>`, values side by side under names that know when their value is gone; memory as bytes: `zeroed`, `bytes_of`, `number_at`, `until_zero`, `copy_into`, `copy_within`, `fill`, `compare_bytes`, `address_of`, `align_of`, and on slices `as_ptr`, `as_bytes`, `as_mut_bytes`, `as_slice_of`, `as_mut_slice_of`; see "Values with several owners", "Arenas and pools" and "Memory as bytes" |
 | `std::simd` | `Vector<T, lanes>`, `load`/`store`, lane-wise compare and select, `sum`, `dot`, `mul_add_into` and other whole-slice helpers; see "Vectors" |
-| `std::json` | `JsonValue`; `json_parse` and `json_try_parse` read a text; `json_get`, `json_item`, `json_path`, `json_len`, `json_text`, `json_int`, `json_float`, `json_bool` look into a value, and give a null value, "", 0 or false for what is not there; `json_object`, `json_array`, `json_of_...`, `json_set`, `json_push` build one; `json_to_text` writes it |
+| `std::json` | `JsonValue`; `json_parse` and `json_try_parse` read a text; `json_get`, `json_item`, `json_path`, `json_len`, `json_text`, `json_int`, `json_float`, `json_bool` look into a value, and give a null value, "", 0 or false for what is not there; `json_object`, `json_array`, `json_of_...`, `json_set`, `json_push` build one; `json_to_text` writes it; the interface `Json` with `json_encode` and `json_decode`, written by `auto` for a type of your own, the annotation `@json` and `JsonReadError`; see "JSON" |
+| `std::variants` | the interface `Variants`, written by `auto` for an enum whose variants carry nothing: `variants`, `variant_named`, `variant_name`; see "The variants of an enum" |
 | `std::linear` | what geometry asks of a `Vector` (`dot`, `length`, `normalize`, `cross`, `distance`, `lerp`, `reflect`, `angle_to`), `vector2`, `vector3`, `vector4`, `point3`; `Matrix<T, size>` with `identity`, `transform`, `transpose`, `determinant`, `inverse`, `*`, `+`, `-`; `translation`, `scaling`, `rotation`, `rotation_x`, `rotation_y`, `rotation_z`, `look_at`, `perspective`, `orthographic`; `Quaternion<T>`; see "Numbers and space" |
 | `std::random` | `Random`: a generator with a seed; `pick`, `shuffle`, `system_seed`; see "Random numbers" |
 | `std::net` | `IpAddress` and `Address` (a machine, and a machine with a port), `lookup` (the addresses of a name); `Listener` and `Connection` (TCP); `Datagram` and `Packet` (UDP); `Waiter` and `Ready` (which of many sockets can go on); see "The network" |
@@ -2693,6 +2991,7 @@ The standard library:
   program on every system: on Windows `std::env`, `std::fs`, `std::process` and
   `program_args()` hand them to the system and take them from it as UTF-16, through
   the functions of Windows that take that, and not in the code page of the system.
+  Text for a console and from one goes the same way (see "Readers and writers").
 - All of it is written in hkl, the runtime included. There is no C code in the
   compiler or in a program: where something needs the operating system, it calls the
   C library (`malloc`, `putchar`, `fopen`, ...) through `extern "C"`.
@@ -2794,6 +3093,18 @@ extern "C" {
 - What the program is then is what the taken branches hold, as if the others were not
   written: `hklc tree` shows the taken ones, `hklc doc` documents them, and the cache
   of checked units keeps what it found for each target apart.
+- Which one to write, so that each thing has one spelling:
+  - a function of C that every system has, with the same parameters and for the
+    same work, but under another name on some, is one declaration with `as "name"
+    windows "name"` (see "Unsafe and C interop"): `as "write" windows "_write"`;
+  - a function of C that only some systems have is declared in a branch of `when`
+    in the `extern` block, and so is every function of hkl that calls it, in the same
+    branch at the top of the file. A public function is declared once, outside of
+    `when`, and calls a private one that each branch declares;
+  - a number that differs between systems (an error code, a flag, a place in a
+    structure of C) is a constant that each branch declares;
+  - what a body does differently on one system, with only what every system
+    declares, is `if on_windows()` or `if on_macos()`.
 - `when` or files for one target (see "Modules and packages"): a whole module that
   differs between targets, like the raw layer of C bindings that `hklc bind --target`
   writes for each, is a file per target, `raw.linux-x64.hkl`. A few declarations,
@@ -3593,6 +3904,8 @@ took.
   1st of January 1970. `is_leap_year(year)` and `days_in_month(year, month)` say what
   a year and a month hold. The calendar is the one in use today, also for years
   before it was made. There are no leap seconds.
+- These, the methods of `Duration` and those of `DateTime` that read no clock are
+  `compile`: a constant may call them (see "Compile-time functions").
 
 ## Files
 
@@ -3751,6 +4064,27 @@ the program, the pipes of a program that was started, and a `Bytes` in memory.
   the two outputs of the program as values. The input hands out each byte once,
   whether through the reader, `read_line` or `read_bytes`; what is written to the
   output goes the same way as what `print` writes, in order.
+- A console shows text as Unicode on every system. A console of Windows takes bytes in
+  a code page of its own, which is seldom UTF-8, so there what a program writes to a
+  console (the output and the error output, whoever writes: `print`, `eprint`, the
+  writers, the message of a `panic` or of an error while the program runs) is handed
+  over as UTF-16, and what is typed into a console is read as UTF-16 and arrives as
+  UTF-8. `set_unicode(false)` (`std::io`) turns that off for the whole program, and
+  `set_unicode(true)` on again: with it off, the bytes go to the console and come from
+  it as they are, in its code page. What was printed before the call goes out the way
+  it was set until then. The code page of the console is never changed, as it is not
+  the program's alone and would stay changed after it.
+  - Only a console is meant. An output that is a file or a pipe gets the bytes as they
+    are, whatever the setting is. On Linux and macOS a console takes UTF-8 and the
+    setting changes nothing.
+  - A character may be written in parts, byte by byte too: each of the two outputs
+    keeps the start of a character and shows it when its last byte is written.
+  - Bytes that are not UTF-8 are shown as U+FFFD on the console, one for the longest
+    start of a character there is, and so is a character that is not complete when the
+    program ends.
+  - The ends of lines are the same with the setting on and off (see `output_as_bytes`
+    and `input_as_bytes`), and so is Ctrl+Z, which ends the input at the start of a
+    line.
 - A `BufferedReader<R>` owns a reader, reads from it in large pieces, and hands out
   lines: `read_line()` gives the next one as a `String?`, and a `for` loop walks all
   of them. A line ends with `\n` or `\r\n`; the end is not part of the line. The last
@@ -3929,6 +4263,156 @@ for (Ready one in ref (ref waiter).ready(1000)?) {
 - The waiter does not own its sockets. One that is closed is taken out first.
 - `Socket` is the interface of what can be watched; its `handle()` is the number the
   system knows the socket by.
+
+## JSON
+
+```
+import std::json;
+
+type Upstream {
+    String host;
+    uint16 port;
+    int? weight;                                  // may be missing: then `none`
+}
+
+type Settings {
+    @json(name = "listen-port") uint16 port;      // the key is `listen-port`
+    List<Upstream> upstreams;
+    Map<String, String> headers;
+    @json(skip = true) int requests_served;       // never written or read
+}
+
+enum Level {
+    @json(name = "quiet") Silent = 0,             // written "quiet"
+    Loud = 1,                                     // written "Loud"
+}
+
+extend Upstream with Json auto;
+extend Settings with Json auto;
+extend Level with Json auto;
+
+String text = json_encode(ref settings);          // {"listen-port":8080,"upstreams":[...],...}
+switch by json_decode::<Settings>(ref text) {
+    ok read => { ... }
+    error why => { eprintln(ref format "{why}"); }   // `upstreams[1].port`: expected a whole number, found a text
+}
+```
+
+`std::json` reads and writes JSON: as a `JsonValue` of any shape, or as a value of a
+type of the program through the interface `Json`.
+
+- A `JsonValue` is `Null`, `Bool`, `Int` (a number written without a fraction and an
+  exponent that fits an `int`), `Float`, `Text`, `Array` or `Object` (its members in
+  the order they were added, each key once). `json_parse` and `json_try_parse` read
+  one from a text; `json_get`, `json_item`, `json_path`, `json_len`, `json_text`,
+  `json_int`, `json_float` and `json_bool` look into one and give a null value, "",
+  0 or false for what is not there; `json_object`, `json_array`, `json_of_...`,
+  `json_set` and `json_push` build one; `json_to_text` and `json_write` write it,
+  compact.
+- `Json` is a value that is written as JSON and read back: `JsonValue to_json(ref
+  self)`, `Self!JsonReadError from_json(ref JsonValue value)`, and `void!JsonReadError
+  read_json(borrow self, ref JsonValue value)`, which reads into a value that is
+  there. `read_json` has a body in the interface, `self = Self::from_json(ref
+  value)?;`, which a type that implements `Json` by hand uses unless it writes its
+  own. `json_encode(ref value)` writes a value as text, and `json_decode(ref text)`
+  reads one; its `T` follows from the type it is wanted as, also through `?`:
+  `Settings read = json_decode(ref text)?;`.
+- The numbers implement it (a whole number is a JSON number without a fraction, read
+  back only if it fits the type; a `uint64` above the largest `int` is written as a
+  float), and `bool`, `String`, `JsonValue` (as it is), `T?` (`none` is `null`),
+  `List<T>` (an array), `Map<String, T>` (an object, in the order of the map), and
+  tuples of two and three parts (an array of as many items).
+- `extend Type with Json auto;` writes it for a `type`, generic or not: it is an
+  object with a member for each field, in the order of the fields, keyed by the
+  field's name. Every field's type implements `Json`; a generic one needs `Zero` too
+  (`extend<T: Json + Zero> Box<T> with Json auto;`), see below. What `auto` writes
+  is reached from the file of `std::json`, so `import std::json;` is all the file
+  needs.
+- Reading a value of such a type starts from its zero, `new Self()`, and reads every
+  field that is not skipped. So every field has a zero (a `JsonValue` field has none:
+  a `JsonValue?` or a `List<JsonValue>` does; an enum has one if a variant of it is
+  numbered 0, as in `enum Level { Low = 0, High }`, and one whose variants carry
+  something has none: a `Shape?` or a `List<Shape>` does). That zero is made on purpose, so it
+  gives no info (see "Zero").
+- Reading needs the key of every field. A missing one is an error, except for a field
+  that is a `T?`, which is then `none`. A key of no field is an error too, so that a
+  key written wrong is not lost without a word; `@json(ignore_unknown_keys = true)` on
+  the type passes such keys over.
+- `extend Level with Json auto;` writes it for an enum, also one with numbers, which are
+  not written. A value is the name of its variant, and what it carries:
+
+  ```
+  enum Shape { Empty, float Circle, (float, float) Rect, List<int> Path }
+  extend Shape with Json auto;
+
+  // Shape::Empty                         "Empty"
+  // Shape::Circle(2.5)                   {"Circle":2.5}
+  // Shape::Rect(1.0, 2.0)                {"Rect":[1.0,2.0]}
+  // Shape::Path(List::of([1, 2]))        {"Path":[1,2]}
+  ```
+
+  A variant that carries nothing is a text. One that carries a value is an object with
+  the name as its one key, and the value there; one that carries several has an array
+  of them there. What the variants carry implements `Json`. Reading takes these forms
+  and no other: a variant that carries nothing is not read from an object, nor one that
+  carries something from the text alone, and a name is the same to the letter. A number
+  that is none of the variants, which an enum with numbers may hold when its value comes
+  from C, has no name: it is written as `null`, and is not read back.
+- Another form is written by hand, like the number of a variant:
+
+  ```
+  extend Code with Json {
+      JsonValue to_json(ref self) { return json_of_int(self as int); }
+      Code!JsonReadError from_json(ref JsonValue value) {
+          int number = int::from_json(ref value)?;
+          switch by number as Code? {
+              some code => { return code; }
+              none => {}
+          }
+          return new JsonReadError(new String(""), format "{number} is not a `Code`");
+      }
+  }
+  ```
+
+The annotation `@json` (see "Annotations") says how the fields of a type and the
+variants of an enum are written:
+
+```
+public annotation json(str name = "", bool skip = false, bool ignore_unknown_keys = false) on type, field, variant { ... }
+```
+
+- `name` on a field is the key of its member instead of the field's name; without
+  it the key is the field's name. On a variant it is the name in JSON instead of the
+  variant's own, which is then no name of it any more.
+- `skip = true` on a field leaves it out: it is not written, `from_json` leaves it
+  zero and `read_json` leaves it as it was. What `auto` writes has nothing for it,
+  so its type may be any, also one with no JSON form, like a pointer.
+- `ignore_unknown_keys = true` on a type: see above.
+- `@json` refuses, where it is written: `name` or `skip` written on a type and
+  `ignore_unknown_keys` written on a field, whatever their value ("`@json`: `name` is
+  for a field, the key of its member, or for a variant. A type has no key of its own");
+  an empty `name` written on a field ("`@json`: an empty `name` is no key: leave `name`
+  out, and the key of `b` is its own name") or a variant; `skip` on a variant and
+  `ignore_unknown_keys` on an enum or a variant; a field that is not skipped whose
+  type has no JSON form, a pointer, a function, a reference, a `str` (a `String` is read
+  back), an array or a slice (a `List` is) or a `heap` value ("`@json`: `label` is a
+  `str`, and a `str` cannot be read back from JSON (a `String` can): ..."), on the
+  field, and for every field without `@json` of its own when `@json` is on the type;
+  the same for what a variant carries; two fields with one key ("`@json`: the key `port`
+  is also the key of the field `port`: two members of an object cannot have one key");
+  and two variants with one name ("`@json`: `Low` is also the name of the variant `Low`:
+  reading could not tell the two apart").
+- A `JsonReadError` says where and what: its `path` is the keys and places in arrays
+  from the value that was read to the one that is wrong (`servers[1].port`, empty for
+  the value itself), its `message` what is wrong there: "the key is missing",
+  "expected a whole number, found a text", "70000 does not fit in a `uint16`",
+  "\"prot\" is not a key of `Server`", "expected an array of 2 items, found one of 3",
+  "\"hgh\" is no variant of `Level`: it is `Low` or `High`" with every name there is,
+  "expected a variant of `Level`, a text, found 3", "`Circle` carries a value: expected
+  an object with the key `Circle`, found the text alone", "`Empty` carries nothing:
+  expected the text alone, found an object",
+  and for a text that is not JSON "this is not JSON: ..., at byte 17". In a `format`
+  text it is "`servers[1].port`: the key is missing".
 
 ## Tests
 
@@ -4496,6 +4980,27 @@ several tasks run at once:
   `aarch64-...` and `arm64-...` are `arm64`). Without `--target` it is the processor
   the compiler runs on. A `--target` that names no processor, like `--target macos`,
   uses no name for one processor.
+- A function or variable of C is one symbol of the whole program, found by its name
+  in C, whichever declaration names it. Two declarations of one C name, in one file,
+  in two packages or in a program and the standard library, say the same of it, or
+  it is an error that names the other: "the C function `write` is declared twice
+  with other types: here it gives `int32`, in std/builtin.hkl:18 it gives `int`".
+  Otherwise one of them would read what C gives as C does not give it.
+- They say the same when they are both functions or both variables, with as many
+  parameters, both with `...` or neither, and the same type for each parameter and
+  the result (with its mode), or for the variable, and both `dynamic` or neither.
+  Types are compared after aliases; every `ptr<T>` is the same as every other, as C
+  has one kind of pointer whatever two declarations call what it points to; every
+  `function<...>` and `extern function<...>` is the same pointer to a function, of
+  whatever signature; and an enum whose variants are numbers is its number. Two
+  that say the same are fine: two packages may both declare `strlen`.
+- The error is at the declaration that is most the program's own: one in the package
+  of the main file before one in another package, and that before one in the
+  standard library; of two alike, at the later one.
+- The name compared is the one the target uses (`as "name"` and the name for the
+  system or processor), and only the declarations of the target are compared, those
+  in the branches of `when` it takes; `hklc check --all-targets` compares them for
+  every target.
 - A text written in the program is followed by a zero byte in memory, so
   `str_start("%d\n")` is also a text as C wants it. A `str` that was cut out of another
   one is not: `hkl_c_string(ref text)` makes a copy that is, to be given back with
@@ -4802,6 +5307,10 @@ str version = unsafe { str_from((ref sqlite3_version) as ptr<uint8>, ...); };
   starts and is not released when it ends. A variable that C declares `const` is
   declared the same way; writing it is a mistake that the `unsafe` around it allows,
   and it may fault.
+- Two declarations of one variable of C have the same type and are both `dynamic`
+  or neither, as two of one function agree (see "Unsafe and C interop"): "the C
+  variable `counter` is declared twice with other types: here it is `int32`, in
+  counter.hkl:3 it is `int`".
 - Only C: `extern "Rust" { int32 x; }` is an error. A variable of each thread
   (`_Thread_local`, `__thread`) has no declaration in hkl.
 - `dynamic` in front says that a dynamic library has the variable: a DLL, a `.so`, a
@@ -5717,7 +6226,9 @@ built and tested is described in `CONTRIBUTING.md`.
   Windows) or `llvm-ar` from beside clang, by `zig ar` when zig builds, or by the
   system's `ar`. When a program is linked, its objects come before the libraries
   that `[link]` names.
-- **Commands.** `check`, `emit-llvm`, `build [-o exe]`, `run`, with `--release`,
+- **Commands.** `hklc new <name>` makes a package in a new directory, with a program
+  that runs (see "Modules and packages"). `check`, `emit-llvm`, `build [-o exe]`,
+  `run`, with `--release`,
   `--debug`, `--shared-libc`, `--keep-llvm`, `--sanitize address` or `thread` (see
   "The sanitizer" below) and `--target <system>`. `--no-cache` checks and compiles
   every unit and leaves the cache alone, and so does the environment variable

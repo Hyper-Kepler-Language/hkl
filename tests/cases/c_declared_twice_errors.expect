@@ -1,0 +1,53 @@
+check: 1
+--- messages
+tests/cases/c_declared_twice_errors/main.hkl:13:5: error: the C function `malloc` is declared twice with other types: here its parameter 1 is `int32`, in std/builtin.hkl:7 it is `uint64`
+    |
+ 13 |     ptr<uint8> my_alloc(copy int32 size) as "malloc";
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/c_declared_twice_errors/main.hkl:19:5: error: the C function `abs` is declared twice with other types: here it gives `int64`, in libs/clib/lib.hkl:5 it gives `int32`
+    |
+ 19 |     int64 my_abs(copy int64 value) as "abs";
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/c_declared_twice_errors/main.hkl:20:5: error: the C variable `hkl_test_errors` is declared twice with other types: here it is `int16`, in libs/clib/lib.hkl:7 it is `int32`
+    |
+ 20 |     int16 my_errors as "hkl_test_errors";
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/c_declared_twice_errors/main.hkl:22:5: error: the C function `strlen` is declared twice with other types: here it gives `int32`, in std/builtin.hkl:16 it gives `uint64`
+    |
+ 22 |     int32 my_length(copy ptr<uint8> text) as "strlen";
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+other.hkl:4:5: error: the C function `puts` is declared twice with other types: here it gives `int32`, in tests/cases/c_declared_twice_errors/main.hkl:12 it gives `int64`
+   |
+ 4 |     int32 other_puts(copy ptr<uint8> text) as "puts";
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+other.hkl:5:5: error: the C function `malloc` is declared twice with other types: here its parameter 1 is `uint64`, in tests/cases/c_declared_twice_errors/main.hkl:13 it is `int32`
+   |
+ 5 |     ptr<uint8> other_alloc(copy uint64 size) as "malloc";
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+other.hkl:6:5: error: the C function `printf` is declared twice with other types: here it takes more arguments after its parameters (`...`), in tests/cases/c_declared_twice_errors/main.hkl:14 it does not
+   |
+ 6 |     int32 other_printf(copy ptr<uint8> pattern, ...) as "printf";
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+other.hkl:7:5: error: the C function `atoi` is declared twice with other types: here it takes no more arguments than its parameters, in tests/cases/c_declared_twice_errors/main.hkl:15 it does (`...`)
+   |
+ 7 |     int32 other_atoi(copy ptr<uint8> text) as "atoi";
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+other.hkl:8:5: error: the C name `hkl_test_counter` is declared twice as different things: here it is a variable, in tests/cases/c_declared_twice_errors/main.hkl:16 it is a function
+   |
+ 8 |     int64 counter as "hkl_test_counter";
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+other.hkl:9:5: error: the C variable `hkl_test_shared` is declared twice in other ways: here it is `dynamic`, in tests/cases/c_declared_twice_errors/main.hkl:17 it is not
+   |
+ 9 |     dynamic int32 shared as "hkl_test_shared";
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+10 errors

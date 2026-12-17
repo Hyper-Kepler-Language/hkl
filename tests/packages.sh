@@ -23,6 +23,12 @@
 # when the versions do not fit, the errors, and a build of what was imported without
 # the repositories and without git.
 #
+# Then `hklc new`: the files it writes, byte for byte, the program in them checked and
+# run, git seeing only those files after builds, a common package imported into it, a
+# parent directory whose name is not ASCII, an empty directory that is there already,
+# and the errors, which change nothing: names that no package can have, a directory
+# that is not empty, and a file of that name.
+#
 # Everything is made in build/packages, with a cache of its own (HKL_CACHE).
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -357,6 +363,80 @@ file_has 'hkl.lock after the imports has geom' "$imports/hkl.lock" "git = \"$geo
 program imports_taken 'vec = "../vec"' 'int main() { return 0; }'
 cd "$out/imports_taken"
 fails 'import of a name the package has already' "import git:$vec_address@0.2" 'has a dependency `vec` already, the directory `../vec`: change it there'
+cd "$root"
+
+# ----- hklc new -----
+# The name of the parent directory is not ASCII: a-umlaut and the two characters of
+# "Japan", by their bytes.
+news="$out/neu_$(printf '\303\244_\346\227\245\346\234\254')"
+mkdir -p "$news"
+# hklc says exactly the third argument, and succeeds.
+says() {
+    # shellcheck disable=SC2086
+    said=$("$hklc" $2 2>&1)
+    code=$?
+    said=$(printf "%s" "$said" | tr -d "\r")
+    passed=0
+    [ $code -eq 0 ] && [ "$said" = "$3" ] && passed=1
+    result $passed "$1"
+}
+# The names of what is in a directory, hidden or not, are the third argument.
+names_are() {
+    said=$(ls -A "$2" | LC_ALL=C sort | tr '\n' ' ')
+    code=0
+    passed=0
+    [ "$said" = "$3 " ] && passed=1
+    result $passed "$1"
+}
+new_toml='[package]\nname = "app"\nversion = "0.1.0"\n'
+app="$news/app"
+cd "$news"
+says 'new says what it wrote and what is next' 'new app' 'wrote app/hkl.toml
+wrote app/main.hkl
+wrote app/.gitignore
+
+next:
+    cd app
+    hklc run main.hkl      (build the program and run it)
+    hklc import sqlite3    (add a common package, here the one for SQLite)'
+names_are 'new writes three files' "$app" '.gitignore hkl.toml main.hkl'
+file_is 'hkl.toml of a new package' "$app/hkl.toml" "$new_toml"
+file_is 'main.hkl of a new package' "$app/main.hkl" 'import std::io;\n\nint main() {\n    println("hello from app");\n    return 0;\n}\n'
+file_is '.gitignore of a new package' "$app/.gitignore" '# What `hklc build` makes.\nbuild/\n/main\n*.exe\n*.pdb\n*.ll\n'
+cd "$app"
+says 'check of a new package, without a warning' 'check main.hkl' 'main.hkl: ok, 1 declarations'
+says 'run of a new package' 'run main.hkl' 'hello from app'
+# Everything a build makes there is in .gitignore.
+works 'build of a new package' 'build main.hkl'
+works 'build --debug --keep-llvm of a new package' 'build --debug --keep-llvm main.hkl'
+in_git "$app" init -q
+said=$(git -C "$app" status --porcelain --untracked-files=all | tr '\n' ' ')
+code=0
+passed=0
+[ "$said" = '?? .gitignore ?? hkl.toml ?? main.hkl ' ] && passed=1
+result $passed 'git sees only the files of a new package after its builds'
+works 'import into a new package' 'import vec@0.1' "added vec 0.1.2 (${common}vec) to hkl.toml"
+file_is 'hkl.toml of a new package after the import' "$app/hkl.toml" "$new_toml\\n[dependencies]\\nvec = { git = \"${common}vec\", version = \"0.1\" }\\n"
+works 'check of a new package after the import' 'check main.hkl'
+cd "$news"
+mkdir bare
+works 'new in an empty directory that is there' 'new bare' 'wrote bare/hkl.toml' 'wrote bare/main.hkl' 'wrote bare/.gitignore'
+works 'check of the package in it' 'check bare/main.hkl'
+
+mkdir full
+printf 'kept' > full/.hidden
+fails 'new in a directory that is not empty' 'new full' 'error: the directory `full` is there already and is not empty'
+names_are 'a directory that is not empty gets no file' "$news/full" '.hidden'
+file_is 'a directory that is not empty keeps its file' "$news/full/.hidden" 'kept'
+printf 'kept' > taken
+fails 'new with the name of a file' 'new taken' 'error: `taken` is there already and is not a directory'
+file_is 'a file of that name stays' "$news/taken" 'kept'
+for name in App 2d _app my-app a/b .. . type; do
+    fails "new with the name $name" "new $name" "error: \`$name\` cannot be the name of a package"
+done
+fails 'new with the name of the standard library' 'new std' 'error: `std` cannot be the name of a package'
+fails 'new without a name' 'new' 'usage: hklc new <name>'
+names_are 'a name that no package can have makes nothing' "$news" 'app bare full taken'
 cd "$root"
 
 # What was imported builds without the repositories, and is checked without git.

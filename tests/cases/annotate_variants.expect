@@ -1,0 +1,56 @@
+check: 0
+tests/cases/annotate_variants.hkl: ok, 9 declarations
+--- messages
+tests/cases/annotate_variants.hkl:58:1: warning: `@seen`: `Level` has 2 variants and 0 fields; ``
+    |
+ 58 | @seen
+    | ^^^^^
+
+tests/cases/annotate_variants.hkl:58:1: warning: `@seen`: `Low` = -3 tag "low" 1
+    |
+ 58 | @seen
+    | ^^^^^
+
+tests/cases/annotate_variants.hkl:58:1: warning: `@seen`: `High` = 7 tag "" 4
+    |
+ 58 | @seen
+    | ^^^^^
+
+tests/cases/annotate_variants.hkl:61:22: warning: `@seen`: High of Level: `High` = 7 tag "" 4
+    |
+ 61 |     @tag(weight = 4) @seen High = 7,
+    |                      ^^^^^
+
+tests/cases/annotate_variants.hkl:64:1: warning: `@seen`: `Shape` has 4 variants and 0 fields; ``
+    |
+ 64 | @seen
+    | ^^^^^
+
+tests/cases/annotate_variants.hkl:64:1: warning: `@seen`: `Circle` float32
+    |
+ 64 | @seen
+    | ^^^^^
+
+tests/cases/annotate_variants.hkl:64:1: warning: `@seen`: `Empty`
+    |
+ 64 | @seen
+    | ^^^^^
+
+tests/cases/annotate_variants.hkl:64:1: warning: `@seen`: `Many` int List<String>
+    |
+ 64 | @seen
+    | ^^^^^
+
+tests/cases/annotate_variants.hkl:64:1: warning: `@seen`: `Last`
+    |
+ 64 | @seen
+    | ^^^^^
+
+tests/cases/annotate_variants.hkl:67:5: warning: `@seen`: Circle of Shape: `Circle` float32
+    |
+ 67 |     @seen float32 Circle,
+    |     ^^^^^
+
+--- run: 0
+Shape::Empty Shape::Last 7
+--- messages

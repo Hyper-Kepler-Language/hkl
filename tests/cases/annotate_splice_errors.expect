@@ -1,6 +1,6 @@
 check: 1
 --- messages
-tests/cases/annotate_splice_errors.hkl:11:38: error: running `@listed` on `two`, `annotate` of `@listed` puts a `List<int>` into code, and `$(...)` puts in a name (a `Variable`, `Field`, `Function`, `Parameter`, `TypeDescription` or `Name`), a number, a `bool`, a `char`, a text or a `Code`
+tests/cases/annotate_splice_errors.hkl:11:38: error: running `@listed` on `two`, `annotate` of `@listed` puts a `List<int>` into code, and `$(...)` puts in a name (a `Variable`, `Field`, `Variant`, `Function`, `Parameter`, `TypeDescription` or `Name`), a number, a `bool`, a `char`, a text or a `Code`
     |
  11 |         Code made = code { int c = $(numbers); };
     |                                      ^^^^^^^

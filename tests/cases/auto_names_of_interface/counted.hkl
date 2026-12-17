@@ -1,0 +1,28 @@
+// An interface whose `auto` method uses what this file imports: `List`, `String`,
+// their methods, `format`, and a private function of this file.
+
+import std::container;
+import std::list;
+import std::string;
+
+public interface Counted {
+    String summary(ref self);
+
+    auto String summary(ref self) {
+        mut List<String> names = new List<String>();
+        for field in self {
+            (borrow names).push(format "{field.name}={field.value}");
+        }
+        (borrow names).push(counted_note((ref names).len()));
+        mut String out = format "{type_name}:";
+        for (int i in 0..(ref names).len()) {
+            (borrow out).push_str(" ");
+            (borrow out).push_str(ref names[i]);
+        }
+        return out;
+    }
+}
+
+private String counted_note(copy int count) {
+    return format "({count} fields)";
+}

@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/json_auto_errors.hkl:11:1: error: a `ptr<int>` has no method named `to_json`, in what `auto` writes for the field `raw` of `Handle`
+    |
+ 11 | extend Handle with Json auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_auto_errors.hkl:11:1: error: `json_read_member` needs `T` to implement `Json`, but `ptr<int>` does not, in what `auto` writes for the field `raw` of `Handle`
+    |
+ 11 | extend Handle with Json auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_auto_errors.hkl:18:1: error: `body` must be given: `JsonValue` has no variant that is numbered 0, so it has no zero, in what `auto` writes for `Message`
+    |
+ 18 | extend Message with Json auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+3 errors

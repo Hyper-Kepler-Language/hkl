@@ -721,7 +721,7 @@ public Recall recall_program(ref Loaded loaded, ref str dir, ref List<bool> fres
 private String entry_path(ref Recall recall, copy int file) {
     ref String dir = ref recall.dir;
     ref String key = ref recall.keys[file];
-    str between = if on_windows() { "\\"; } else { "/"; };
+    str between = path_separator;
     return format "{dir}{between}{key}.checked";
 }
 

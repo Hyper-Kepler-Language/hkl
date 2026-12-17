@@ -1,0 +1,8 @@
+// The value an annotation on a variant gives must fit the parameter.
+annotation tag(uint8 weight) on variant;
+
+enum Shape {
+    @tag(1) Empty,
+    @tag(300) Circle,
+    @tag("a") (int, int) Rect,
+}

@@ -1,0 +1,14 @@
+check: 0
+tests/cases/local_constants.hkl: ok, 20 declarations
+--- messages
+--- run: 0
+42 168 168 6 seven true 4
+forty-two
+4 3
+inner
+5
+42
+0
+10
+44 7 11
+--- messages

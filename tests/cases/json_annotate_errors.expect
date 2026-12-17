@@ -1,0 +1,133 @@
+check: 1
+--- messages
+tests/cases/json_annotate_errors.hkl:12:1: error: `@json`: `name` is for a field, the key of its member, or for a variant. A type has no key of its own
+    |
+ 12 | @json(name = "settings", skip = true)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:12:1: error: `@json`: `skip` is for a field: a type is left out where it is used, by `@json(skip = true)` on that field
+    |
+ 12 | @json(name = "settings", skip = true)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:14:5: error: `@json`: `ignore_unknown_keys` is for a type: the keys it passes over are those of none of its fields
+    |
+ 14 |     @json(ignore_unknown_keys = true) int a;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:18:1: error: `@json`: the field `raw` is a `ptr<int>`, and an address in memory has no JSON form: the fields of a type that implements `Json` through `auto` implement it too, unless they are skipped with `@json(skip = true)`
+    |
+ 18 | @json
+    | ^^^^^
+
+tests/cases/json_annotate_errors.hkl:18:1: error: `@json`: the field `corners` is a `int[4]`, and an array or a slice cannot be read back from JSON (a `List` can): the fields of a type that implements `Json` through `auto` implement it too, unless they are skipped with `@json(skip = true)`
+    |
+ 18 | @json
+    | ^^^^^
+
+tests/cases/json_annotate_errors.hkl:18:1: error: `@json`: the field `boxed` is a `heap<int>`, and a `heap` value has no JSON form: the fields of a type that implements `Json` through `auto` implement it too, unless they are skipped with `@json(skip = true)`
+    |
+ 18 | @json
+    | ^^^^^
+
+tests/cases/json_annotate_errors.hkl:21:5: error: `@json`: `run` is a `function<void()>`, and a function has no JSON form: the fields of a type that implements `Json` through `auto` implement it too, unless they are skipped with `@json(skip = true)`
+    |
+ 21 |     @json(name = "callback") function<void()> run;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:22:5: error: `@json`: `label` is a `str`, and a `str` cannot be read back from JSON (a `String` can): the fields of a type that implements `Json` through `auto` implement it too, unless they are skipped with `@json(skip = true)`
+    |
+ 22 |     @json str label;
+    |     ^^^^^
+
+tests/cases/json_annotate_errors.hkl:24:5: error: `@json`: `view` is a `int[]`, and an array or a slice cannot be read back from JSON (a `List` can): the fields of a type that implements `Json` through `auto` implement it too, unless they are skipped with `@json(skip = true)`
+    |
+ 24 |     @json(name = "rows") int[] view;
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:39:1: error: `@json`: `name` is for a field, the key of its member, or for a variant. A type has no key of its own
+    |
+ 39 | @json(name = "")
+    | ^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:41:5: error: `@json`: `ignore_unknown_keys` is for a type: the keys it passes over are those of none of its fields
+    |
+ 41 |     @json(ignore_unknown_keys = false) int a;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:42:5: error: `@json`: an empty `name` is no key: leave `name` out, and the key of `b` is its own name
+    |
+ 42 |     @json(name = "") int b;
+    |     ^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:49:5: error: `@json`: the key `port` is also the key of the field `port`: two members of an object cannot have one key
+    |
+ 49 |     @json(name = "port") int other;
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:50:5: error: `@json`: the key `twice` is also the key of the field `second`: two members of an object cannot have one key
+    |
+ 50 |     @json(name = "twice") int first;
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:51:5: error: `@json`: the key `twice` is also the key of the field `first`: two members of an object cannot have one key
+    |
+ 51 |     @json(name = "twice") int second;
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:58:1: error: `@json`: `name` is for a field, the key of its member, or for a variant. A type has no key of its own
+    |
+ 58 | @json(name = "mode", skip = true, ignore_unknown_keys = true)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:58:1: error: `@json`: `skip` is for a field: a type is left out where it is used, by `@json(skip = true)` on that field
+    |
+ 58 | @json(name = "mode", skip = true, ignore_unknown_keys = true)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:58:1: error: `@json`: `ignore_unknown_keys` is for a type with fields: the enum `Mode` is the name of a variant, or an object with that one key
+    |
+ 58 | @json(name = "mode", skip = true, ignore_unknown_keys = true)
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:72:5: error: `@json`: an empty `name` names nothing: leave `name` out, and `Empty` is written with its own name
+    |
+ 72 |     @json(name = "") Empty,
+    |     ^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:73:5: error: `@json`: `skip` is for a field: a value of an enum is written whatever variant it is
+    |
+ 73 |     @json(skip = true) Skipped,
+    |     ^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:74:5: error: `@json`: `ignore_unknown_keys` is for a type: the keys it passes over are those of none of its fields
+    |
+ 74 |     @json(ignore_unknown_keys = false) Passing,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:76:5: error: `@json`: `Last` is also the name of the variant `Last`: reading could not tell the two apart
+    |
+ 76 |     @json(name = "Last") First,
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:78:5: error: `@json`: `a "b"` is also the name of the variant `Two`: reading could not tell the two apart
+    |
+ 78 |     @json(name = "a \"b\"") One,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:79:5: error: `@json`: `a "b"` is also the name of the variant `One`: reading could not tell the two apart
+    |
+ 79 |     @json(name = "a \"b\"") Two,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/json_annotate_errors.hkl:85:1: error: `@json`: the variant `Raw` carries a `ptr<int>`, and an address in memory has no JSON form: what the variants of an enum carry that implements `Json` through `auto` implements it too
+    |
+ 85 | @json
+    | ^^^^^
+
+tests/cases/json_annotate_errors.hkl:88:5: error: `@json`: the variant `Text` carries a `str`, and a `str` cannot be read back from JSON (a `String` can): what the variants of an enum carry that implements `Json` through `auto` implements it too
+    |
+ 88 |     @json(name = "text") (int, str) Text,
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+26 errors

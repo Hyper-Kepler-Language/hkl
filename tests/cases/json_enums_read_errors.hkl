@@ -1,0 +1,102 @@
+// Every error of reading an enum from JSON with std::json: a name that is none of the
+// variants, which lists those there are, and a value of the wrong shape; each with the
+// path to it.
+
+import std::io;
+import std::json;
+import std::list;
+import std::map;
+import std::string;
+
+enum Level {
+    Low = 0,
+    High = 1,
+}
+
+extend Level with Json auto;
+
+enum One {
+    Only,
+}
+
+extend One with Json auto;
+
+enum Signal: uint8 {
+    Stop = 2,
+    @json(name = "go-ahead") Go = 200,
+    Wait = 3,
+}
+
+extend Signal with Json auto;
+
+enum Shape {
+    Empty,
+    float32 Circle,
+    (int, Level) Rect,
+    List<Level> Path,
+}
+
+extend Shape with Json auto;
+
+type Server {
+    Level level;
+    Shape? shape;
+}
+
+extend Server with Json auto;
+
+type Config {
+    List<Server> servers;
+    Map<String, Level> levels;
+}
+
+extend Config with Json auto;
+
+void read<T: Json>(ref str text) {
+    switch by json_decode::<T>(ref text) {
+        ok value => { println(ref format "read: {json_encode(ref value)}"); }
+        error why => { println(ref format "{why}"); }
+    }
+}
+
+void main() {
+    // No such name: also another case, the name a variant has in the program once it
+    // has another in JSON, and an empty one.
+    read::<Level>("\"hgh\"");
+    read::<Level>("\"high\"");
+    read::<Level>("\"\"");
+    read::<One>("\"a \\\"b\\\"\"");
+    read::<Signal>("\"Go\"");
+    read::<Shape>("\"Square\"");
+    read::<Shape>("{\"Square\":1}");
+    // Not a text.
+    read::<Level>("1");
+    read::<Level>("null");
+    read::<Level>("[\"Low\"]");
+    read::<Level>("{\"Low\":null}");
+    read::<Signal>("200");
+    // Not a text and not an object with one key.
+    read::<Shape>("2.5");
+    read::<Shape>("[1]");
+    read::<Shape>("{}");
+    read::<Shape>("{\"Circle\":1,\"Empty\":2}");
+    // A variant that carries something as a text, and one that carries nothing as a key.
+    read::<Shape>("\"Circle\"");
+    read::<Shape>("\"Rect\"");
+    read::<Shape>("{\"Empty\":null}");
+    // What it carries.
+    read::<Shape>("{\"Circle\":\"1\"}");
+    read::<Shape>("{\"Circle\":1e39}");
+    read::<Shape>("{\"Rect\":1}");
+    read::<Shape>("{\"Rect\":[1]}");
+    read::<Shape>("{\"Rect\":[1,\"Low\",3]}");
+    read::<Shape>("{\"Rect\":[\"1\",\"Low\"]}");
+    read::<Shape>("{\"Rect\":[1,\"low\"]}");
+    read::<Shape>("{\"Path\":[\"Low\",\"Mid\"]}");
+    // The path to it.
+    read::<Config>("{\"servers\":[{\"level\":\"hgh\"}],\"levels\":{}}");
+    read::<Config>("{\"servers\":[{\"level\":\"Low\"},{\"level\":\"Low\",\"shape\":{\"Path\":[\"High\",5]}}],\"levels\":{}}");
+    read::<Config>("{\"servers\":[{\"shape\":\"Empty\"}],\"levels\":{}}");
+    read::<Config>("{\"servers\":[],\"levels\":{\"disk\":\"Full\"}}");
+    read::<Config>("{\"servers\":[{\"level\":\"High\",\"shape\":{\"Rect\":[7,\"High\"]}}],\"levels\":{\"disk\":\"Low\"}}");
+}

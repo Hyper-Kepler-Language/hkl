@@ -1,0 +1,8 @@
+// A package that declares functions and variables of C, which the program declares
+// again with other types.
+
+public extern "C" {
+    int32 lib_abs(copy int32 value) as "abs";
+    uint64 lib_length(copy ptr<uint8> text) as "strlen";
+    int32 lib_errors as "hkl_test_errors";
+}

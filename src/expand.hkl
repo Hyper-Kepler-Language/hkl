@@ -11,6 +11,7 @@ import std::string;
 import ast;
 import walk;
 import token;
+import types;
 import wide;
 
 // The value of a constant.
@@ -1076,7 +1077,7 @@ extend LocalAnnotations with ExprVisitor {
             ExprKind::If (cond, then, otherwise) => { local_block(borrow self, borrow then); }
             ExprKind::While (cond, body) => { local_block(borrow self, borrow body); }
             ExprKind::For loop => { local_block(borrow self, borrow loop.body); }
-            ExprKind::FieldLoop (name, body) => { local_block(borrow self, borrow body); }
+            ExprKind::AutoLoop (name, over, body) => { local_block(borrow self, borrow body); }
             ExprKind::Closure closure => { local_block(borrow self, borrow closure.body); }
             default => {}
         }
@@ -1109,7 +1110,7 @@ private void functions_values(borrow Expander x, ref AnnotationTable table, borr
 }
 
 // Checks the types of the parameters of every annotation, and works out the values of
-// every use of one: on a type, a field, a function or a variable.
+// every use of one: on a type, a field, a variant, a function or a variable.
 private void annotation_values(borrow Expander x, borrow Module module) {
     mut AnnotationTable table = new AnnotationTable(new List<AnnotationDecl>(), new List<int>(), new List<List<bool>>(), new List<String>(), new List<List<String>>(), new List<String>());
     for (int i in 0..(ref module.items).len()) {
@@ -1170,7 +1171,12 @@ private void annotation_values(borrow Expander x, borrow Module module) {
                     list_values(borrow x, ref table, borrow decl.fields[k].annotations);
                 }
             }
-            ItemKind::Enum decl => { list_values(borrow x, ref table, borrow decl.annotations); }
+            ItemKind::Enum decl => {
+                list_values(borrow x, ref table, borrow decl.annotations);
+                for (int k in 0..(ref decl.variants).len()) {
+                    list_values(borrow x, ref table, borrow decl.variants[k].annotations);
+                }
+            }
             ItemKind::Fn decl => { local_values(borrow x, ref table, borrow decl); }
             ItemKind::Global decl => { list_values(borrow x, ref table, borrow decl.annotations); }
             ItemKind::Extend decl => { functions_values(borrow x, ref table, borrow decl.methods); }
@@ -1920,11 +1926,12 @@ private void expand_expr(borrow Expander x, borrow Expr expr) {
             }
             is_format = true;
         }
-        ExprKind::FieldLoop (name, body) => {
-            fail(borrow x, "`for field in self` belongs in an `auto` method of an interface", copy span);
+        ExprKind::AutoLoop (name, over, body) => {
+            str shown = if over == "self" { "`for field in self`"; } else { "`for variant in type`"; };
+            fail(borrow x, ref format "{shown} belongs in an `auto` method of an interface", copy span);
         }
         ExprKind::Has (subject, name) => {
-            fail(borrow x, "`has` asks of a field or a type whether it carries an annotation: it belongs in an `auto` method of an interface", copy span);
+            fail(borrow x, "`has` asks of a field, a variant or a type whether it carries an annotation: it belongs in an `auto` method of an interface", copy span);
         }
         ExprKind::Code fragment => { expand_exprs(borrow x, borrow fragment.splices); }
         ExprKind::Closure closure => {
@@ -2222,10 +2229,15 @@ private type Shape {
     // A `type` with `pack`: a field of it may be where no reference can point, so
     // `field.value` is a copy of the field.
     bool packed;
-    // The annotations the type carries, and those of each field; none for what a
-    // variant carries.
+    // The annotations the type carries, and those of each field or variant.
     List<Annotation> annotations;
     List<List<Annotation>> member_annotations;
+    // For an enum with numbers: the type of number, and the number of each variant.
+    Prim number;
+    List<EnumNumber> numbers;
+    // What the `extend` gives the generic parameters of the type: `T` in `extend<T>
+    // Tree<T> with Json auto;`.
+    List<Type> arguments;
 }
 
 extend Shape with Deepcopy auto;
@@ -2262,15 +2274,15 @@ private Shape? shape_of(ref Module module, ref str name) {
                 (borrow members).push(new String(ref decl.fields[i].name));
                 (borrow member_annotations).push(deep decl.fields[i].annotations);
             }
-            return new Shape(false, new String(ref decl.name), move members, move carried, false, decl.pack > 0, deep decl.annotations, move member_annotations);
+            return new Shape(false, new String(ref decl.name), move members, move carried, false, decl.pack > 0, deep decl.annotations, move member_annotations, Prim::Int32, new List<EnumNumber>(), new List<Type>());
         }
         ItemKind::Enum decl => {
             for (int i in 0..(ref decl.variants).len()) {
                 (borrow members).push(new String(ref decl.variants[i].name));
                 (borrow carried).push((ref decl.variants[i].payload).len());
-                (borrow member_annotations).push(new List<Annotation>());
+                (borrow member_annotations).push(deep decl.variants[i].annotations);
             }
-            return new Shape(true, new String(ref decl.name), move members, move carried, is_numbered(ref decl), false, deep decl.annotations, move member_annotations);
+            return new Shape(true, new String(ref decl.name), move members, move carried, is_numbered(ref decl), false, deep decl.annotations, move member_annotations, enum_prim(ref decl), enum_numbers(ref decl), new List<Type>());
         }
         default => {}
     }
@@ -2369,7 +2381,14 @@ private bool write_auto(ref Module module, copy Span span, ref ExtendDecl decl, 
     mut List<Shape> shapes = new List<Shape>();
     if (ref name).len() > 0 {
         switch by shape_of(ref module, ref name) {
-            some found => { (borrow shapes).push(move found); }
+            some found => {
+                mut Shape shape = move found;
+                switch by decl.target.kind {
+                    TypeKind::Path path => { shape.arguments = deep path.generics; }
+                    default => {}
+                }
+                (borrow shapes).push(move shape);
+            }
             none => {}
         }
     }
@@ -2486,13 +2505,13 @@ extend Respanner with ExprVisitor {
     }
 }
 
-// Reads the annotations of a field or of the type in what `auto` writes: `field has
-// json` becomes `true` or `false`, and `field.json.name` the value. Code that runs
+// Reads the annotations of a field, a variant or of the type in what `auto` writes:
+// `field has json` becomes `true` or `false`, and `field.json.name` the value. Code that runs
 // only where an annotation is carried, the body of `if field has json { ... }` and
 // what follows `field has json &&`, is left out where it is not: there nothing can
 // be read of it.
 private type AnnotationReader {
-    // `type`, or the name of the loop over the fields.
+    // `type`, or the name of the loop over the fields or the variants.
     String subject;
     List<Annotation> carried;
     List<Diag> diags;
@@ -2517,24 +2536,198 @@ private int carried_at(ref AnnotationReader reader, ref str name) {
     return -1;
 }
 
-// Whether a condition, through `&&`, asks for an annotation that is not carried: then
-// it never holds.
-private bool lacks(ref AnnotationReader reader, ref Expr cond) {
+// A value that a condition in what `auto` writes is made of, when it is known while
+// the program is compiled: a literal, or the value of an annotation that is carried.
+private enum Known {
+    bool Bool,
+    uint64 Int,
+    String Str,
+    char Char,
+    // Not known, or not a value of these kinds.
+    Unknown,
+}
+
+private Known known_value(ref AnnotationReader reader, ref Expr expr) {
+    switch by expr.kind {
+        ExprKind::Bool value => { return Known::Bool(copy value); }
+        ExprKind::Int value => { return Known::Int(copy value); }
+        ExprKind::Str value => { return Known::Str(new String(ref value)); }
+        ExprKind::Char value => { return Known::Char(copy value); }
+        // A number of an annotation is a literal with the type of its parameter.
+        ExprKind::Cast (value, ty) => { return known_value(ref reader, ref value); }
+        ExprKind::Field (receiver, param) => {
+            switch by receiver.kind {
+                ExprKind::Field (subject, of) => {
+                    if is_subject(ref reader, ref subject) && of != "name" && of != "value" {
+                        int at = carried_at(ref reader, ref of);
+                        if at >= 0 {
+                            for (int i in 0..(ref reader.carried[at].values).len()) {
+                                if reader.carried[at].values[i].name == param {
+                                    return known_value(ref reader, ref reader.carried[at].values[i].value);
+                                }
+                            }
+                        }
+                    }
+                }
+                default => {}
+            }
+            return Known::Unknown;
+        }
+        default => {}
+    }
+    int decided_here = decided(ref reader, ref expr);
+    if decided_here >= 0 {
+        return Known::Bool(decided_here == 1);
+    }
+    return Known::Unknown;
+}
+
+// Whether two known values are equal: 1 or 0, or -1 when that is not known.
+private int known_equal(ref Known left, ref Known right) {
+    switch by left {
+        Known::Bool a => {
+            switch by right {
+                Known::Bool b => { return if a == b { 1; } else { 0; }; }
+                default => {}
+            }
+        }
+        Known::Int a => {
+            switch by right {
+                Known::Int b => { return if a == b { 1; } else { 0; }; }
+                default => {}
+            }
+        }
+        Known::Str a => {
+            switch by right {
+                Known::Str b => { return if (ref a).equals(ref b) { 1; } else { 0; }; }
+                default => {}
+            }
+        }
+        Known::Char a => {
+            switch by right {
+                Known::Char b => { return if a == b { 1; } else { 0; }; }
+                default => {}
+            }
+        }
+        default => {}
+    }
+    return -1;
+}
+
+private bool is_ordering(copy BinOp op) {
+    return op == BinOp::Lt || op == BinOp::Gt || op == BinOp::Le || op == BinOp::Ge;
+}
+
+// Whether `left op right` holds for two known whole numbers: 1 or 0, or -1 when that is
+// not known.
+private int known_order(copy BinOp op, ref Known left, ref Known right) {
+    switch by left {
+        Known::Int a => {
+            switch by right {
+                Known::Int b => {
+                    bool holds = switch by op {
+                        BinOp::Lt => a < b,
+                        BinOp::Gt => a > b,
+                        BinOp::Le => a <= b,
+                        default => a >= b,
+                    };
+                    return if holds { 1; } else { 0; };
+                }
+                default => {}
+            }
+        }
+        default => {}
+    }
+    return -1;
+}
+
+// Whether a condition never holds, through `&&`: it is known to be false, or one of
+// the conditions joined with `&&` is. `x() && field has json` for a field without
+// `@json` runs `x()`, but the body of an `if` with it never runs.
+private bool never_holds(ref AnnotationReader reader, ref Expr cond) {
+    if decided(ref reader, ref cond) == 0 {
+        return true;
+    }
     switch by cond.kind {
-        ExprKind::Has (subject, name) => { return is_subject(ref reader, ref subject) && carried_at(ref reader, ref name) < 0; }
-        ExprKind::Binary (op, left, right) => { return op == BinOp::And && (lacks(ref reader, ref left) || lacks(ref reader, ref right)); }
+        ExprKind::Binary (op, left, right) => { return op == BinOp::And && (never_holds(ref reader, ref left) || never_holds(ref reader, ref right)); }
         default => {}
     }
     return false;
 }
 
-// Gives an expression and everything in it one place: that of the read it stands for.
+// Whether a condition holds, when that is known while the program is compiled: 1 if
+// it does, 0 if not, -1 if it is not known. It is known when it is made of `has` of
+// the subject, the values of the annotations the subject carries, literals, `!`,
+// `&&`, `||`, and comparisons. A read of an annotation that is not carried is known
+// nowhere, but `&&` after a `has` that is false, as in `field has json &&
+// field.json.skip`, is false whatever follows.
+private int decided(ref AnnotationReader reader, ref Expr cond) {
+    switch by cond.kind {
+        ExprKind::Bool value => { return if value { 1; } else { 0; }; }
+        ExprKind::Has (subject, name) => {
+            if is_subject(ref reader, ref subject) {
+                return if carried_at(ref reader, ref name) >= 0 { 1; } else { 0; };
+            }
+        }
+        ExprKind::Field (receiver, param) => {
+            switch by known_value(ref reader, ref cond) {
+                Known::Bool value => { return if value { 1; } else { 0; }; }
+                default => {}
+            }
+        }
+        ExprKind::Unary (op, inner) => {
+            if op == UnOp::Not {
+                int found = decided(ref reader, ref inner);
+                if found >= 0 {
+                    return 1 - found;
+                }
+            }
+        }
+        ExprKind::Binary (op, left, right) => {
+            if op == BinOp::And || op == BinOp::Or {
+                int a = decided(ref reader, ref left);
+                int b = decided(ref reader, ref right);
+                // `a && b` is false where `a` is, and is `b` where `a` holds; `||` the
+                // other way round. Where `a` is not known, it runs, and so is not
+                // left out, whatever `b` is.
+                int stops = if op == BinOp::And { 0; } else { 1; };
+                if a == stops {
+                    return copy stops;
+                }
+                if a == 1 - stops {
+                    return copy b;
+                }
+            } else if op == BinOp::Eq || op == BinOp::Ne {
+                Known a = known_value(ref reader, ref left);
+                Known b = known_value(ref reader, ref right);
+                int same = known_equal(ref a, ref b);
+                if same >= 0 {
+                    return if op == BinOp::Eq { copy same; } else { 1 - same; };
+                }
+            } else if is_ordering(copy op) {
+                return known_order(copy op, ref known_value(ref reader, ref left), ref known_value(ref reader, ref right));
+            }
+        }
+        default => {}
+    }
+    return -1;
+}
+
+// Gives a value put in for a read the place of that read. The sum that a negative
+// number is written as, `(-127 - 1) as int8`, gets a place of its own inside it: at the
+// place of the cast it would be a sum of `int8`s, and once it is worked out, `-128`,
+// the 128 in it is no `int8`.
 private type Placer {
     Span span;
 }
 
 extend Placer with ExprVisitor {
     bool visit(borrow self, borrow Expr expr) {
+        switch by expr.kind {
+            ExprKind::Unary (op, inner) => { self.span = new Span(self.span.start + 1, self.span.start + 1); }
+            ExprKind::Binary (op, left, right) => { self.span = new Span(self.span.start + 1, self.span.start + 1); }
+            default => {}
+        }
         expr.span = copy self.span;
         return false;
     }
@@ -2543,22 +2736,59 @@ extend Placer with ExprVisitor {
 extend AnnotationReader with ExprVisitor {
     bool visit(borrow self, borrow Expr expr) {
         Span span = copy expr.span;
-        // `a && b` where `a` never holds: `b` is not run, and is left out.
-        while true {
-            mut bool cut = false;
-            switch by expr.kind {
-                ExprKind::Binary (op, left, right) => { cut = op == BinOp::And && lacks(ref self, ref left); }
-                default => {}
+        // A condition that is known while the program is compiled is its value: in
+        // `a && b` where `a` never holds, and `a || b` where it always does, `b` is not
+        // run, and is left out.
+        bool logical = switch by expr.kind {
+            ExprKind::Binary (op, left, right) => op == BinOp::And || op == BinOp::Or || op == BinOp::Eq || op == BinOp::Ne || is_ordering(copy op),
+            ExprKind::Unary (op, inner) => op == UnOp::Not,
+            default => false,
+        };
+        if logical {
+            int known = decided(ref self, ref expr);
+            if known >= 0 {
+                expr.kind = ExprKind::Bool(known == 1);
+                return true;
             }
-            if !cut {
-                break;
-            }
-            mut ExprKind kept = ExprKind::None;
+        }
+        // An `if` whose condition is known is the branch that is taken; the other one
+        // is left out, and so it is not checked for this field or type.
+        mut int taken = -1;
+        switch by expr.kind {
+            ExprKind::If (cond, then, otherwise) => { taken = decided(ref self, ref cond); }
+            default => {}
+        }
+        // A condition that is not known as a whole but never holds still runs; the
+        // body of the `if` is left out.
+        if taken < 0 {
             switch by borrow expr.kind {
-                ExprKind::Binary (op, left, right) => { kept = replace(borrow left.kind, ExprKind::None); }
+                ExprKind::If (cond, then, otherwise) => {
+                    if never_holds(ref self, ref cond) {
+                        then.stmts = new List<Stmt>();
+                    }
+                }
                 default => {}
             }
-            expr.kind = move kept;
+        }
+        if taken >= 0 {
+            mut ExprKind branch = ExprKind::Nested(new Block(new List<Stmt>(), copy span));
+            switch by borrow expr.kind {
+                ExprKind::If (cond, then, otherwise) => {
+                    if taken == 1 {
+                        branch = ExprKind::Nested(replace(borrow then, new Block(new List<Stmt>(), copy span)));
+                    } else {
+                        switch by borrow otherwise {
+                            some other => { branch = replace(borrow other.kind, ExprKind::None); }
+                            none => {}
+                        }
+                    }
+                }
+                default => {}
+            }
+            expr.kind = move branch;
+            // What is left is gone through as any code: it may hold more of these.
+            walk_expr(borrow self, borrow expr);
+            return true;
         }
         // 1: a `has`, 2: a read of a value.
         mut int what = 0;
@@ -2566,11 +2796,6 @@ extend AnnotationReader with ExprVisitor {
         mut String wanted = new String("");
         mut String param = new String("");
         switch by borrow expr.kind {
-            ExprKind::If (cond, then, otherwise) => {
-                if lacks(ref self, ref cond) {
-                    then.stmts = new List<Stmt>();
-                }
-            }
             ExprKind::Has (subject, name) => {
                 if is_subject(ref self, ref subject) {
                     what = 1;
@@ -2616,7 +2841,199 @@ extend AnnotationReader with ExprVisitor {
     }
 }
 
-// Turns every loop over the fields into its body, once per field.
+// Replaces what a loop over the variants knows about one variant, in the copy of its
+// body for that variant: `variant.name`, its number, how many values it carries, its
+// value, and the loops over its parts, each by the value made of what its body gives.
+private type VariantWriter {
+    String loop_var;
+    // The enum inside the compiler and as it is shown, and the variant.
+    String owner;
+    List<Type> arguments;
+    String type_name;
+    String variant;
+    int count;
+    // The number of the variant, if the enum has numbers.
+    Expr? number;
+    // Puts in only what a condition may be made of: the number and how many values.
+    // The other names are put in once what does not run for the variant is left out,
+    // as it may not be there for it.
+    bool first;
+    // Where the `extend` is.
+    Span at;
+    // How many pieces were written before this pass, and the ones it adds.
+    int before;
+    List<Written> added;
+    List<Diag> diags;
+}
+
+// Whether an expression is the name alone.
+private bool is_name(ref Expr expr, ref str name) {
+    return switch by expr.kind {
+        ExprKind::Path segments => (ref segments).len() == 1 && segments[0].name == name,
+        default => false,
+    };
+}
+
+// Says what is wrong at the `extend`, about the variant.
+private void about_variant(borrow VariantWriter writer, ref str message) {
+    (borrow writer.diags).push(problem(ref format "{message}, in what `auto` writes for the variant `{writer.variant}` of `{writer.type_name}`", copy writer.at));
+}
+
+// `Shape::Circle`, `Tree<T>::Leaf`.
+private Expr variant_path(ref VariantWriter writer, copy Span span) {
+    mut List<PathSegment> segments = new List<PathSegment>();
+    (borrow segments).push(new PathSegment(new String(ref writer.owner), deep writer.arguments));
+    (borrow segments).push(new PathSegment(new String(ref writer.variant), new List<Type>()));
+    return new Expr(ExprKind::Path(move segments), copy span);
+}
+
+// The variant made of what the body of `for part in variant { ... }` gives for each
+// value it carries, in their order: `Shape::Ellipse({ ... }, { ... })`.
+private ExprKind made_of_parts(borrow VariantWriter writer, ref str part, ref Block body, copy Span span) {
+    mut List<Expr> values = new List<Expr>();
+    for (int k in 0..writer.count) {
+        mut Block copied = deep body;
+        mut IndexWriter index = new IndexWriter(new String(ref part), copy k, new List<Diag>());
+        walk_block(borrow index, borrow copied);
+        while (ref index.diags).len() > 0 {
+            (borrow writer.diags).push((borrow index.diags).remove(0));
+        }
+        // What a variant carries has no annotations: `part has json` is false.
+        mut AnnotationReader reader = new AnnotationReader(new String(ref part), new List<Annotation>(), new List<Diag>());
+        walk_block(borrow reader, borrow copied);
+        while (ref reader.diags).len() > 0 {
+            (borrow writer.diags).push((borrow reader.diags).remove(0));
+        }
+        walk_block(borrow writer, borrow copied);
+        (borrow writer.added).push(new Written(copy writer.at, format "what `{writer.type_name}::{writer.variant}` carries"));
+        mut Expr value = new Expr(ExprKind::Nested(move copied), copy body.span);
+        mut Respanner respanner = new Respanner(writer.before + (ref writer.added).len());
+        walk_expr(borrow respanner, borrow value);
+        (borrow values).push(move value);
+    }
+    // Nothing else is at the `for` alone.
+    Expr callee = variant_path(ref writer, new Span(copy span.start, span.start + 1));
+    return ExprKind::Call(heap move callee, move values);
+}
+
+extend VariantWriter with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        Span span = copy expr.span;
+        mut String asked = new String("");
+        mut String part = new String("");
+        mut List<Block> bodies = new List<Block>();
+        mut bool annotation_read = false;
+        switch by expr.kind {
+            ExprKind::Field (receiver, name) => {
+                if is_name(ref receiver, ref self.loop_var) {
+                    asked = new String(ref name);
+                } else {
+                    switch by receiver.kind {
+                        // `variant.json.name`: `json` is an annotation, also one named
+                        // `number`.
+                        ExprKind::Field (subject, of) => { annotation_read = is_name(ref subject, ref self.loop_var) && of != "name" && of != "value"; }
+                        default => {}
+                    }
+                }
+            }
+            ExprKind::AutoLoop (name, over, body) => {
+                if over == self.loop_var && !self.first {
+                    part = new String(ref name);
+                    (borrow bodies).push(deep body);
+                }
+            }
+            default => {}
+        }
+        if annotation_read {
+            return true;
+        }
+        String variant = new String(ref self.variant);
+        String type_name = new String(ref self.type_name);
+        String loop_var = new String(ref self.loop_var);
+        if (ref bodies).len() > 0 {
+            if self.count == 0 {
+                about_variant(borrow self, ref format "`{type_name}::{variant}` carries nothing, so `for {part} in {loop_var}` has no values to make it of: its value is `{loop_var}.value`, where `{loop_var}.value_count == 0`");
+                expr.kind = ExprKind::Nested(new Block(new List<Stmt>(), copy span));
+                return true;
+            }
+            ExprKind made = made_of_parts(borrow self, ref part, ref bodies[0], copy span);
+            expr.kind = move made;
+            return true;
+        }
+        if (ref asked).len() == 0 {
+            return false;
+        }
+        if asked == "value_count" {
+            expr.kind = ExprKind::Int(self.count as uint64);
+            return true;
+        }
+        if asked == "number" {
+            switch by self.number {
+                some number => {
+                    mut Expr made = deep number;
+                    mut Placer placer = new Placer(copy span);
+                    walk_expr(borrow placer, borrow made);
+                    expr.kind = replace(borrow made.kind, ExprKind::None);
+                }
+                none => {
+                    if !self.first {
+                        (borrow self.diags).push(problem(ref format "`{type_name}` is an enum without numbers, and `{loop_var}.number` is the number of a variant: a type of number after the name, as in `enum {type_name}: int32`, gives it numbers", copy self.at));
+                        expr.kind = ExprKind::Int(0);
+                    }
+                }
+            }
+            return true;
+        }
+        if self.first {
+            return true;
+        }
+        if asked == "name" {
+            expr.kind = ExprKind::Str(new String(ref self.variant));
+        } else if asked == "value" {
+            if self.count > 0 {
+                str carries = if self.count == 1 { "a value"; } else { "values"; };
+                about_variant(borrow self, ref format "`{type_name}::{variant}` carries {carries}, and `{loop_var}.value` is the value of a variant that carries nothing: one that does is made with `for part in {loop_var} {{ ... }}`");
+            }
+            mut Expr made = variant_path(ref self, copy span);
+            expr.kind = replace(borrow made.kind, ExprKind::None);
+        } else {
+            (borrow self.diags).push(problem(ref format "a variant has a `name`, a `value`, a `value_count` and, in an enum with numbers, a `number`, but no `{asked}`", copy span));
+        }
+        return true;
+    }
+}
+
+// Replaces `part.index` in the body of `for part in variant { ... }` for one part.
+private type IndexWriter {
+    String loop_var;
+    int index;
+    List<Diag> diags;
+}
+
+extend IndexWriter with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        mut String asked = new String("");
+        switch by expr.kind {
+            ExprKind::Field (receiver, name) => {
+                if is_name(ref receiver, ref self.loop_var) {
+                    asked = new String(ref name);
+                }
+            }
+            default => {}
+        }
+        if (ref asked).len() == 0 {
+            return false;
+        }
+        if asked != "index" {
+            (borrow self.diags).push(problem(ref format "a part of a variant has an `index`, but no `{asked}`: the body of the loop gives its value", copy expr.span));
+        }
+        expr.kind = ExprKind::Int(self.index as uint64);
+        return true;
+    }
+}
+
+// Turns every loop over the fields into its body, once per field, and every loop over
+// the variants into its body, once per variant.
 private type FieldLooper {
     Shape shape;
     String type_name;
@@ -2649,20 +3066,77 @@ private Stmt copy_for(borrow FieldLooper looper, ref Block inner, ref str loop_v
     return Stmt::Run(new Expr(ExprKind::Nested(move copied), copy span));
 }
 
+// One copy of the body of a loop over the variants, for the variant at `index`.
+private Stmt copy_for_variant(borrow FieldLooper looper, ref Block inner, ref str loop_var, copy int index, copy Span span) {
+    mut Block copied = deep inner;
+    mut Expr? number = none;
+    if looper.shape.numbered {
+        EnumNumber found = copy looper.shape.numbers[index];
+        Type ty = new Type(TypeKind::Primitive(copy looper.shape.number), copy span);
+        number = typed_as(new Expr(ExprKind::Int(copy found.size), copy span), copy found.negative, ref ty, copy span);
+    }
+    String variant = new String(ref looper.shape.members[index]);
+    String what = format "the variant `{variant}` of `{looper.type_name}`";
+    mut VariantWriter writer = new VariantWriter(new String(ref loop_var), new String(ref looper.shape.name), deep looper.shape.arguments, new String(ref looper.type_name), move variant, copy looper.shape.carried[index], move number, true, copy looper.at, looper.before + (ref looper.added).len(), new List<Written>(), new List<Diag>());
+    walk_block(borrow writer, borrow copied);
+    // Then what does not run for this variant is left out.
+    mut AnnotationReader reader = new AnnotationReader(new String(ref loop_var), deep looper.shape.member_annotations[index], new List<Diag>());
+    walk_block(borrow reader, borrow copied);
+    while (ref reader.diags).len() > 0 {
+        (borrow looper.diags).push((borrow reader.diags).remove(0));
+    }
+    writer.first = false;
+    walk_block(borrow writer, borrow copied);
+    while (ref writer.diags).len() > 0 {
+        // What is wrong for every variant is said once.
+        Diag found = (borrow writer.diags).remove(0);
+        mut bool said = false;
+        for (int i in 0..(ref looper.diags).len()) {
+            if looper.diags[i].message == found.message && looper.diags[i].span == found.span {
+                said = true;
+            }
+        }
+        if !said {
+            (borrow looper.diags).push(move found);
+        }
+    }
+    while (ref writer.added).len() > 0 {
+        (borrow looper.added).push((borrow writer.added).remove(0));
+    }
+    (borrow looper.added).push(new Written(copy looper.at, move what));
+    mut Respanner respanner = new Respanner(looper.before + (ref looper.added).len());
+    walk_block(borrow respanner, borrow copied);
+    return Stmt::Run(new Expr(ExprKind::Nested(move copied), copy span));
+}
+
 extend FieldLooper with ExprVisitor {
     bool visit(borrow self, borrow Expr expr) {
         Span span = copy expr.span;
         mut String loop_var = new String("");
+        mut bool over_variants = false;
         mut List<Block> bodies = new List<Block>();
         switch by expr.kind {
-            ExprKind::FieldLoop (name, body) => {
+            ExprKind::AutoLoop (name, over, body) => {
                 loop_var = new String(ref name);
+                over_variants = over == "type";
                 (borrow bodies).push(deep body);
             }
             default => {}
         }
         if (ref bodies).len() == 0 {
             return false;
+        }
+        if over_variants {
+            mut List<Stmt> stmts = new List<Stmt>();
+            if !self.shape.is_enum {
+                (borrow self.diags).push(problem(ref format "`{self.type_name}` is a `type`, and `for {loop_var} in type` goes through the variants of an enum: in an `auto` method, `if type.is_enum {{ ... }}` keeps it for an enum", copy self.at));
+            } else {
+                for (int i in 0..(ref self.shape.members).len()) {
+                    (borrow stmts).push(copy_for_variant(borrow self, ref bodies[0], ref loop_var, copy i, copy span));
+                }
+            }
+            expr.kind = ExprKind::Nested(new Block(move stmts, copy span));
+            return true;
         }
         String type_name = new String(ref self.type_name);
         if !self.shape.is_enum {
@@ -2766,8 +3240,38 @@ extend Namer with ExprVisitor {
     }
 }
 
+// Puts in `true` or `false` for `type.is_enum`: whether the type an `auto` method is
+// written for is an enum. A condition made of it is then known, as one made of `has`.
+private type EnumAsker {
+    bool is_enum;
+}
+
+extend EnumAsker with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        mut bool asked = false;
+        switch by expr.kind {
+            ExprKind::Field (receiver, name) => {
+                if name == "is_enum" {
+                    switch by receiver.kind {
+                        ExprKind::Path segments => { asked = (ref segments).len() == 1 && segments[0].name == "type"; }
+                        default => {}
+                    }
+                }
+            }
+            default => {}
+        }
+        if asked {
+            expr.kind = ExprKind::Bool(copy self.is_enum);
+            return true;
+        }
+        return false;
+    }
+}
+
 // Turns the body of an `auto` method into the body for one type.
 private void instantiate(borrow Block body, ref Shape shape, ref str type_name, copy Span at, borrow List<Written> written, borrow List<Diag> diags) {
+    mut EnumAsker asker = new EnumAsker(copy shape.is_enum);
+    walk_block(borrow asker, borrow body);
     // The annotations of the type, read as `type has json` and `type.json.name`.
     mut AnnotationReader reader = new AnnotationReader(new String("type"), deep shape.annotations, new List<Diag>());
     walk_block(borrow reader, borrow body);

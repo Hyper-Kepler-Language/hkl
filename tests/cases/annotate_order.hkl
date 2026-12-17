@@ -1,0 +1,253 @@
+// Several annotations on one place are applied one after another, the nearest to the
+// declaration first, and each sees the program as those before it left it. Between
+// places, the one written first comes first.
+
+import std::io;
+import std::list;
+import std::meta;
+import std::string;
+
+// ----- a body wrapped twice -----
+
+mut int clock = 0;
+
+int tick() {
+    clock += 1;
+    return clock;
+}
+
+// Runs the body until it does not fail, up to `times` times.
+annotation retry(int times = 2) on function {
+    compile void annotate(ref Meta m) {
+        (ref m.function).wrap(code {
+            for (int attempt in 1..$(m.values.times) + 1) {
+                println(ref format "attempt {attempt}");
+                $(m.function.body)
+            }
+        });
+    }
+}
+
+// Says how long everything inside took.
+annotation timed on function {
+    compile void annotate(ref Meta m) {
+        (ref m.function).on_entry(code { int started = tick(); });
+        (ref m.function).on_exit(code { println(ref format "{$(m.function.name)} took {tick() - started}"); });
+    }
+}
+
+@timed
+@retry(times = 3)
+void load() {
+    if tick() % 3 == 0 {
+        println("loaded");
+        return;
+    }
+    println("failed");
+}
+
+// The other way round, every attempt is timed: each has a body of its own.
+@retry
+@timed
+void timed_attempts() {
+    tick();
+}
+
+// Two that each put something at the end: the outer one runs last.
+annotation noted(str text) on function {
+    compile void annotate(ref Meta m) {
+        (ref m.function).on_entry(code { str said = $(m.values.text); });
+        (ref m.function).on_exit(code { println(ref format "end of {said}"); });
+    }
+}
+
+annotation traced on function {
+    compile void annotate(ref Meta m) {
+        int returns = (ref m.function.returns).len();
+        (ref m.function).on_entry(code { str said = format_returns($(returns)); });
+        (ref m.function).on_exit(code { println(ref format "traced, {said}"); });
+    }
+}
+
+str format_returns(copy int count) {
+    return if count == 1 { "one return"; } else { "many returns"; };
+}
+
+// `@traced` sees the function that `@noted` made, with one `return`.
+@traced
+@noted("half")
+int half(copy int n) {
+    if n < 0 {
+        return 0;
+    }
+    return n / 2;
+}
+
+// ----- a type -----
+
+annotation secret on field;
+
+annotation public_only on type {
+    compile void annotate(ref Meta m) {
+        for (Field field in ref m.type.fields) {
+            if (ref field).carries("secret") {
+                (ref m.type).hide(ref field);
+            }
+        }
+    }
+}
+
+// A method that lists the fields there are.
+annotation described on type {
+    compile void annotate(ref Meta m) {
+        mut String names = new String("");
+        for (Field field in ref m.type.fields) {
+            (borrow names).push_str(ref format " {field.name}");
+        }
+        (ref m.type).add_method(code {
+            str fields(ref self) { return $(names); }
+        });
+    }
+}
+
+// A method that lists the methods there are.
+annotation listed on type {
+    compile void annotate(ref Meta m) {
+        mut String names = new String("");
+        for (Function method in ref m.type.methods) {
+            (borrow names).push_str(ref format " {method.name}({method.result})");
+        }
+        (ref m.type).add_method(code {
+            str methods(ref self) { return $(names); }
+        });
+    }
+}
+
+@listed
+@described
+@public_only
+type Account {
+    String owner;
+    @secret String password;
+    int balance;
+}
+
+// With `@public_only` above, `@described` still sees the field.
+@public_only
+@described
+type Card {
+    String owner;
+    @secret int code;
+}
+
+// ----- a variable -----
+
+// A statement before and after every change. What a later annotation puts there goes
+// around what is there already.
+annotation watch(str mark) on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            (ref use).before(code { print($(format "<{m.values.mark} ")); });
+            (ref use).after(code { print($(format "{m.values.mark}> ")); });
+        }
+    }
+}
+
+annotation ring on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            (ref use).before(code { print("( "); });
+            (ref use).after(code { print(") "); });
+        }
+    }
+}
+
+// Changes it once more where it is declared.
+annotation bumped on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            if use.kind == UseKind::Set {
+                (ref use).after(code { $(m.variable) += 100; });
+            }
+        }
+    }
+}
+
+// What an annotation nearer by left out is gone for the next.
+annotation quiet on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            if use.kind != UseKind::Set {
+                (ref use).skip();
+            }
+        }
+    }
+}
+
+void variables() {
+    @ring
+    @watch("a")
+    mut int x = 1;
+    x += 1;
+    println(ref format "x {x}");
+    // `@watch` sees the change that `@bumped` added.
+    @watch("c") @bumped mut int y = 1;
+    println(ref format "y {y}");
+    @watch("d") @quiet mut int z = 1;
+    z += 1;
+    println(ref format "z {z}");
+}
+
+// ----- places in their order -----
+
+annotation probing on function {
+    compile void annotate(ref Meta m) {
+        (ref m.function).on_entry(code { probe += 1; });
+    }
+}
+
+// How often the variable is changed by then.
+annotation changes_so_far on variable {
+    compile void annotate(ref Meta m) {
+        int count = (ref m.variable.changes).len();
+        Name name = new Name(format "{m.variable.name}_changes");
+        (ref m).add_declaration(code { const int $(name) = $(count); });
+    }
+}
+
+@probing
+void first() {
+}
+
+// Two changes in functions by then: the one in `touch`, and the one that `@probing` added
+// to `first`. The one it adds to `second` comes later.
+@changes_so_far
+mut int probe = 0;
+
+void touch() {
+    probe = 1;
+}
+
+@probing
+void second() {
+}
+
+// Declarations that share a line: what is added after one goes before the next.
+@timed int same(copy int n) { return n; } int other() { return 2; }
+@changes_so_far mut int left = 0; mut int right = 0;
+
+void main() {
+    load();
+    timed_attempts();
+    println(ref format "{half(9)} {half(-1)}");
+    Account account = Account { owner = new String("ann"); balance = 1; };
+    println(ref format "fields{(ref account).fields()}, methods{(ref account).methods()}");
+    Card card = Card { owner = new String("bo"); };
+    println(ref format "fields{(ref card).fields()}");
+    variables();
+    touch();
+    first();
+    second();
+    println(ref format "{probe} {probe_changes}");
+    println(ref format "{same(1)} {other()} {left_changes} {right}");
+}

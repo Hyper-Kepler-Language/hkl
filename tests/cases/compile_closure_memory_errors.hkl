@@ -1,0 +1,20 @@
+// What closures capture counts as memory of the run.
+
+import std::io;
+import std::list;
+import std::string;
+
+compile int kept() {
+    mut List<heap<function<int()>>> all = new List<heap<function<int()>>>();
+    for (int i in 0..1000) {
+        List<int> numbers = List<int>::filled(100000, copy i);
+        (borrow all).push(heap function int() with (move numbers) { return (ref numbers).len(); });
+    }
+    return (ref all).len();
+}
+
+const int hoard = kept();
+
+void main() {
+    println(ref format "{hoard}");
+}

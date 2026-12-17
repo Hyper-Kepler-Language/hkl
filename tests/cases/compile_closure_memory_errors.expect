@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_closure_memory_errors.hkl:16:19: error: working out the constant `hoard` at compile time, `kept` used more than 256 MB
+    |
+ 16 | const int hoard = kept();
+    |                   ^^^^^^
+

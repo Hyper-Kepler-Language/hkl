@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/annotate_variants_values.hkl:6:10: error: 300 does not fit in a `uint8`, which holds 0 to 255
+   |
+ 6 |     @tag(300) Circle,
+   |          ^^^
+
+tests/cases/annotate_variants_values.hkl:7:10: error: this value is not a `uint8`
+   |
+ 7 |     @tag("a") (int, int) Rect,
+   |          ^^^
+
+2 errors

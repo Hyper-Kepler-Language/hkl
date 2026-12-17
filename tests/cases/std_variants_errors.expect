@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/std_variants_errors.hkl:15:1: error: `Shape::Circle` carries a value, and `variant.value` is the value of a variant that carries nothing: one that does is made with `for part in variant { ... }`, in what `auto` writes for the variant `Circle` of `Shape`
+    |
+ 15 | extend Shape with Variants auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/std_variants_errors.hkl:16:1: error: `Point` is a `type`, and `for variant in type` goes through the variants of an enum: in an `auto` method, `if type.is_enum { ... }` keeps it for an enum
+    |
+ 16 | extend Point with Variants auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+2 errors

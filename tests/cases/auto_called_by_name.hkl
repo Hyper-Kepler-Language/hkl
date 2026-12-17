@@ -1,0 +1,50 @@
+// A function or method that `extend ... auto;` writes is one of the type like one
+// written by hand: it is called by its name, `Pair::made(1)`, as well as through a
+// generic parameter.
+
+import std::io;
+import std::string;
+
+interface Fill {
+    Self made(copy int n);
+    int total(ref self);
+
+    auto Self made(copy int n) {
+        mut Self result = new Self();
+        (borrow result).set_all(copy n);
+        return result;
+    }
+
+    auto int total(ref self) {
+        mut int sum = 0;
+        for field in self {
+            sum += copy field.value;
+        }
+        return sum;
+    }
+}
+
+type Pair {
+    int a;
+    int b;
+}
+
+extend Pair {
+    void set_all(borrow self, copy int n) {
+        self.a = copy n;
+        self.b = n * 2;
+    }
+}
+
+extend Pair with Fill auto;
+
+T generic_made<T: Fill>(copy int n) {
+    return T::made(copy n);
+}
+
+void main() {
+    Pair p = Pair::made(1);
+    println(ref format "{p.a} {p.b} {Pair::total(ref p)}");
+    Pair q = generic_made::<Pair>(5);
+    println(ref format "{q.a} {q.b} {(ref q).total()}");
+}

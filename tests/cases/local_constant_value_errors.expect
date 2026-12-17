@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/local_constant_value_errors.hkl:10:28: error: the value of the constant `from_plain` is worked out when the program is compiled, but `plain` is not a `compile` function
+    |
+ 10 |     const int from_plain = plain();
+    |                            ^^^^^^^
+

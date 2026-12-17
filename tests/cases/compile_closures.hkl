@@ -1,0 +1,241 @@
+// Function values and closures in code that the compiler runs: a function by its name,
+// closures that capture with `copy`, `ref` and `borrow`, closures made with `heap`,
+// closures in generic functions, and sorting by an order of one's own. Each line is
+// printed twice: the constants, then the same calls at run time.
+
+import std::container;
+import std::io;
+import std::list;
+import std::random;
+import std::sort;
+import std::string;
+
+compile int double(copy int n) {
+    return n * 2;
+}
+
+compile int triple(copy int n) {
+    return n * 3;
+}
+
+compile int apply(copy function<int(copy int)> f, copy int value) {
+    return f(copy value);
+}
+
+// A function value in a variable, changed and compared.
+compile int chosen(copy bool second) {
+    mut function<int(copy int)> f = double;
+    if second {
+        f = triple;
+    }
+    bool same = f == triple;
+    return f(10) + (if same { 1; } else { 0; });
+}
+
+// `copy` is the value when the closure is made, `ref` the one when it is called.
+compile int captured() {
+    mut int limit = 5;
+    int was = apply(function int(copy int x) with (copy limit) { return x + limit; }, 100);
+    limit = 7;
+    int now = apply(function int(copy int x) with (ref limit) { return x + limit; }, 100);
+    return was * 1000 + now;
+}
+
+compile void each_of(ref List<int> items, copy function<void(copy int)> work) {
+    for (int i in 0..(ref items).len()) {
+        work(copy items[i]);
+    }
+}
+
+// `borrow` changes the variable outside.
+compile int summed() {
+    mut List<int> numbers = new List<int>();
+    for (int i in 1..6) {
+        (borrow numbers).push(i * i);
+    }
+    mut int total = 0;
+    mut List<int> seen = new List<int>();
+    each_of(ref numbers, function void(copy int x) with (borrow total, borrow seen) {
+        total += x;
+        (borrow seen).push(copy x);
+    });
+    return total * 10 + (ref seen).len();
+}
+
+type Counter {
+    int step;
+}
+
+extend Counter {
+    compile int twice(ref self, copy int n) {
+        return apply(function int(copy int x) with (ref self) { return x + self.step * 2; }, copy n);
+    }
+}
+
+compile int of_self() {
+    Counter counter = new Counter(4);
+    return (ref counter).twice(1);
+}
+
+// A closure made with `heap` owns what it took over and leaves its function.
+compile heap<function<int(copy int)>> adder(move List<int> parts) {
+    return heap function int(copy int x) with (move parts) {
+        mut int total = copy x;
+        for (int i in 0..(ref parts).len()) {
+            total += parts[i];
+        }
+        return total;
+    };
+}
+
+compile int boxed() {
+    heap<function<int(copy int)>> first = adder(List<int>::of([1, 2, 3]));
+    heap<function<int(copy int)>> second = adder(List<int>::of([10, 20]));
+    return first(100) * 1000 + second(1) + apply(*second, 2);
+}
+
+// A closure in a generic function is one for each type it is used with.
+compile List<U> changed<T, U>(ref List<T> items, copy function<U(ref T)> step) {
+    mut List<U> out = new List<U>();
+    for (int i in 0..(ref items).len()) {
+        (borrow out).push(step(ref items[i]));
+    }
+    return out;
+}
+
+compile int largest_with<T>(ref List<T> items, copy function<int(ref T)> size) {
+    List<int> sizes = changed(ref items, function int(ref T item) with (copy size) { return size(ref item); });
+    mut int most = 0;
+    for (int i in 0..(ref sizes).len()) {
+        if sizes[i] > most {
+            most = copy sizes[i];
+        }
+    }
+    return most;
+}
+
+compile int generic() {
+    mut List<String> names = new List<String>();
+    (borrow names).push(new String("one"));
+    (borrow names).push(new String("three"));
+    List<int> numbers = List<int>::of([7, 2]);
+    int longest = largest_with(ref names, function int(ref String name) { return (ref name).len(); });
+    int largest = largest_with(ref numbers, function int(ref int n) { return n * 10; });
+    return longest * 100 + largest;
+}
+
+// Closures in closures.
+compile int nested(copy int base) {
+    return apply(function int(copy int x) with (copy base) {
+        return apply(function int(copy int y) with (copy x, copy base) { return x * 100 + y * 10 + base; }, 2);
+    }, 1);
+}
+
+type Score {
+    String name;
+    int points;
+}
+
+compile List<Score> scores() {
+    mut List<Score> out = new List<Score>();
+    (borrow out).push(new Score(new String("bo"), 3));
+    (borrow out).push(new Score(new String("ann"), 9));
+    (borrow out).push(new Score(new String("cy"), 3));
+    (borrow out).push(new Score(new String("di"), 5));
+    return out;
+}
+
+compile String names_of(ref List<Score> all) {
+    mut String out = new String("");
+    for (int i in 0..(ref all).len()) {
+        (borrow out).push_str(ref format "{all[i].name} ");
+    }
+    return out;
+}
+
+// Sorting by a function, by a key, by a closure that captures, and by `<`.
+compile String sorted_names() {
+    mut List<Score> all = scores();
+    (borrow all).stable_sort_by(function bool(ref Score a, ref Score b) { return a.points > b.points; });
+    mut String out = names_of(ref all);
+    stable_sort_by_key(borrow (borrow all).as_mut_slice(), function String(ref Score s) { return new String(ref s.name); });
+    (borrow out).push_str(ref names_of(ref all));
+    mut int compared = 0;
+    sort_by(borrow (borrow all).as_mut_slice(), function bool(ref Score a, ref Score b) with (borrow compared) {
+        compared += 1;
+        return a.points < b.points || (a.points == b.points && a.name < b.name);
+    });
+    (borrow out).push_str(ref names_of(ref all));
+    (borrow out).push_str(if compared > 0 { "compared"; } else { "not compared"; });
+    return out;
+}
+
+compile int[6] by_last_digit() {
+    mut int[6] numbers = [31, 12, 53, 22, 41, 10];
+    stable_sort_by(borrow numbers, function bool(ref int a, ref int b) { return a % 10 < b % 10; });
+    reverse(borrow numbers);
+    return numbers;
+}
+
+compile int median() {
+    mut int[5] numbers = [9, 1, 8, 2, 7];
+    select_nth(borrow numbers, 2);
+    return copy numbers[2];
+}
+
+// The steps of an iterator, and the methods of a list that take a function.
+compile int chained() {
+    mut List<int> numbers = List<int>::of([1, 2, 3, 4, 5, 6, 7]);
+    (borrow numbers).retain(function bool(ref int n) { return n != 4; });
+    int kept = (ref numbers).len();
+    int sum = (borrow numbers).drain()
+        .filter(function bool(ref int n) { return n % 2 == 1; })
+        .map(function int(move int n) { return n * n; })
+        .fold(0, function int(move int sum, move int n) { return sum + n; });
+    return sum * 100 + kept * 10 + (ref numbers).len();
+}
+
+compile bool found_seven() {
+    List<int> numbers = List<int>::of([3, 7, 9]);
+    return (ref numbers).each().any(function bool(ref View<int> view) { return view.value == 7; });
+}
+
+compile int shuffled(copy uint64 seed) {
+    mut Random random = new Random(copy seed);
+    mut int[5] digits = [1, 2, 3, 4, 5];
+    shuffle(borrow random, borrow digits);
+    mut int out = 0;
+    for (int i in 0..5) {
+        out = out * 10 + digits[i];
+    }
+    return out;
+}
+
+const int doubled = apply(double, 21);
+const int inline = apply(function int(copy int x) { return x * x; }, 12);
+const int first_choice = chosen(false);
+const int second_choice = chosen(true);
+const int by_mode = captured();
+const int sum = summed();
+const int by_self = of_self();
+const int from_heap = boxed();
+const int instances = generic();
+const int inside = nested(5);
+const str order = sorted_names();
+const int[6] digits = by_last_digit();
+const int middle = median();
+const int chain = chained();
+const bool seven = found_seven();
+const int cards = shuffled(7);
+const bool falling = is_sorted_with(ref [5, 3, 1], ref new ByFunction<int>(function bool(ref int a, ref int b) { return a > b; }));
+
+void main() {
+    println(ref format "{doubled} {inline} {first_choice} {second_choice} {by_mode} {sum}");
+    println(ref format "{by_self} {from_heap} {instances} {inside} {order}");
+    println(ref format "{digits} {middle} {chain} {seven} {cards} {falling}");
+    int square = apply(function int(copy int x) { return x * x; }, 12);
+    println(ref format "{apply(double, 21)} {square} {chosen(false)} {chosen(true)} {captured()} {summed()}");
+    println(ref format "{of_self()} {boxed()} {generic()} {nested(5)} {sorted_names()}");
+    bool fell = is_sorted_with(ref [5, 3, 1], ref new ByFunction<int>(function bool(ref int a, ref int b) { return a > b; }));
+    println(ref format "{by_last_digit()} {median()} {chained()} {found_seven()} {shuffled(7)} {fell}");
+}

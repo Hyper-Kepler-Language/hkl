@@ -1,0 +1,8 @@
+// The module beside the program of tests/paths, in the same directory whose name is
+// not ASCII. A module is named like everything else, with ASCII letters, digits and
+// `_`, so its file name is ASCII; the directory around it need not be.
+import std::string;
+
+public String greeting() {
+    return new String("Grüße aus 日本");
+}

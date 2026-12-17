@@ -1,0 +1,187 @@
+// `for variant in type` in an `auto` method: the variants of an enum in the order they
+// are declared, with their names, their numbers, how many values they carry and the
+// annotations on them; the value of a variant that carries nothing, and one made with
+// `for part in variant` of what the loop gives for each part, also for a generic enum,
+// and where a part leaves early with `?`.
+
+import std::io;
+import std::list;
+import std::string;
+
+annotation note(str name = "", int8 low = 0) on variant;
+
+enum Level: int8 {
+    @note(name = "lowest", low = -128) Low = -128,
+    High = 4,
+    @note(low = 7) Top,
+}
+
+enum Large: uint64 { Most = 18446744073709551615, Few = 5 }
+
+enum Plain { One, Two }
+
+enum Alone { Only }
+
+// What a value holds is released once, whatever way it goes.
+type Loud {
+    int id;
+}
+
+extend Loud with Drop {
+    void drop(borrow self) {
+        println(ref format "  drop {self.id}");
+    }
+}
+
+enum Shape {
+    int Circle,
+    @note(name = "box") (int, String) Rect,
+    Empty,
+    (Loud, int, Loud) Louds,
+}
+
+enum Tree<T> {
+    T Leaf,
+    (T, int) Pair,
+    Nothing,
+}
+
+interface Make {
+    Self make(copy int n);
+}
+
+extend int with Make {
+    int make(copy int n) { return copy n; }
+}
+
+extend String with Make {
+    String make(copy int n) { return format "s{n}"; }
+}
+
+extend Loud with Make {
+    Loud make(copy int n) { return new Loud(copy n); }
+}
+
+T! made<T: Make>(copy int n) {
+    if n > 100 {
+        return Error::NotFound;
+    }
+    return T::make(copy n);
+}
+
+interface Words {
+    String words();
+
+    auto String words() {
+        mut String out = new String(type_name);
+        for variant in type {
+            (borrow out).push_str(ref format " {variant.name}/{variant.value_count}");
+            if variant has note {
+                if variant.note.name != "" {
+                    (borrow out).push_str(ref format "({variant.note.name})");
+                }
+                (borrow out).push_str(ref format "({variant.note.low})");
+            }
+        }
+        return out;
+    }
+}
+
+interface Numbers {
+    String numbers();
+
+    auto String numbers() {
+        mut String out = new String(type_name);
+        for variant in type {
+            (borrow out).push_str(ref format " {variant.name}={variant.number}");
+            if variant.number == 5 {
+                (borrow out).push_str("!");
+            }
+        }
+        return out;
+    }
+}
+
+interface Build {
+    Self! build(ref str name, copy int n);
+
+    auto Self! build(ref str name, copy int n) {
+        if type.is_enum {
+            for variant in type {
+                if variant.name == name {
+                    if variant.value_count == 0 {
+                        return variant.value;
+                    } else {
+                        return for part in variant {
+                            int at = n + part.index;
+                            if part.index == 0 {
+                                made(copy at)?;
+                            } else {
+                                made(at * 10)?;
+                            }
+                        };
+                    }
+                }
+            }
+            return Error::NotFound;
+        } else {
+            return new Self();
+        }
+    }
+}
+
+// A `type` takes the other branch: the loop is not there for it.
+type Point {
+    int x;
+}
+
+extend Level with Words auto;
+extend Plain with Words auto;
+extend Alone with Words auto;
+extend Shape with Words auto;
+extend<T: Make> Tree<T> with Words auto;
+
+extend Level with Numbers auto;
+extend Large with Numbers auto;
+
+extend Point with Build auto;
+extend Level with Build auto;
+extend Plain with Build auto;
+extend Shape with Build auto;
+extend<T: Make> Tree<T> with Build auto;
+
+extend Point with Show auto;
+extend Level with Show auto;
+extend Plain with Show auto;
+extend Loud with Show auto;
+extend Shape with Show auto;
+extend<T: Show> Tree<T> with Show auto;
+
+void show(ref str name, copy int n) {
+    println(ref format "{name} {n}:");
+    switch by Shape::build(ref name, copy n) {
+        ok shape => { println(ref format "  {shape}"); }
+        error why => { println(ref format "  error {why}"); }
+    }
+}
+
+void main() {
+    println(ref Level::words());
+    println(ref Plain::words());
+    println(ref Alone::words());
+    println(ref Shape::words());
+    println(ref Tree<int>::words());
+    println(ref Level::numbers());
+    println(ref Large::numbers());
+
+    println(ref format "{Point::build("", 1)} {Level::build("Top", 1)} {Plain::build("One", 1)} {Plain::build("Three", 1)}");
+    show("Circle", 9);
+    show("Rect", 1);
+    show("Empty", 1);
+    show("Louds", 1);
+    // The second part does not work, then the third: what was made before is released.
+    show("Louds", 10);
+    show("Louds", 4);
+    show("Louds", 101);
+    println(ref format "{Tree<String>::build("Pair", 5)} {Tree<int>::build("Leaf", 7)} {Tree<int>::build("Nothing", 7)}");
+}

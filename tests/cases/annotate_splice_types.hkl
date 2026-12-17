@@ -1,0 +1,37 @@
+// `$(m.type)` in a `code { ... }` stands where a type is written too: after `extend`,
+// in `new`, as a generic argument and as the type of a variable.
+
+import std::io;
+import std::list;
+import std::meta;
+import std::string;
+
+interface Labeled {
+    String label(ref self);
+}
+
+annotation labeled on type {
+    compile void annotate(ref Meta m) {
+        (ref m).add_declaration(code {
+            extend $(m.type) with Labeled {
+                String label(ref self) {
+                    mut List<$(m.type)> many = new List<$(m.type)>();
+                    $(m.type) other = new $(m.type)(1, 2);
+                    (borrow many).push(move other);
+                    return format "{$(m.type.name)} of {(ref many).len()}";
+                }
+            }
+        });
+    }
+}
+
+@labeled
+type Point {
+    int x;
+    int y;
+}
+
+void main() {
+    Point p = new Point(1, 2);
+    println(ref (ref p).label());
+}

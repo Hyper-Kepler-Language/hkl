@@ -1,0 +1,7 @@
+check: 0
+tests/cases/auto_called_by_name.hkl: ok, 6 declarations
+--- messages
+--- run: 0
+1 2 3
+5 10 15
+--- messages

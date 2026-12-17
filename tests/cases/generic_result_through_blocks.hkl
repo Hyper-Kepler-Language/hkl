@@ -1,0 +1,61 @@
+// The `T` of a generic call follows from what its result is wanted as also where the
+// call is the last expression of a block, with and without `?`; and the value of a
+// `T!E` where a `T?` is wanted is that `T?`, which may be `none`.
+
+import std::io;
+import std::json;
+import std::string;
+
+interface Make {
+    Self make(copy int n);
+}
+
+extend int with Make {
+    int make(copy int n) { return copy n; }
+}
+
+extend String with Make {
+    String make(copy int n) { return format "s{n}"; }
+}
+
+T plain<T: Make>(copy int n) {
+    return T::make(copy n);
+}
+
+T! made<T: Make>(copy int n) {
+    return T::make(copy n);
+}
+
+type Pair {
+    int number;
+    String name;
+}
+
+enum Shape {
+    Empty,
+    (int, String) Both,
+}
+
+extend Pair with Show auto;
+extend Shape with Show auto;
+
+// `T!E` and a place for a `T?`: the whole `T?` is read.
+void!JsonReadError read() {
+    int? missing = json_decode("null")?;
+    int? there = json_decode("7")?;
+    println(ref format "{missing} {there}");
+    return;
+}
+
+int! main() {
+    String first = { plain(1); };
+    String second = {
+        int n = 2;
+        made(copy n)?;
+    };
+    Pair pair = new Pair({ plain(3); }, { { made(4)?; } });
+    Shape shape = Shape::Both({ made(5)?; }, { plain(6); });
+    println(ref format "{first} {second} {pair} {shape}");
+    println(ref format "{read().is_ok()}");
+    return 0;
+}

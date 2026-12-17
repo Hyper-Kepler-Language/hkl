@@ -1,0 +1,7 @@
+check: 0
+tests/cases/json_auto_one_import.hkl: ok, 3 declarations
+--- messages
+--- run: 0
+{"x-axis":3,"y":-4,"hidden":null}
+3
+--- messages

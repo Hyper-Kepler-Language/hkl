@@ -1,0 +1,15 @@
+// A constant in a function is worked out with the limits of a module-level one.
+import std::io;
+
+compile int spin() {
+    mut int i = 0;
+    while true {
+        i += 1;
+    }
+    return i;
+}
+
+void main() {
+    const int forever = spin();
+    println("unreachable");
+}

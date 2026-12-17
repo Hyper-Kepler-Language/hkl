@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/auto_variants_moved.hkl:21:1: error: `text` was moved away and cannot be used any more, in what `auto` writes for what `Two::Both` carries
+    |
+ 21 | extend Two with Moved auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+

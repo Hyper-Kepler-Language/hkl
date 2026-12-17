@@ -9,15 +9,15 @@
     # checks that they agree. When a submodule moves, its commit here moves with it.
     # (bootstrap is not needed: stage 0 comes from the release that `stage0` names.)
     std = {
-      url = "github:Hyper-Kepler-Language/hkl-stdlib/dc7c708206820ebb643ff6badb01a8076a2a4872";
+      url = "github:Hyper-Kepler-Language/hkl-stdlib/6707fa50f6f094bd918f9eea81d073c53ba99ceb";
       flake = false;
     };
     lsp = {
-      url = "github:Hyper-Kepler-Language/hkl-lsp/ea71027fb3380f6d316048a4e0f6b574f0311ef1";
+      url = "github:Hyper-Kepler-Language/hkl-lsp/afceba355ead1586fd2d6a9d5d1c34e27a5ddc0a";
       flake = false;
     };
     examples = {
-      url = "github:Hyper-Kepler-Language/examples/ce6268cce5bd3778b4a6abd27c24cdf10e88cab4";
+      url = "github:Hyper-Kepler-Language/examples/0f28fff71ef0952c7b2afd5d401cdf13b1062bcc";
       flake = false;
     };
   };

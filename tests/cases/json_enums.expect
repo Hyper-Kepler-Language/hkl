@@ -1,0 +1,28 @@
+check: 0
+tests/cases/json_enums.hkl: ok, 18 declarations
+--- messages
+--- run: 0
+"Low" true
+"High" true
+"Stop" true
+"go-ahead" true
+"Empty" true
+{"Circle":2.5} true
+{"box \"2d\"":[3,{"x":4,"label":"top"}]} true
+{"Path":[1,2,3]} true
+{"Path":[]} true
+{"Maybe":null} true
+{"Maybe":"High"} true
+{"At":{"x":1,"label":null}} true
+{"Three":["High","Low","High"]} true
+{"Left":1} true
+{"Both":[1,"Low"]} true
+{"Left":{"Right":"Empty"}} true
+"Neither" true
+{"host":"alpha","state":"On","signal":"go-ahead","shape":{"Maybe":"Low"},"shapes":[{"Circle":1.0},"Empty"],"levels":{"disk":"High"},"pair":["Off",1]} true
+["Low","High"] true
+null
+true
+true
+true true
+--- messages

@@ -1,0 +1,72 @@
+// `set_unicode` is about consoles: into a file or a pipe the bytes go as they are,
+// with the setting on and off, also in the middle of a character and where they are
+// not UTF-8. What a console shows is tested by tests/console.ps1.
+import std::io;
+import std::list;
+import std::process;
+import std::string;
+import std::env;
+
+// Writes each byte on its own, and sends it out on its own.
+void! by_byte<W: Writer>(borrow W to, ref str text) {
+    for (int i in 0..(ref text).len()) {
+        (borrow to).write([(ref text).byte(copy i)])?;
+        (borrow to).flush()?;
+    }
+    return;
+}
+
+int! child() {
+    mut Output out = standard_output();
+    mut ErrorOutput problems = standard_error();
+    for (bool on in [true, false]) {
+        set_unicode(copy on);
+        // A start without its end, no start at all, and half of a pair.
+        (borrow out).write([195])?;
+        (borrow out).flush()?;
+        (borrow out).write([65, 255, 237, 160, 128, 0])?;
+        (borrow problems).write([226, 130])?;
+    }
+    // A character whose end never comes.
+    (borrow out).write([240, 159])?;
+    return 0;
+}
+
+void show(ref str what, ref List<uint8> bytes) {
+    print(ref what);
+    for (uint8 byte in ref bytes) {
+        print(ref format " {byte}");
+    }
+    println("");
+}
+
+int! main(copy str[] words) {
+    if (ref words).len() > 1 {
+        int code = child()?;
+        return code;
+    }
+    mut Output out = standard_output();
+    mut ErrorOutput problems = standard_error();
+    for (bool on in [true, false]) {
+        set_unicode(copy on);
+        println("größe € 日本 😀");
+        by_byte(borrow out, "größe € 😀\n")?;
+        eprintln("größe € 日本 😀");
+        by_byte(borrow problems, "größe € 😀\n")?;
+        print("ä");
+        print_char('ö');
+        println("ü");
+    }
+
+    mut Command again = new Command(ref program_path()?);
+    (borrow again).argument("child");
+    (borrow again).output(Stream::Pipe);
+    (borrow again).error(Stream::Pipe);
+    mut Process started = (ref again).start()?;
+    mut ProcessOutput written = (borrow started).take_output()?;
+    mut ProcessOutput complained = (borrow started).take_error()?;
+    show("output:", ref (borrow written).read_all()?);
+    show("error output:", ref (borrow complained).read_all()?);
+    (borrow started).join()?;
+    return 0;
+}

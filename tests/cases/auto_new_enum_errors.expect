@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/auto_new_enum_errors.hkl:17:1: error: an enum value is made from a variant, like `Mode::Variant(...)`, not with `new`: in an `auto` method, `if type.is_enum { ... } else { ... }` keeps `new Self()` for a `type`, in what `auto` writes for `Mode`
+    |
+ 17 | extend Mode with Fresh auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+

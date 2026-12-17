@@ -1,0 +1,90 @@
+// What `@json` of std::json refuses where it is written: a parameter in the wrong
+// place, also one written with its default value, a field whose type has no JSON
+// form, an empty key written out, two fields with one key; on an enum and its
+// variants too: `skip`, `ignore_unknown_keys`, an empty name, two variants with one
+// name, and a variant that carries what has no JSON form.
+
+import std::json;
+import std::list;
+import std::string;
+
+// `name` and `skip` are for fields, `ignore_unknown_keys` for a type.
+@json(name = "settings", skip = true)
+type Settings {
+    @json(ignore_unknown_keys = true) int a;
+}
+
+// Fields with no JSON form, with `@json` of their own or seen from the type.
+@json
+type Handles {
+    ptr<int> raw;
+    @json(name = "callback") function<void()> run;
+    @json str label;
+    int[4] corners;
+    @json(name = "rows") int[] view;
+    heap<int> boxed;
+    int fine;
+}
+
+// A skipped field may be of any type: nothing of it is written or read, and what
+// `auto` writes leaves it out.
+@json
+type Skipping {
+    @json(skip = true) ptr<int> raw;
+    int kept;
+}
+
+// `name` written on a type, even empty, and `ignore_unknown_keys` written on a field,
+// even `false`; an empty key written out on a field.
+@json(name = "")
+type Written {
+    @json(ignore_unknown_keys = false) int a;
+    @json(name = "") int b;
+    @json(name = "c") int c;
+}
+
+// Two members with one key.
+type Clash {
+    int port;
+    @json(name = "port") int other;
+    @json(name = "twice") int first;
+    @json(name = "twice") int second;
+    // A skipped field has no key.
+    @json(skip = true) int third;
+    @json(name = "third") int fourth;
+}
+
+// An enum is the name of a variant: it has no keys to pass over, and no name itself.
+@json(name = "mode", skip = true, ignore_unknown_keys = true)
+enum Mode {
+    On = 1,
+    Off = 2,
+}
+
+@json
+enum Fine {
+    On,
+    @json Off,
+    @json(name = "other") Third,
+}
+
+enum Names {
+    @json(name = "") Empty,
+    @json(skip = true) Skipped,
+    @json(ignore_unknown_keys = false) Passing,
+    // The name of another variant, and one name twice.
+    @json(name = "Last") First,
+    Last,
+    @json(name = "a \"b\"") One,
+    @json(name = "a \"b\"") Two,
+    // The two change names: that is no clash.
+    @json(name = "Right") Left,
+    @json(name = "Left") Right,
+}
+
+@json
+enum Carrying {
+    ptr<int> Raw,
+    @json(name = "text") (int, str) Text,
+    (int, String) Good,
+}

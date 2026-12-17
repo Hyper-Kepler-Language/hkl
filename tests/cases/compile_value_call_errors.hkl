@@ -1,5 +1,5 @@
-// What `compile` code reaches only through a function value is not seen where the
-// function is declared: it is stopped while it runs.
+// A function that `compile` code uses as a value may be called by whoever gets it, so
+// what it does counts as what the code around it does.
 import std::io;
 
 int say(ref str text) {

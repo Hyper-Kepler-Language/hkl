@@ -1,0 +1,58 @@
+check: 1
+--- messages
+tests/cases/local_constant_errors.hkl:14:26: error: the constant `more` cannot use `self`: a constant is known when the program is compiled, and `self` is known only while it runs
+    |
+ 14 |         const int more = self.size + 1;
+    |                          ^^^^
+
+tests/cases/local_constant_errors.hkl:21:35: error: the constant `all` cannot use `Self`: a constant declared in a method is known apart from the type the method is for, and names that type by its name
+    |
+ 21 |         const int all = size_of::<Self>();
+    |                                   ^^^^
+
+tests/cases/local_constant_errors.hkl:27:25: error: the constant `doubled` cannot use `lanes`: a constant declared in a generic function is one value for every use of the function, and `lanes` differs from one use to another
+    |
+ 27 |     const int doubled = lanes * 2;
+    |                         ^^^^^
+
+tests/cases/local_constant_errors.hkl:28:33: error: the constant `bytes` cannot use `T`: a constant declared in a generic function is one value for every use of the function, and `T` differs from one use to another
+    |
+ 28 |     const int bytes = size_of::<T>();
+    |                                 ^
+
+tests/cases/local_constant_errors.hkl:34:31: error: the constant `from_variable` cannot use `n`: a constant is known when the program is compiled, and `n` is known only while it runs
+    |
+ 34 |     const int from_variable = n + 1;
+    |                               ^
+
+tests/cases/local_constant_errors.hkl:36:5: error: `twice` is already declared in this block
+    |
+ 36 |     const int twice = 2;
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/local_constant_errors.hkl:37:5: error: `twice` is already declared in this block
+    |
+ 37 |     int twice = 3;
+    |     ^^^^^^^^^^^^^^
+
+tests/cases/local_constant_errors.hkl:39:31: error: the constant `from_loop` cannot use `i`: a constant is known when the program is compiled, and `i` is known only while it runs
+    |
+ 39 |         const int from_loop = i;
+    |                               ^
+
+tests/cases/local_constant_errors.hkl:44:33: error: the constant `from_hiding` cannot use `limit`: a constant is known when the program is compiled, and `limit` is known only while it runs
+    |
+ 44 |         const int from_hiding = limit;
+    |                                 ^^^^^
+
+tests/cases/local_constant_errors.hkl:49:32: error: the constant `from_parameter` cannot use `size`: a constant is known when the program is compiled, and `size` is known only while it runs
+    |
+ 49 |     const int from_parameter = size;
+    |                                ^^^^
+
+tests/cases/local_constant_errors.hkl:50:11: error: the constant `lengths` cannot use `size`: a constant is known when the program is compiled, and `size` is known only while it runs
+    |
+ 50 |     const int[size] lengths = [0; 3];
+    |           ^^^^^^^^^
+
+11 errors

@@ -1,0 +1,10 @@
+// Declarations of C in another file of the program.
+
+public extern "C" {
+    int32 other_puts(copy ptr<uint8> text) as "puts";
+    ptr<uint8> other_alloc(copy uint64 size) as "malloc";
+    int32 other_printf(copy ptr<uint8> pattern, ...) as "printf";
+    int32 other_atoi(copy ptr<uint8> text) as "atoi";
+    int64 counter as "hkl_test_counter";
+    dynamic int32 shared as "hkl_test_shared";
+}

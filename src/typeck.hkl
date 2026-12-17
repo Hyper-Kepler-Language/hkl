@@ -420,6 +420,10 @@ private type Checker {
     // through `as`). One that took no type is an `int`, where it does not fit.
     Map<Span, String> large_numbers;
     Map<Span, bool> placed_numbers;
+    // The file whose imports say which modules the function being checked reaches:
+    // its own file, but for a method that `extend ... auto;` wrote the file of the
+    // interface, where its code is written (see `reach_file_of`).
+    int reach_file;
 }
 
 // Checks the types of a module. `block_modes` are the modes that `mode` blocks give
@@ -454,7 +458,7 @@ public Typed check_types_known(ref Module module, ref List<BlockMode> block_mode
         new List<ParLoop>(), 0, new Map<Span, bool>(), new Map<Span, bool>(), false,
         new List<int>(), new List<String>(), new List<int>(), new Map<Span, bool>(), new List<bool>(),
         new Map<String, int>(), new Map<String, bool>(), new Map<String, bool>(), new Map<String, bool>(), false,
-        new Map<Span, bool>(), new Map<Span, String>(), new Map<Span, bool>());
+        new Map<Span, bool>(), new Map<Span, String>(), new Map<Span, bool>(), 0);
     c.info.vector_name = simd_vector_name(ref module);
     collect(borrow c, ref module);
     mut List<String> facts = new List<String>();
@@ -1050,7 +1054,7 @@ private bool has_impl(ref Checker c, ref str key, ref str interface_name) {
 private String method_hidden(ref Checker c, ref Module module, copy int id, ref str what) {
     ref FnDecl decl = fn_at(ref module, copy c.fn_ats[id - 1].item, copy c.fn_ats[id - 1].index);
     int owner = file_index(ref c, copy decl.span);
-    if !c.impl_methods[id - 1] && !visible_from(copy decl.visibility, copy owner, copy c.current_file, ref module.file_packages) {
+    if !c.impl_methods[id - 1] && !visible_from(copy decl.visibility, copy owner, copy c.current_file, ref module.file_packages) && !visible_from(copy decl.visibility, copy owner, copy c.reach_file, ref module.file_packages) {
         return hidden_message(ref what, copy decl.visibility, copy owner, copy c.current_file, ref module.file_packages);
     }
     // A method is a declaration of its module like any other: a file reaches the
@@ -1061,7 +1065,7 @@ private String method_hidden(ref Checker c, ref Module module, copy int id, ref 
         if file_in_reach(ref c, ref module, copy owner) {
             return new String("");
         }
-        return not_imported(ref module.file_names, ref module.import_paths, ref module.file_packages, copy owner, copy c.current_file, ref what);
+        return not_imported(ref module.file_names, ref module.import_paths, ref module.file_packages, copy owner, copy c.reach_file, ref what);
     }
     String interface_name = interface_name_of(extend_at(ref module, copy c.fn_ats[id - 1].item));
     int item = index_of(ref c.interfaces, ref interface_name);
@@ -1073,23 +1077,45 @@ private String method_hidden(ref Checker c, ref Module module, copy int id, ref 
         return new String("");
     }
     String shown = shown_name(ref interface_name);
-    return not_imported(ref module.file_names, ref module.import_paths, ref module.file_packages, copy home, copy c.current_file, ref format "{what} belongs to the interface `{shown}`, which");
+    return not_imported(ref module.file_names, ref module.import_paths, ref module.file_packages, copy home, copy c.reach_file, ref format "{what} belongs to the interface `{shown}`, which");
 }
 
 // Whether the file being checked sees what the file `file` declares: it is that
 // file, the file of what is built in, or a module it imports (also through a
 // `public import`).
 private bool file_in_reach(ref Checker c, ref Module module, copy int file) {
-    if file == c.current_file || file == module.builtin_file || c.current_file >= (ref module.file_imports).len() {
+    if file == c.current_file || file == c.reach_file || file == module.builtin_file || c.reach_file >= (ref module.file_imports).len() {
         return true;
     }
-    ref List<FileImport> imports = ref module.file_imports[c.current_file];
+    ref List<FileImport> imports = ref module.file_imports[c.reach_file];
     for (int i in 0..(ref imports).len()) {
         if imports[i].file == file {
             return true;
         }
     }
     return false;
+}
+
+// The file whose imports say what a function reaches: its own, but the file of the
+// interface for a method that `extend ... auto;` wrote. Such a method stands where the
+// `extend` is, and so may use the fields of the type there, while its body is the
+// `auto` method of the interface, written in the file of the interface and with the
+// imports of that file. Code that an annotation added is placed past the end of every
+// file, and is seen from where it was added.
+private int reach_file_of(ref Checker c, ref Module module, ref FnDecl decl) {
+    int own = file_index(ref c, copy decl.span);
+    switch by decl.body {
+        some body => {
+            for (int i in 0..(ref module.added).len()) {
+                if body.span.start >= module.added[i].span.start && body.span.start < module.added[i].span.end {
+                    return own;
+                }
+            }
+            return file_index(ref c, copy body.span);
+        }
+        none => {}
+    }
+    return own;
 }
 
 // ----- lowering syntax to types -----
@@ -1723,6 +1749,7 @@ private void check_foreign_marks(borrow Checker c, ref Module module, ref Extend
 
 private void check_item(borrow Checker c, ref Module module, copy int index) {
     c.current_file = file_index(ref c, copy module.items[index].span);
+    c.reach_file = copy c.current_file;
     check_item_inner(borrow c, ref module, copy index);
     unplaced_numbers(borrow c);
 }
@@ -2070,6 +2097,7 @@ private void check_body(borrow Checker c, ref Module module, ref FnDecl decl, mo
     c.unsafe_depth = if decl.is_unsafe { 1; } else { 0; };
     c.current_fn = copy sig.id;
     c.current_file = file_index(ref c, copy decl.span);
+    c.reach_file = reach_file_of(ref c, ref module, ref decl);
     type_bounds(borrow c, ref module, ref sig.ret, copy decl.ret.ty.span);
     group_alone(borrow c, ref sig.ret, true, copy decl.ret.ty.span);
     str what = if owned { "a method"; } else { "a function"; };
@@ -3134,6 +3162,7 @@ private void beside_fits(borrow Checker c, ref Module module, copy BinOp op, ref
 // `coerce` for a value that is an expression: the numbers written out in it must
 // also fit the type they take there.
 private void coerce_value(borrow Checker c, ref Module module, ref Ty expected, ref Ty actual, ref Expr value) {
+    settle_tail(borrow c, ref module, ref expected, ref value);
     coerce(borrow c, ref module, ref expected, ref actual, copy value.span);
     literal_fits(borrow c, ref module, ref value, ref expected);
 }
@@ -4112,7 +4141,7 @@ private Ty infer_inner(borrow Checker c, ref Module module, ref Expr expr) {
         ExprKind::Closure closure => { return check_closure(borrow c, ref module, ref closure); }
         // Turned into the calls that build the text before this stage.
         ExprKind::Format parts => {}
-        ExprKind::FieldLoop (name, body) => {}
+        ExprKind::AutoLoop (name, over, body) => {}
         ExprKind::Has (subject, name) => {}
         // A piece of code for `annotate`: a `Code` of `std::meta`. What it names is
         // checked where it is put; the values put into it are checked here.
@@ -4944,32 +4973,78 @@ private bool text_less(ref str first, ref str second) {
 // takes it from the type its result is wanted as: stored into a `Box<float32>`, the
 // `T` of `wrap` is a `float32`. `span` is where the value is; if it is such a call,
 // what its generic parameters stand for is settled here, for the code generator too.
-// The value of an `unsafe` block is its last expression: a generic call there takes
+// The value of a block, also an `unsafe` or a `mode` one, is its last expression: a generic call there takes
 // what its result does not decide from the type the value is stored into, as a call
 // written alone does: `extern function<int32()>? f = unsafe { (ref lib).find_function("f"); };`.
 private void settle_tail(borrow Checker c, ref Module module, ref Ty expected, ref Expr value) {
     switch by value.kind {
-        ExprKind::Unsafe block => {
-            int count = (ref block.stmts).len();
-            if count == 0 {
+        // `count(ref read(ref text)?)`: the value of the argument, with its mode.
+        ExprKind::Passed (passing, inner) => {
+            settle_tail(borrow c, ref module, ref expected, ref inner);
+            return;
+        }
+        // `List<int> items = json_decode(ref text)?;`: the call gives a `T!E` or a `T?`
+        // whose value is wanted as the type the `?` is: the `T` follows from that.
+        ExprKind::Try inner => {
+            Ty given = seen_type(ref c, ref inner);
+            // Where a `T!E` or a `T?` is wanted, as by a `return`, what `?` gives is
+            // its value: a value becomes one of them on its own. But the value of a
+            // `T!E` where a `Level?` is wanted is that `Level?`, which may be `none`,
+            // not a `Level`: `Level? level = json_decode(ref text)?;` reads `null`.
+            bool from_errorable = switch by strip(ref given) {
+                Ty::Errorable (held, wrong) => true,
+                default => false,
+            };
+            Ty wanted = switch by strip(ref expected) {
+                Ty::Errorable (held, wrong) => stripped(ref held),
+                Ty::Failable held => if from_errorable { stripped(ref expected); } else { stripped(ref held); },
+                default => stripped(ref expected),
+            };
+            if is_unknown(ref wanted) || !mentions_unknown(ref given) {
                 return;
             }
-            switch by block.stmts[count - 1] {
-                Stmt::Run tail => {
-                    settle_call(borrow c, ref module, ref expected, copy tail.span);
-                    settle_tail(borrow c, ref module, ref expected, ref tail);
-                    // What was not known of the value's type is known now.
-                    if (ref c.info.types).contains(ref tail.span) && mentions_unknown((ref c.info.types).at(ref tail.span)) {
-                        note_type(borrow c, copy tail.span, deep expected);
-                    }
-                    if (ref c.info.types).contains(ref value.span) && mentions_unknown((ref c.info.types).at(ref value.span)) {
-                        note_type(borrow c, copy value.span, deep expected);
-                    }
-                }
-                Stmt::Let decl => {}
+            mut Ty inner_wanted = Ty::Unknown;
+            switch by strip(ref given) {
+                Ty::Errorable (held, wrong) => { inner_wanted = Ty::Errorable(heap deep wanted, deep wrong); }
+                Ty::Failable held => { inner_wanted = Ty::Failable(heap deep wanted); }
+                default => { return; }
+            }
+            settle_call(borrow c, ref module, ref inner_wanted, copy inner.span);
+            settle_tail(borrow c, ref module, ref inner_wanted, ref inner);
+            // What was not known of the types is known now.
+            if (ref c.info.types).contains(ref inner.span) && mentions_unknown((ref c.info.types).at(ref inner.span)) {
+                note_type(borrow c, copy inner.span, deep inner_wanted);
+            }
+            if (ref c.info.types).contains(ref value.span) && mentions_unknown((ref c.info.types).at(ref value.span)) {
+                note_type(borrow c, copy value.span, deep wanted);
             }
         }
+        ExprKind::Unsafe block => { settle_last(borrow c, ref module, ref expected, ref block, copy value.span); }
+        ExprKind::Nested block => { settle_last(borrow c, ref module, ref expected, ref block, copy value.span); }
+        ExprKind::ModeBlock (passing, vars, block) => { settle_last(borrow c, ref module, ref expected, ref block, copy value.span); }
         default => {}
+    }
+}
+
+// The last statement of a block that is the value at `span`.
+private void settle_last(borrow Checker c, ref Module module, ref Ty expected, ref Block block, copy Span span) {
+    int count = (ref block.stmts).len();
+    if count == 0 {
+        return;
+    }
+    switch by block.stmts[count - 1] {
+        Stmt::Run tail => {
+            settle_call(borrow c, ref module, ref expected, copy tail.span);
+            settle_tail(borrow c, ref module, ref expected, ref tail);
+            // What was not known of the value's type is known now.
+            if (ref c.info.types).contains(ref tail.span) && mentions_unknown((ref c.info.types).at(ref tail.span)) {
+                note_type(borrow c, copy tail.span, deep expected);
+            }
+            if (ref c.info.types).contains(ref span) && mentions_unknown((ref c.info.types).at(ref span)) {
+                note_type(borrow c, copy span, deep expected);
+            }
+        }
+        Stmt::Let decl => {}
     }
 }
 
@@ -5181,6 +5256,7 @@ private Ty call(borrow Checker c, ref Module module, ref Sig sig, move TyMap giv
             bind(ref sig.params[i], ref actual, borrow map);
             Ty expected = subst(ref sig.params[i], ref map);
             Ty given = branches_to(borrow c, ref module, ref expected, ref args[i], ref actual);
+            settle_tail(borrow c, ref module, ref expected, ref args[i]);
             coerce(borrow c, ref module, ref expected, ref given, copy args[i].span);
             passed_none(borrow c, ref args[i], ref expected);
             // A value made right there, without a mode, where the function takes
@@ -5534,6 +5610,22 @@ private Ty call_path(borrow Checker c, ref Module module, ref List<PathSegment> 
     return call(borrow c, ref module, ref sig, move map, ref args, ref format "`{name}::{member}`", copy span);
 }
 
+// Whether a type is written `Self`.
+private bool names_self(ref Type ty) {
+    switch by ty.kind {
+        TypeKind::Path path => { return (ref path.segments).len() == 1 && path.segments[0] == "Self" && (ref path.generics).len() == 0; }
+        default => {}
+    }
+    return false;
+}
+
+// Whether an expression is in what `extend ... auto;` wrote: each copy of an `auto`
+// method is moved to a place of its own, past every place of a file (see `Respanner`
+// in expand.hkl).
+private bool written_by_auto(copy Span span) {
+    return span.end - span.start >= 1048576;
+}
+
 private Ty new_value(borrow Checker c, ref Module module, ref Type ty, ref List<Expr> args, copy Span span) {
     Ty made = lower_here(ref c, ref ty);
     mut String name = new String("");
@@ -5593,9 +5685,11 @@ private Ty new_value(borrow Checker c, ref Module module, ref Type ty, ref List<
         }
         List<String> tparams = type_param_names(ref decl.generics);
         mut TyMap map = struct_map(ref decl, ref made);
-        // `new Vec2()`: every field is zero.
+        // `new Vec2()`: every field is zero. `new Self()` in what `auto` writes is the
+        // zero of each type the interface is written for, made on purpose: it says
+        // nothing about the fields.
         if (ref args).len() == 0 && !private_field && !package_field {
-            zero_fields(borrow c, ref module, ref decl, ref made, new List<String>(), copy span);
+            zero_fields(borrow c, ref module, ref decl, ref made, new List<String>(), copy span, !(names_self(ref ty) && written_by_auto(copy span)));
         }
         for (int i in 0..(ref decl.fields).len()) {
             if i >= (ref args).len() {
@@ -5611,6 +5705,12 @@ private Ty new_value(borrow Checker c, ref Module module, ref Type ty, ref List<
         return Ty::Named(move name, mapped(ref tparams, ref map));
     }
 
+    // An enum is made of its variants, not with `new`; the code generator has no way
+    // to make one.
+    if index_of(ref c.enums, ref name) >= 0 {
+        String shown = shown_name(ref name);
+        fail(borrow c, ref format "an enum value is made from a variant, like `{shown}::Variant(...)`, not with `new`: in an `auto` method, `if type.is_enum {{ ... }} else {{ ... }}` keeps `new Self()` for a `type`", copy span);
+    }
     infer_each(borrow c, ref module, ref args);
     return made;
 }
@@ -5755,7 +5855,7 @@ private Ty init_value(borrow Checker c, ref Module module, ref Type ty, ref List
         }
     }
     // A field that is not given is zero.
-    zero_fields(borrow c, ref module, ref decl, ref made, ref given, copy span);
+    zero_fields(borrow c, ref module, ref decl, ref made, ref given, copy span, true);
     return made;
 }
 
@@ -5960,7 +6060,8 @@ private void inform(borrow Checker c, ref str message, copy Span span) {
 // names them all, and a field whose type has no zero is an error. A field whose type
 // says `with Zero` is not named, and no field of a type that says so itself: its zero
 // is a value it means.
-private void zero_fields(borrow Checker c, ref Module module, ref TypeDecl decl, ref Ty made, ref List<String> given, copy Span span) {
+// With `tell` false, only a field without a zero is said, as an error.
+private void zero_fields(borrow Checker c, ref Module module, ref TypeDecl decl, ref Ty made, ref List<String> given, copy Span span, copy bool tell) {
     List<String> tparams = type_param_names(ref decl.generics);
     TyMap map = struct_map(ref decl, ref made);
     mut List<String> names = new List<String>();
@@ -5987,7 +6088,7 @@ private void zero_fields(borrow Checker c, ref Module module, ref TypeDecl decl,
         (borrow zeros).push(new String(ref one.text));
     }
     int count = (ref names).len();
-    if count == 0 || missing_zero {
+    if count == 0 || missing_zero || !tell {
         return;
     }
     if count == 1 {
@@ -8334,6 +8435,7 @@ private void finish_needs(borrow Checker c, ref Module module, ref List<CallReco
             }
             // Whose fields may be used is seen from the call.
             c.current_file = file_index(ref c, copy record.span);
+            c.reach_file = copy c.current_file;
             // What the copy rule or a bound refuses already is said once.
             if copies(ref c, copy record.callee, ref param) && !can_copy(ref c, ref module, ref arg) {
                 continue;
@@ -9197,7 +9299,9 @@ private void conform(borrow Checker c, ref Module module, ref ExtendDecl ext, re
 // for a field that is a `T`). An enum must have a variant numbered 0.
 private void check_zero_mark(borrow Checker c, ref Module module, ref ExtendDecl ext, ref Ty self_ty) {
     int file = copy c.current_file;
+    int reach = copy c.reach_file;
     c.current_file = file_index(ref c, copy ext.target.span);
+    c.reach_file = copy c.current_file;
     switch by self_ty {
         Ty::Named (name, args) => {
             if index_of(ref c.enums, ref name) >= 0 {
@@ -9207,6 +9311,7 @@ private void check_zero_mark(borrow Checker c, ref Module module, ref ExtendDecl
                     fail(borrow c, ref format "`{self_ty}` cannot say `with Zero`: {why}", copy ext.target.span);
                 }
                 c.current_file = copy file;
+                c.reach_file = copy reach;
                 return;
             }
             int struct_item = index_of(ref c.structs, ref name);
@@ -9224,12 +9329,14 @@ private void check_zero_mark(borrow Checker c, ref Module module, ref ExtendDecl
                     }
                 }
                 c.current_file = copy file;
+                c.reach_file = copy reach;
                 return;
             }
         }
         default => {}
     }
     c.current_file = copy file;
+    c.reach_file = copy reach;
     fail(borrow c, ref format "only a `type` or an `enum` can say `with Zero`, not `{self_ty}`", copy ext.target.span);
 }
 

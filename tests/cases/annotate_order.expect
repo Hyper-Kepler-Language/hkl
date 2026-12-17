@@ -1,0 +1,27 @@
+check: 0
+tests/cases/annotate_order.hkl: ok, 42 declarations
+--- messages
+--- run: 0
+attempt 1
+failed
+attempt 2
+loaded
+load took 3
+attempt 1
+timed_attempts took 2
+attempt 2
+timed_attempts took 2
+end of half
+traced, one return
+end of half
+traced, one return
+4 0
+fields owner balance, methods fields(str)
+fields owner code
+( <a a> ) ( <a a> ) x 2
+<c <c c> c> y 101
+<d d> z 1
+3 2
+same took 1
+1 2 0 0
+--- messages

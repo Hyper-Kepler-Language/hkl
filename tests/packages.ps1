@@ -22,6 +22,12 @@
 # when the versions do not fit, the errors, and a build of what was imported without
 # the repositories and without git.
 #
+# Then `hklc new`: the files it writes, byte for byte, the program in them checked and
+# run, git seeing only those files after builds, a common package imported into it, a
+# parent directory whose name is not ASCII, an empty directory that is there already,
+# and the errors, which change nothing: names that no package can have, a directory
+# that is not empty, and a file of that name.
+#
 # Everything is made in build\packages, with a cache of its own (HKL_CACHE).
 
 param(
@@ -300,6 +306,77 @@ try {
     Push-Location (Split-Path $taken)
     try {
         Test-Fails 'import of a name the package has already' @('import', "git:$vecAddress@0.2") @('has a dependency `vec` already, the directory `../vec`: change it there')
+    } finally {
+        Pop-Location
+    }
+
+    # ----- hklc new -----
+    # The name of the parent directory is not ASCII: a-umlaut and the two characters of
+    # "Japan", made from their characters as this script is read in the code page.
+    $news = Join-Path $out "neu_$([char]0x00E4)_$([char]0x65E5)$([char]0x672C)"
+    New-Item -ItemType Directory -Force $news | Out-Null
+    $newToml = "[package]`nname = `"app`"`nversion = `"0.1.0`"`n"
+    $newMain = "import std::io;`n`nint main() {`n    println(`"hello from app`");`n    return 0;`n}`n"
+    $newIgnored = "# What ``hklc build`` makes.`nbuild/`n/main`n*.exe`n*.pdb`n*.ll`n"
+    $newSaid = "wrote app/hkl.toml`nwrote app/main.hkl`nwrote app/.gitignore`n`nnext:`n    cd app`n    hklc run main.hkl      (build the program and run it)`n    hklc import sqlite3    (add a common package, here the one for SQLite)"
+    # The text of a file, where every byte is one character, so that a byte order mark
+    # or another line end is a difference.
+    function Test-Bytes([string]$Label, [string]$Path, [string]$Wanted) {
+        $text = if (Test-Path -LiteralPath $Path) { [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Path)) } else { 'no such file' }
+        Write-Result ($text -ceq $Wanted) $Label @{ Code = 0; Text = $text }
+    }
+    # The names of what is in a directory, hidden or not.
+    function Get-Names([string]$Dir) {
+        return (@(Get-ChildItem -Force -LiteralPath $Dir | ForEach-Object { $_.Name } | Sort-Object) -join ' ')
+    }
+    Push-Location $news
+    try {
+        $result = Invoke-Hklc @('new', 'app')
+        Write-Result ($result.Code -eq 0 -and $result.Text -ceq $newSaid) 'new says what it wrote and what is next' $result
+        $app = Join-Path $news 'app'
+        $names = Get-Names $app
+        Write-Result ($names -ceq '.gitignore hkl.toml main.hkl') 'new writes three files' @{ Code = 0; Text = $names }
+        Test-Bytes 'hkl.toml of a new package' (Join-Path $app 'hkl.toml') $newToml
+        Test-Bytes 'main.hkl of a new package' (Join-Path $app 'main.hkl') $newMain
+        Test-Bytes '.gitignore of a new package' (Join-Path $app '.gitignore') $newIgnored
+        Push-Location 'app'
+        try {
+            $result = Invoke-Hklc @('check', 'main.hkl')
+            Write-Result ($result.Code -eq 0 -and $result.Text -ceq 'main.hkl: ok, 1 declarations') 'check of a new package, without a warning' $result
+            $result = Invoke-Hklc @('run', 'main.hkl')
+            Write-Result ($result.Code -eq 0 -and $result.Text -ceq 'hello from app') 'run of a new package' $result
+            # Everything a build makes there is in .gitignore.
+            Test-Works 'build of a new package' @('build', 'main.hkl')
+            Test-Works 'build --debug --keep-llvm of a new package' @('build', '--debug', '--keep-llvm', 'main.hkl')
+            Invoke-Git $app @('init', '-q')
+            $seen = @(& git -C $app status --porcelain --untracked-files=all) -join ' '
+            Write-Result ($seen -ceq '?? .gitignore ?? hkl.toml ?? main.hkl') 'git sees only the files of a new package after its builds' @{ Code = 0; Text = $seen }
+            Test-Works 'import into a new package' @('import', 'vec@0.1') @("added vec 0.1.2 (${common}vec) to hkl.toml")
+            Test-Bytes 'hkl.toml of a new package after the import' (Join-Path $app 'hkl.toml') ($newToml + "`n[dependencies]`nvec = { git = `"${common}vec`", version = `"0.1`" }`n")
+            Test-Works 'check of a new package after the import' @('check', 'main.hkl')
+        } finally {
+            Pop-Location
+        }
+        New-Item -ItemType Directory 'bare' | Out-Null
+        Test-Works 'new in an empty directory that is there' @('new', 'bare') @('wrote bare/hkl.toml', 'wrote bare/main.hkl', 'wrote bare/.gitignore')
+        Test-Works 'check of the package in it' @('check', 'bare/main.hkl')
+
+        New-Item -ItemType Directory 'full' | Out-Null
+        [IO.File]::WriteAllText((Join-Path $news 'full\.hidden'), 'kept')
+        Test-Fails 'new in a directory that is not empty' @('new', 'full') @('error: the directory `full` is there already and is not empty')
+        $names = Get-Names (Join-Path $news 'full')
+        Write-Result ($names -ceq '.hidden') 'a directory that is not empty gets no file' @{ Code = 0; Text = $names }
+        Test-Bytes 'a directory that is not empty keeps its file' (Join-Path $news 'full\.hidden') 'kept'
+        [IO.File]::WriteAllText((Join-Path $news 'taken'), 'kept')
+        Test-Fails 'new with the name of a file' @('new', 'taken') @('error: `taken` is there already and is not a directory')
+        Test-Bytes 'a file of that name stays' (Join-Path $news 'taken') 'kept'
+        foreach ($name in @('App', '2d', '_app', 'my-app', 'a/b', '..', '.', 'type')) {
+            Test-Fails "new with the name $name" @('new', $name) @("error: ``$name`` cannot be the name of a package")
+        }
+        Test-Fails 'new with the name of the standard library' @('new', 'std') @('error: `std` cannot be the name of a package')
+        Test-Fails 'new without a name' @('new') @('usage: hklc new <name>')
+        $names = Get-Names $news
+        Write-Result ($names -ceq 'app bare full taken') 'a name that no package can have makes nothing' @{ Code = 0; Text = $names }
     } finally {
         Pop-Location
     }

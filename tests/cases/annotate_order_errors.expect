@@ -1,0 +1,48 @@
+check: 1
+--- messages
+tests/cases/annotate_order_errors.hkl:36:1: warning: in the declarations `@spreads` adds at line 36: `@empty` is not applied: the `annotate` of an annotation in added code does not run
+    |
+ 36 | @spreads
+    | ^^^^^^^^
+
+tests/cases/annotate_order_errors.hkl:40:19: error: in what `@checks` adds after line 40: cannot find `nothing_there`
+    |
+ 40 |     @checks @adds mut int x = 1;
+    |                   ^^^^^^^^^^^^^^
+
+tests/cases/annotate_order_errors.hkl:40:19: error: in what `@checks` adds after line 40: cannot find `nothing_there`
+    |
+ 40 |     @checks @adds mut int x = 1;
+    |                   ^^^^^^^^^^^^^^
+
+tests/cases/annotate_order_errors.hkl:40:19: warning: `@checks`: changed at 40:19
+    |
+ 40 |     @checks @adds mut int x = 1;
+    |                   ^^^^^^^^^^^^^^
+
+tests/cases/annotate_order_errors.hkl:40:19: warning: in what `@adds` adds after line 40: `@checks`: changed at 40:19
+    |
+ 40 |     @checks @adds mut int x = 1;
+    |                   ^^^^^^^^^^^^^^
+
+tests/cases/annotate_order_errors.hkl:41:5: error: in what `@checks` adds after line 41: cannot find `nothing_there`
+    |
+ 41 |     x = 5;
+    |     ^^^^^
+
+tests/cases/annotate_order_errors.hkl:41:5: error: in what `@checks` adds after line 41: cannot find `nothing_there`
+    |
+ 41 |     x = 5;
+    |     ^^^^^
+
+tests/cases/annotate_order_errors.hkl:41:5: warning: `@checks`: changed at 41:5
+    |
+ 41 |     x = 5;
+    |     ^^^^^
+
+tests/cases/annotate_order_errors.hkl:41:5: warning: in what `@adds` adds after line 41: `@checks`: changed at 41:5
+    |
+ 41 |     x = 5;
+    |     ^^^^^
+
+4 errors

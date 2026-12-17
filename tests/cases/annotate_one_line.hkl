@@ -1,0 +1,75 @@
+// What annotations do to a statement or a field that shares its line with others: only
+// that one is left out, and what is added next to it stays on the line. The text that
+// `hklc expand` prints of this file does the same as the file.
+
+import std::io;
+import std::list;
+import std::meta;
+import std::string;
+
+// Leaves out every change below the declaration. Once they are gone, it does nothing.
+annotation frozen on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            if use.line > m.line { (ref use).skip(); }
+        }
+    }
+}
+
+// Prints around every change, unless the line before it does already.
+annotation marked on variable {
+    compile void annotate(ref Meta m) {
+        for (Use use in ref m.variable.changes) {
+            if use.kind == UseKind::Assign && (ref m.variable.reads).len() < 3 {
+                (ref use).before(code { print(ref $(m.variable)); });
+                (ref use).after(code { print(ref $(m.variable)); });
+            }
+        }
+    }
+}
+
+void print(ref int value) {
+    println(ref format "now {value}");
+}
+
+annotation secret on field;
+
+annotation public_only on type {
+    compile void annotate(ref Meta m) {
+        for (Field field in ref m.type.fields) {
+            if (ref field).carries("secret") { (ref m.type).hide(ref field); }
+        }
+    }
+}
+
+@public_only
+type Account { int id; @secret int code; int balance; }
+
+@public_only
+type Wide {
+    int first; @secret int second;
+    @secret int third; int fourth;
+    @secret
+    int fifth;
+    @secret int sixth; // a note
+    int seventh;
+}
+
+int main() {
+    @frozen mut int x = 1;
+    if x > 0 { x = 5; println("kept"); }
+    if x > 0 { println("also kept"); x = 6; }
+    if x > 1 { x = 7; }
+    x = 8; println("and this"); x = 9; // the note goes with nothing
+    x =
+        10;
+    println(ref format "x {x}");
+    @marked mut int y = 1;
+    if x == 1 { y = 2; println("between"); y = 3; }
+    y = 4; println("last");
+    println(ref format "y {y}");
+    Account account = new Account(1, 2);
+    Wide wide = new Wide(1, 2, 3);
+    println(ref format "{account.id} {account.balance} {wide.first} {wide.fourth} {wide.seventh}");
+    return 0;
+}
