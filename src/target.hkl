@@ -12,20 +12,28 @@ import std::text;
 // 0 for the system the compiler runs on, 1 for Windows, 2 for Linux, 3 for macOS.
 private mut int target_number = 0;
 
+// The system the compiler runs on, as a number of `target_number`; what stands
+// between the parts of a path there, and what the file of a program ends with.
+when windows {
+    private const int own_system = 1;
+    const str path_separator = "\\";
+    const str program_ending = ".exe";
+} else when macos {
+    private const int own_system = 3;
+    const str path_separator = "/";
+    const str program_ending = "";
+} else {
+    private const int own_system = 2;
+    const str path_separator = "/";
+    const str program_ending = "";
+}
+
 // What `--target` named, as the C compiler is told it. Empty for this machine.
 private mut String target_text = new String("");
 
 // The processor the program is built for: 0 not asked yet, 1 x64, 2 arm64, 3 one
 // that is not known (`--target` named none, or one this does not know).
 private mut int processor_number = 0;
-
-private extern "C" {
-    // Linux and macOS: the names of the system and of the machine, one text after the
-    // other.
-    int32 c_uname(copy ptr<uint8> names) as "uname";
-    // Windows: what the machine is; the first two bytes say the processor.
-    void c_system_info(copy ptr<uint8> info) as "GetSystemInfo";
-}
 
 // Sets what the program is built for from the text after `--target`, such as
 // `x86_64-linux-gnu` or `aarch64-macos`. False if the text names no system that is
@@ -75,45 +83,70 @@ str target_processor() {
 }
 
 // The processor the compiler runs on, as a number of `processor_number`. Asked only
-// when a C name for one processor is met.
-private int own_processor() {
-    ptr<uint8> names = unsafe { hkl_mem_alloc(2048); };
-    for (int i in 0..2048) {
-        unsafe {
-            names[i] = 0;
-        }
+// when a C name for one processor is met. It is asked while the compiler runs, not
+// taken from `when x64`: the compiler is also built as LLVM IR for a system alone
+// (`hklc ir --target linux`), which clang then builds for either processor.
+when windows {
+    private extern "C" {
+        // What the machine is; the first two bytes say the processor.
+        void c_system_info(copy ptr<uint8> info) as "GetSystemInfo";
     }
-    mut int number = 3;
-    if on_windows() {
+
+    private int own_processor() {
+        ptr<uint8> info = unsafe { hkl_mem_alloc(64); };
+        for (int i in 0..64) {
+            unsafe {
+                info[i] = 0;
+            }
+        }
         unsafe {
-            c_system_info(copy names);
+            c_system_info(copy info);
         }
         // 9 is x64, 12 arm64.
-        int code = unsafe { names[0] as int + names[1] as int * 256; };
+        int code = unsafe { info[0] as int + info[1] as int * 256; };
+        unsafe { hkl_mem_free(copy info); }
         if code == 9 {
-            number = 1;
-        } else if code == 12 {
-            number = 2;
+            return 1;
         }
-    } else if unsafe { c_uname(copy names); } == 0 {
-        // Five texts of 256 bytes each on macOS, six of 65 on Linux; the machine is the
-        // fifth.
-        int start = if on_macos() { 1024; } else { 260; };
-        mut String machine = new String("");
-        mut int i = copy start;
-        while i < start + 256 && unsafe { names[i] != 0; } {
-            (borrow machine).push_byte(unsafe { copy names[i]; });
-            i += 1;
+        if code == 12 {
+            return 2;
         }
-        str text = (ref machine).as_str();
-        if text == "x86_64" || text == "amd64" {
-            number = 1;
-        } else if text == "arm64" || text == "aarch64" {
-            number = 2;
-        }
+        return 3;
     }
-    unsafe { hkl_mem_free(copy names); }
-    return number;
+} else {
+    private extern "C" {
+        // The names of the system and of the machine, one text after the other.
+        int32 c_uname(copy ptr<uint8> names) as "uname";
+    }
+
+    private int own_processor() {
+        ptr<uint8> names = unsafe { hkl_mem_alloc(2048); };
+        for (int i in 0..2048) {
+            unsafe {
+                names[i] = 0;
+            }
+        }
+        mut int number = 3;
+        if unsafe { c_uname(copy names); } == 0 {
+            // Five texts of 256 bytes each on macOS, six of 65 on Linux; the machine is
+            // the fifth.
+            int start = if on_macos() { 1024; } else { 260; };
+            mut String machine = new String("");
+            mut int i = copy start;
+            while i < start + 256 && unsafe { names[i] != 0; } {
+                (borrow machine).push_byte(unsafe { copy names[i]; });
+                i += 1;
+            }
+            str text = (ref machine).as_str();
+            if text == "x86_64" || text == "amd64" {
+                number = 1;
+            } else if text == "arm64" || text == "aarch64" {
+                number = 2;
+            }
+        }
+        unsafe { hkl_mem_free(copy names); }
+        return number;
+    }
 }
 
 // Whether `--target` was given.
@@ -127,13 +160,7 @@ bool target_is_here() {
     if target_number == 0 {
         return true;
     }
-    mut int here = 2;
-    if on_windows() {
-        here = 1;
-    } else if on_macos() {
-        here = 3;
-    }
-    if target_number != here {
+    if target_number != own_system {
         return false;
     }
     return processor_number != 3 && processor_number == own_processor();

@@ -1,0 +1,25 @@
+// A program in a directory whose name is not ASCII: tests/paths.ps1 and tests/paths.sh
+// copy it into build/paths-tests/projekt_ä_日本/, with `groesse.txt` as `größe.txt`.
+// The compiler reads it there, with the module beside it and the file it embeds, and
+// builds it. It says "paths: ok" if what it got is what was written.
+import std::io;
+import std::process;
+import std::string;
+import std::text;
+import teile;
+
+private const str embedded = embed "größe.txt";
+
+void main() {
+    String greeting = greeting();
+    // Without the end of the line, which a checkout may have made `\r\n`.
+    if !starts_with(ref embedded, "Größe: 42 m²") {
+        print(ref format "paths: the embedded file holds [{embedded}]\n");
+        exit(1);
+    }
+    if greeting != "Grüße aus 日本" {
+        print(ref format "paths: the module says [{greeting}]\n");
+        exit(1);
+    }
+    println("paths: ok");
+}

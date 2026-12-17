@@ -589,7 +589,7 @@ private int check_in(ref str dir, ref List<String> clang, ref str whole, ref str
     if !write_text(ref raw_copy, ref raw) || !write_text(ref main_path, ref program) || !write_text(ref toml_path, "[package]\nname = \"layout_check\"\n") || !write_text(ref c_path, ref c) {
         return 1;
     }
-    str ending = if on_windows() { ".exe"; } else { ""; };
+    str ending = program_ending;
     String hkl_program = path_join(ref dir, ref format "layout_hkl{ending}");
     String c_program = path_join(ref dir, ref format "layout_c{ending}");
     String self_path = switch by program_path() {
