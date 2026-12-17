@@ -1,0 +1,13 @@
+check: 0
+tests/cases/std_variants.hkl: ok, 8 declarations
+--- messages
+--- run: 0
+Low, Middle, High
+Stop, Go
+2
+200
+found Middle true
+true true
+High
+""
+--- messages

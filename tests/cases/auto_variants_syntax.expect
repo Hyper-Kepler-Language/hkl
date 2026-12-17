@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/auto_variants_syntax.hkl:3:17: error: the fields of a value are walked with `for field in self { ... }`, and the variants of an enum with `for variant in type { ... }`; any other loop is written `for (Type name in values) { ... }`
+   |
+ 3 |     for item in items.drain() { }
+   |                 ^^^^^
+

@@ -1,0 +1,26 @@
+// An annotation stands on a variant only if it is declared `on variant`, once; and an
+// error of its `annotate` is shown there.
+
+import std::meta;
+
+annotation marker on field;
+annotation tag(int weight) on variant;
+annotation refused on variant {
+    compile void annotate(ref Meta m) {
+        (ref m).error(ref m.type.name);
+    }
+}
+
+type Point {
+    @tag(1) int x;
+}
+
+@tag(1)
+enum Shape {
+    @marker Empty,
+    @tag Circle,
+    @tag(1) @tag(2) Rect,
+    @tag(weight = "a") Oval,
+    @nothing Line,
+    @refused Dot,
+}

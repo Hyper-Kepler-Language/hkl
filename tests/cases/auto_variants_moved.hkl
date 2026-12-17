@@ -1,0 +1,21 @@
+// What the body of `for part in variant` moves is gone for the next part, as in
+// `Two::Both(move text, move text)`.
+
+import std::string;
+
+enum Two {
+    (String, String) Both,
+}
+
+interface Moved {
+    Self made(move String text);
+
+    auto Self made(move String text) {
+        for variant in type {
+            return for part in variant { move text; };
+        }
+        panic("no variants");
+    }
+}
+
+extend Two with Moved auto;

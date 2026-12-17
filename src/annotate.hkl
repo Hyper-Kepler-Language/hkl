@@ -446,11 +446,12 @@ private type Site {
     int declared;
     // Where `@name` is written.
     Span span;
-    // 1 a variable, 2 a field, 3 a type or an enum, 4 a function or a method.
+    // 1 a variable, 2 a field, 3 a type or an enum, 4 a function or a method, 5 a
+    // variant.
     int kind;
     // The item it is on, or the item of the function a variable is in.
     int item;
-    // A method's place in its `extend` block, a field's place in its type, the place
+    // A method's place in its `extend` block, a field's or a variant's place in its type, the place
     // of the method a variable is in; -1 for none.
     int index;
     // The declaration of a variable in a function; (-1, -1) for a module-level one.
@@ -553,7 +554,12 @@ private List<Site> sites_of(ref Module module, ref List<Declared> declared) {
                     add_sites(ref declared, ref decl.fields[k].annotations, 2, copy i, copy k, copy none_span, ref decl.fields[k].name, ref decl.fields[k].ty, false, borrow out);
                 }
             }
-            ItemKind::Enum decl => { add_sites(ref declared, ref decl.annotations, 3, copy i, -1, copy none_span, ref decl.name, ref nothing, false, borrow out); }
+            ItemKind::Enum decl => {
+                add_sites(ref declared, ref decl.annotations, 3, copy i, -1, copy none_span, ref decl.name, ref nothing, false, borrow out);
+                for (int k in 0..(ref decl.variants).len()) {
+                    add_sites(ref declared, ref decl.variants[k].annotations, 5, copy i, copy k, copy none_span, ref decl.variants[k].name, ref nothing, false, borrow out);
+                }
+            }
             ItemKind::Fn decl => { function_sites(ref declared, ref decl, copy i, -1, borrow out); }
             ItemKind::Global decl => { add_sites(ref declared, ref decl.annotations, 1, copy i, -1, copy none_span, ref decl.name, ref decl.ty, copy decl.mutable, borrow out); }
             ItemKind::Extend decl => {
@@ -653,7 +659,12 @@ private List<Annotation> annotations_of(ref Module trial) {
                     read_annotations(borrow reader, ref decl.fields[k].annotations);
                 }
             }
-            ItemKind::Enum decl => { read_annotations(borrow reader, ref decl.annotations); }
+            ItemKind::Enum decl => {
+                read_annotations(borrow reader, ref decl.annotations);
+                for (int k in 0..(ref decl.variants).len()) {
+                    read_annotations(borrow reader, ref decl.variants[k].annotations);
+                }
+            }
             ItemKind::Fn decl => { read_function(borrow reader, ref decl); }
             ItemKind::Global decl => { read_annotations(borrow reader, ref decl.annotations); }
             ItemKind::Extend decl => {
@@ -1086,7 +1097,7 @@ private List<FoundUse> returns_of(ref FnDecl decl) {
 // A thing of `std::meta` that a value carries the number of: what it stands for.
 private type Target {
     // 1 the place of a use (`m`), 2 a use of a variable or a `return`, 3 a function,
-    // 4 a type, 5 a field, 6 a variable.
+    // 4 a type, 5 a field, 6 a variable, 7 a variant.
     int kind;
     // The use of the annotation it was made for.
     int site;
@@ -1392,6 +1403,27 @@ private Value field_value(ref Applier a, ref Program p, borrow Maker k, borrow M
     return record_of(ref p, "Field", move f);
 }
 
+private Value variant_value(ref Applier a, ref Program p, borrow Maker k, borrow Machine m, ref Module module, ref List<String> texts, copy int site, copy int item, copy int index) {
+    mut Fields f = fields();
+    switch by module.items[item].kind {
+        ItemKind::Enum decl => {
+            ref Variant variant = ref decl.variants[index];
+            int id = new_target(borrow k, borrow m, 7, copy site, copy variant.span, copy variant.span, copy item, copy index, ref variant.name);
+            mut List<Value> payload = new List<Value>();
+            for (int i in 0..(ref variant.payload).len()) {
+                (borrow payload).push(Value::Text(type_written(ref a, ref module, ref texts, ref variant.payload[i])));
+            }
+            put(borrow f, "name", text(ref variant.name));
+            put(borrow f, "payload", Value::Items(move payload));
+            put(borrow f, "number", Value::Text(if is_numbered(ref decl) { enum_number_text(copy enum_numbers(ref decl)[index]); } else { new String(""); }));
+            put(borrow f, "annotations", annotations_value(ref p, ref k, ref variant.annotations));
+            put(borrow f, "id", int_value(copy id));
+        }
+        default => {}
+    }
+    return record_of(ref p, "Variant", move f);
+}
+
 // The name of the type an `extend` block is for, if it is a path.
 private String extended_name(ref ExtendDecl decl) {
     return switch by decl.target.kind {
@@ -1404,6 +1436,7 @@ private Value type_value(ref Applier a, ref Program p, borrow Maker k, borrow Ma
     mut Fields f = fields();
     mut String name = new String("");
     mut List<Value> fields_found = new List<Value>();
+    mut List<Value> variants_found = new List<Value>();
     mut bool is_enum = false;
     mut Value carried = Value::Items(new List<Value>());
     switch by module.items[item].kind {
@@ -1417,6 +1450,9 @@ private Value type_value(ref Applier a, ref Program p, borrow Maker k, borrow Ma
         ItemKind::Enum decl => {
             name = new String(ref decl.name);
             is_enum = true;
+            for (int i in 0..(ref decl.variants).len()) {
+                (borrow variants_found).push(variant_value(ref a, ref p, borrow k, borrow m, ref module, ref texts, copy site, copy item, copy i));
+            }
             carried = annotations_value(ref p, ref k, ref decl.annotations);
         }
         default => {}
@@ -1443,6 +1479,7 @@ private Value type_value(ref Applier a, ref Program p, borrow Maker k, borrow Ma
     put(borrow f, "name", Value::Text(shown_name(ref name)));
     put(borrow f, "is_enum", Value::Truth(copy is_enum));
     put(borrow f, "fields", Value::Items(move fields_found));
+    put(borrow f, "variants", Value::Items(move variants_found));
     put(borrow f, "methods", Value::Items(move methods));
     put(borrow f, "annotations", move carried);
     put(borrow f, "id", int_value(copy id));
@@ -1483,6 +1520,9 @@ private Value nothing_of(ref Program p, borrow Machine m, ref str shown) {
     put(borrow f, "changes", Value::Items(new List<Value>()));
     put(borrow f, "reads", Value::Items(new List<Value>()));
     put(borrow f, "fields", Value::Items(new List<Value>()));
+    put(borrow f, "variants", Value::Items(new List<Value>()));
+    put(borrow f, "payload", Value::Items(new List<Value>()));
+    put(borrow f, "number", text(""));
     put(borrow f, "methods", Value::Items(new List<Value>()));
     put(borrow f, "parameters", Value::Items(new List<Value>()));
     put(borrow f, "returns", Value::Items(new List<Value>()));
@@ -1521,6 +1561,13 @@ private String site_what(ref Module module, ref Site s) {
             default => new String(""),
         };
         return format "the field `{shown}` of `{owner}`";
+    }
+    if s.kind == 5 {
+        String owner = switch by module.items[s.item].kind {
+            ItemKind::Enum decl => shown_name(ref decl.name),
+            default => new String(""),
+        };
+        return format "the variant `{shown}` of `{owner}`";
     }
     return format "`{shown}`";
 }
@@ -1583,9 +1630,14 @@ private Value meta_value(ref Applier a, ref Program p, borrow Maker k, borrow Ma
     } else {
         put(borrow f, "field", nothing_of(ref p, borrow m, "Field"));
     }
-    // The type: what it is on, the type of a field, the type of a method.
+    if s.kind == 5 {
+        put(borrow f, "variant", variant_value(ref a, ref p, borrow k, borrow m, ref module, ref texts, copy site, copy s.item, copy s.index));
+    } else {
+        put(borrow f, "variant", nothing_of(ref p, borrow m, "Variant"));
+    }
+    // The type: what it is on, the type of a field or a variant, the type of a method.
     mut int of_type = -1;
-    if s.kind == 2 || s.kind == 3 {
+    if s.kind == 2 || s.kind == 3 || s.kind == 5 {
         of_type = copy s.item;
     } else if s.kind == 4 && s.index >= 0 {
         switch by module.items[s.item].kind {

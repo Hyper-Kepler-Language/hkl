@@ -575,6 +575,7 @@ public type Variant {
     public Span span;
     // `NotReady = 1`: the number chosen for the variant, if one is written.
     public EnumNumber? number;
+    public List<Annotation> annotations;
 }
 
 // A whole number as it is written for a variant: how far from zero, and on which side.
@@ -622,8 +623,8 @@ public type InterfaceDecl {
 public type AnnotationDecl {
     public String name;
     public List<AnnotationParam> params;
-    // Where it may be written, as `on` lists them: `variable`, `field`, `type`,
-    // `function`.
+    // Where it may be written, as `on` lists them: `variable`, `field`, `variant`,
+    // `type`, `function`.
     public List<String> places;
     // `compile void annotate(ref Meta m) { ... }` and the other `compile` functions
     // of its body: what the annotation checks and adds where it is used (see
@@ -979,11 +980,16 @@ public enum ExprKind {
     (heap<Expr>, heap<Expr>?, List<Expr>) Invoke,
     // `wait tasks`, `wait handle`, `wait invoke work(1)`.
     heap<Expr> Wait,
-    // `for field in self { ... }` in an `auto` method: the body, once for every
-    // field of the type the method is written for.
-    (String, Block) FieldLoop,
-    // `field has json`, `type has json` in an `auto` method: whether the field or the
-    // type carries the annotation. It is known when the program is compiled.
+    // The loops of an `auto` method, over what the type it is written for has: the name
+    // of the loop, what it goes through, and the body.
+    // - `for field in self { ... }`, over "self": the body once for every field.
+    // - `for variant in type { ... }`, over "type": once for every variant of an enum.
+    // - `for part in variant { ... }`, over the name of the loop over the variants: the
+    //   value of that variant, made of what the body gives for each part it carries.
+    (String, String, Block) AutoLoop,
+    // `field has json`, `variant has json`, `type has json` in an `auto` method: whether
+    // the field, the variant or the type carries the annotation. It is known when the
+    // program is compiled.
     (heap<Expr>, String) Has,
     // `format "sum: {a + b}"`: a new `String` made of the text and the values.
     List<FormatPart> Format,
@@ -1019,6 +1025,9 @@ public enum FormatPart {
     Expr Value,
     (Expr, ValueForm) Formed,
 }
+
+// What is said of a loop without parentheses that is none of those of an `auto` method.
+public const str not_a_loop = "the fields of a value are walked with `for field in self { ... }`, and the variants of an enum with `for variant in type { ... }`; any other loop is written `for (Type name in values) { ... }`";
 
 // How a value in a `format` text is written: what stands after the `:` in `{x:>8.2}`.
 public type ValueForm {

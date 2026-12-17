@@ -1,0 +1,35 @@
+// What the body of `for part in variant` gives is checked like a value written in
+// `Shape::Rect(...)`: its type, and that it gives one at all.
+
+import std::string;
+
+enum Shape {
+    int Circle,
+    (int, String) Rect,
+    (String, String) Texts,
+}
+
+interface Wrong {
+    Self? made();
+    auto Self? made() {
+        for variant in type {
+            if variant.name == "Rect" {
+                return for part in variant { true; };
+            }
+        }
+        return none;
+    }
+}
+
+interface Nothing {
+    Self? made();
+    auto Self? made() {
+        for variant in type {
+            return for part in variant { };
+        }
+        return none;
+    }
+}
+
+extend Shape with Wrong auto;
+extend Shape with Nothing auto;

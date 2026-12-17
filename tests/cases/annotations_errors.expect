@@ -95,7 +95,7 @@ tests/cases/annotations_errors.hkl:48:21: error: `type.json` is read only where 
  48 |         str whole = type.json.name;
     |                     ^^^^^^^^^^^^^^
 
-tests/cases/annotations_errors.hkl:55:19: error: `has` asks whether the field of a `for field in self` loop, or `type`, carries an annotation: `field has json`; it belongs in an `auto` method of an interface
+tests/cases/annotations_errors.hkl:55:19: error: `has` asks whether the field of a `for field in self` loop, the variant of a `for variant in type` loop, or `type`, carries an annotation: `field has json`; it belongs in an `auto` method of an interface
     |
  55 |     bool has_it = sorts has json;
     |                   ^^^^^^^^^^^^^^

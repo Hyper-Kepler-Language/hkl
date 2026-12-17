@@ -1,7 +1,7 @@
 // `Json` of std::json written by `auto`: a nested type with `@json` round trip,
 // renamed and skipped fields, `T?`, `List`, `Map`, tuples, numbers of every size,
-// a type without `@json` (its field names are its keys), a generic type, and an
-// enum by hand.
+// a type without `@json` (its field names are its keys), a generic type, an enum, and
+// an enum by hand.
 
 import std::io;
 import std::json;
@@ -15,18 +15,26 @@ enum Level: uint8 {
     Loud = 2,
 }
 
-// An enum implements `Json` by hand: here as its number.
-extend Level with Json {
+// An enum is the name of its variant.
+extend Level with Json auto;
+
+enum Code: uint16 {
+    Ok = 0,
+    Gone = 410,
+}
+
+// An enum implements `Json` by hand for another form: here as its number.
+extend Code with Json {
     JsonValue to_json(ref self) {
         return json_of_int(self as int);
     }
-    Level!JsonReadError from_json(ref JsonValue value) {
+    Code!JsonReadError from_json(ref JsonValue value) {
         int number = int::from_json(ref value)?;
-        switch by number as Level? {
-            some level => { return level; }
+        switch by number as Code? {
+            some code => { return code; }
             none => {}
         }
-        return new JsonReadError(new String(""), format "{number} is not a `Level`");
+        return new JsonReadError(new String(""), format "{number} is not a `Code`");
     }
 }
 
@@ -56,6 +64,7 @@ type Config {
     (int, String) pair;
     Limits limits;
     Level level;
+    Code code;
     String? comment;
     List<JsonValue> extra;
 }
@@ -85,6 +94,7 @@ void main() {
         (-7, new String("seven")),
         new Limits(-2147483648, 0.5, 10000000000000000000),
         Level::Loud,
+        Code::Gone,
         none,
         List::of([json_put(json_object(), "free", json_of_ints(ref List::of([1, 2]))), json_null()]),
     );
@@ -98,7 +108,7 @@ void main() {
             println(ref format "{back.servers[1].host} {back.servers[1].port} {back.servers[0].secure} {back.servers[1].secure}");
             println(ref format "weights {back.weights}, pair {back.pair}");
             println(ref format "limits {back.limits.connections} {back.limits.ratio} {back.limits.bytes}");
-            println(ref format "level {back.level as int}, comment {back.comment}, extra {back.extra}");
+            println(ref format "level {back.level as int}, code {back.code as int}, comment {back.comment}, extra {back.extra}");
             println(ref format "the same text again: {json_encode(ref back) == text}");
         }
         error why => { println(ref format "error: {why}"); }

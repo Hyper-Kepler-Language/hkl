@@ -1,0 +1,18 @@
+// An error of an annotation on a variant is shown there, and a value that does not fit
+// its parameter.
+
+import std::meta;
+import std::string;
+
+annotation plain on variant {
+    compile void annotate(ref Meta m) {
+        if (ref m.variant.payload).len() > 0 {
+            (ref m).error(ref format "`{m.variant.name}` of `{m.type.name}` carries something");
+        }
+    }
+}
+
+enum Shape {
+    @plain Empty,
+    @plain int Circle,
+}

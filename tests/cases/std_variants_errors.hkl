@@ -1,0 +1,16 @@
+// `Variants` is for an enum whose variants carry nothing: one that carries something
+// and a `type` are refused at the `extend`.
+
+import std::variants;
+
+enum Shape {
+    float32 Circle,
+    Empty,
+}
+
+type Point {
+    int x;
+}
+
+extend Shape with Variants auto;
+extend Point with Variants auto;

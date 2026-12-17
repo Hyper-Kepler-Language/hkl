@@ -1,0 +1,37 @@
+check: 0
+tests/cases/json_enums_read_errors.hkl: ok, 14 declarations
+--- messages
+--- run: 0
+"hgh" is no variant of `Level`: it is `Low` or `High`
+"high" is no variant of `Level`: it is `Low` or `High`
+"" is no variant of `Level`: it is `Low` or `High`
+"a \"b\"" is no variant of `One`: it is `Only`
+"Go" is no variant of `Signal`: it is `Stop`, `go-ahead` or `Wait`
+"Square" is no variant of `Shape`: it is `Empty`, `Circle`, `Rect` or `Path`
+"Square" is no variant of `Shape`: it is `Empty`, `Circle`, `Rect` or `Path`
+expected a variant of `Level`, a text, found 1
+expected a variant of `Level`, a text, found null
+expected a variant of `Level`, a text, found an array
+expected a variant of `Level`, a text, found an object
+expected a variant of `Signal`, a text, found 200
+expected a variant of `Shape`, a text or an object with one key, found 2.5
+expected a variant of `Shape`, a text or an object with one key, found an array
+expected a variant of `Shape`, a text or an object with one key, found an object with 0 keys
+expected a variant of `Shape`, a text or an object with one key, found an object with 2 keys
+`Circle` carries a value: expected an object with the key `Circle`, found the text alone
+`Rect` carries values: expected an object with the key `Rect`, found the text alone
+`Empty` carries nothing: expected the text alone, found an object
+`Circle`: expected a number, found a text
+`Circle`: 1e+39 does not fit in a `float32`
+`Rect`: expected an array of 2 items, found 1
+`Rect`: expected an array of 2 items, found one of 1
+`Rect`: expected an array of 2 items, found one of 3
+`Rect[0]`: expected a whole number, found a text
+`Rect[1]`: "low" is no variant of `Level`: it is `Low` or `High`
+`Path[1]`: "Mid" is no variant of `Level`: it is `Low` or `High`
+`servers[0].level`: "hgh" is no variant of `Level`: it is `Low` or `High`
+`servers[1].shape.Path[1]`: expected a variant of `Level`, a text, found 5
+`servers[0].level`: the key is missing
+`levels.disk`: "Full" is no variant of `Level`: it is `Low` or `High`
+read: {"servers":[{"level":"High","shape":{"Rect":[7,"High"]}}],"levels":{"disk":"Low"}}
+--- messages

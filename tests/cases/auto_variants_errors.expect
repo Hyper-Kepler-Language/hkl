@@ -1,0 +1,38 @@
+check: 1
+--- messages
+tests/cases/auto_variants_errors.hkl:59:24: error: a variant has a `name`, a `value`, a `value_count` and, in an enum with numbers, a `number`, but no `color`
+    |
+ 59 |             bool red = variant.color == 1;
+    |                        ^^^^^^^^^^^^^
+
+tests/cases/auto_variants_errors.hkl:61:51: error: a part of a variant has an `index`, but no `name`: the body of the loop gives its value
+    |
+ 61 |                 Self made = for part in variant { part.name; };
+    |                                                   ^^^^^^^^^
+
+tests/cases/auto_variants_errors.hkl:67:1: error: `Shape::Circle` carries a value, and `variant.value` is the value of a variant that carries nothing: one that does is made with `for part in variant { ... }`, in what `auto` writes for the variant `Circle` of `Shape`
+    |
+ 67 | extend Shape with All auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_errors.hkl:67:1: error: `Shape::Rect` carries values, and `variant.value` is the value of a variant that carries nothing: one that does is made with `for part in variant { ... }`, in what `auto` writes for the variant `Rect` of `Shape`
+    |
+ 67 | extend Shape with All auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_errors.hkl:68:1: error: `Shape::Empty` carries nothing, so `for part in variant` has no values to make it of: its value is `variant.value`, where `variant.value_count == 0`, in what `auto` writes for the variant `Empty` of `Shape`
+    |
+ 68 | extend Shape with Made auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_errors.hkl:69:1: error: `Shape` is an enum without numbers, and `variant.number` is the number of a variant: a type of number after the name, as in `enum Shape: int32`, gives it numbers
+    |
+ 69 | extend Shape with Numbered auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/auto_variants_errors.hkl:71:1: error: `Point` is a `type`, and `for variant in type` goes through the variants of an enum: in an `auto` method, `if type.is_enum { ... }` keeps it for an enum
+    |
+ 71 | extend Point with All auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+7 errors

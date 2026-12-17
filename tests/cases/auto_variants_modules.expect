@@ -1,0 +1,8 @@
+check: 0
+tests/cases/auto_variants_modules/main.hkl: ok, 3 declarations
+--- messages
+--- run: 0
+ Dot:here;  Rect:wide Point:
+100 101
+1
+--- messages
