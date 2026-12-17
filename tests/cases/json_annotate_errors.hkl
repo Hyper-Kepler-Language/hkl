@@ -1,0 +1,47 @@
+// What `@json` of std::json refuses where it is written: a parameter in the wrong
+// place, a field whose type has no JSON form, two fields with one key, and an enum.
+
+import std::json;
+import std::list;
+import std::string;
+
+// `name` and `skip` are for fields, `ignore_unknown_keys` for a type.
+@json(name = "settings", skip = true)
+type Settings {
+    @json(ignore_unknown_keys = true) int a;
+}
+
+// Fields with no JSON form, with `@json` of their own or seen from the type.
+@json
+type Handles {
+    ptr<int> raw;
+    @json(name = "callback") function<void()> run;
+    @json str label;
+    int[4] corners;
+    @json(name = "rows") int[] view;
+    heap<int> boxed;
+    int fine;
+}
+
+// A skipped field is still checked.
+type Skipping {
+    @json(skip = true) ptr<int> raw;
+}
+
+// Two members with one key.
+type Clash {
+    int port;
+    @json(name = "port") int other;
+    @json(name = "twice") int first;
+    @json(name = "twice") int second;
+    // A skipped field has no key.
+    @json(skip = true) int third;
+    @json(name = "third") int fourth;
+}
+
+// An enum is written by hand.
+@json
+enum Mode {
+    On = 1,
+    Off = 2,
+}

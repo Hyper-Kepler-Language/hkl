@@ -1,0 +1,18 @@
+// What `extend ... with Json auto;` of std::json refuses: a field whose type does
+// not implement `Json`, and a field without a zero (reading starts from the zero of
+// the type).
+
+import std::json;
+
+type Handle {
+    ptr<int> raw;
+}
+
+extend Handle with Json auto;
+
+type Message {
+    int kind;
+    JsonValue body;
+}
+
+extend Message with Json auto;

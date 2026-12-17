@@ -1,0 +1,12 @@
+check: 0
+tests/cases/json_auto_one_import.hkl: ok, 3 declarations
+--- messages
+tests/cases/json_auto_one_import.hkl:13:1: info: these fields are not given, so they are zero: `x` (0), `y` (0) and `hidden` (`none`), in what `auto` writes for `Point`
+    |
+ 13 | extend Point with Json auto;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+--- run: 0
+{"x-axis":3,"y":-4,"hidden":null}
+3
+--- messages

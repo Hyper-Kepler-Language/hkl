@@ -1774,6 +1774,8 @@ public type Config {
 An annotation is data that a program writes on its declarations, for code that
 `auto` writes to read. With an `annotate` function in its body, it also checks what
 it is written on, and adds code to the program, while the program is compiled.
+The `@json` of `std::json` is such an annotation, read by the `auto` version of its
+interface `Json` (see "JSON"); the declarations here are examples of their own.
 
 ### Declaring
 
@@ -2644,7 +2646,7 @@ The standard library:
 | `std::sync` | `Atomic`, `AtomicBool`, `Lock<T>`, `ReadWriteLock<T>`, `Once<T>`, `Channel<T>` with `Sender<T>` and `Receiver<T>`, `Shared<T>` and `Weak<T>`, `cancelled`; see "Concurrency" and "Values with several owners" |
 | `std::memory` | `Checked<T>`; `Arena`, memory handed out piece after piece and given back at once; `Pool<T>` and `Handle<T>`, values side by side under names that know when their value is gone; memory as bytes: `zeroed`, `bytes_of`, `number_at`, `until_zero`, `copy_into`, `copy_within`, `fill`, `compare_bytes`, `address_of`, `align_of`, and on slices `as_ptr`, `as_bytes`, `as_mut_bytes`, `as_slice_of`, `as_mut_slice_of`; see "Values with several owners", "Arenas and pools" and "Memory as bytes" |
 | `std::simd` | `Vector<T, lanes>`, `load`/`store`, lane-wise compare and select, `sum`, `dot`, `mul_add_into` and other whole-slice helpers; see "Vectors" |
-| `std::json` | `JsonValue`; `json_parse` and `json_try_parse` read a text; `json_get`, `json_item`, `json_path`, `json_len`, `json_text`, `json_int`, `json_float`, `json_bool` look into a value, and give a null value, "", 0 or false for what is not there; `json_object`, `json_array`, `json_of_...`, `json_set`, `json_push` build one; `json_to_text` writes it |
+| `std::json` | `JsonValue`; `json_parse` and `json_try_parse` read a text; `json_get`, `json_item`, `json_path`, `json_len`, `json_text`, `json_int`, `json_float`, `json_bool` look into a value, and give a null value, "", 0 or false for what is not there; `json_object`, `json_array`, `json_of_...`, `json_set`, `json_push` build one; `json_to_text` writes it; the interface `Json` with `json_encode` and `json_decode`, written by `auto` for a type of your own, the annotation `@json` and `JsonReadError`; see "JSON" |
 | `std::linear` | what geometry asks of a `Vector` (`dot`, `length`, `normalize`, `cross`, `distance`, `lerp`, `reflect`, `angle_to`), `vector2`, `vector3`, `vector4`, `point3`; `Matrix<T, size>` with `identity`, `transform`, `transpose`, `determinant`, `inverse`, `*`, `+`, `-`; `translation`, `scaling`, `rotation`, `rotation_x`, `rotation_y`, `rotation_z`, `look_at`, `perspective`, `orthographic`; `Quaternion<T>`; see "Numbers and space" |
 | `std::random` | `Random`: a generator with a seed; `pick`, `shuffle`, `system_seed`; see "Random numbers" |
 | `std::net` | `IpAddress` and `Address` (a machine, and a machine with a port), `lookup` (the addresses of a name); `Listener` and `Connection` (TCP); `Datagram` and `Packet` (UDP); `Waiter` and `Ready` (which of many sockets can go on); see "The network" |
@@ -3941,6 +3943,118 @@ for (Ready one in ref (ref waiter).ready(1000)?) {
 - The waiter does not own its sockets. One that is closed is taken out first.
 - `Socket` is the interface of what can be watched; its `handle()` is the number the
   system knows the socket by.
+
+## JSON
+
+```
+import std::json;
+
+type Upstream {
+    String host;
+    uint16 port;
+    int? weight;                                  // may be missing: then `none`
+}
+
+type Settings {
+    @json(name = "listen-port") uint16 port;      // the key is `listen-port`
+    List<Upstream> upstreams;
+    Map<String, String> headers;
+    @json(skip = true) int requests_served;       // never written or read
+}
+
+extend Upstream with Json auto;
+extend Settings with Json auto;
+
+String text = json_encode(ref settings);          // {"listen-port":8080,"upstreams":[...],...}
+switch by json_decode::<Settings>(ref text) {
+    ok read => { ... }
+    error why => { eprintln(ref format "{why}"); }   // `upstreams[1].port`: expected a whole number, found a text
+}
+```
+
+`std::json` reads and writes JSON: as a `JsonValue` of any shape, or as a value of a
+type of the program through the interface `Json`.
+
+- A `JsonValue` is `Null`, `Bool`, `Int` (a number written without a fraction and an
+  exponent that fits an `int`), `Float`, `Text`, `Array` or `Object` (its members in
+  the order they were added, each key once). `json_parse` and `json_try_parse` read
+  one from a text; `json_get`, `json_item`, `json_path`, `json_len`, `json_text`,
+  `json_int`, `json_float` and `json_bool` look into one and give a null value, "",
+  0 or false for what is not there; `json_object`, `json_array`, `json_of_...`,
+  `json_set` and `json_push` build one; `json_to_text` and `json_write` write it,
+  compact.
+- `Json` is a value that is written as JSON and read back: `JsonValue to_json(ref
+  self)`, `Self!JsonReadError from_json(ref JsonValue value)`, and `void!JsonReadError
+  read_json(borrow self, ref JsonValue value)`, which reads into a value that is
+  there. `json_encode(ref value)` writes a value as text, and
+  `json_decode::<T>(ref text)` reads one.
+- The numbers implement it (a whole number is a JSON number without a fraction, read
+  back only if it fits the type; a `uint64` above the largest `int` is written as a
+  float), and `bool`, `String`, `JsonValue` (as it is), `T?` (`none` is `null`),
+  `List<T>` (an array), `Map<String, T>` (an object, in the order of the map), and
+  tuples of two and three parts (an array of as many items).
+- `extend Type with Json auto;` writes it for a `type`, generic or not: it is an
+  object with a member for each field, in the order of the fields, keyed by the
+  field's name. Every field's type implements `Json`; a generic one needs `Zero` too
+  (`extend<T: Json + Zero> Box<T> with Json auto;`), see below. What `auto` writes
+  uses only names of `std::json`, so `import std::json;` is all the file needs.
+- Reading a value of such a type starts from its zero, and reads every field that is
+  not skipped. So every field has a zero (a `JsonValue` field has none: a
+  `JsonValue?` or a `List<JsonValue>` does), and the compiler says with an info at
+  the `extend ... auto;` which fields that is, as for every value made from its zero
+  (see "Zero"); a type that says `with Zero` gets no info.
+- Reading needs the key of every field. A missing one is an error, except for a field
+  that is a `T?`, which is then `none`. A key of no field is an error too, so that a
+  key written wrong is not lost without a word; `@json(ignore_unknown_keys = true)` on
+  the type passes such keys over.
+- An enum implements `Json` by hand. One with numbers is written as its number:
+
+  ```
+  extend Level with Json {
+      JsonValue to_json(ref self) { return json_of_int(self as int); }
+      Level!JsonReadError from_json(ref JsonValue value) {
+          int number = int::from_json(ref value)?;
+          switch by number as Level? {
+              some level => { return level; }
+              none => {}
+          }
+          return new JsonReadError(new String(""), format "{number} is not a `Level`");
+      }
+      void!JsonReadError read_json(borrow self, ref JsonValue value) {
+          self = Level::from_json(ref value)?;
+          return;
+      }
+  }
+  ```
+
+The annotation `@json` (see "Annotations") says how the fields of a type are written:
+
+```
+public annotation json(str name = "", bool skip = false, bool ignore_unknown_keys = false) on type, field { ... }
+```
+
+- `name` on a field is the key of its member instead of the field's name; an empty
+  text, as when it is not given, is the field's name.
+- `skip = true` on a field leaves it out: it is not written, `from_json` leaves it
+  zero and `read_json` leaves it as it was. Its type still implements `Json`, since
+  what `auto` writes for it is checked, though it never runs.
+- `ignore_unknown_keys = true` on a type: see above.
+- `@json` refuses, where it is written: `name` or `skip` on a type and
+  `ignore_unknown_keys` on a field ("`@json`: `name` is for a field: the key of its
+  member. A type has no key of its own"); `@json` on an enum; a field whose type has
+  no JSON form, a pointer, a function, a reference, a `str` (a `String` is read
+  back), an array or a slice (a `List` is) or a `heap` value ("`@json`: `label` is a
+  `str`, and a `str` cannot be read back from JSON (a `String` can): ..."), on the
+  field, and for every field without `@json` of its own when `@json` is on the type;
+  and two fields with one key ("`@json`: the key `port` is also the key of the field
+  `port`: two members of an object cannot have one key").
+- A `JsonReadError` says where and what: its `path` is the keys and places in arrays
+  from the value that was read to the one that is wrong (`servers[1].port`, empty for
+  the value itself), its `message` what is wrong there: "the key is missing",
+  "expected a whole number, found a text", "70000 does not fit in a `uint16`",
+  "\"prot\" is not a key of `Server`", "expected an array of 2 items, found one of 3",
+  and for a text that is not JSON "this is not JSON: ..., at byte 17". In a `format`
+  text it is "`servers[1].port`: the key is missing".
 
 ## Tests
 
