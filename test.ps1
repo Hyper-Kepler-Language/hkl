@@ -72,6 +72,16 @@ try {
         }
     }
 
+    # A program that uses what std asks of the system (arguments, environment, files,
+    # processes) links when it is built with --debug as well: nothing optimizes away
+    # the functions of other systems there, so each must be asked only under its system.
+    $said = & $hklc build --debug tests\cases\system_unicode.hkl -o build\system-debug.exe 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "FAILED tests/cases/system_unicode.hkl does not build with --debug:"
+        Write-Host $said
+        $bad += 1
+    }
+
     # What `hklc expand` prints of the cases in tests\expand: the program as its
     # annotations build it.
     foreach ($expect in Get-ChildItem tests\expand -Filter *.expect) {
