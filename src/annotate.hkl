@@ -61,6 +61,26 @@ public type Annotated {
     // Short notes of what they changed, each at the place it is about (`start`), for
     // the language server to show.
     public List<TextEdit> hints;
+    // Every change they made, one by one, for the language server: what is skipped and
+    // hidden, and what a use of an annotation did.
+    public List<Change> changes;
+}
+
+// One thing that the use of an annotation changed.
+public type Change {
+    // What was asked: "skip", "hide", "after", "before", "on_entry", "on_exit", "wrap",
+    // "add_method" or "add_declaration".
+    public String what;
+    // The annotation as messages name it, and where `@name` is written.
+    public String shown;
+    public Span use_span;
+    // What it is about: the statement, the field, or the function; the declaration that
+    // methods and declarations are added after.
+    public Span at;
+    // The name of the field or the function; empty for the others.
+    public String name;
+    // What was added, as one short line.
+    public String code;
 }
 
 // A change of the text of the program: what stands from `start` to `end` (positions
@@ -72,7 +92,7 @@ public type TextEdit {
 }
 
 private Annotated nothing_annotated(move List<Diag> diags) {
-    return new Annotated(move diags, new String(""), false, new List<TextEdit>(), new List<TextEdit>());
+    return new Annotated(move diags, new String(""), false, new List<TextEdit>(), new List<TextEdit>(), new List<Change>());
 }
 
 // Whether some annotation of the program has a body: then `apply_annotations` has
@@ -3751,6 +3771,7 @@ private void function_text(ref Module module, ref List<String> texts, ref Functi
 private Annotated apply_changes(borrow Module module, ref List<String> texts, ref Program p, ref Machine m, ref Maker k, ref List<Site> sites, ref List<Declared> declared, move List<Diag> said) {
     mut Applier a = new Applier(placer_of(ref module, ref texts), linking_of(ref module), new List<Added>(), move said, new List<StatementEdit>(), new List<FunctionEdit>(), new List<Hidden>(), new List<int>(), new List<Item>(), new List<TextEdit>(), new String(""));
     int first_place = copy a.placer.next;
+    mut List<Change> changes = new List<Change>();
     for (int i in 0..(ref m.requests).len()) {
         ref Request r = ref m.requests[i];
         if r.what == "error" || r.what == "warning" || r.target < 0 || r.target >= (ref k.targets).len() {
@@ -3770,6 +3791,7 @@ private Annotated apply_changes(borrow Module module, ref List<String> texts, re
         } else if r.what == "hide" && r.given >= 0 && r.given < (ref k.targets).len() {
             ask_hide(borrow a, ref module, ref texts, ref r, ref t, ref k.targets[r.given], ref shown);
         }
+        add_change(borrow changes, change_of(ref module, ref m, ref k, ref r, ref s, ref shown));
     }
     if only_warnings(ref a.diags) {
         check_hidden(borrow a, ref module, ref texts, ref p, ref sites, ref declared);
@@ -3894,7 +3916,7 @@ private Annotated apply_changes(borrow Module module, ref List<String> texts, re
     }
     mut List<Diag> warnings = replace(borrow a.diags, new List<Diag>());
     sort_messages(borrow warnings);
-    return new Annotated(move warnings, replace(borrow a.outline, new String("")), true, move edits, move hints);
+    return new Annotated(move warnings, replace(borrow a.outline, new String("")), true, move edits, move hints, move changes);
 }
 
 // A message about added code is shown where it was added.
@@ -4022,6 +4044,57 @@ private String short_text(ref List<String> lines) {
         return format "{head}...";
     }
     return out;
+}
+
+// What a request changed. It counts only if the whole program took what was asked.
+private Change change_of(ref Module module, ref Machine m, ref Maker k, ref Request r, ref Site s, ref str shown) {
+    ref Target t = ref k.targets[r.target];
+    mut Span at = new Span(-1, -1);
+    mut String name = new String("");
+    if r.what == "after" || r.what == "before" || r.what == "skip" {
+        if function_holding(ref module, ref t.statement).0 >= 0 {
+            at = copy t.statement;
+        }
+    } else if r.what == "on_entry" || r.what == "on_exit" || r.what == "wrap" {
+        ref FnDecl decl = ref function_of(ref module, copy t.item, copy t.index);
+        at = copy decl.span;
+        name = shown_name(ref decl.name);
+    } else if r.what == "hide" {
+        if r.given >= 0 && r.given < (ref k.targets).len() && k.targets[r.given].kind == 5 {
+            ref Target field = ref k.targets[r.given];
+            switch by module.items[field.item].kind {
+                ItemKind::Type decl => {
+                    at = copy decl.fields[field.index].span;
+                    name = new String(ref decl.fields[field.index].name);
+                }
+                default => {}
+            }
+        }
+    } else {
+        at = copy module.items[if r.what == "add_method" { t.item; } else { s.item; }].span;
+    }
+    String code = if r.what == "skip" || r.what == "hide" || r.what == "wrap" {
+        new String("");
+    } else {
+        short_text(ref fragment_lines(ref m, copy r.given, ""));
+    };
+    return new Change(new String(ref r.what), new String(ref shown), copy s.span, copy at, move name, move code);
+}
+
+// Keeps a change, unless it has no place or the same use skips or hides that already.
+private void add_change(borrow List<Change> changes, move Change change) {
+    if change.at.start < 0 {
+        return;
+    }
+    if change.what == "skip" || change.what == "hide" {
+        for (int i in 0..(ref changes).len()) {
+            ref Change old = ref changes[i];
+            if old.what == change.what && same_span(ref old.at, ref change.at) && same_span(ref old.use_span, ref change.use_span) {
+                return;
+            }
+        }
+    }
+    (borrow changes).push(move change);
 }
 
 private TextEdit hint(copy int at, move String label) {

@@ -2137,7 +2137,9 @@ void foo() {
   library as they are built: with what annotations add, without what they leave out.
   The language server shows the same as notes in the text: the code added after or
   before a line, at the start and end of a function, the methods and declarations
-  added, and what is skipped or hidden.
+  added, and what is skipped or hidden. A skipped line is struck through there and a
+  hidden field faded, with the annotation that did it: "`@public_only` on line 8 hides
+  this field".
 
 ## Values of an interface
 
