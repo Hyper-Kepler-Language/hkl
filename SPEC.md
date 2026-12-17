@@ -2794,6 +2794,18 @@ extern "C" {
 - What the program is then is what the taken branches hold, as if the others were not
   written: `hklc tree` shows the taken ones, `hklc doc` documents them, and the cache
   of checked units keeps what it found for each target apart.
+- Which one to write, so that each thing has one spelling:
+  - a function of C that every system has, with the same parameters and for the
+    same work, but under another name on some, is one declaration with `as "name"
+    windows "name"` (see "Unsafe and C interop"): `as "write" windows "_write"`;
+  - a function of C that only some systems have is declared in a branch of `when`
+    in the `extern` block, and so is every function of hkl that calls it, in the same
+    branch at the top of the file. A public function is declared once, outside of
+    `when`, and calls a private one that each branch declares;
+  - a number that differs between systems (an error code, a flag, a place in a
+    structure of C) is a constant that each branch declares;
+  - what a body does differently on one system, with only what every system
+    declares, is `if on_windows()` or `if on_macos()`.
 - `when` or files for one target (see "Modules and packages"): a whole module that
   differs between targets, like the raw layer of C bindings that `hklc bind --target`
   writes for each, is a file per target, `raw.linux-x64.hkl`. A few declarations,
