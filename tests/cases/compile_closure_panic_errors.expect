@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_closure_panic_errors.hkl:10:74: error: working out the constant `first` at compile time, a closure in `sorted` stopped: division by zero
+    |
+ 10 |     sort_by(borrow numbers, function bool(ref int a, ref int b) { return b / (a - 2) < a; });
+    |                                                                          ^^^^^^^^^^^
+

@@ -1,0 +1,7 @@
+check: 0
+tests/cases/compile_references.hkl: ok, 29 declarations
+--- messages
+--- run: 0
+403 634 14 877 true false true 1212
+403 634 14 877 true false true 1212
+--- messages

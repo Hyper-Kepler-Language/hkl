@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_interface_errors.hkl:16:9: error: working out the constant `heard` at compile time, `noise` cannot run: it calls `println`, which reaches outside the compiler
+    |
+ 16 |         println("ding");
+    |         ^^^^^^^^^^^^^^^
+

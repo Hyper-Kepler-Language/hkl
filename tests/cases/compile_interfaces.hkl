@@ -1,0 +1,219 @@
+// Values of an interface in code that the compiler runs: `heap`, `ref` and `borrow` of
+// one, methods written in the interface and in one it requires, a `switch by` over the
+// type behind a value, references kept in a type. Each line is printed twice: the
+// constants, then the same calls at run time.
+
+import std::container;
+import std::io;
+import std::list;
+import std::string;
+
+interface Named {
+    String name(ref self);
+
+    String title(ref self) {
+        return format "the {(ref self).name()}";
+    }
+}
+
+interface Shape: Named {
+    int area(ref self);
+    void grow(borrow self, copy int amount);
+
+    int doubled(ref self) {
+        return (ref self).area() * 2;
+    }
+}
+
+type Square {
+    int side;
+}
+
+extend Square with Named {
+    String name(ref self) {
+        return new String("square");
+    }
+}
+
+extend Square with Shape {
+    int area(ref self) {
+        return self.side * self.side;
+    }
+
+    void grow(borrow self, copy int amount) {
+        self.side += amount;
+    }
+}
+
+type Label {
+    String text;
+    int height;
+}
+
+extend Label with Named {
+    String name(ref self) {
+        return format "label {self.text}";
+    }
+
+    String title(ref self) {
+        return format "a {(ref self).name()}";
+    }
+}
+
+extend Label with Shape {
+    int area(ref self) {
+        return (ref self.text).len() * self.height;
+    }
+
+    void grow(borrow self, copy int amount) {
+        self.height += amount;
+        (borrow self.text).push_str("!");
+    }
+}
+
+type Box<T> {
+    T held;
+}
+
+extend<T: Show> Box<T> with Named {
+    String name(ref self) {
+        return format "box of {self.held}";
+    }
+}
+
+compile int measure(ref Shape shape) {
+    return (ref shape).area();
+}
+
+compile void enlarge(borrow Shape shape, copy int amount) {
+    (borrow shape).grow(copy amount);
+}
+
+compile List<heap<Shape>> shapes() {
+    mut List<heap<Shape>> all = new List<heap<Shape>>();
+    (borrow all).push(heap new Square(3));
+    (borrow all).push(heap new Label(new String("abcd"), 2));
+    return all;
+}
+
+// Each call is that of the type behind the value, also after it changed.
+compile int called() {
+    mut List<heap<Shape>> all = shapes();
+    mut int total = 0;
+    for (int i in 0..(ref all).len()) {
+        total = total * 100 + measure(ref all[i]);
+        enlarge(borrow all[i], 1);
+        total = total * 100 + (ref all[i]).doubled();
+    }
+    return total;
+}
+
+// A value in a variable seen as one of the interface, and changed through it.
+compile int seen() {
+    mut Square square = new Square(5);
+    enlarge(borrow square, 2);
+    ref Shape shape = ref square;
+    return measure(ref shape) * 10 + square.side;
+}
+
+compile String titles() {
+    List<heap<Shape>> all = shapes();
+    mut List<heap<Named>> named = new List<heap<Named>>();
+    (borrow named).push(heap new Box<int>(4));
+    (borrow named).push(heap new Box<str>("text"));
+    mut String out = new String("");
+    for (int i in 0..(ref all).len()) {
+        (borrow out).push_str(ref format "{(ref all[i]).title()}, ");
+    }
+    for (int i in 0..(ref named).len()) {
+        (borrow out).push_str(ref format "{(ref named[i]).title()}, ");
+    }
+    return out;
+}
+
+// The type behind a value, asked for by `switch by`.
+compile int kinds() {
+    mut List<heap<Shape>> all = shapes();
+    mut int out = 0;
+    for (int i in 0..(ref all).len()) {
+        switch by borrow all[i] {
+            Square square => { square.side = 10; }
+            Label => { out += 1; }
+            default => { out += 1000; }
+        }
+        out = out * 1000 + (ref all[i]).area();
+    }
+    List<heap<Named>> named = new List<heap<Named>>();
+    heap<Named> held = heap new Box<int>(6);
+    switch by ref held {
+        Box<str> => { out = 0; }
+        Box<int> box => { out += box.held; }
+        default => { out = 0; }
+    }
+    return out + (ref named).len();
+}
+
+// A type that keeps a reference to a value of an interface.
+type Frame {
+    ref Shape inner;
+    int border;
+}
+
+extend Frame {
+    compile int full(ref self) {
+        return (ref self.inner).area() + self.border;
+    }
+}
+
+compile int framed() {
+    Label label = new Label(new String("abc"), 4);
+    Frame frame = new Frame(ref label, 7);
+    return (ref frame).full();
+}
+
+// An iterator behind an interface, and a closure that captures a value of one.
+type Countdown {
+    int left;
+}
+
+extend Countdown with Iterator<int> {
+    int? next(borrow self) {
+        if self.left == 0 {
+            return none;
+        }
+        self.left -= 1;
+        return self.left + 1;
+    }
+}
+
+compile int counted() {
+    mut Countdown source = new Countdown(4);
+    mut int out = 0;
+    for (int n in borrow source) {
+        out = out * 10 + n;
+        if n == 3 {
+            break;
+        }
+    }
+    return out * 10 + source.left;
+}
+
+compile int through_closure(ref Shape shape) {
+    function<int(copy int)> times = function int(copy int n) with (ref shape) { return (ref shape).area() * n; };
+    return times(3);
+}
+
+const int calls = called();
+const int views = seen();
+const str names = titles();
+const int types = kinds();
+const int frames = framed();
+const int count = counted();
+const int closed = through_closure(ref new Square(2));
+
+void main() {
+    println(ref format "{calls} {views} {names}");
+    println(ref format "{types} {frames} {count} {closed}");
+    println(ref format "{called()} {seen()} {titles()}");
+    println(ref format "{kinds()} {framed()} {counted()} {through_closure(ref new Square(2))}");
+}

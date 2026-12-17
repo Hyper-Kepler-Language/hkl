@@ -1,0 +1,29 @@
+// What is reached only through a value of an interface is stopped when it runs.
+
+import std::io;
+import std::string;
+
+interface Noisy {
+    int noise(ref self);
+}
+
+type Bell {
+    int rings;
+}
+
+extend Bell with Noisy {
+    int noise(ref self) {
+        println("ding");
+        return self.rings;
+    }
+}
+
+compile int listen(ref Noisy noisy) {
+    return (ref noisy).noise();
+}
+
+const int heard = listen(ref new Bell(3));
+
+void main() {
+    println(ref format "{heard}");
+}

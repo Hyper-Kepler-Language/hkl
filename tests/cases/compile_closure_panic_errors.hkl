@@ -1,0 +1,18 @@
+// A closure that stops the run is shown where it stops, also when the standard library
+// calls it.
+
+import std::io;
+import std::sort;
+import std::string;
+
+compile int sorted() {
+    mut int[3] numbers = [3, 1, 2];
+    sort_by(borrow numbers, function bool(ref int a, ref int b) { return b / (a - 2) < a; });
+    return copy numbers[0];
+}
+
+const int first = sorted();
+
+void main() {
+    println(ref format "{first}");
+}

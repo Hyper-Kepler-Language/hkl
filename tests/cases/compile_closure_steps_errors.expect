@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_closure_steps_errors.hkl:20:21: error: working out the constant `forever` at compile time, a closure in `endless` ran for more than 10000000 steps
+    |
+ 20 | const int forever = endless();
+    |                     ^^^^^^^^^
+

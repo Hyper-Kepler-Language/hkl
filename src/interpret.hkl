@@ -23,9 +23,12 @@
 // - The steps a run takes, the memory it holds and how deep its calls go have
 //   limits, so that the compiler stops what does not end with a message.
 // - What `compile` code may not do (`unsafe`, C, tasks, the system) is checked where
-//   the function is declared, also through the functions of the program it calls,
-//   by `compile_problems`; what it reaches only through a function value or an
+//   the function is declared, also through the functions of the program it calls or
+//   uses as values, by `compile_problems`; what it reaches only through a value of an
 //   interface is stopped while it runs.
+// - A closure is a number: how it was made (which closure of the program, with which
+//   types), and the cells that hold what it captured. A reference to a value of an
+//   interface, and a box, carry the type of the value, which says whose method runs.
 
 import std::list;
 import std::map;
@@ -37,6 +40,7 @@ import resolve;
 import token;
 import typeck;
 import types;
+import walk;
 import wide;
 
 // The steps a run may take, the memory it may hold and how deep its calls may go.
@@ -83,6 +87,9 @@ enum Value {
     (Place, int, int) Part,
     // A function of the program as a value: its declaration and its place there.
     (int, int) Function,
+    // A closure: how it was made (in `Machine.makings`), and the cells that hold what
+    // it captured.
+    (int, List<int>) Closure,
     // A `heap<T>`: the cell that holds the value.
     int Boxed,
     (heap<Value>, heap<Value>) Range,
@@ -94,6 +101,13 @@ enum Value {
 type Place {
     int cell;
     List<int> path;
+    // The type of the value that is there, where the place is seen as a value of an
+    // interface; else unknown.
+    Ty behind;
+}
+
+Place place_in(copy int cell) {
+    return new Place(copy cell, new List<int>(), Ty::Unknown);
 }
 
 extend Place with Deepcopy auto;
@@ -118,11 +132,17 @@ type MethodRef {
     List<String> tparams;
     // The interface the block implements, or an empty text.
     String through;
+    // For a method whose body is written in the interface: the generic parameters of
+    // the interface, as the type implements it.
+    TyMap given;
 }
 
 extend MethodRef with Deepcopy auto;
 
 type Program {
+    // The closures of the program, and where each is written.
+    List<Closure> closures;
+    Map<Span, int> closure_at;
     Module module;
     TypeInfo info;
     Map<String, int> structs;
@@ -141,6 +161,8 @@ type Program {
     String list_name;
     String map_name;
     String entry_name;
+    // What `drain` of a `List` gives: the compiler keeps it its own way too.
+    String drain_name;
     // The functions that need a constant that is being worked out, by where they
     // are declared, and that constant.
     List<int> stubbed;
@@ -160,15 +182,36 @@ type Frame {
     // The function as messages name it, and whether it is one of the standard library.
     String name;
     bool std_code;
+    // Whether it is a closure: `name` is then the function that made it.
+    bool closure;
     // Where it was called.
     Span called;
     int base;
 }
 
+// How closures were made: which one it is (in `Program.closures`), and what the
+// generic parameters and `Self` were in the function that made it.
+type Making {
+    int closure;
+    TyMap map;
+    Ty self_ty;
+    // The function that made it, and whether that is one of the standard library.
+    String name;
+    bool std_code;
+}
+
+extend Making with Deepcopy auto;
+
 type Machine {
     List<Value> slots;
     List<Value> cells;
+    // The type of the value in each of `cells`: what is behind a `heap` of an interface.
+    List<Ty> cell_types;
     List<Frame> frames;
+    // How closures were made, and where each is in the list, by the closure and the
+    // types it was made with.
+    List<Making> makings;
+    Map<String, int> making_at;
     int steps;
     // How deep the expressions being worked out nest, calls included.
     int nesting;
@@ -188,6 +231,11 @@ type Machine {
     List<Fragment> fragments;
     List<Request> requests;
     List<String> meta_names;
+}
+
+// A machine that has run nothing yet; `annotating` says whether it runs `annotate`.
+Machine new_machine(copy bool annotating) {
+    return new Machine(new List<Value>(), new List<Value>(), new List<Ty>(), new List<Frame>(), new List<Making>(), new Map<String, int>(), 0, 0, 0, new Map<String, int>(), new List<Value>(), new List<String>(), new String(""), new Span(0, 0), copy annotating, new List<Fragment>(), new List<Request>(), new List<String>());
 }
 
 int index_in(ref Map<String, int> table, ref str name) {
@@ -217,6 +265,7 @@ private Span shown_span(ref Machine m, copy Span span) {
     return at;
 }
 
+// That function as a message names it: "`crc_table`", "a closure in `crc_table`".
 private String running_name(ref Machine m) {
     mut int f = (ref m.frames).len() - 1;
     while f >= 0 && m.frames[f].std_code {
@@ -225,7 +274,17 @@ private String running_name(ref Machine m) {
     if f < 0 {
         return new String("");
     }
-    return new String(ref m.frames[f].name);
+    ref String name = ref m.frames[f].name;
+    if m.frames[f].closure {
+        if (ref name).len() == 0 {
+            return new String("a closure");
+        }
+        return format "a closure in `{name}`";
+    }
+    if (ref name).len() == 0 {
+        return new String("");
+    }
+    return format "`{name}`";
 }
 
 // A message about the run, at `span`: "working out the constant `crc` at compile
@@ -239,7 +298,7 @@ private Stop failure(ref Machine m, ref str what, copy Span span) {
         text = format "{m.constant}, ";
     }
     if (ref doer).len() > 0 {
-        (borrow text).push_str(ref format "`{doer}` {what}");
+        (borrow text).push_str(ref format "{doer} {what}");
     } else {
         (borrow text).push_str(ref format "it {what}");
     }
@@ -339,9 +398,25 @@ private Ty lower(ref Type ty, ref Ty self_ty, ref TyMap map) {
                 return deep map.types[bound];
             }
         }
+        TypeKind::Function written => {
+            mut List<Ty> params = new List<Ty>();
+            for (int i in 0..(ref written.params).len()) {
+                (borrow params).push(with_mode(copy written.params[i].passing, lower(ref written.params[i].ty, ref self_ty, ref map)));
+            }
+            return Ty::Function(move params, heap with_mode(copy written.ret_passing, lower(ref written.ret, ref self_ty, ref map)));
+        }
         default => {}
     }
     return Ty::Unknown;
+}
+
+// Whether a type is an interface: a `ref`, a `borrow` or a `heap` of it stands for
+// any value whose type implements it.
+private bool is_interface(ref Program p, ref Ty ty) {
+    return switch by ty {
+        Ty::Named (name, args) => index_in(ref p.interfaces, ref name) >= 0,
+        default => false,
+    };
 }
 
 // The type the type checker found for the expression at `span`, with the generic
@@ -825,6 +900,12 @@ private bool same_value(ref Value a, ref Value b) {
                 default => {}
             }
         }
+        Value::Closure (made, cells) => {
+            switch by b {
+                Value::Closure (other_made, other_cells) => { return made == other_made && cells == other_cells; }
+                default => {}
+            }
+        }
         default => {}
     }
     return false;
@@ -989,7 +1070,7 @@ private type Turn {
 }
 
 private Place no_place() {
-    return new Place(0, new List<int>());
+    return place_in(0);
 }
 
 private Turn find_turn(ref Value v, ref List<int> path, copy int at, copy bool follow_last) {
@@ -1002,7 +1083,7 @@ private Turn find_turn(ref Value v, ref List<int> path, copy int at, copy bool f
         }
         Value::Boxed cell => {
             if more {
-                return new Turn(copy at, true, new Place(copy cell, new List<int>()), false);
+                return new Turn(copy at, true, place_in(copy cell), false);
             }
         }
         default => {}
@@ -1042,6 +1123,7 @@ private borrow Value cell_to_change(borrow Machine m, copy int cell) {
 private Place!Stop settle(ref Machine m, ref Place place, copy bool follow_last, copy Span span) {
     mut int cell = copy place.cell;
     mut List<int> path = deep place.path;
+    mut Ty behind = deep place.behind;
     mut int rounds = 0;
     while true {
         rounds += 1;
@@ -1053,12 +1135,14 @@ private Place!Stop settle(ref Machine m, ref Place place, copy bool follow_last,
             return lost(ref m, copy span);
         }
         if !turn.turns {
-            return new Place(copy cell, move path);
+            return new Place(copy cell, move path, move behind);
         }
         mut List<int> rest = deep turn.to.path;
         for (int i in turn.at..(ref path).len()) {
             (borrow rest).push(copy path[i]);
         }
+        // The type behind a reference is that of what it leads to, not of its parts.
+        behind = if turn.at >= (ref path).len() { deep turn.to.behind; } else { Ty::Unknown; };
         cell = copy turn.to.cell;
         path = move rest;
     }
@@ -1093,9 +1177,9 @@ private Value!Stop take_place(borrow Machine m, ref Place place, copy Span span)
 }
 
 private Place with_step(ref Place place, copy int step) {
-    mut Place out = deep place;
-    (borrow out.path).push(copy step);
-    return out;
+    mut List<int> path = deep place.path;
+    (borrow path).push(copy step);
+    return new Place(copy place.cell, move path, Ty::Unknown);
 }
 
 // A new cell on the stack, for a variable or a temporary.
@@ -1107,7 +1191,17 @@ int new_cell(borrow Machine m, move Value value) {
 }
 
 private Place temporary(borrow Machine m, move Value value) {
-    return new Place(new_cell(borrow m, move value), new List<int>());
+    return place_in(new_cell(borrow m, move value));
+}
+
+// A new cell that stays for the whole run, for what a `heap` value holds or a closure
+// captured; `ty` is the type of what it holds.
+private int lasting_cell(borrow Machine m, move Value value, move Ty ty) {
+    int made = (ref m.cells).len();
+    (borrow m.cells).push(move value);
+    (borrow m.cell_types).push(move ty);
+    m.growth += 16;
+    return -1 - made;
 }
 
 // A value that is not a reference: what a reference leads to, as a copy.
@@ -1138,6 +1232,7 @@ private int size_of_value(ref Value v) {
         Value::Pointer place => 16 + 8 * (ref place.path).len(),
         Value::Part (place, from, to) => 32 + 8 * (ref place.path).len(),
         Value::Range (from, to) => 48,
+        Value::Closure (made, captured) => 16 + 8 * (ref captured).len(),
         default => 16,
     };
 }
@@ -1170,10 +1265,14 @@ private int top(ref Machine m) {
     return (ref m.frames).len() - 1;
 }
 
+// The cell of a variable of the running function, or `no_cell`. What a closure
+// captured is in cells that stay, whose numbers are negative.
+private const int no_cell = -4611686018427387904;
+
 private int local_cell(ref Machine m, ref str name) {
     int f = top(ref m);
     if f < 0 {
-        return -1;
+        return no_cell;
     }
     mut int i = (ref m.frames[f].names).len() - 1;
     while i >= 0 {
@@ -1182,7 +1281,7 @@ private int local_cell(ref Machine m, ref str name) {
         }
         i -= 1;
     }
-    return -1;
+    return no_cell;
 }
 
 private void bind_local(borrow Machine m, ref str name, move Value value) {
@@ -1251,20 +1350,89 @@ private void!Stop run_let(borrow Machine m, ref Program p, ref VarDecl decl) {
     Ty declared = lower_here(ref m, ref decl.ty);
     mut Value value = Value::Empty;
     switch by decl.init {
-        some init => {
-            if is_reference(ref declared) {
-                Place at = place_of(borrow m, ref p, ref init)?;
-                value = Value::Pointer(move at);
-            } else {
-                Value found = value_of(borrow m, ref p, ref init)?;
-                Ty actual = ty_at(ref m, ref p, copy init.span);
-                value = fit(ref p, move found, ref actual, ref declared);
-            }
-        }
+        some init => { value = value_into(borrow m, ref p, ref init, ref declared)?; }
         none => { value = zero_of(ref p, ref declared); }
     }
     bind_local(borrow m, ref decl.name, move value);
     return;
+}
+
+// The value of an expression where a value of type `expected` goes: a reference to its
+// place for a `ref` or a `borrow`, else a value of that type.
+private Value!Stop value_into(borrow Machine m, ref Program p, ref Expr expr, ref Ty expected) {
+    if is_reference(ref expected) {
+        Place at = place_of(borrow m, ref p, ref expr)?;
+        Ty given = ty_at(ref m, ref p, copy expr.span);
+        return Value::Pointer(seen_as(ref p, move at, ref given, ref expected));
+    }
+    Value found = value_of(borrow m, ref p, ref expr)?;
+    Ty actual = ty_at(ref m, ref p, copy expr.span);
+    return fit(ref p, move found, ref actual, ref expected);
+}
+
+// A place where a reference of type `expected` goes: one to a value of an interface
+// keeps the type of the value, `actual`, as the program does.
+private Place seen_as(ref Program p, move Place place, ref Ty actual, ref Ty expected) {
+    if !is_interface(ref p, strip(ref expected)) {
+        return place;
+    }
+    Ty have = bare(ref actual);
+    if is_interface(ref p, ref have) || is_unknown(ref have) {
+        return place;
+    }
+    mut Place out = move place;
+    out.behind = literal_typed(ref have);
+    return out;
+}
+
+// The value behind a value of an interface: where it is, and its type.
+private type Behind {
+    Place at;
+    Ty ty;
+}
+
+private Behind!Stop behind_at(ref Machine m, ref Program p, ref Place place, copy Span span) {
+    mut Place at = settle(ref m, ref place, true, copy span)?;
+    mut Ty ty = deep at.behind;
+    while true {
+        // The cells of `heap` values are negative.
+        int boxed = switch by at_place(ref m, ref at) {
+            Value::Boxed cell => copy cell,
+            default => 0,
+        };
+        if boxed == 0 {
+            break;
+        }
+        if !cell_exists(ref m, copy boxed) {
+            return lost(ref m, copy span);
+        }
+        ty = deep m.cell_types[-1 - boxed];
+        at = settle(ref m, ref place_in(copy boxed), true, copy span)?;
+    }
+    if is_unknown(ref ty) || is_interface(ref p, ref ty) {
+        return lost(ref m, copy span);
+    }
+    at.behind = deep ty;
+    return new Behind(move at, move ty);
+}
+
+// A place past the boxes that are there: the value itself.
+private Place!Stop opened(ref Machine m, ref Place place, copy Span span) {
+    mut Place at = settle(ref m, ref place, true, copy span)?;
+    while true {
+        int boxed = switch by at_place(ref m, ref at) {
+            Value::Boxed cell => copy cell,
+            default => 0,
+        };
+        if boxed == 0 {
+            break;
+        }
+        if !cell_exists(ref m, copy boxed) {
+            return lost(ref m, copy span);
+        }
+        at = settle(ref m, ref place_in(copy boxed), true, copy span)?;
+    }
+    return at;
 }
 
 // The value of an expression, with references followed: a copy of what they lead to.
@@ -1302,15 +1470,15 @@ private Place!Stop place_of(borrow Machine m, ref Program p, ref Expr expr) {
         ExprKind::Path segments => {
             if (ref segments).len() == 1 {
                 int cell = local_cell(ref m, ref segments[0].name);
-                if cell >= 0 {
-                    return settle(ref m, ref new Place(copy cell, new List<int>()), true, copy span);
+                if cell != no_cell {
+                    return settle(ref m, ref place_in(copy cell), true, copy span);
                 }
             }
         }
         ExprKind::SelfValue => {
             int cell = local_cell(ref m, "self");
-            if cell >= 0 {
-                return settle(ref m, ref new Place(copy cell, new List<int>()), true, copy span);
+            if cell != no_cell {
+                return settle(ref m, ref place_in(copy cell), true, copy span);
             }
         }
         ExprKind::Passed (passing, inner) => { return place_of(borrow m, ref p, ref inner); }
@@ -1318,6 +1486,9 @@ private Place!Stop place_of(borrow Machine m, ref Program p, ref Expr expr) {
             Place base = place_of(borrow m, ref p, ref inner)?;
             Ty ty = bare(ref ty_at(ref m, ref p, copy inner.span));
             int index = field_index(ref p, ref ty, ref name);
+            if name == "entries" && is_table(ref m, ref base) {
+                return entries_at(borrow m, ref p, ref base);
+            }
             if index < 0 {
                 return cannot(ref m, ref format "the compiler does not know the field `{name}` here", copy span);
             }
@@ -1337,7 +1508,7 @@ private Place!Stop place_of(borrow Machine m, ref Program p, ref Expr expr) {
                 Value found = eval(borrow m, ref p, ref inner)?;
                 Value boxed = settled_value(ref m, move found, copy span)?;
                 switch by boxed {
-                    Value::Boxed cell => { return settle(ref m, ref new Place(copy cell, new List<int>()), true, copy span); }
+                    Value::Boxed cell => { return settle(ref m, ref place_in(copy cell), true, copy span); }
                     default => {}
                 }
                 return lost(ref m, copy span);
@@ -1395,12 +1566,7 @@ private Place!Stop element_place(borrow Machine m, ref Program p, ref Expr colle
     Place base = place_of(borrow m, ref p, ref collection)?;
     Value position = value_of(borrow m, ref p, ref index)?;
     // A map: the value stored under a key.
-    mut bool is_table = false;
-    switch by at_place(ref m, ref base) {
-        Value::Table (keys, values) => { is_table = true; }
-        default => {}
-    }
-    if is_table {
+    if is_table(ref m, ref base) {
         mut int found = -1;
         switch by at_place(ref m, ref base) {
             Value::Table (keys, values) => {
@@ -1444,9 +1610,12 @@ private Value fit(ref Program p, move Value value, ref Ty actual, ref Ty expecte
                 default => {}
             }
             if is_unknown(ref have) {
-                switch by value {
-                    Value::Maybe found => { return value; }
-                    default => {}
+                bool held = switch by value {
+                    Value::Maybe found => true,
+                    default => false,
+                };
+                if held {
+                    return value;
                 }
             }
             return Value::Maybe(heap fit(ref p, move value, ref have, ref inner));
@@ -1483,6 +1652,24 @@ private Value fit(ref Program p, move Value value, ref Ty actual, ref Ty expecte
                 Value::Letter letter => {
                     if int_bits(copy want) > 0 {
                         return Value::Whole(copy want, fitted_bits(copy want, letter as uint64));
+                    }
+                }
+                default => {}
+            }
+        }
+        Ty::Tuple parts => {
+            List<Ty> had = switch by have {
+                Ty::Tuple found => deep found,
+                default => new List<Ty>(),
+            };
+            switch by value {
+                Value::Group items => {
+                    if (ref had).len() == (ref items).len() && (ref parts).len() == (ref items).len() {
+                        mut List<Value> out = new List<Value>();
+                        for (int i in 0..(ref items).len()) {
+                            (borrow out).push(fit(ref p, deep items[i], ref had[i], ref parts[i]));
+                        }
+                        return Value::Group(move out);
                     }
                 }
                 default => {}
@@ -1723,7 +1910,7 @@ private Value!Stop eval_kind(borrow Machine m, ref Program p, ref Expr expr) {
         ExprKind::Binary (op, left, right) => { return eval_binary(borrow m, ref p, copy op, ref left, ref right, copy span); }
         ExprKind::Assign (op, left, right) => { return eval_assign(borrow m, ref p, ref op, ref left, ref right, copy span); }
         ExprKind::Range (from, to) => { return eval_range(borrow m, ref p, ref from, ref to); }
-        ExprKind::Tuple items => { return eval_tuple(borrow m, ref p, ref items); }
+        ExprKind::Tuple items => { return eval_tuple(borrow m, ref p, ref items, copy span); }
         ExprKind::Array items => { return eval_array(borrow m, ref p, ref items, copy span); }
         ExprKind::Repeat (value, count) => { return eval_repeat(borrow m, ref p, ref value, ref count, copy span); }
         ExprKind::Nested block => { return run_block(borrow m, ref p, ref block); }
@@ -1736,7 +1923,7 @@ private Value!Stop eval_kind(borrow Machine m, ref Program p, ref Expr expr) {
         ExprKind::Return (asks, value) => { return eval_return(borrow m, ref p, ref value, copy span); }
         ExprKind::Break => { return Stop::Break; }
         ExprKind::Continue => { return Stop::Continue; }
-        ExprKind::Closure closure => { return cannot(ref m, "it makes a closure, which the compiler does not run yet", copy span); }
+        ExprKind::Closure closure => { return eval_closure(borrow m, ref p, ref closure, copy span); }
         ExprKind::Invoke (started, tasks, lives) => { return cannot(ref m, "it starts a task", copy span); }
         ExprKind::Wait inner => { return cannot(ref m, "it waits for a task", copy span); }
         ExprKind::Code fragment => { return eval_code(borrow m, ref p, ref fragment, copy span); }
@@ -1795,10 +1982,10 @@ private Value!Stop eval_char(ref Machine m, ref Program p, copy char letter, cop
 
 private Value!Stop eval_self(ref Machine m, copy Span span) {
     int cell = local_cell(ref m, "self");
-    if cell < 0 {
+    if cell == no_cell {
         return lost(ref m, copy span);
     }
-    return deep m.slots[cell];
+    return deep cell_value(ref m, copy cell);
 }
 
 // `Point { x = 1; y = 2; }`: a field that is not given is zero.
@@ -1819,9 +2006,7 @@ private Value!Stop eval_init(borrow Machine m, ref Program p, ref Type ty, ref L
         if index < 0 {
             return lost(ref m, copy fields[i].span);
         }
-        Value found = value_of(borrow m, ref p, ref fields[i].value)?;
-        Ty actual = ty_at(ref m, ref p, copy fields[i].value.span);
-        values[index] = fit(ref p, move found, ref actual, ref types[index]);
+        values[index] = value_into(borrow m, ref p, ref fields[i].value, ref types[index])?;
     }
     check_drop(ref m, ref p, ref name, copy span)?;
     return Value::Record(move name, move values);
@@ -1944,10 +2129,8 @@ private Value!Stop deep_value(borrow Machine m, ref Value value, copy int depth,
             }
             Value held = deep cell_value(ref m, copy cell);
             Value copied = deep_value(borrow m, ref held, depth + 1, copy span)?;
-            int made = (ref m.cells).len();
-            (borrow m.cells).push(move copied);
-            m.growth += 16;
-            return Value::Boxed(-1 - made);
+            Ty kept = deep m.cell_types[-1 - cell];
+            return Value::Boxed(lasting_cell(borrow m, move copied, move kept));
         }
         Value::Record (name, fields) => { return Value::Record(new String(ref name), deep_values(borrow m, ref fields, copy depth, copy span)?); }
         Value::Choice (name, variant, payload) => { return Value::Choice(new String(ref name), copy variant, deep_values(borrow m, ref payload, copy depth, copy span)?); }
@@ -1977,10 +2160,8 @@ private List<Value>!Stop deep_values(borrow Machine m, ref List<Value> values, c
 
 private Value!Stop eval_heap(borrow Machine m, ref Program p, ref Expr inner) {
     Value found = value_of(borrow m, ref p, ref inner)?;
-    int cell = (ref m.cells).len();
-    (borrow m.cells).push(move found);
-    m.growth += 16;
-    return Value::Boxed(-1 - cell);
+    Ty held = literal_typed(ref stripped(ref ty_at(ref m, ref p, copy inner.span)));
+    return Value::Boxed(lasting_cell(borrow m, move found, move held));
 }
 
 private Value!Stop eval_unary(borrow Machine m, ref Program p, ref Expr expr, copy UnOp op, ref Expr inner) {
@@ -2034,10 +2215,24 @@ private Value!Stop eval_range(borrow Machine m, ref Program p, ref Expr from, re
     return Value::Range(heap move low, heap move high);
 }
 
-private Value!Stop eval_tuple(borrow Machine m, ref Program p, ref List<Expr> items) {
+// A part given with `ref` or `borrow` is a reference to its place.
+private Value!Stop eval_tuple(borrow Machine m, ref Program p, ref List<Expr> items, copy Span span) {
+    List<Ty> types = switch by strip(ref ty_at(ref m, ref p, copy span)) {
+        Ty::Tuple found => deep found,
+        default => new List<Ty>(),
+    };
     mut List<Value> values = new List<Value>();
     for (int i in 0..(ref items).len()) {
-        (borrow values).push(value_of(borrow m, ref p, ref items[i])?);
+        bool by_place = switch by items[i].kind {
+            ExprKind::Passed (passing, inner) => passing == Mode::Ref || passing == Mode::Borrow,
+            default => false,
+        };
+        if by_place {
+            (borrow values).push(Value::Pointer(place_of(borrow m, ref p, ref items[i])?));
+        } else {
+            Ty wanted = if i < (ref types).len() { deep types[i]; } else { Ty::Unknown; };
+            (borrow values).push(value_into(borrow m, ref p, ref items[i], ref wanted)?);
+        }
     }
     return Value::Group(move values);
 }
@@ -2119,13 +2314,7 @@ private Value!Stop eval_return(borrow Machine m, ref Program p, ref heap<Expr>? 
     Ty ret = deep m.frames[f].ret;
     switch by value {
         some given => {
-            if is_reference(ref ret) {
-                Place at = place_of(borrow m, ref p, ref given)?;
-                return Stop::Return(Value::Pointer(move at));
-            }
-            Value found = value_of(borrow m, ref p, ref given)?;
-            Ty actual = ty_at(ref m, ref p, copy given.span);
-            return Stop::Return(fit(ref p, move found, ref actual, ref ret));
+            return Stop::Return(value_into(borrow m, ref p, ref given, ref ret)?);
         }
         none => {}
     }
@@ -2246,6 +2435,108 @@ private Value!Stop eval_binary(borrow Machine m, ref Program p, copy BinOp op, r
     return combine(borrow m, ref p, copy op, move a, move b, ref ty, copy span);
 }
 
+// Whether two values of a type are equal: by the `equal` of the type, if it has one of
+// its own, else part by part.
+private bool!Stop values_equal(borrow Machine m, ref Program p, ref Value a, ref Value b, ref Ty ty, copy int depth, copy Span span) {
+    if depth > nesting_budget {
+        return failure(ref m, ref format "nests values more than {nesting_budget} deep", copy span);
+    }
+    step(borrow m)?;
+    if leads_on(ref a) || leads_on(ref b) {
+        Value first = led_to(ref m, ref a, copy span)?;
+        Value second = led_to(ref m, ref b, copy span)?;
+        return values_equal(borrow m, ref p, ref first, ref second, ref bare(ref ty), depth + 1, copy span);
+    }
+    Ty whole = bare(ref ty);
+    String name = ty_name(ref whole);
+    bool kept = is_std_type(ref p, ref whole, ref p.string_name) || is_std_type(ref p, ref whole, ref p.list_name) || is_std_type(ref p, ref whole, ref p.map_name);
+    if (ref name).len() > 0 && !kept && has_method(ref p, ref whole, "equal") {
+        int mark = (ref m.slots).len();
+        mut List<Value> args = new List<Value>();
+        (borrow args).push(Value::Pointer(temporary(borrow m, deep a)));
+        (borrow args).push(Value::Pointer(temporary(borrow m, deep b)));
+        Value said = call_method_named(borrow m, ref p, ref whole, "equal", move args, copy span)?;
+        (borrow m.slots).truncate(copy mark);
+        return truth(ref said);
+    }
+    switch by (ref a, ref b) {
+        (Value::Items x, Value::Items y) => { return all_equal(borrow m, ref p, ref x, ref y, ref repeated(element_ty(ref whole, 0), (ref x).len()), copy depth, copy span); }
+        (Value::Row x, Value::Row y) => { return all_equal(borrow m, ref p, ref x, ref y, ref repeated(element_ty(ref whole, 0), (ref x).len()), copy depth, copy span); }
+        (Value::Group x, Value::Group y) => {
+            List<Ty> types = switch by whole {
+                Ty::Tuple found => deep found,
+                default => new List<Ty>(),
+            };
+            return all_equal(borrow m, ref p, ref x, ref y, ref types, copy depth, copy span);
+        }
+        (Value::Record (x_name, x), Value::Record (y_name, y)) => { return all_equal(borrow m, ref p, ref x, ref y, ref field_types(ref p, ref whole), copy depth, copy span); }
+        (Value::Choice (x_name, x_variant, x), Value::Choice (y_name, y_variant, y)) => {
+            if x_variant != y_variant {
+                return false;
+            }
+            return all_equal(borrow m, ref p, ref x, ref y, ref payload_types(ref p, ref whole, copy x_variant), copy depth, copy span);
+        }
+        (Value::Maybe x, Value::Maybe y) => {
+            Ty inner = switch by whole {
+                Ty::Failable found => deep *found,
+                default => Ty::Unknown,
+            };
+            switch by (ref x, ref y) {
+                (some one, some other) => { return values_equal(borrow m, ref p, ref one, ref other, ref inner, depth + 1, copy span); }
+                default => { return (ref x).is_none() && (ref y).is_none(); }
+            }
+        }
+        (Value::Outcome (x_good, x), Value::Outcome (y_good, y)) => {
+            Ty inner = switch by whole {
+                Ty::Errorable (found_good, found_bad) => if x_good { deep *found_good; } else { deep *found_bad; },
+                default => Ty::Unknown,
+            };
+            return x_good == y_good && values_equal(borrow m, ref p, ref x, ref y, ref inner, depth + 1, copy span)?;
+        }
+        default => {}
+    }
+    return same_value(ref a, ref b);
+}
+
+private List<Ty> repeated(move Ty ty, copy int count) {
+    mut List<Ty> out = new List<Ty>();
+    for (int i in 0..count) {
+        (borrow out).push(deep ty);
+    }
+    return out;
+}
+
+private bool!Stop all_equal(borrow Machine m, ref Program p, ref List<Value> a, ref List<Value> b, ref List<Ty> types, copy int depth, copy Span span) {
+    if (ref a).len() != (ref b).len() {
+        return false;
+    }
+    for (int i in 0..(ref a).len()) {
+        Ty ty = if i < (ref types).len() { deep types[i]; } else { Ty::Unknown; };
+        if !values_equal(borrow m, ref p, ref a[i], ref b[i], ref ty, depth + 1, copy span)? {
+            return false;
+        }
+    }
+    return true;
+}
+
+private bool leads_on(ref Value v) {
+    return switch by v {
+        Value::Pointer place => true,
+        Value::Boxed cell => true,
+        default => false,
+    };
+}
+
+// What a reference or a box leads to, or the value itself.
+private Value!Stop led_to(ref Machine m, ref Value v, copy Span span) {
+    switch by v {
+        Value::Pointer place => { return deep at_place(ref m, ref opened(ref m, ref place, copy span)?); }
+        Value::Boxed cell => { return deep at_place(ref m, ref opened(ref m, ref place_in(copy cell), copy span)?); }
+        default => {}
+    }
+    return deep v;
+}
+
 // What an operator makes of two values; `ty` is the type of the left side.
 private Value!Stop combine(borrow Machine m, ref Program p, copy BinOp op, move Value a, move Value b, ref Ty ty, copy Span span) {
     switch by a {
@@ -2326,16 +2617,7 @@ private Value!Stop combine(borrow Machine m, ref Program p, copy BinOp op, move 
     String name = ty_name(ref ty);
     bool own = (ref name).len() > 0 && !is_std_type(ref p, ref ty, ref p.string_name);
     if op == BinOp::Eq || op == BinOp::Ne {
-        mut bool equal = false;
-        if own && has_method(ref p, ref ty, "equal") {
-            mut List<Value> args = new List<Value>();
-            (borrow args).push(Value::Pointer(temporary(borrow m, move a)));
-            (borrow args).push(Value::Pointer(temporary(borrow m, move b)));
-            Value said = call_method_named(borrow m, ref p, ref ty, "equal", move args, copy span)?;
-            equal = truth(ref said);
-        } else {
-            equal = same_value(ref a, ref b);
-        }
+        bool equal = values_equal(borrow m, ref p, ref a, ref b, ref ty, 0, copy span)?;
         return Value::Truth(if op == BinOp::Eq { copy equal; } else { !equal; });
     }
     if (op == BinOp::Lt || op == BinOp::Gt || op == BinOp::Le || op == BinOp::Ge) && own {
@@ -2372,8 +2654,8 @@ private Value!Stop eval_path(borrow Machine m, ref Program p, ref List<PathSegme
     ref String first = ref segments[0].name;
     if (ref segments).len() == 1 {
         int cell = local_cell(ref m, ref first);
-        if cell >= 0 {
-            return deep m.slots[cell];
+        if cell != no_cell {
+            return deep cell_value(ref m, copy cell);
         }
         if index_in(ref p.constants, ref first) >= 0 {
             return constant_value(borrow m, ref p, ref first, copy span);
@@ -2441,7 +2723,7 @@ private Value!Stop constant_value(borrow Machine m, ref Program p, ref str name,
                     (borrow m.working).push(new String(ref name));
                     // A frame of no function, for the variables of what `format` makes.
                     int base = (ref m.slots).len();
-                    (borrow m.frames).push(new Frame(new List<String>(), new List<int>(), no_types(), Ty::Unknown, Ty::Unknown, new String(""), false, copy init.span, copy base));
+                    (borrow m.frames).push(new Frame(new List<String>(), new List<int>(), no_types(), Ty::Unknown, Ty::Unknown, new String(""), false, false, copy init.span, copy base));
                     Value!Stop worked = value_of(borrow m, ref p, ref init);
                     (borrow m.working).pop();
                     (borrow m.slots).truncate(copy base);
@@ -2515,7 +2797,8 @@ private MethodRef? find_method(ref Program p, ref Ty receiver, ref str name, ref
                         none => false,
                     };
                     if has_body && (ref decl.methods[k].name).equals(ref name) {
-                        return new MethodRef(copy item, copy k, new String(ref name), deep recv, new List<String>(), new String(ref method.through));
+                        TyMap given = interface_map(ref p, ref method, ref decl.generics, ref recv);
+                        return new MethodRef(copy item, copy k, new String(ref name), deep recv, new List<String>(), new String(ref method.through), move given);
                     }
                 }
             }
@@ -2523,6 +2806,41 @@ private MethodRef? find_method(ref Program p, ref Ty receiver, ref str name, ref
         }
     }
     return none;
+}
+
+// The generic parameters of an interface bound to the arguments with which the type
+// `recv` implements it, in the block of `method`.
+private TyMap interface_map(ref Program p, ref MethodRef method, ref List<GenericParam> generics, ref Ty recv) {
+    mut TyMap out = no_types();
+    List<String> params = type_param_names(ref generics);
+    if (ref params).len() == 0 {
+        return out;
+    }
+    mut TyMap own = no_types();
+    mut TyMap bound = no_types();
+    for (int i in 0..(ref method.tparams).len()) {
+        map_set(borrow own, ref method.tparams[i], Ty::Param(new String(ref method.tparams[i])));
+        map_set(borrow bound, ref method.tparams[i], Ty::Unknown);
+    }
+    bind(ref method.pattern, ref recv, borrow bound);
+    switch by p.module.items[method.item].kind {
+        ItemKind::Extend decl => {
+            switch by decl.implements {
+                some written => {
+                    Ty implemented = lower(ref written, ref recv, ref own);
+                    List<Ty> args = ty_args(ref implemented);
+                    for (int i in 0..(ref args).len()) {
+                        if i < (ref params).len() {
+                            map_set(borrow out, ref params[i], literal_typed(ref subst(ref args[i], ref bound)));
+                        }
+                    }
+                }
+                none => {}
+            }
+        }
+        default => {}
+    }
+    return out;
 }
 
 private bool has_method(ref Program p, ref Ty ty, ref str name) {
@@ -2534,6 +2852,18 @@ private bool has_method(ref Program p, ref Ty ty, ref str name) {
 
 // Calls the method `name` of a type with values that are ready.
 private Value!Stop call_method_named(borrow Machine m, ref Program p, ref Ty ty, ref str name, move List<Value> args, copy Span span) {
+    if is_interface(ref p, ref bare(ref ty)) {
+        // The method of the type behind a value of an interface.
+        mut List<Value> given = move args;
+        mut Place at = no_place();
+        switch by given[0] {
+            Value::Pointer place => { at = deep place; }
+            default => { return lost(ref m, copy span); }
+        }
+        Behind found = behind_at(ref m, ref p, ref at, copy span)?;
+        given[0] = Value::Pointer(deep found.at);
+        return call_method_named(borrow m, ref p, ref found.ty, ref name, move given, copy span);
+    }
     switch by find_method(ref p, ref ty, ref name, "") {
         some found => {
             TyMap map = method_map(ref p, ref found, ref ty, no_types());
@@ -2548,7 +2878,7 @@ private Value!Stop call_method_named(borrow Machine m, ref Program p, ref Ty ty,
 // The generic parameters of a method: those of its block from the receiver, and
 // those the call gives.
 private TyMap method_map(ref Program p, ref MethodRef method, ref Ty receiver, move TyMap given) {
-    mut TyMap map = no_types();
+    mut TyMap map = deep method.given;
     for (int i in 0..(ref method.tparams).len()) {
         map_set(borrow map, ref method.tparams[i], Ty::Unknown);
     }
@@ -2659,20 +2989,19 @@ private bool has_self(ref FnDecl decl) {
 private Value!Stop argument(borrow Machine m, ref Program p, ref Expr arg, copy Mode passing, ref Ty param) {
     if passing == Mode::Ref || passing == Mode::Borrow {
         Place at = place_of(borrow m, ref p, ref arg)?;
-        return Value::Pointer(move at);
+        Ty given = ty_at(ref m, ref p, copy arg.span);
+        return Value::Pointer(seen_as(ref p, move at, ref given, ref param));
     }
-    Value found = value_of(borrow m, ref p, ref arg)?;
-    Ty actual = ty_at(ref m, ref p, copy arg.span);
-    return fit(ref p, move found, ref actual, ref param);
+    return value_into(borrow m, ref p, ref arg, ref param);
 }
 
 // The types of the parameters of a function, `self` left out, for its generic
 // parameters.
-private List<Ty> param_types(ref FnDecl decl, ref Ty self_ty, ref TyMap map) {
+private List<Ty> param_types(ref List<Param> params, ref Ty self_ty, ref TyMap map) {
     mut List<Ty> out = new List<Ty>();
-    for (int i in 0..(ref decl.params).len()) {
-        switch by decl.params[i].kind {
-            ParamKind::Named (ty, name) => { (borrow out).push(with_mode(copy decl.params[i].passing, lower(ref ty, ref self_ty, ref map))); }
+    for (int i in 0..(ref params).len()) {
+        switch by params[i].kind {
+            ParamKind::Named (ty, name) => { (borrow out).push(with_mode(copy params[i].passing, lower(ref ty, ref self_ty, ref map))); }
             ParamKind::SelfParam => {}
         }
     }
@@ -2680,14 +3009,19 @@ private List<Ty> param_types(ref FnDecl decl, ref Ty self_ty, ref TyMap map) {
 }
 
 private Value!Stop arguments_for(borrow Machine m, ref Program p, ref FnDecl decl, ref List<Expr> args, ref Ty self_ty, ref TyMap map, borrow List<Value> out) {
-    List<Ty> types = param_types(ref decl, ref self_ty, ref map);
     int first = if has_self(ref decl) { 1; } else { 0; };
+    return arguments_to(borrow m, ref p, ref decl.params, copy first, ref args, ref self_ty, ref map, borrow out);
+}
+
+// The arguments of a call, the way the parameters from number `first` on take them.
+private Value!Stop arguments_to(borrow Machine m, ref Program p, ref List<Param> params, copy int first, ref List<Expr> args, ref Ty self_ty, ref TyMap map, borrow List<Value> out) {
+    List<Ty> types = param_types(ref params, ref self_ty, ref map);
     for (int i in 0..(ref args).len()) {
         int at = first + i;
-        if at >= (ref decl.params).len() {
+        if at >= (ref params).len() {
             return lost(ref m, copy args[i].span);
         }
-        Mode passing = copy decl.params[at].passing;
+        Mode passing = copy params[at].passing;
         (borrow out).push(argument(borrow m, ref p, ref args[i], copy passing, ref types[i])?);
     }
     return Value::Empty;
@@ -2720,6 +3054,17 @@ Value!Stop run_function(borrow Machine m, ref Program p, copy int item, copy int
     if is_c {
         return cannot(ref m, ref format "it calls the C function `{shown}`", copy span);
     }
+    // `panic` as a function value, and `next` of what `drain` gives.
+    if is_builtin(ref p, copy item) && shown == "panic" && (ref args).len() == 1 {
+        Value message = settled_value(ref m, deep args[0], copy span)?;
+        switch by message {
+            Value::Text found => { return stopped(ref m, ref found, copy span); }
+            default => {}
+        }
+    }
+    if shown == "next" && is_std_type(ref p, ref self_ty, ref p.drain_name) && (ref args).len() == 1 {
+        return drained(borrow m, ref args[0], copy span);
+    }
     // What `std::meta` asks of the compiler while `annotate` runs.
     if p.meta_file >= 0 && file_of(ref p.module, copy p.module.items[item].span.start) == p.meta_file && is_meta_native(ref shown) {
         return meta_native(borrow m, ref p, ref shown, move args, copy span);
@@ -2743,47 +3088,165 @@ Value!Stop run_function(borrow Machine m, ref Program p, copy int item, copy int
     if decl.is_unsafe && !std_code {
         return cannot(ref m, ref format "it calls `{shown}`, which is `unsafe`", copy span);
     }
-    if (ref m.frames).len() >= depth_budget {
-        return failure(ref m, ref format "went more than {depth_budget} calls deep", copy span);
-    }
-    mut Value!Stop result = Value::Empty;
     switch by decl.body {
         some body => {
             Ty ret = with_mode(copy decl.ret.passing, lower(ref decl.ret.ty, ref self_ty, ref map));
+            // In a body written in an interface, `Self` is a generic parameter.
+            mut TyMap whole = move map;
+            if !is_unknown(ref self_ty) && map_index(ref whole, "Self") < 0 {
+                map_set(borrow whole, "Self", deep self_ty);
+            }
             int base = (ref m.slots).len();
-            mut List<String> names = new List<String>();
-            mut List<int> cells = new List<int>();
-            mut List<Value> given = move args;
-            for (int i in 0..(ref decl.params).len()) {
-                switch by decl.params[i].kind {
-                    ParamKind::SelfParam => { (borrow names).push(new String("self")); }
-                    ParamKind::Named (ty, name) => { (borrow names).push(new String(ref name)); }
-                }
-                if i < (ref given).len() {
-                    (borrow cells).push(new_cell(borrow m, replace(borrow given[i], Value::Empty)));
-                } else {
-                    (borrow cells).push(new_cell(borrow m, Value::Empty));
-                }
-            }
-            (borrow m.frames).push(new Frame(move names, move cells, move map, move self_ty, deep ret, move shown, copy std_code, copy span, copy base));
-            result = run_block(borrow m, ref p, ref body);
-            (borrow m.frames).pop();
-            (borrow m.slots).truncate(copy base);
-            switch by result {
-                ok value => { return fit(ref p, Value::Empty, ref void_ty(), ref ret); }
-                error why => {
-                    switch by why {
-                        Stop::Return value => { return deep value; }
-                        Stop::Fail diag => { return Stop::Fail(new Diag(new String(ref diag.message), copy diag.span, copy diag.is_warning, copy diag.is_info)); }
-                        default => {}
-                    }
-                }
-            }
-            return lost(ref m, copy span);
+            Frame frame = new Frame(new List<String>(), new List<int>(), move whole, move self_ty, move ret, move shown, copy std_code, false, copy span, copy base);
+            return run_body(borrow m, ref p, ref body, move frame, ref decl.params, move args, copy span);
         }
         none => {}
     }
     return cannot(ref m, ref format "`{shown}` has no body the compiler can run", copy span);
+}
+
+// Runs the body of a function or a closure in `frame`, with its arguments.
+private Value!Stop run_body(borrow Machine m, ref Program p, ref Block body, move Frame frame, ref List<Param> params, move List<Value> args, copy Span span) {
+    if (ref m.frames).len() >= depth_budget {
+        return failure(ref m, ref format "went more than {depth_budget} calls deep", copy span);
+    }
+    Ty ret = deep frame.ret;
+    int base = copy frame.base;
+    mut Frame started = move frame;
+    mut List<Value> given = move args;
+    for (int i in 0..(ref params).len()) {
+        switch by params[i].kind {
+            ParamKind::SelfParam => { (borrow started.names).push(new String("self")); }
+            ParamKind::Named (ty, name) => { (borrow started.names).push(new String(ref name)); }
+        }
+        if i < (ref given).len() {
+            (borrow started.cells).push(new_cell(borrow m, replace(borrow given[i], Value::Empty)));
+        } else {
+            (borrow started.cells).push(new_cell(borrow m, Value::Empty));
+        }
+    }
+    (borrow m.frames).push(move started);
+    Value!Stop result = run_block(borrow m, ref p, ref body);
+    (borrow m.frames).pop();
+    (borrow m.slots).truncate(copy base);
+    switch by result {
+        ok value => { return fit(ref p, Value::Empty, ref void_ty(), ref ret); }
+        error why => {
+            switch by why {
+                Stop::Return value => { return deep value; }
+                Stop::Fail diag => { return Stop::Fail(new Diag(new String(ref diag.message), copy diag.span, copy diag.is_warning, copy diag.is_info)); }
+                default => {}
+            }
+        }
+    }
+    return lost(ref m, copy span);
+}
+
+// ----- function values -----
+
+// A closure: what it captures is worked out where it is made, and kept for as long as
+// the run goes on.
+private Value!Stop eval_closure(borrow Machine m, ref Program p, ref Closure closure, copy Span span) {
+    if !(ref p.closure_at).contains(ref span) {
+        return lost(ref m, copy span);
+    }
+    int which = copy (ref p.closure_at).at(ref span);
+    mut List<int> cells = new List<int>();
+    for (int i in 0..(ref closure.captures).len()) {
+        // `copy name` and `move name` are the value as it is now, `ref name` and
+        // `borrow name` the place of the variable.
+        Value taken = eval(borrow m, ref p, ref closure.captures[i])?;
+        Ty ty = stripped(ref ty_at(ref m, ref p, copy closure.captures[i].span));
+        m.growth += size_of_value(ref taken);
+        (borrow cells).push(lasting_cell(borrow m, move taken, move ty));
+    }
+    check_memory(borrow m)?;
+    // A closure written in a generic function is one for each of its instances.
+    int f = top(ref m);
+    TyMap map = if f >= 0 { deep m.frames[f].map; } else { no_types(); };
+    Ty self_ty = if f >= 0 { deep m.frames[f].self_ty; } else { Ty::Unknown; };
+    mut String key = format "{which}";
+    for (int i in 0..(ref map.types).len()) {
+        String shown = type_text(ref map.types[i]);
+        (borrow key).push_str(ref format " {map.names[i]}={shown}");
+    }
+    mut int made = index_in(ref m.making_at, ref key);
+    if made < 0 {
+        made = (ref m.makings).len();
+        String name = if f >= 0 { new String(ref m.frames[f].name); } else { new String(""); };
+        bool std_code = f >= 0 && m.frames[f].std_code;
+        (borrow m.makings).push(new Making(copy which, move map, move self_ty, move name, copy std_code));
+        (borrow m.making_at).insert(move key, copy made);
+    }
+    return Value::Closure(copy made, move cells);
+}
+
+// The names of what a closure captured, in their order.
+private List<String> capture_names(ref Closure closure) {
+    mut List<String> out = new List<String>();
+    for (int i in 0..(ref closure.captures).len()) {
+        mut String name = new String("");
+        switch by closure.captures[i].kind {
+            ExprKind::Passed (passing, inner) => {
+                switch by inner.kind {
+                    ExprKind::SelfValue => { name = new String("self"); }
+                    ExprKind::Path segments => { name = new String(ref segments[0].name); }
+                    default => {}
+                }
+            }
+            default => {}
+        }
+        (borrow out).push(move name);
+    }
+    return out;
+}
+
+// Calls a function value with arguments that are ready.
+private Value!Stop run_value(borrow Machine m, ref Program p, ref Value called, move List<Value> args, copy Span span) {
+    switch by called {
+        Value::Function (item, index) => { return run_function(borrow m, ref p, copy item, copy index, move args, no_types(), Ty::Unknown, copy span); }
+        Value::Closure (made, cells) => {
+            Making making = deep m.makings[made];
+            ref Closure closure = ref p.closures[making.closure];
+            Ty ret = with_mode(copy closure.ret.passing, lower(ref closure.ret.ty, ref making.self_ty, ref making.map));
+            int base = (ref m.slots).len();
+            Frame frame = new Frame(capture_names(ref closure), deep cells, deep making.map, deep making.self_ty, move ret, new String(ref making.name), copy making.std_code, true, copy span, copy base);
+            return run_body(borrow m, ref p, ref closure.body, move frame, ref closure.params, move args, copy span);
+        }
+        // A closure made with `heap`.
+        Value::Boxed cell => {
+            if !cell_exists(ref m, copy cell) {
+                return lost(ref m, copy span);
+            }
+            Value held = deep cell_value(ref m, copy cell);
+            return run_value(borrow m, ref p, ref held, move args, copy span);
+        }
+        default => {}
+    }
+    return cannot(ref m, "the compiler does not know what is called here", copy span);
+}
+
+// Calls a function value.
+private Value!Stop call_value(borrow Machine m, ref Program p, ref Value called, ref List<Expr> args, copy Span span) {
+    mut List<Value> values = new List<Value>();
+    switch by called {
+        Value::Function (item, index) => {
+            arguments_to(borrow m, ref p, ref function_at(ref p.module, copy item, copy index).params, 0, ref args, ref Ty::Unknown, ref no_types(), borrow values)?;
+        }
+        Value::Closure (made, cells) => {
+            Making making = deep m.makings[made];
+            arguments_to(borrow m, ref p, ref p.closures[making.closure].params, 0, ref args, ref making.self_ty, ref making.map, borrow values)?;
+        }
+        Value::Boxed cell => {
+            if !cell_exists(ref m, copy cell) {
+                return lost(ref m, copy span);
+            }
+            Value held = deep cell_value(ref m, copy cell);
+            return call_value(borrow m, ref p, ref held, ref args, copy span);
+        }
+        default => { return cannot(ref m, "the compiler does not know what is called here", copy span); }
+    }
+    return run_value(borrow m, ref p, ref called, move values, copy span);
 }
 
 // A call: of a function, of a variant of an enum, of a function value.
@@ -2797,6 +3260,14 @@ private Value!Stop eval_call(borrow Machine m, ref Program p, ref Expr callee, r
             Value made = native_function(borrow m, ref p, ref decl.name, ref args, copy span, borrow handled)?;
             if handled {
                 return made;
+            }
+            ref String file = ref p.module.file_names[file_of(ref p.module, copy p.module.items[target.item].span.start)];
+            String shown = shown_name(ref decl.name);
+            if (ref file).equals("std/sort.hkl") && listed(ref shown, "sort_with stable_sort_with select_nth_with reverse ") {
+                return sort_function(borrow m, ref p, ref decl, ref shown, ref args, copy span);
+            }
+            if (ref file).equals("std/random.hkl") && shown == "exchange" {
+                return exchange(borrow m, ref p, ref args, copy span);
             }
         }
         TyMap map = call_map(ref m, ref p, copy span);
@@ -2854,13 +3325,8 @@ private Value!Stop eval_call(borrow Machine m, ref Program p, ref Expr callee, r
                     List<Ty> types = payload_types(ref p, ref ty, copy variant);
                     mut List<Value> values = new List<Value>();
                     for (int i in 0..(ref args).len()) {
-                        Value found = value_of(borrow m, ref p, ref args[i])?;
-                        Ty actual = ty_at(ref m, ref p, copy args[i].span);
-                        if i < (ref types).len() {
-                            (borrow values).push(fit(ref p, move found, ref actual, ref types[i]));
-                        } else {
-                            (borrow values).push(move found);
-                        }
+                        Ty wanted = if i < (ref types).len() { deep types[i]; } else { Ty::Unknown; };
+                        (borrow values).push(value_into(borrow m, ref p, ref args[i], ref wanted)?);
                     }
                     check_drop(ref m, ref p, ref owner, copy span)?;
                     return Value::Choice(move owner, copy variant, move values);
@@ -2871,17 +3337,7 @@ private Value!Stop eval_call(borrow Machine m, ref Program p, ref Expr callee, r
     }
     // A function value.
     Value called = value_of(borrow m, ref p, ref callee)?;
-    switch by called {
-        Value::Function (item, index) => {
-            ref FnDecl decl = ref function_at(ref p.module, copy item, copy index);
-            mut List<Value> values = new List<Value>();
-            TyMap map = no_types();
-            arguments_for(borrow m, ref p, ref decl, ref args, ref Ty::Unknown, ref map, borrow values)?;
-            return run_function(borrow m, ref p, copy item, copy index, move values, move map, Ty::Unknown, copy span);
-        }
-        default => {}
-    }
-    return cannot(ref m, "the compiler does not know what is called here", copy span);
+    return call_value(borrow m, ref p, ref called, ref args, copy span);
 }
 
 private Ty lower_segment(ref Machine m, ref PathSegment segment) {
@@ -2929,13 +3385,8 @@ private Value!Stop eval_new(borrow Machine m, ref Program p, ref Type ty, ref Li
     List<Ty> types = field_types(ref p, ref made);
     mut List<Value> values = new List<Value>();
     for (int i in 0..(ref args).len()) {
-        Value found = value_of(borrow m, ref p, ref args[i])?;
-        Ty actual = ty_at(ref m, ref p, copy args[i].span);
-        if i < (ref types).len() {
-            (borrow values).push(fit(ref p, move found, ref actual, ref types[i]));
-        } else {
-            (borrow values).push(move found);
-        }
+        Ty wanted = if i < (ref types).len() { deep types[i]; } else { Ty::Unknown; };
+        (borrow values).push(value_into(borrow m, ref p, ref args[i], ref wanted)?);
     }
     check_drop(ref m, ref p, ref name, copy span)?;
     return Value::Record(move name, move values);
@@ -2990,6 +3441,9 @@ private Value!Stop eval_method(borrow Machine m, ref Program p, ref Expr receive
             default => {}
         }
     }
+    if is_interface(ref p, ref recv_ty) {
+        return eval_behind(borrow m, ref p, ref receiver, ref name, ref through, ref args, copy span);
+    }
     switch by find_method(ref p, ref recv_ty, ref name, ref through) {
         some found => {
             // The compiler keeps a `String`, a `List` and a `Map` its own way: of their
@@ -3013,6 +3467,25 @@ private Value!Stop eval_method(borrow Machine m, ref Program p, ref Expr receive
         none => {}
     }
     String shown = type_text(ref recv_ty);
+    return cannot(ref m, ref format "the compiler finds no `{name}` of `{shown}`", copy span);
+}
+
+// A method called on a value of an interface: that of the type behind the value.
+private Value!Stop eval_behind(borrow Machine m, ref Program p, ref Expr receiver, ref str name, ref str through, ref List<Expr> args, copy Span span) {
+    Place at = place_of(borrow m, ref p, ref receiver)?;
+    Behind behind = behind_at(ref m, ref p, ref at, copy span)?;
+    switch by find_method(ref p, ref behind.ty, ref name, ref through) {
+        some found => {
+            ref FnDecl decl = ref function_at(ref p.module, copy found.item, copy found.index);
+            TyMap map = method_map(ref p, ref found, ref behind.ty, call_map(ref m, ref p, copy span));
+            mut List<Value> values = new List<Value>();
+            (borrow values).push(Value::Pointer(deep behind.at));
+            arguments_for(borrow m, ref p, ref decl, ref args, ref behind.ty, ref map, borrow values)?;
+            return run_function(borrow m, ref p, copy found.item, copy found.index, move values, move map, deep behind.ty, copy span);
+        }
+        none => {}
+    }
+    String shown = type_text(ref behind.ty);
     return cannot(ref m, ref format "the compiler finds no `{name}` of `{shown}`", copy span);
 }
 
@@ -3333,9 +3806,16 @@ private Value!Stop text_method(borrow Machine m, ref Program p, ref Expr receive
     return lost(ref m, copy span);
 }
 
+private List<Value> items_of(move Value value) {
+    return switch by move value {
+        Value::Items found => found,
+        default => new List<Value>(),
+    };
+}
+
 private Value!Stop list_method(borrow Machine m, ref Program p, copy int kind, ref Ty ty, ref Expr receiver, ref str name, ref List<Expr> args, copy Span span, borrow bool handled) {
-    bool changes = kind == 2 && listed(ref name, "push pop insert remove swap_remove truncate clear swap reverse append sort reserve ");
-    bool reads = listed(ref name, "len is_empty first last contains index_of as_slice at ");
+    bool changes = kind == 2 && listed(ref name, "push pop insert remove swap_remove truncate clear swap reverse append sort stable_sort reserve drain retain resize ");
+    bool reads = listed(ref name, "len is_empty first last contains index_of as_slice as_mut_slice at ");
     if !changes && !reads {
         return Value::Empty;
     }
@@ -3343,6 +3823,29 @@ private Value!Stop list_method(borrow Machine m, ref Program p, copy int kind, r
     Place at = place_of(borrow m, ref p, ref receiver)?;
     mut List<Value> values = new List<Value>();
     Ty element = element_ty(ref ty, 0);
+    if name == "sort" || name == "stable_sort" {
+        Run run = elements_at(borrow m, ref at, copy span)?;
+        Place? by_value = none;
+        sort_elements(borrow m, ref p, ref run, ref element, ref by_value, ref Ty::Unknown, "", copy span)?;
+        return Value::Empty;
+    }
+    if name == "retain" && (ref args).len() == 1 {
+        Value keep = value_of(borrow m, ref p, ref args[0])?;
+        retain_elements(borrow m, ref p, ref at, ref keep, copy span)?;
+        return Value::Empty;
+    }
+    if name == "append" && (ref args).len() == 1 {
+        // The other list is empty after.
+        Place other = place_of(borrow m, ref p, ref args[0])?;
+        mut List<Value> moved = items_of(take_place(borrow m, ref other, copy span)?);
+        write_place(borrow m, ref other, Value::Items(new List<Value>()), copy span)?;
+        mut List<Value> whole = items_of(take_place(borrow m, ref at, copy span)?);
+        for (int i in 0..(ref moved).len()) {
+            (borrow whole).push(replace(borrow moved[i], Value::Empty));
+        }
+        write_place(borrow m, ref at, Value::Items(move whole), copy span)?;
+        return Value::Empty;
+    }
     for (int i in 0..(ref args).len()) {
         Value found = value_of(borrow m, ref p, ref args[i])?;
         Ty actual = ty_at(ref m, ref p, copy args[i].span);
@@ -3370,18 +3873,13 @@ private Value!Stop list_method(borrow Machine m, ref Program p, copy int kind, r
             }
             return Value::Pointer(with_step(ref run.base, run.from + index));
         }
-        if name == "as_slice" {
+        if name == "as_slice" || name == "as_mut_slice" {
             return Value::Part(deep run.base, copy run.from, run.from + run.count);
         }
         if (ref values).len() == 0 {
             return lost(ref m, copy span);
         }
-        mut int found = -1;
-        switch by at_place(ref m, ref run.base) {
-            Value::Row items => { found = position_in(ref items, copy run.from, copy run.count, ref values[0]); }
-            Value::Items items => { found = position_in(ref items, copy run.from, copy run.count, ref values[0]); }
-            default => {}
-        }
+        int found = position_of(borrow m, ref p, ref run, ref values[0], ref element, copy span)?;
         if name == "contains" {
             return Value::Truth(found >= 0);
         }
@@ -3458,9 +3956,33 @@ private Value!Stop list_method(borrow Machine m, ref Program p, copy int kind, r
         (borrow items).reverse();
     } else if name == "reserve" {
         // The compiler keeps no room ahead.
-    } else if name == "sort" {
-        if !sort_values(borrow items) {
-            result = cannot(ref m, "the compiler sorts only numbers, characters and texts", copy span);
+    } else if name == "drain" {
+        // The list is empty from the start.
+        List<Value> taken_out = replace(borrow items, new List<Value>());
+        mut List<Value> parts = new List<Value>();
+        (borrow parts).push(Value::Items(move taken_out));
+        (borrow parts).push(int_value(0));
+        (borrow parts).push(int_value(copy count));
+        (borrow parts).push(int_value(copy count));
+        result = Value::Record(new String(ref p.drain_name), move parts);
+    } else if name == "resize" && (ref values).len() == 2 {
+        switch by whole_number(ref m, ref values[0], copy span) {
+            ok length => {
+                int size = size_of_value(ref values[1]);
+                if length < 0 {
+                    result = stopped(ref m, "a list cannot have fewer than no elements", copy span);
+                } else if length > count && size > memory_budget / (length - count) {
+                    int megabytes = memory_budget / 1048576;
+                    result = failure(ref m, ref format "used more than {megabytes} MB", copy span);
+                } else {
+                    (borrow items).truncate(copy length);
+                    while (ref items).len() < length {
+                        m.growth += size;
+                        (borrow items).push(deep values[1]);
+                    }
+                }
+            }
+            error why => { result = move why; }
         }
     } else {
         result = cannot(ref m, ref format "the compiler does not run `{name}` of a list", copy span);
@@ -3470,72 +3992,247 @@ private Value!Stop list_method(borrow Machine m, ref Program p, copy int kind, r
     return result;
 }
 
-private int position_in(ref List<Value> items, copy int from, copy int count, ref Value wanted) {
-    for (int i in 0..count) {
-        if same_value(ref items[from + i], ref wanted) {
-            return copy i;
+// The first place of a list or a slice whose element is equal to `wanted`, or -1.
+private int!Stop position_of(borrow Machine m, ref Program p, ref Run run, ref Value wanted, ref Ty element, copy Span span) {
+    for (int i in 0..run.count) {
+        step(borrow m)?;
+        Place at = settle(ref m, ref with_step(ref run.base, run.from + i), true, copy span)?;
+        int mark = (ref m.slots).len();
+        Value found = deep at_place(ref m, ref at);
+        Value same = combine(borrow m, ref p, BinOp::Eq, move found, deep wanted, ref element, copy span)?;
+        (borrow m.slots).truncate(copy mark);
+        if truth(ref same) {
+            return i;
         }
     }
     return -1;
 }
 
-// Whether `a` comes before `b`, for values the compiler sorts itself.
-private bool value_less(ref Value a, ref Value b) {
-    switch by a {
-        Value::Whole (prim, x) => {
-            switch by b {
-                Value::Whole (other, y) => { return wide_less(wide_of(copy prim, copy x), wide_of(copy other, copy y)); }
-                default => {}
+// The next element of what `drain` gives, or `none`: the list the elements were taken
+// out of, the place of the next one, and how many there are.
+private Value!Stop drained(borrow Machine m, ref Value source, copy Span span) {
+    mut Place at = no_place();
+    switch by source {
+        Value::Pointer place => { at = settle(ref m, ref place, true, copy span)?; }
+        default => { return lost(ref m, copy span); }
+    }
+    Value next = read_place(ref m, ref with_step(ref at, 1), copy span)?;
+    Value count = read_place(ref m, ref with_step(ref at, 2), copy span)?;
+    int index = whole_number(ref m, ref next, copy span)?;
+    if index >= whole_number(ref m, ref count, copy span)? {
+        return Value::Maybe(none);
+    }
+    Place element = with_step(ref with_step(ref at, 0), copy index);
+    Value taken = replace(change_at(borrow m, ref element), Value::Empty);
+    write_place(borrow m, ref with_step(ref at, 1), int_value(index + 1), copy span)?;
+    return Value::Maybe(heap move taken);
+}
+
+// Puts elements in the order `order` gives their places in, from place `from` on.
+private void put_in_order(borrow List<Value> items, copy int from, ref List<int> order) {
+    mut List<Value> taken = new List<Value>();
+    for (int i in 0..(ref order).len()) {
+        (borrow taken).push(replace(borrow items[from + order[i]], Value::Empty));
+    }
+    for (int i in 0..(ref order).len()) {
+        items[from + i] = replace(borrow taken[i], Value::Empty);
+    }
+}
+
+private void!Stop reorder(borrow Machine m, ref Run run, ref List<int> order, copy Span span) {
+    Place base = settle(ref m, ref run.base, true, copy span)?;
+    int from = copy run.from;
+    mut Value taken = replace(change_at(borrow m, ref base), Value::Empty);
+    switch by borrow taken {
+        Value::Items items => { put_in_order(borrow items, copy from, ref order); }
+        Value::Row items => { put_in_order(borrow items, copy from, ref order); }
+        default => {}
+    }
+    write_place(borrow m, ref base, move taken, copy span)?;
+    return;
+}
+
+// Keeps the elements of a list for which the function value `keep` says yes.
+private void!Stop retain_elements(borrow Machine m, ref Program p, ref Place place, ref Value keep, copy Span span) {
+    Run run = elements_at(borrow m, ref place, copy span)?;
+    mut List<int> kept = new List<int>();
+    for (int i in 0..run.count) {
+        step(borrow m)?;
+        mut List<Value> args = new List<Value>();
+        (borrow args).push(Value::Pointer(with_step(ref run.base, run.from + i)));
+        Value said = run_value(borrow m, ref p, ref keep, move args, copy span)?;
+        if truth(ref said) {
+            (borrow kept).push(copy i);
+        }
+    }
+    reorder(borrow m, ref run, ref kept, copy span)?;
+    mut List<Value> items = items_of(take_place(borrow m, ref place, copy span)?);
+    (borrow items).truncate((ref kept).len());
+    write_place(borrow m, ref place, Value::Items(move items), copy span)?;
+    return;
+}
+
+// Puts elements in order, keeping equal ones in the order they had: by the `less` of
+// the value `order` of the type `order_ty`, which implements the interface `through`
+// (`Order` of `std::sort`), or by `<` of the elements.
+private void!Stop sort_elements(borrow Machine m, ref Program p, ref Run run, ref Ty element, ref Place? order, ref Ty order_ty, ref str through, copy Span span) {
+    int count = copy run.count;
+    mut List<int> from = new List<int>();
+    for (int i in 0..count) {
+        (borrow from).push(copy i);
+    }
+    mut int width = 1;
+    while width < count {
+        // Runs of `width` places that are in order are merged two by two.
+        mut List<int> to = new List<int>();
+        mut int start = 0;
+        while start < count {
+            int middle = if start + width < count { start + width; } else { copy count; };
+            int end = if start + 2 * width < count { start + 2 * width; } else { copy count; };
+            mut int left = copy start;
+            mut int right = copy middle;
+            while left < middle || right < end {
+                mut bool takes_right = left >= middle;
+                if left < middle && right < end {
+                    takes_right = goes_first(borrow m, ref p, ref run, copy from[right], copy from[left], ref element, ref order, ref order_ty, ref through, copy span)?;
+                }
+                if takes_right {
+                    (borrow to).push(copy from[right]);
+                    right += 1;
+                } else {
+                    (borrow to).push(copy from[left]);
+                    left += 1;
+                }
+            }
+            start = copy end;
+        }
+        from = move to;
+        width = width * 2;
+    }
+    reorder(borrow m, ref run, ref from, copy span)?;
+    return;
+}
+
+// Whether the element of `run` at `first` belongs before the one at `second`.
+private bool!Stop goes_first(borrow Machine m, ref Program p, ref Run run, copy int first, copy int second, ref Ty element, ref Place? order, ref Ty order_ty, ref str through, copy Span span) {
+    step(borrow m)?;
+    int mark = (ref m.slots).len();
+    Place a = with_step(ref run.base, run.from + first);
+    Place b = with_step(ref run.base, run.from + second);
+    mut Value said = Value::Empty;
+    switch by order {
+        some held => {
+            switch by find_method(ref p, ref order_ty, "less", ref through) {
+                some less => {
+                    mut List<Value> args = new List<Value>();
+                    (borrow args).push(Value::Pointer(deep held));
+                    (borrow args).push(Value::Pointer(move a));
+                    (borrow args).push(Value::Pointer(move b));
+                    TyMap map = method_map(ref p, ref less, ref order_ty, no_types());
+                    said = run_function(borrow m, ref p, copy less.item, copy less.index, move args, move map, deep order_ty, copy span)?;
+                }
+                none => { return lost(ref m, copy span); }
             }
         }
-        Value::Real (prim, x) => {
-            switch by b {
-                Value::Real (other, y) => { return x < y; }
-                default => {}
-            }
+        none => {
+            Value x = read_place(ref m, ref a, copy span)?;
+            Value y = read_place(ref m, ref b, copy span)?;
+            said = combine(borrow m, ref p, BinOp::Lt, move x, move y, ref element, copy span)?;
         }
-        Value::Letter x => {
-            switch by b {
-                Value::Letter y => { return x < y; }
-                default => {}
-            }
+    }
+    (borrow m.slots).truncate(copy mark);
+    return truth(ref said);
+}
+
+// `sort_with`, `stable_sort_with`, `select_nth_with` and `reverse` of `std::sort`, which
+// move elements through pointers. Sorting keeps equal elements in the order they had,
+// which each of them allows.
+private Value!Stop sort_function(borrow Machine m, ref Program p, ref FnDecl decl, ref str name, ref List<Expr> args, copy Span span) {
+    if (ref args).len() == 0 {
+        return lost(ref m, copy span);
+    }
+    Place items = place_of(borrow m, ref p, ref args[0])?;
+    Run run = elements_at(borrow m, ref items, copy span)?;
+    if name == "reverse" {
+        mut List<int> order = new List<int>();
+        for (int i in 0..run.count) {
+            (borrow order).push(run.count - 1 - i);
         }
-        Value::Text x => {
-            switch by b {
-                Value::Text y => { return text_less(ref x, ref y); }
-                default => {}
+        reorder(borrow m, ref run, ref order, copy span)?;
+        return Value::Empty;
+    }
+    if name == "select_nth_with" {
+        Value place = value_of(borrow m, ref p, ref args[1])?;
+        int n = whole_number(ref m, ref place, copy span)?;
+        if n < 0 || n >= run.count {
+            return stopped(ref m, "select_nth: the place is not in the slice", copy span);
+        }
+    }
+    // What orders the elements: a value of the last generic parameter, `O: Order<T>`.
+    ref Expr last = ref args[(ref args).len() - 1];
+    Value order = value_of(borrow m, ref p, ref last)?;
+    int at = (ref decl.generics).len() - 1;
+    if at < 0 || (ref decl.generics[at].bounds).len() == 0 {
+        return lost(ref m, copy span);
+    }
+    TyMap map = call_map(ref m, ref p, copy span);
+    int bound = map_index(ref map, ref decl.generics[at].name);
+    Ty order_ty = if bound >= 0 { bare(ref map.types[bound]); } else { bare(ref ty_at(ref m, ref p, copy last.span)); };
+    String through = switch by decl.generics[at].bounds[0].kind {
+        TypeKind::Path path => new String(ref path.segments[0]),
+        default => new String(""),
+    };
+    Place? held = temporary(borrow m, move order);
+    sort_elements(borrow m, ref p, ref run, ref Ty::Unknown, ref held, ref order_ty, ref through, copy span)?;
+    return Value::Empty;
+}
+
+// `exchange` of `std::random`: two elements change places.
+private Value!Stop exchange(borrow Machine m, ref Program p, ref List<Expr> args, copy Span span) {
+    if (ref args).len() != 3 {
+        return lost(ref m, copy span);
+    }
+    Place items = place_of(borrow m, ref p, ref args[0])?;
+    Value first = value_of(borrow m, ref p, ref args[1])?;
+    Value second = value_of(borrow m, ref p, ref args[2])?;
+    int a = whole_number(ref m, ref first, copy span)?;
+    int b = whole_number(ref m, ref second, copy span)?;
+    Run run = elements_at(borrow m, ref items, copy span)?;
+    if a < 0 || a >= run.count || b < 0 || b >= run.count {
+        return stopped(ref m, "index out of range", copy span);
+    }
+    mut List<int> order = new List<int>();
+    for (int i in 0..run.count) {
+        (borrow order).push(if i == a { copy b; } else if i == b { copy a; } else { copy i; });
+    }
+    reorder(borrow m, ref run, ref order, copy span)?;
+    return Value::Empty;
+}
+
+// The entries of a map, as the list of `Entry` values that the map keeps when the
+// program runs. The compiler keeps a map its own way, so the list is made here.
+private Place entries_at(borrow Machine m, ref Program p, ref Place table) {
+    mut List<Value> entries = new List<Value>();
+    switch by at_place(ref m, ref table) {
+        Value::Table (keys, held) => {
+            for (int i in 0..(ref keys).len()) {
+                mut List<Value> parts = new List<Value>();
+                (borrow parts).push(deep keys[i]);
+                (borrow parts).push(deep held[i]);
+                (borrow entries).push(Value::Record(new String(ref p.entry_name), move parts));
             }
         }
         default => {}
     }
-    return false;
+    m.growth += size_of_values(ref entries);
+    return place_in(lasting_cell(borrow m, Value::Items(move entries), Ty::Unknown));
 }
 
-private bool sortable(ref Value v) {
-    return switch by v {
-        Value::Whole (prim, bits) => true,
-        Value::Real (prim, number) => true,
-        Value::Letter letter => true,
-        Value::Text text => true,
+private bool is_table(ref Machine m, ref Place at) {
+    return switch by at_place(ref m, ref at) {
+        Value::Table (keys, held) => true,
         default => false,
     };
-}
-
-// Sorts values in place, keeping equal ones in their order.
-private bool sort_values(borrow List<Value> items) {
-    for (int i in 0..(ref items).len()) {
-        if !sortable(ref items[i]) {
-            return false;
-        }
-    }
-    for (int i in 1..(ref items).len()) {
-        mut int at = copy i;
-        while at > 0 && value_less(ref items[at], ref items[at - 1]) {
-            (borrow items).swap(at - 1, copy at);
-            at -= 1;
-        }
-    }
-    return true;
 }
 
 private Value!Stop map_method(borrow Machine m, ref Program p, ref Ty ty, ref Expr receiver, ref str name, ref List<Expr> args, copy Span span, borrow bool handled) {
@@ -3610,20 +4307,7 @@ private Value!Stop map_method(borrow Machine m, ref Program p, ref Ty ty, ref Ex
             return Value::Pointer(with_step(ref at, 2 * index + offset));
         }
         // `entries`: every key and value, as `Entry` values in a list of its own.
-        mut List<Value> entries = new List<Value>();
-        switch by at_place(ref m, ref at) {
-            Value::Table (keys, held) => {
-                for (int i in 0..(ref keys).len()) {
-                    mut List<Value> parts = new List<Value>();
-                    (borrow parts).push(deep keys[i]);
-                    (borrow parts).push(deep held[i]);
-                    (borrow entries).push(Value::Record(new String(ref p.entry_name), move parts));
-                }
-            }
-            default => {}
-        }
-        m.growth += size_of_values(ref entries);
-        return Value::Pointer(temporary(borrow m, Value::Items(move entries)));
+        return Value::Pointer(entries_at(borrow m, ref p, ref at));
     }
     Value taken = take_place(borrow m, ref at, copy span)?;
     mut List<Value> keys = new List<Value>();
@@ -3717,9 +4401,9 @@ private Value!Stop run_loop(borrow Machine m, ref Program p, ref ForLoop loop, r
     }
     // A value that gives its elements with `next`.
     if (ref p.info.iterations).contains(ref loop.iter.span) {
-        Value source = value_of(borrow m, ref p, ref loop.iter)?;
+        // What is taken from `borrow source` is gone from it.
         Ty source_ty = bare(ref ty_at(ref m, ref p, copy loop.iter.span));
-        Place held = temporary(borrow m, move source);
+        Place held = place_of(borrow m, ref p, ref loop.iter)?;
         bind_local(borrow m, ref loop.name, Value::Empty);
         int cell = local_cell(ref m, ref loop.name);
         while true {
@@ -3743,7 +4427,11 @@ private Value!Stop run_loop(borrow Machine m, ref Program p, ref ForLoop loop, r
         return Value::Empty;
     }
     // The places of an array, a list, a slice, or the bytes of a text.
-    Place base = place_of(borrow m, ref p, ref loop.iter)?;
+    mut Place base = place_of(borrow m, ref p, ref loop.iter)?;
+    if is_table(ref m, ref base) {
+        // A map gives its entries.
+        base = entries_at(borrow m, ref p, ref base);
+    }
     bool by_reference = is_reference(ref declared);
     bind_local(borrow m, ref loop.name, Value::Empty);
     int cell = local_cell(ref m, ref loop.name);
@@ -3775,26 +4463,23 @@ private Value!Stop eval_switch(borrow Machine m, ref Program p, ref Expr subject
         naming = copy (ref p.info.switches).at(ref subject.span);
     }
     Place at = place_of(borrow m, ref p, ref subject)?;
-    Value value = deep at_place(ref m, ref at);
     Ty ty = bare(ref ty_at(ref m, ref p, copy subject.span));
     for (int i in 0..(ref arms).len()) {
         mut List<String> names = new List<String>();
-        mut List<List<int>> paths = new List<List<int>>();
-        if !matches(borrow m, ref p, ref arms[i].pattern, ref value, ref ty, new List<int>(), borrow names, borrow paths)? {
+        mut List<Place> places = new List<Place>();
+        if !matches(borrow m, ref p, ref arms[i].pattern, ref at, ref ty, borrow names, borrow places)? {
             continue;
         }
         int f = top(ref m);
         int scope_names = if f >= 0 { (ref m.frames[f].names).len(); } else { 0; };
         int mark = (ref m.slots).len();
         for (int k in 0..(ref names).len()) {
-            if naming == Naming::Change {
-                mut Place part = deep at;
-                for (int s in 0..(ref paths[k]).len()) {
-                    (borrow part.path).push(copy paths[k][s]);
-                }
-                bind_local(borrow m, ref names[k], Value::Pointer(move part));
+            if naming == Naming::Own {
+                // The value was handed over: the name owns its part.
+                Value own = read_place(ref m, ref places[k], copy arms[i].span)?;
+                bind_local(borrow m, ref names[k], move own);
             } else {
-                bind_local(borrow m, ref names[k], deep value_at(ref value, ref paths[k], 0));
+                bind_local(borrow m, ref names[k], Value::Pointer(deep places[k]));
             }
         }
         Value!Stop result = eval(borrow m, ref p, ref arms[i].body);
@@ -3809,45 +4494,82 @@ private Value!Stop eval_switch(borrow Machine m, ref Program p, ref Expr subject
     return stopped(ref m, "no arm of the `switch by` matches", copy span);
 }
 
-// Whether a pattern matches a value; the names it gives are added with the path to
-// what each one names.
-private bool!Stop matches(borrow Machine m, ref Program p, ref Pattern pattern, ref Value value, ref Ty ty, move List<int> path, borrow List<String> names, borrow List<List<int>> paths) {
+// What a pattern looks at in a value, without the parts it holds.
+private enum Seen {
+    uint64 Number,
+    // The variant of an `enum`, and how many parts it carries.
+    (int, int) Case,
+    // Whether a `T?` holds a value.
+    bool Held,
+    // Whether a `T!E` went well.
+    bool Good,
+    Other,
+}
+
+private Seen seen_at(ref Machine m, ref Place at) {
+    return switch by at_place(ref m, ref at) {
+        Value::Whole (prim, bits) => Seen::Number(copy bits),
+        Value::Choice (name, variant, payload) => Seen::Case(copy variant, (ref payload).len()),
+        Value::Maybe held => Seen::Held((ref held).is_some()),
+        Value::Outcome (good, held) => Seen::Good(copy good),
+        default => Seen::Other,
+    };
+}
+
+// Whether a pattern matches the value at a place; the names it gives are added with the
+// place of what each one names.
+private bool!Stop matches(borrow Machine m, ref Program p, ref Pattern pattern, ref Place place, ref Ty ty, borrow List<String> names, borrow List<Place> places) {
     switch by pattern.kind {
         PatternKind::Default => { return true; }
         PatternKind::Binding name => {
             if name != "_" {
                 (borrow names).push(new String(ref name));
-                (borrow paths).push(move path);
+                (borrow places).push(settle(ref m, ref place, true, copy pattern.span)?);
             }
             return true;
         }
         PatternKind::Literal expr => {
             Value wanted = value_of(borrow m, ref p, ref expr)?;
-            return same_value(ref value_at(ref value, ref path, 0), ref wanted);
+            Place here = opened(ref m, ref place, copy pattern.span)?;
+            return same_value(at_place(ref m, ref here), ref wanted);
         }
         PatternKind::Variant (written, parts) => {
-            ref Value here = ref value_at(ref value, ref path, 0);
+            if (ref written.segments).len() == 1 && is_interface(ref p, ref ty) {
+                // The arm names a type: whether it is the one behind a value of an
+                // interface.
+                Behind behind = behind_at(ref m, ref p, ref place, copy pattern.span)?;
+                Type named_type = new Type(TypeKind::Path(deep written), copy pattern.span);
+                Ty wanted = literal_typed(ref lower_here(ref m, ref named_type));
+                if behind.ty != wanted {
+                    return false;
+                }
+                for (int i in 0..(ref parts).len()) {
+                    if !matches(borrow m, ref p, ref parts[i], ref behind.at, ref behind.ty, borrow names, borrow places)? {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            Place here = opened(ref m, ref place, copy pattern.span)?;
             String owner = ty_name(ref ty);
             ref String last = ref written.segments[(ref written.segments).len() - 1];
             int variant = variant_index(ref p, ref owner, ref last);
             if variant < 0 {
                 return cannot(ref m, "the compiler does not know this variant", copy pattern.span);
             }
-            switch by here {
-                Value::Whole (prim, bits) => { return bits == variant_number(ref p, ref owner, copy variant); }
-                Value::Choice (name, found, payload) => {
+            switch by seen_at(ref m, ref here) {
+                Seen::Number bits => { return bits == variant_number(ref p, ref owner, copy variant); }
+                Seen::Case (found, carried) => {
                     if found != variant {
                         return false;
                     }
                     List<Ty> types = payload_types(ref p, ref ty, copy variant);
                     for (int i in 0..(ref parts).len()) {
-                        if i >= (ref payload).len() {
+                        if i >= carried {
                             return false;
                         }
-                        mut List<int> deeper = deep path;
-                        (borrow deeper).push(copy i);
-                        Ty part_ty = if i < (ref types).len() { deep types[i]; } else { Ty::Unknown; };
-                        if !matches(borrow m, ref p, ref parts[i], ref value, ref part_ty, move deeper, borrow names, borrow paths)? {
+                        Ty part_ty = if i < (ref types).len() { bare(ref types[i]); } else { Ty::Unknown; };
+                        if !matches(borrow m, ref p, ref parts[i], ref with_step(ref here, copy i), ref part_ty, borrow names, borrow places)? {
                             return false;
                         }
                     }
@@ -3858,18 +4580,18 @@ private bool!Stop matches(borrow Machine m, ref Program p, ref Pattern pattern, 
             return lost(ref m, copy pattern.span);
         }
         PatternKind::Case (outcome, inner) => {
-            ref Value here = ref value_at(ref value, ref path, 0);
+            Place here = opened(ref m, ref place, copy pattern.span)?;
             mut bool fits = false;
             mut Ty inner_ty = Ty::Unknown;
-            switch by here {
-                Value::Maybe held => {
-                    fits = (outcome == Outcome::Some && (ref held).is_some()) || (outcome == Outcome::None && (ref held).is_none());
+            switch by seen_at(ref m, ref here) {
+                Seen::Held held => {
+                    fits = (outcome == Outcome::Some && held) || (outcome == Outcome::None && !held);
                     switch by ty {
                         Ty::Failable found => { inner_ty = bare(ref found); }
                         default => {}
                     }
                 }
-                Value::Outcome (good, held) => {
+                Seen::Good good => {
                     fits = (outcome == Outcome::Ok && good) || (outcome == Outcome::Error && !good);
                     switch by ty {
                         Ty::Errorable (found_good, found_bad) => {
@@ -3884,25 +4606,20 @@ private bool!Stop matches(borrow Machine m, ref Program p, ref Pattern pattern, 
                 return false;
             }
             switch by inner {
-                some part => {
-                    mut List<int> deeper = deep path;
-                    (borrow deeper).push(0);
-                    return matches(borrow m, ref p, ref part, ref value, ref inner_ty, move deeper, borrow names, borrow paths);
-                }
+                some part => { return matches(borrow m, ref p, ref part, ref with_step(ref here, 0), ref inner_ty, borrow names, borrow places); }
                 none => {}
             }
             return true;
         }
         PatternKind::Tuple parts => {
+            Place here = opened(ref m, ref place, copy pattern.span)?;
             List<Ty> types = switch by ty {
                 Ty::Tuple found => deep found,
                 default => new List<Ty>(),
             };
             for (int i in 0..(ref parts).len()) {
-                mut List<int> deeper = deep path;
-                (borrow deeper).push(copy i);
                 Ty part_ty = if i < (ref types).len() { bare(ref types[i]); } else { Ty::Unknown; };
-                if !matches(borrow m, ref p, ref parts[i], ref value, ref part_ty, move deeper, borrow names, borrow paths)? {
+                if !matches(borrow m, ref p, ref parts[i], ref with_step(ref here, copy i), ref part_ty, borrow names, borrow places)? {
                     return false;
                 }
             }
@@ -3912,11 +4629,62 @@ private bool!Stop matches(borrow Machine m, ref Program p, ref Pattern pattern, 
     return false;
 }
 
+// The closures written in the program.
+private type ClosureFinder {
+    List<Closure> found;
+    Map<Span, int> at;
+}
+
+extend ClosureFinder with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by expr.kind {
+            ExprKind::Closure closure => {
+                (borrow self.at).insert(copy expr.span, (ref self.found).len());
+                (borrow self.found).push(deep *closure);
+            }
+            default => {}
+        }
+        return false;
+    }
+}
+
+private void closures_in(borrow ClosureFinder finder, borrow List<FnDecl> functions) {
+    for (int i in 0..(ref functions).len()) {
+        switch by borrow functions[i].body {
+            some body => { walk_block(borrow finder, borrow body); }
+            none => {}
+        }
+    }
+}
+
 // ----- the program, ready to run -----
 
 Program program_of(move Module module, move TypeInfo info, ref List<String> constants) {
     String code_name = meta_type_name(ref module, "Code");
-    mut Program p = new Program(move module, move info, new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new List<List<MethodRef>>(), new Map<String, int>(), new List<bool>(), new List<bool>(), new String(""), new String(""), new String(""), new String(""), new List<int>(), new List<String>(), -1, move code_name);
+    mut Module whole = move module;
+    mut ClosureFinder finder = new ClosureFinder(new List<Closure>(), new Map<Span, int>());
+    for (int i in 0..(ref whole.items).len()) {
+        switch by borrow whole.items[i].kind {
+            ItemKind::Fn decl => {
+                switch by borrow decl.body {
+                    some body => { walk_block(borrow finder, borrow body); }
+                    none => {}
+                }
+            }
+            ItemKind::Extend block => { closures_in(borrow finder, borrow block.methods); }
+            ItemKind::Interface block => { closures_in(borrow finder, borrow block.methods); }
+            ItemKind::Global decl => {
+                switch by borrow decl.init {
+                    some init => { walk_expr(borrow finder, borrow init); }
+                    none => {}
+                }
+            }
+            default => {}
+        }
+    }
+    List<Closure> closures = replace(borrow finder.found, new List<Closure>());
+    Map<Span, int> closure_at = replace(borrow finder.at, new Map<Span, int>());
+    mut Program p = new Program(move closures, move closure_at, move whole, move info, new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new Map<String, int>(), new List<List<MethodRef>>(), new Map<String, int>(), new List<bool>(), new List<bool>(), new String(""), new String(""), new String(""), new String(""), new String(""), new List<int>(), new List<String>(), -1, move code_name);
     for (int f in 0..(ref p.module.file_names).len()) {
         ref String file = ref p.module.file_names[f];
         bool std_file = (ref file).len() > 4 && file[0..4] == "std/";
@@ -3949,6 +4717,8 @@ Program program_of(move Module module, move TypeInfo info, ref List<String> cons
                 p.string_name = new String(ref type_name);
             } else if (ref shown).equals("List") && (ref file_name).equals("std/list.hkl") {
                 p.list_name = new String(ref type_name);
+            } else if (ref shown).equals("Drain") && (ref file_name).equals("std/list.hkl") {
+                p.drain_name = new String(ref type_name);
             } else if (ref shown).equals("Map") && (ref file_name).equals("std/map.hkl") {
                 p.map_name = new String(ref type_name);
             } else if (ref shown).equals("Entry") && (ref file_name).equals("std/map.hkl") {
@@ -3980,11 +4750,11 @@ Program program_of(move Module module, move TypeInfo info, ref List<String> cons
                     none => {}
                 }
                 for (int k in 0..(ref decl.methods).len()) {
-                    (borrow found).push(new MethodRef(copy i, copy k, new String(ref decl.methods[k].name), deep pattern, deep tparams, new String(ref through)));
+                    (borrow found).push(new MethodRef(copy i, copy k, new String(ref decl.methods[k].name), deep pattern, deep tparams, new String(ref through), no_types()));
                 }
                 if (ref decl.methods).len() == 0 && (ref through).len() > 0 {
                     // `extend T with I { }`: only what the interface writes itself.
-                    (borrow found).push(new MethodRef(copy i, -1, new String(""), deep pattern, deep tparams, new String(ref through)));
+                    (borrow found).push(new MethodRef(copy i, -1, new String(""), deep pattern, deep tparams, new String(ref through), no_types()));
                 }
             }
             default => {}
@@ -4745,7 +5515,12 @@ private void wrap_uses(borrow Module trial, ref List<String> values, ref List<St
                 // itself; other module-level variables take a text as a `str`.
                 bool own = (ref pending).contains(ref decl.name);
                 List<String> taken = if own { new List<String>(); } else { deep texts; };
-                Wrapping w = new Wrapping(deep values, move taken, new List<String>());
+                mut List<String> locals = new List<String>();
+                switch by decl.init {
+                    some init => { value_names(ref init, borrow locals); }
+                    none => {}
+                }
+                Wrapping w = new Wrapping(deep values, move taken, move locals);
                 switch by borrow decl.init {
                     some init => { wrap_expr(borrow init, ref w); }
                     none => {}
@@ -5009,7 +5784,10 @@ private CompileTime work_out_now(borrow Module module) {
             ItemKind::Global decl => {
                 if (ref names).contains(ref decl.name) {
                     switch by decl.init {
-                        some init => { check_constant_calls(ref trial, ref typed.info, ref init, ref decl.name, borrow problems); }
+                        some init => {
+                            check_constant_calls(ref trial, ref typed.info, ref init, ref decl.name, borrow problems);
+                            check_constant_closures(ref trial, borrow typed.info, borrow later, ref names, ref init, ref decl.name, borrow problems);
+                        }
                         none => {}
                     }
                 }
@@ -5024,7 +5802,7 @@ private CompileTime work_out_now(borrow Module module) {
     mut Program p = program_of(move trial, move info, ref names);
     p.stubbed = move stubbed;
     p.stubbed_names = move stubbed_names;
-    mut Machine m = new Machine(new List<Value>(), new List<Value>(), new List<Frame>(), 0, 0, 0, new Map<String, int>(), new List<Value>(), new List<String>(), new String(""), new Span(0, 0), false, new List<Fragment>(), new List<Request>(), new List<String>());
+    mut Machine m = new_machine(false);
     mut String outline = new String("");
     mut List<String> globals = new List<String>();
     mut List<Diag> diags = new List<Diag>();
@@ -5247,6 +6025,15 @@ private void check_constant_calls(ref Module module, ref TypeInfo info, ref Expr
                 check_constant_calls(ref module, ref info, ref args[i], ref constant, borrow out);
             }
         }
+        ExprKind::Path segments => {
+            // A function as a value, which what it is given to may call.
+            int named_fn = function_named(ref module, ref segments);
+            if named_fn >= 0 && !function_at(ref module, copy named_fn, 0).is_compile {
+                String shown = shown_name(ref segments[0].name);
+                String name = shown_name(ref constant);
+                (borrow out).push(problem(ref format "the value of the constant `{name}` is worked out when the program is compiled, but `{shown}` is not a `compile` function", copy expr.span));
+            }
+        }
         ExprKind::Unary (op, inner) => { check_constant_calls(ref module, ref info, ref inner, ref constant, borrow out); }
         ExprKind::Binary (op, left, right) => {
             check_constant_calls(ref module, ref info, ref left, ref constant, borrow out);
@@ -5279,6 +6066,29 @@ private void check_constant_calls(ref Module module, ref TypeInfo info, ref Expr
     }
 }
 
+// The closures in the value of a constant: each is `compile` code.
+private void check_constant_closures(ref Module module, borrow TypeInfo info, borrow Later later, ref List<String> constants, ref Expr value, ref str constant, borrow List<Diag> out) {
+    mut ClosureFinder finder = new ClosureFinder(new List<Closure>(), new Map<Span, int>());
+    mut Expr walked = deep value;
+    walk_expr(borrow finder, borrow walked);
+    if (ref finder.found).len() == 0 {
+        return;
+    }
+    mut List<String> locals = new List<String>();
+    value_names(ref value, borrow locals);
+    mut Checking c = checking_of(ref module, ref constants);
+    String name = shown_name(ref constant);
+    for (int i in 0..(ref finder.found).len()) {
+        mut List<Finding> findings = new List<Finding>();
+        look_at_block(borrow c, ref module, borrow info, borrow later, ref finder.found[i].body, ref locals, borrow findings);
+        for (int k in 0..(ref findings).len()) {
+            ref Finding found = ref findings[k];
+            String detail = if (ref found.detail).len() == 0 { new String(""); } else { format ": {found.detail}"; };
+            (borrow out).push(problem(ref format "the value of the constant `{name}` is worked out when the program is compiled, and a closure in it may not {found.rule}{detail}", copy found.span));
+        }
+    }
+}
+
 // ----- what `compile` code may not do -----
 
 // What a function does that `compile` code may not, found once for every function.
@@ -5307,7 +6117,8 @@ public List<Diag> compile_problems(ref Module module, borrow TypeInfo info, borr
     return out;
 }
 
-void compile_problems_into(ref Module module, borrow TypeInfo info, borrow Later later, ref List<String> constants, borrow List<Diag> out) {
+// A check that has looked at nothing yet.
+private Checking checking_of(ref Module module, ref List<String> constants) {
     mut Checking c = new Checking(new Map<String, int>(), new List<Finding>(), deep constants, new List<bool>(), new List<bool>());
     for (int f in 0..(ref module.file_names).len()) {
         ref String file = ref module.file_names[f];
@@ -5315,6 +6126,11 @@ void compile_problems_into(ref Module module, borrow TypeInfo info, borrow Later
         (borrow c.std_files).push(copy std_file);
         (borrow c.system_files).push(std_file && listed(file[4..(ref file).len()], system_modules));
     }
+    return c;
+}
+
+void compile_problems_into(ref Module module, borrow TypeInfo info, borrow Later later, ref List<String> constants, borrow List<Diag> out) {
+    mut Checking c = checking_of(ref module, ref constants);
     for (int i in 0..(ref module.items).len()) {
         switch by module.items[i].kind {
             ItemKind::Fn decl => {
@@ -5375,31 +6191,76 @@ private String finding_message(ref str name, ref Finding found) {
     return format "`{name}` is a `compile` function and may not {found.rule}: {found.detail}";
 }
 
+// The names of a function that hide those of the module: its parameters, and every
+// variable, loop variable, name of a pattern and parameter of a closure in its body.
 private void local_names(ref FnDecl decl, borrow List<String> out) {
-    for (int i in 0..(ref decl.params).len()) {
-        switch by decl.params[i].kind {
-            ParamKind::Named (ty, name) => { (borrow out).push(new String(ref name)); }
-            ParamKind::SelfParam => {}
-        }
-    }
+    param_names(ref decl.params, borrow out);
     switch by decl.body {
-        some body => { block_names(ref body, borrow out); }
+        some body => {
+            mut NameFinder finder = new NameFinder(new List<String>());
+            block_names(borrow finder, ref body);
+            mut Block walked = deep body;
+            walk_block(borrow finder, borrow walked);
+            (borrow out).append(borrow finder.names);
+        }
         none => {}
     }
 }
 
-private void block_names(ref Block block, borrow List<String> out) {
+// The same of the value of a module-level variable.
+private void value_names(ref Expr expr, borrow List<String> out) {
+    mut NameFinder finder = new NameFinder(new List<String>());
+    mut Expr walked = deep expr;
+    walk_expr(borrow finder, borrow walked);
+    (borrow out).append(borrow finder.names);
+}
+
+private void param_names(ref List<Param> params, borrow List<String> out) {
+    for (int i in 0..(ref params).len()) {
+        switch by params[i].kind {
+            ParamKind::Named (ty, name) => { (borrow out).push(new String(ref name)); }
+            ParamKind::SelfParam => {}
+        }
+    }
+}
+
+private type NameFinder {
+    List<String> names;
+}
+
+private void block_names(borrow NameFinder finder, ref Block block) {
     for (int i in 0..(ref block.stmts).len()) {
         switch by block.stmts[i] {
-            Stmt::Let decl => {
-                (borrow out).push(new String(ref decl.name));
-                switch by decl.init {
-                    some init => { expr_names(ref init, borrow out); }
-                    none => {}
+            Stmt::Let decl => { (borrow finder.names).push(new String(ref decl.name)); }
+            default => {}
+        }
+    }
+}
+
+extend NameFinder with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        switch by expr.kind {
+            ExprKind::Nested block => { block_names(borrow self, ref block); }
+            ExprKind::Unsafe block => { block_names(borrow self, ref block); }
+            ExprKind::ModeBlock (passing, names, block) => { block_names(borrow self, ref block); }
+            ExprKind::If (condition, then, otherwise) => { block_names(borrow self, ref then); }
+            ExprKind::While (condition, body) => { block_names(borrow self, ref body); }
+            ExprKind::For loop => {
+                (borrow self.names).push(new String(ref loop.name));
+                block_names(borrow self, ref loop.body);
+            }
+            ExprKind::Switch (subject, arms) => {
+                for (int i in 0..(ref arms).len()) {
+                    pattern_names(ref arms[i].pattern, borrow self.names);
                 }
             }
-            Stmt::Run expr => { expr_names(ref expr, borrow out); }
+            ExprKind::Closure closure => {
+                param_names(ref closure.params, borrow self.names);
+                block_names(borrow self, ref closure.body);
+            }
+            default => {}
         }
+        return false;
     }
 }
 
@@ -5420,33 +6281,6 @@ private void pattern_names(ref Pattern pattern, borrow List<String> out) {
         PatternKind::Tuple parts => {
             for (int i in 0..(ref parts).len()) {
                 pattern_names(ref parts[i], borrow out);
-            }
-        }
-        default => {}
-    }
-}
-
-private void expr_names(ref Expr expr, borrow List<String> out) {
-    switch by expr.kind {
-        ExprKind::Nested block => { block_names(ref block, borrow out); }
-        ExprKind::Unsafe block => { block_names(ref block, borrow out); }
-        ExprKind::ModeBlock (passing, names, block) => { block_names(ref block, borrow out); }
-        ExprKind::If (condition, then, otherwise) => {
-            block_names(ref then, borrow out);
-            switch by otherwise {
-                some other => { expr_names(ref other, borrow out); }
-                none => {}
-            }
-        }
-        ExprKind::While (condition, body) => { block_names(ref body, borrow out); }
-        ExprKind::For loop => {
-            (borrow out).push(new String(ref loop.name));
-            block_names(ref loop.body, borrow out);
-        }
-        ExprKind::Switch (subject, arms) => {
-            for (int i in 0..(ref arms).len()) {
-                pattern_names(ref arms[i].pattern, borrow out);
-                expr_names(ref arms[i].body, borrow out);
             }
         }
         default => {}
@@ -5539,6 +6373,30 @@ private void look_at_call(borrow Checking c, ref Module module, borrow TypeInfo 
         return;
     }
     Callee target = copy (ref info.callees).at(ref span);
+    look_at_function(borrow c, ref module, borrow info, borrow later, copy target, copy span, true, borrow out);
+}
+
+// The function of the program a name stands for where it is a value, or -1.
+private int function_named(ref Module module, ref List<PathSegment> segments) {
+    if (ref segments).len() != 1 {
+        return -1;
+    }
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Fn decl => {
+                if (ref decl.name).equals(ref segments[0].name) {
+                    return i;
+                }
+            }
+            default => {}
+        }
+    }
+    return -1;
+}
+
+// What a function does that `compile` code calls, or uses as a value: whoever gets the
+// value may call it.
+private void look_at_function(borrow Checking c, ref Module module, borrow TypeInfo info, borrow Later later, copy Callee target, copy Span span, copy bool called, borrow List<Finding> out) {
     ref FnDecl decl = ref function_at(ref module, copy target.item, copy target.index);
     String shown = shown_name(ref decl.name);
     bool is_c = switch by module.items[target.item].kind {
@@ -5577,7 +6435,8 @@ private void look_at_call(borrow Checking c, ref Module module, borrow TypeInfo 
     }
     switch by called_problem(borrow c, ref module, borrow info, borrow later, copy target.item, copy target.index) {
         some found => {
-            String detail = if (ref found.detail).len() == 0 { format "it calls `{shown}`, which does"; } else { format "it calls `{shown}`, where {found.detail}"; };
+            str how = if called { "calls"; } else { "passes on"; };
+            String detail = if (ref found.detail).len() == 0 { format "it {how} `{shown}`, which does"; } else { format "it {how} `{shown}`, where {found.detail}"; };
             (borrow out).push(found_here(ref found.rule, ref detail, copy span));
         }
         none => {}
@@ -5617,6 +6476,10 @@ private void look_at(borrow Checking c, ref Module module, borrow TypeInfo info,
                         default => {}
                     }
                 }
+                int named_fn = function_named(ref module, ref segments);
+                if named_fn >= 0 {
+                    look_at_function(borrow c, ref module, borrow info, borrow later, new Callee(copy named_fn, 0), copy span, false, borrow out);
+                }
             }
         }
         ExprKind::New (ty, args) => {
@@ -5630,7 +6493,10 @@ private void look_at(borrow Checking c, ref Module module, borrow TypeInfo info,
         }
         ExprKind::Call (callee, args) => {
             look_at_call(borrow c, ref module, borrow info, borrow later, copy span, borrow out);
-            look_at(borrow c, ref module, borrow info, borrow later, ref callee, ref locals, borrow out);
+            // The name of the function that is called is no value.
+            if !(ref info.callees).contains(ref span) {
+                look_at(borrow c, ref module, borrow info, borrow later, ref callee, ref locals, borrow out);
+            }
             look_at_all(borrow c, ref module, borrow info, borrow later, ref args, ref locals, borrow out);
         }
         ExprKind::MethodCall (receiver, name, generics, args) => {

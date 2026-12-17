@@ -1,0 +1,33 @@
+check: 1
+--- messages
+tests/cases/compile_closure_errors.hkl:22:45: error: `prints` is a `compile` function and may not reach outside the compiler (files, the network, the clock, the environment, programs, output): `println` of `std::io` does
+    |
+ 22 |     return apply(function int(copy int x) { println("no"); return x; }, copy n);
+    |                                             ^^^^^^^^^^^^^
+
+tests/cases/compile_closure_errors.hkl:26:52: error: `trusts` is a `compile` function and may not use `unsafe`
+    |
+ 26 |     return apply(function int(copy int x) { return unsafe { x; }; }, copy n);
+    |                                                    ^^^^^^^^^^^^^
+
+tests/cases/compile_closure_errors.hkl:30:45: error: `counts` is a `compile` function and may not use module-level variables: `calls` has its value only when the program runs
+    |
+ 30 |     return apply(function int(copy int x) { calls += 1; return x; }, copy n);
+    |                                             ^^^^^
+
+tests/cases/compile_closure_errors.hkl:34:18: error: `passes` is a `compile` function and may not use `unsafe`: it passes on `risky`, which does
+    |
+ 34 |     return apply(risky, copy n);
+    |                  ^^^^^
+
+tests/cases/compile_closure_errors.hkl:47:31: error: the value of the constant `not_compile` is worked out when the program is compiled, but `plain` is not a `compile` function
+    |
+ 47 | const int not_compile = apply(plain, 1);
+    |                               ^^^^^
+
+tests/cases/compile_closure_errors.hkl:48:57: error: the value of the constant `in_closure` is worked out when the program is compiled, and a closure in it may not reach outside the compiler (files, the network, the clock, the environment, programs, output): `println` of `std::io` does
+    |
+ 48 | const int in_closure = apply(function int(copy int x) { println("no"); return x; }, 1);
+    |                                                         ^^^^^^^^^^^^^
+
+6 errors

@@ -1,7 +1,7 @@
 check: 1
 --- messages
-tests/cases/compile_value_call_errors.hkl:6:5: error: working out the constant `said` at compile time, `say` cannot run: it calls `println`, which reaches outside the compiler
-   |
- 6 |     println(ref text);
-   |     ^^^^^^^^^^^^^^^^^
+tests/cases/compile_value_call_errors.hkl:11:36: error: `through_a_value` is a `compile` function and may not reach outside the compiler (files, the network, the clock, the environment, programs, output): it passes on `say`, where `println` of `std::io` does
+    |
+ 11 |     function<int(ref str)> speak = say;
+    |                                    ^^^
 

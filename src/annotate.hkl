@@ -1645,7 +1645,7 @@ private Ran annotate_now(borrow Module module, ref List<String> texts) {
     }
     List<Annotation> values = annotations_of(ref trial);
     mut Program p = program_of(move trial, move info, ref new List<String>());
-    mut Machine m = new Machine(new List<Value>(), new List<Value>(), new List<Frame>(), 0, 0, 0, new Map<String, int>(), new List<Value>(), new List<String>(), new String(""), new Span(0, 0), true, new List<Fragment>(), new List<Request>(), new List<String>());
+    mut Machine m = new_machine(true);
     mut Maker k = new Maker(new List<Target>(), move values);
     for (int i in 0..(ref sites).len()) {
         ref Site s = ref sites[i];
@@ -1656,7 +1656,7 @@ private Ran annotate_now(borrow Module module, ref List<String> texts) {
         Value meta = meta_value(ref p, borrow k, borrow m, ref module, ref texts, ref declared, copy i, ref s);
         int cell = new_cell(borrow m, move meta);
         mut List<Value> args = new List<Value>();
-        (borrow args).push(Value::Pointer(new Place(copy cell, new List<int>())));
+        (borrow args).push(Value::Pointer(place_in(copy cell)));
         switch by run_function(borrow m, ref p, copy d.annotate, 0, move args, no_types(), Ty::Unknown, copy s.span) {
             ok value => {}
             error why => {

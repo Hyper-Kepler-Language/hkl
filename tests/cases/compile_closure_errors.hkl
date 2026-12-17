@@ -1,0 +1,53 @@
+// What a closure and a function used as a value may not do in code that the compiler
+// runs: the same as the code around them.
+
+import std::io;
+import std::string;
+
+mut int calls = 0;
+
+int risky(copy int n) {
+    return unsafe { n; };
+}
+
+int plain(copy int n) {
+    return n;
+}
+
+compile int apply(copy function<int(copy int)> f, copy int value) {
+    return f(copy value);
+}
+
+compile int prints(copy int n) {
+    return apply(function int(copy int x) { println("no"); return x; }, copy n);
+}
+
+compile int trusts(copy int n) {
+    return apply(function int(copy int x) { return unsafe { x; }; }, copy n);
+}
+
+compile int counts(copy int n) {
+    return apply(function int(copy int x) { calls += 1; return x; }, copy n);
+}
+
+compile int passes(copy int n) {
+    return apply(risky, copy n);
+}
+
+// `plain` does nothing that `compile` code may not do.
+compile int allowed(copy int n) {
+    return apply(plain, copy n);
+}
+
+// A parameter of a closure hides a function and a variable of the module.
+compile int hidden(copy int n) {
+    return apply(function int(copy int calls) { return calls * 2; }, copy n);
+}
+
+const int not_compile = apply(plain, 1);
+const int in_closure = apply(function int(copy int x) { println("no"); return x; }, 1);
+const int fine = apply(function int(copy int calls) { return calls + allowed(1) + hidden(1); }, 1);
+
+void main() {
+    println(ref format "{not_compile} {in_closure} {fine}");
+}

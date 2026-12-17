@@ -1,0 +1,24 @@
+// The limits of a run hold in a closure too.
+
+import std::io;
+import std::string;
+
+compile int apply(copy function<int(copy int)> f, copy int value) {
+    return f(copy value);
+}
+
+compile int endless() {
+    return apply(function int(copy int x) {
+        mut int n = copy x;
+        while n > 0 {
+            n = n % 7 + 1;
+        }
+        return n;
+    }, 5);
+}
+
+const int forever = endless();
+
+void main() {
+    println(ref format "{forever}");
+}

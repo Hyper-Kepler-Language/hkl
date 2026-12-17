@@ -1,0 +1,15 @@
+// Calls through function values count as calls in each other.
+
+import std::io;
+import std::string;
+
+compile int deeper(copy int n) {
+    function<int(copy int)> next = function int(copy int x) { return deeper(x + 1); };
+    return next(copy n);
+}
+
+const int bottom = deeper(0);
+
+void main() {
+    println(ref format "{bottom}");
+}

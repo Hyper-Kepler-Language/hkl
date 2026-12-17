@@ -1,0 +1,7 @@
+check: 1
+--- messages
+tests/cases/compile_closure_depth_errors.hkl:8:12: error: working out the constant `bottom` at compile time, `deeper` went more than 10000 calls deep
+   |
+ 8 |     return next(copy n);
+   |            ^^^^^^^^^^^^
+

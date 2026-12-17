@@ -1,0 +1,11 @@
+check: 0
+tests/cases/compile_closures.hkl: ok, 43 declarations
+--- messages
+--- run: 0
+42 144 20 31 105107 555
+9 106063 570 125 ann di bo cy ann bo cy di bo cy di ann compared
+[53, 22, 12, 41, 31, 10] 7 8460 true 24135 true
+42 144 20 31 105107 555
+9 106063 570 125 ann di bo cy ann bo cy di bo cy di ann compared
+[53, 22, 12, 41, 31, 10] 7 8460 true 24135 true
+--- messages

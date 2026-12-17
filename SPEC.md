@@ -591,8 +591,8 @@ const str banner = shout("ready");        // a `String` it gives becomes the tex
   bytes = [1, 2, 3, 4];`) is worked out the same way, with nothing to call.
 - `compile` code is safe hkl: numbers, `bool`, `char`, `str`, `String`, `List`,
   `Map`, types, enums, tuples, arrays, `T?`, `T!E`, loops, recursion, generic
-  functions, interfaces, methods, `format`, and the functions of the standard library
-  that are made of these. It may not do what would make the same source build
+  functions, function values and closures, interfaces and values of them, methods,
+  `format`, and the functions of the standard library that are made of these. It may not do what would make the same source build
   differently, or reach outside the compiler: `unsafe`, calls of C, `ptr`, `invoke`
   and `wait`, module-level variables (they get their values when the program starts),
   and the standard library's files, network, clock, environment, programs, locks and
@@ -605,8 +605,21 @@ const str banner = shout("ready");        // a `String` it gives becomes the tex
   program it calls: "`prints` is a `compile` function and may not reach outside the
   compiler (files, the network, the clock, the environment, programs, output):
   `println` of `std::io` does", "... and may not use `unsafe`: it calls `helper`, where
-  ...". What it reaches only through a function value or an interface is stopped
-  when it runs, with the same words.
+  ...". A closure is part of the code it is written in, and a function that the code
+  uses as a value counts like one it calls, as whoever gets the value may call it:
+  "... it passes on `helper`, where ...". What is reached only through a value of an
+  interface is stopped when it runs: "working out the constant `heard` at compile
+  time, `noise` cannot run: it calls `println`, which reaches outside the compiler".
+- Function values run as they do in the program: a function by its name, a closure
+  that captures with `copy`, `ref` or `borrow`, and one made with `heap`, which owns
+  what it captures. The value of a constant may have them too: `const int n =
+  apply(double, 21);`, where `double` must be `compile` like a function that is
+  called, and `const int n = apply(function int(copy int x) { return x * x; }, 12);`,
+  where the closure is `compile` code. In messages a closure is named by the function
+  that makes it: "a closure in `sorted` stopped: division by zero".
+- A method called on a value of an interface (`ref Shape`, `heap<Shape>`) is that of
+  the type behind the value, and a `switch by` over one asks for that type, as in the
+  program.
 - The pure functions of the standard library are `compile`, so the value of a
   constant may call them: `const int? port = parse_int("8080");`, `const uint32 size
   = next_power_of_two(1000 as uint32);`, `const int days = days_from_date(2024, 3,
@@ -630,10 +643,15 @@ const str banner = shout("ready");        // a `String` it gives becomes the tex
     `date_from_days`, `weekday_of_days`), the methods of `Duration` and its `+`, `-`
     and `<`, and the methods of `DateTime` that read no clock (all but `now_utc` and
     `now_local`);
-  - `std::sort`: `is_sorted`, `lower_bound`, `upper_bound` and `binary_search`, also
-    `_with` an order, and `new` of `Natural` and `Descending`;
+  - `std::sort`: every function: `sort`, `stable_sort`, also `_by` a function,
+    `_by_key` and `_with` an order, `select_nth`, `reverse`, `is_sorted`,
+    `lower_bound`, `upper_bound` and `binary_search`, and `new` of the orders. While
+    the compiler runs them, `sort` too keeps equal elements in the order they had;
   - `std::random`: the methods of `Random` that a seed decides (`new`, `next`,
-    `next_int`, `next_index`, the floats, `next_bool`, `chance`, `fill`, `split`);
+    `next_int`, `next_index`, the floats, `next_bool`, `chance`, `fill`, `split`),
+    and `pick` and `shuffle`;
+  - `std::container`: `each`, `copied`, `smallest`, `largest` and `total`; `sort`,
+    `stable_sort` and `each` of a `List`; `each`, `keys` and `values` of a `Map`;
   - and the built-in methods of `T?` and `T!E` (`is_some`, `is_none`, `or`, `is_ok`,
     `is_error`, `ok`, `error`), `len` and `is_empty` of a `str`, and `wrapping_add`,
     `wrapping_sub` and `wrapping_mul`.
@@ -645,13 +663,13 @@ const str banner = shout("ready");        // a `String` it gives becomes the tex
   with its types. A `panic`, an index out of range, a whole number that leaves its
   type, a division by zero and everything else that stops a program stops the run
   and is an error at the place it happened: "working out the constant `wrong` at
-  compile time, `checked` stopped: n is too large". The compiler runs no closures
-  yet; making one is such an error too ("cannot run: it makes a closure, which the
-  compiler does not run yet"), and so is a type of the program with a `drop` of its
-  own, as the compiler does not release values while it runs code.
+  compile time, `checked` stopped: n is too large". Making a value of a type of the
+  program with a `drop` of its own is such an error too, as the compiler does not
+  release values while it runs code.
 - A run has limits, so that the compiler cannot hang or run out of memory:
   10,000,000 steps (an expression or a statement is one), 256 MB of values, 10,000
-  calls in each other, and 40,000 calls and expressions in each other. Going past one
+  calls in each other, and 40,000 calls and expressions in each other. What closures
+  do and capture counts like everything else. Going past one
   is an error at the constant: "working out the constant `forever` at compile time,
   `spin` ran for more than 10000000 steps".
 - What a run gives is written into the program as if it were written there: a
