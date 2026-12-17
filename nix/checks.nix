@@ -81,6 +81,10 @@ in
     buildPhase = ''
       runHook preBuild
       export HOME=$TMPDIR HKL_CACHE=$TMPDIR/hkl-cache
+      # The clang of Nix is a script that hands its arguments on in a file, quoted by
+      # bash: without a UTF-8 locale a path that is not ASCII (tests/paths.sh) is
+      # written with escapes there, which clang does not read.
+      export LC_ALL=C.UTF-8
       patchShebangs test.sh tests
       mkdir -p build
       ln -s ${hkl}/bin/hklc build/hklc
