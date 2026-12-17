@@ -317,7 +317,7 @@ try {
     New-Item -ItemType Directory -Force $news | Out-Null
     $newToml = "[package]`nname = `"app`"`nversion = `"0.1.0`"`n"
     $newMain = "import std::io;`n`nint main() {`n    println(`"hello from app`");`n    return 0;`n}`n"
-    $newIgnored = "# What ``hklc build`` makes.`nbuild/`n/main`n*.exe`n*.pdb`n*.ll`n"
+    $newIgnored = "# What ``hklc build`` makes.`nbuild/`n/main`n*.exe`n*.pdb`n*.ilk`n*.ll`n"
     $newSaid = "wrote app/hkl.toml`nwrote app/main.hkl`nwrote app/.gitignore`n`nnext:`n    cd app`n    hklc run main.hkl      (build the program and run it)`n    hklc import sqlite3    (add a common package, here the one for SQLite)"
     # The text of a file, where every byte is one character, so that a byte order mark
     # or another line end is a difference.
