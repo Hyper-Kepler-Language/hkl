@@ -1,0 +1,110 @@
+// What an `auto` method knows while the program is compiled: a condition made of
+// `has`, the values of annotations, `type.is_enum`, literals, `!`, `&&`, `||`, `==`
+// and `!=` keeps only the branch that is taken, so the other one is not checked for
+// that field or type. A skipped field of a type with no `describe` is left out, an
+// enum is not made with `new`, and `new Self()` gives no info.
+
+import std::io;
+import std::list;
+import std::string;
+
+annotation note(str text = "", bool hidden = false, int level = 0) on type, field;
+
+interface Described {
+    void describe(ref self, borrow String out);
+}
+
+extend int with Described {
+    void describe(ref self, borrow String out) {
+        (borrow out).push_str(ref format "{self}");
+    }
+}
+
+extend String with Described {
+    void describe(ref self, borrow String out) {
+        (borrow out).push_str(ref self);
+    }
+}
+
+interface Listed {
+    String listed(ref self);
+    Self fresh();
+
+    auto String listed(ref self) {
+        mut String out = new String("");
+        if type has note && type.note.text != "" {
+            (borrow out).push_str(type.note.text);
+            (borrow out).push_str(": ");
+        }
+        for field in self {
+            if !(field has note && field.note.hidden) {
+                (borrow out).push_str(field.name);
+                (borrow out).push_str("=");
+                (ref field.value).describe(borrow out);
+                if field has note && (field.note.level == 2 || field.note.text == "loud") {
+                    (borrow out).push_str("!");
+                }
+                (borrow out).push_str(" ");
+            } else if field has note && field.note.level > 0 {
+                // `>` is not among what is worked out while the program is compiled:
+                // this stays, and runs for a hidden field with a level.
+                (borrow out).push_str("(hidden) ");
+            }
+        }
+        return out;
+    }
+
+    auto Self fresh() {
+        if type.is_enum {
+            return Self::first();
+        } else {
+            return new Self();
+        }
+    }
+}
+
+@note(text = "server")
+type Server {
+    String host;
+    @note(level = 2) int port;
+    @note(hidden = true) ptr<int> handle;
+    @note(text = "loud") int retries;
+    @note(hidden = true, level = 1) bool[2] flags;
+}
+
+extend Server with Listed auto;
+
+type Plain {
+    int a;
+    int b;
+}
+
+extend Plain with Listed auto;
+
+enum Mode {
+    Off = 0,
+    On = 1,
+}
+
+extend Mode with Described {
+    void describe(ref self, borrow String out) {
+        (borrow out).push_str(if self == Mode::On { "on"; } else { "off"; });
+    }
+}
+
+extend Mode {
+    Mode first() { return Mode::On; }
+}
+
+extend Mode with Listed auto;
+
+void main() {
+    Server server = new Server(new String("alpha"), 80, 0 as ptr<int>, 3, [true, false]);
+    println(ref (ref server).listed());
+    Plain plain = Plain::fresh();
+    println(ref (ref plain).listed());
+    Mode chosen = Mode::fresh();
+    mut String out = new String("");
+    (ref chosen).describe(borrow out);
+    println(ref out);
+}

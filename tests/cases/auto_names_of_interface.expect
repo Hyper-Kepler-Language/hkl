@@ -1,0 +1,6 @@
+check: 0
+tests/cases/auto_names_of_interface/main.hkl: ok, 3 declarations
+--- messages
+--- run: 0
+Point: x=1 y=2 (2 fields)
+--- messages

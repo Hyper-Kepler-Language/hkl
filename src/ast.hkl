@@ -195,6 +195,9 @@ public type Module {
     // The pieces of code that annotations added to the program, in the order they
     // were added (see `annotate`).
     public List<Added> added;
+    // For each file, the positions at which its lines start, for a message that names
+    // another place as `std/builtin.hkl:41`. Empty when they are not known.
+    public List<List<int>> line_starts;
 }
 
 // A piece of code that the `annotate` function of an annotation added to the program.
@@ -248,7 +251,151 @@ public type FileImport {
 
 // The module of a single text that starts at `base`.
 public Module module_of(move List<Item> items) {
-    return new Module(move items, new List<int>(), new List<List<FileImport>>(), new List<String>(), new List<int>(), -1, new List<Written>(), new List<List<String>>(), new List<Added>());
+    return new Module(move items, new List<int>(), new List<List<FileImport>>(), new List<String>(), new List<int>(), -1, new List<Written>(), new List<List<String>>(), new List<Added>(), new List<List<int>>());
+}
+
+// A type as the program writes it: `int64` stays `int64` and `int` stays `int`.
+public String written_type(ref Type ty) {
+    switch by ty.kind {
+        TypeKind::Primitive prim => { return new String(prim_word(copy prim)); }
+        TypeKind::Path path => {
+            // The types that a word of the language stands for.
+            if path.keyword && (ref path.segments).len() == 1 && (ref path.generics).len() > 0 {
+                str word = (ref path.segments[0]).as_str();
+                if word == "ExternFunction" {
+                    return format "extern {written_type(ref path.generics[0])}";
+                }
+                if word == "RoutineFunction" {
+                    return format "routine {written_type(ref path.generics[0])}";
+                }
+                if word == "Live" {
+                    return format "live<{written_type(ref path.generics[0])}>";
+                }
+            }
+            if path.keyword && (ref path.segments).len() == 1 && path.segments[0] == "Group" {
+                return new String("group");
+            }
+            mut String out = new String("");
+            for (int i in 0..(ref path.segments).len()) {
+                if i > 0 {
+                    (borrow out).push_str("::");
+                }
+                (borrow out).push_str(ref path.segments[i]);
+            }
+            if (ref path.generics).len() > 0 {
+                (borrow out).push_str("<");
+                for (int i in 0..(ref path.generics).len()) {
+                    if i > 0 {
+                        (borrow out).push_str(", ");
+                    }
+                    (borrow out).push_str(ref written_type(ref path.generics[i]));
+                }
+                (borrow out).push_str(">");
+            }
+            return out;
+        }
+        TypeKind::Failable held => { return format "{written_type(ref held)}?"; }
+        TypeKind::Errorable (held, wrong) => {
+            switch by wrong {
+                some error_type => { return format "{written_type(ref held)}!{written_type(ref error_type)}"; }
+                none => {}
+            }
+            return format "{written_type(ref held)}!";
+        }
+        TypeKind::Heap held => { return format "heap<{written_type(ref held)}>"; }
+        TypeKind::Ptr held => { return format "ptr<{written_type(ref held)}>"; }
+        TypeKind::Tuple parts => {
+            mut String out = new String("(");
+            for (int i in 0..(ref parts).len()) {
+                if i > 0 {
+                    (borrow out).push_str(", ");
+                }
+                (borrow out).push_str(ref written_type(ref parts[i]));
+            }
+            (borrow out).push_str(")");
+            return out;
+        }
+        TypeKind::Array (held, length) => { return format "{written_type(ref held)}[{length}]"; }
+        TypeKind::ArrayNamed (held, length) => { return format "{written_type(ref held)}[{length}]"; }
+        TypeKind::Slice held => { return format "{written_type(ref held)}[]"; }
+        TypeKind::Ref (lifetime, held) => { return format "ref {written_type(ref held)}"; }
+        TypeKind::Borrow (lifetime, held) => { return format "borrow {written_type(ref held)}"; }
+        TypeKind::Function function_type => {
+            mut String out = new String("function<");
+            if function_type.ret_passing == Mode::Ref || function_type.ret_passing == Mode::Borrow {
+                (borrow out).push_str(written_mode(copy function_type.ret_passing));
+            }
+            (borrow out).push_str(ref written_type(ref function_type.ret));
+            (borrow out).push_str("(");
+            for (int i in 0..(ref function_type.params).len()) {
+                if i > 0 {
+                    (borrow out).push_str(", ");
+                }
+                (borrow out).push_str(written_mode(copy function_type.params[i].passing));
+                (borrow out).push_str(ref written_type(ref function_type.params[i].ty));
+            }
+            (borrow out).push_str(")>");
+            return out;
+        }
+        TypeKind::Number value => { return format "{value}"; }
+        TypeKind::NumberNamed name => { return new String(ref name); }
+        TypeKind::Lifetime name => { return new String(ref name); }
+        default => {}
+    }
+    return new String("a type of its own");
+}
+
+// A mode as `written_type` writes it in front of a type, with a space; none for the
+// result of a function that gives a value.
+private str written_mode(copy Mode passing) {
+    return switch by passing {
+        Mode::Copy => "copy ",
+        Mode::Deep => "deep ",
+        Mode::Ref => "ref ",
+        Mode::Borrow => "borrow ",
+        Mode::Move => "move ",
+    };
+}
+
+// The positions at which the lines of a file start, the file starting at `start`.
+public List<int> line_starts_of(ref str text, copy int start) {
+    mut List<int> starts = new List<int>();
+    (borrow starts).push(copy start);
+    for (int i in 0..(ref text).len()) {
+        if (ref text).byte(copy i) == '\n' {
+            (borrow starts).push(start + i + 1);
+        }
+    }
+    return starts;
+}
+
+// A place of the program as a message names it: the file and the line, as in
+// `std/builtin.hkl:41`. Only the file where the lines are not known.
+public String place_of(ref Module module, copy int position) {
+    mut int file = -1;
+    for (int i in 0..(ref module.file_starts).len()) {
+        if module.file_starts[i] <= position {
+            file = copy i;
+        }
+    }
+    if file < 0 || file >= (ref module.file_names).len() {
+        return new String("another place");
+    }
+    String name = new String(ref module.file_names[file]);
+    if file >= (ref module.line_starts).len() {
+        return name;
+    }
+    ref List<int> starts = ref module.line_starts[file];
+    mut int line = 0;
+    for (int i in 0..(ref starts).len()) {
+        if starts[i] <= position {
+            line = i + 1;
+        }
+    }
+    if line == 0 {
+        return name;
+    }
+    return format "{name}:{line}";
 }
 
 // A module with other declarations, for the same files as `like`.
@@ -269,7 +416,7 @@ public Module module_like(ref Module like, move List<Item> items, move List<Writ
     for (int i in 0..(ref like.file_packages).len()) {
         (borrow file_packages).push(copy like.file_packages[i]);
     }
-    return new Module(move items, move file_starts, move file_imports, move file_names, move file_packages, copy like.builtin_file, move written, deep like.import_paths, deep like.added);
+    return new Module(move items, move file_starts, move file_imports, move file_names, move file_packages, copy like.builtin_file, move written, deep like.import_paths, deep like.added, deep like.line_starts);
 }
 
 // Who may use a declaration: its own file (`private`), the files of its package (no

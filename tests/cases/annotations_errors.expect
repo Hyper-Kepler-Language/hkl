@@ -100,7 +100,7 @@ tests/cases/annotations_errors.hkl:55:19: error: `has` asks whether the field of
  55 |     bool has_it = sorts has json;
     |                   ^^^^^^^^^^^^^^
 
-tests/cases/annotations_errors.hkl:56:17: error: `type` in an `auto` method is read for its annotations: `type has json`, `type.json.name`
+tests/cases/annotations_errors.hkl:56:17: error: `type` in an `auto` method is read for its annotations, `type has json` and `type.json.name`, and for whether it is an enum, `type.is_enum`
     |
  56 |     str named = type;
     |                 ^^^^

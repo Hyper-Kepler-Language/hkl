@@ -1,21 +1,6 @@
 check: 0
 tests/cases/json_auto_read_errors.hkl: ok, 10 declarations
 --- messages
-tests/cases/json_auto_read_errors.hkl:15:1: info: these fields are not given, so they are zero: `number` (0) and `weight` (0), in what `auto` writes for `Port`
-    |
- 15 | extend Port with Json auto;
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-tests/cases/json_auto_read_errors.hkl:34:1: info: these fields are not given, so they are zero: `port` (0), `pair` (every part is zero), `size` (0) and `verbose` (`none`), in what `auto` writes for `Config`
-    |
- 34 | extend Config with Json auto;
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-tests/cases/json_auto_read_errors.hkl:42:1: info: `a` is not given: it is zero (0), in what `auto` writes for `Loose`
-    |
- 42 | extend Loose with Json auto;
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 --- run: 0
 read: port 1
 this is not JSON: a value cannot start here, at byte 15

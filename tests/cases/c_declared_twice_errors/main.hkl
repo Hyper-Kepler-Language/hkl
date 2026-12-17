@@ -1,0 +1,25 @@
+// One C name declared twice with other types is an error that names both places:
+// across the files of the program, against a package and against the standard
+// library, for functions and for variables of C. The message is at the declaration
+// of the main package.
+
+import clib;
+import other;
+
+extern "C" {
+    // Against another file: the result, a parameter, the number of parameters,
+    // `...`, and a function against a variable.
+    int64 my_puts(copy ptr<uint8> text) as "puts";
+    ptr<uint8> my_alloc(copy int32 size) as "malloc";
+    int32 my_printf(copy ptr<uint8> pattern) as "printf";
+    int32 my_atoi(copy ptr<uint8> text, ...) as "atoi";
+    int32 counter_function() as "hkl_test_counter";
+    int32 shared as "hkl_test_shared";
+    // Against a package.
+    int64 my_abs(copy int64 value) as "abs";
+    int16 my_errors as "hkl_test_errors";
+    // Against the standard library, which declares `strlen` with a `uint64` result.
+    int32 my_length(copy ptr<uint8> text) as "strlen";
+}
+
+void main() {}

@@ -23,6 +23,9 @@
 # - `check --all-targets` of tests\targets\app fails for windows-arm64 and
 #   linux-arm64, which have no fitting file or a mistake in it;
 # - every branch of tests\cases\when_blocks.hkl is fine for every target;
+# - tests\targets\cnames declares `write` of C as std does on Windows and not as it
+#   does elsewhere: a check for windows-x64 is fine, `check --all-targets` fails for
+#   the four targets of Linux and macOS with the message that names both;
 # - `--all-targets` is only for `check`, and not with `--target`.
 #
 # Everything is written into build\targets.
@@ -114,6 +117,16 @@ try {
     Report 'check --all-targets of app fails for windows-arm64 and linux-arm64' ($r.code -eq 1 -and $r.said.Contains('tests/targets/app/main.hkl fails for 2 of the 6 targets: windows-arm64 and linux-arm64')) $r.said
     $r = Invoke-Hklc @('check', '--all-targets', 'tests/cases/when_blocks.hkl')
     Report 'every branch of tests/cases/when_blocks.hkl is fine for every target' ($r.code -eq 0 -and ([regex]::Matches($r.said, ': ok, ')).Count -eq 6) $r.said
+    $cnames = 'tests/targets/cnames/main.hkl'
+    $r = Invoke-Hklc @('check', '--target', 'x86_64-windows-msvc', $cnames)
+    Report 'cnames: `write` declared as on Windows is fine for windows-x64' ($r.code -eq 0) $r.said
+    $r = Invoke-Hklc @('check', '--all-targets', $cnames)
+    $mistake = 'tests/targets/cnames/main.hkl:6:5: error: the C function `write` is declared twice with other types: here it gives `int32`, in std/builtin.hkl:'
+    $fine = $r.code -eq 1 -and $r.said.Contains('tests/targets/cnames/main.hkl fails for 4 of the 6 targets: linux-x64, linux-arm64, macos-x64 and macos-arm64')
+    foreach ($name in @('linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64')) {
+        if (-not $r.said.Contains("for ${name}: $mistake")) { $fine = $false }
+    }
+    Report 'cnames: check --all-targets finds the other `write` for Linux and macOS' $fine $r.said
     $r = Invoke-Hklc @('check', '--all-targets', '--target', 'x86_64-linux-gnu', $when)
     Report '--all-targets is not given with --target' ($r.code -eq 2) $r.said
     $r = Invoke-Hklc @('build', '--all-targets', $when)

@@ -1,0 +1,18 @@
+check: 1
+--- messages
+tests/cases/auto_compile_time_errors.hkl:10:14: error: an enum value is made from a variant, like `Mode::Variant(...)`, not with `new`
+    |
+ 10 |     Mode m = new Mode();
+    |              ^^^^^^^^^^
+
+tests/cases/auto_compile_time_errors.hkl:11:14: error: `type` in an `auto` method is read for its annotations, `type has json` and `type.json.name`, and for whether it is an enum, `type.is_enum`
+    |
+ 11 |     bool b = type.is_enum;
+    |              ^^^^
+
+tests/cases/auto_compile_time_errors.hkl:12:14: error: `type` in an `auto` method is read for its annotations, `type has json` and `type.json.name`, and for whether it is an enum, `type.is_enum`
+    |
+ 12 |     bool c = type;
+    |              ^^^^
+
+3 errors

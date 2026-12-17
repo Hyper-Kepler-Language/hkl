@@ -4899,6 +4899,213 @@ private String c_call(borrow Gen g, ref Module module, ref ExternTypes types, re
     return call(borrow g, ref types.ret_ll, ref callee, ref args);
 }
 
+// ----- one C name, declared in several places -----
+
+// What one declaration of a C function or variable says, for comparing it with
+// another declaration of the same C name.
+private type CDeclared {
+    bool variable;
+    // The types of the parameters and the result, or the type of a variable, with
+    // the mode of each: as a message shows them, and as they are compared.
+    List<String> shown;
+    List<String> forms;
+    String result_shown;
+    String result_form;
+    bool variadic;
+    bool imported;
+    Span span;
+}
+
+// A type of a declaration of C as two declarations are compared: every `ptr<T>` is
+// one and the same, as C has one kind of pointer, whatever two declarations call
+// what it points to; so is every function that goes to C, a `function<...>` or an
+// `extern function<...>` of any signature, which C has as a pointer to a function;
+// an enum whose variants are numbers is its number; anything else is the type
+// itself, after aliases.
+private String c_form(ref Gen g, ref Module module, ref Ty ty) {
+    switch by ty {
+        Ty::Ptr inner => { return new String("ptr"); }
+        Ty::Function (params, result) => { return new String("function"); }
+        Ty::Named (name, args) => {
+            if (ref name).equals("ExternFunction") {
+                return new String("function");
+            }
+        }
+        Ty::Ref inner => { return format "ref {c_form(ref g, ref module, ref inner)}"; }
+        Ty::Borrow inner => { return format "borrow {c_form(ref g, ref module, ref inner)}"; }
+        Ty::Array (inner, count) => { return format "{c_form(ref g, ref module, ref inner)}[{count}]"; }
+        default => {}
+    }
+    if numbered_item(ref g, ref module, ref ty) >= 0 {
+        Ty number = numbered_ty(ref g, ref module, ref ty);
+        return ty_key(ref number);
+    }
+    return ty_key(ref ty);
+}
+
+// A type of a declaration of C as a message shows it: as it is written, with its mode
+// where that is `ref` or `borrow`.
+private String c_shown(copy Mode passing, ref Type ty) {
+    String written = written_type(ref ty);
+    if passing == Mode::Ref {
+        return format "ref {written}";
+    }
+    if passing == Mode::Borrow {
+        return format "borrow {written}";
+    }
+    return written;
+}
+
+private CDeclared c_declared_function(ref Gen g, ref Module module, ref FnDecl f) {
+    Ty no_self = Ty::Unknown;
+    GenSig sig = signature(ref f, ref no_self, ref no_types());
+    mut List<String> shown = new List<String>();
+    mut List<String> forms = new List<String>();
+    for (int i in 0..(ref sig.params).len()) {
+        switch by f.params[i].kind {
+            ParamKind::Named (written, name) => { (borrow shown).push(c_shown(copy f.params[i].passing, ref written)); }
+            ParamKind::SelfParam => { (borrow shown).push(type_text(ref sig.params[i])); }
+        }
+        (borrow forms).push(c_form(ref g, ref module, ref sig.params[i]));
+    }
+    return new CDeclared(false, move shown, move forms, c_shown(copy f.ret.passing, ref f.ret.ty), c_form(ref g, ref module, ref sig.ret), copy f.variadic, false, copy f.span);
+}
+
+private CDeclared c_declared_variable(ref Gen g, ref Module module, ref VarDecl v) {
+    TyMap nothing_bound = no_types();
+    Ty no_self = Ty::Unknown;
+    Ty ty = lower(ref v.ty, ref no_self, ref nothing_bound);
+    return new CDeclared(true, new List<String>(), new List<String>(), written_type(ref v.ty), c_form(ref g, ref module, ref ty), false, copy v.c_dynamic, copy v.span);
+}
+
+// Where two declarations of one C name differ, as a message says it, or an empty
+// text where they agree. `here` is the later one, `there` the place of the first.
+private String c_difference(ref str c_name, ref CDeclared here, ref CDeclared first, ref str there) {
+    if here.variable != first.variable {
+        str here_is = if here.variable { "a variable"; } else { "a function"; };
+        str first_is = if first.variable { "a variable"; } else { "a function"; };
+        return format "the C name `{c_name}` is declared twice as different things: here it is {here_is}, in {there} it is {first_is}";
+    }
+    if here.variable {
+        if !(ref here.result_form).equals(ref first.result_form) {
+            return format "the C variable `{c_name}` is declared twice with other types: here it is `{here.result_shown}`, in {there} it is `{first.result_shown}`";
+        }
+        if here.imported != first.imported {
+            str here_is = if here.imported { "is `dynamic`"; } else { "is not `dynamic`"; };
+            str first_is = if first.imported { "it is"; } else { "it is not"; };
+            return format "the C variable `{c_name}` is declared twice in other ways: here it {here_is}, in {there} {first_is}";
+        }
+        return new String("");
+    }
+    str start = "the C function";
+    if !(ref here.result_form).equals(ref first.result_form) {
+        return format "{start} `{c_name}` is declared twice with other types: here it gives `{here.result_shown}`, in {there} it gives `{first.result_shown}`";
+    }
+    int count = (ref here.forms).len();
+    int first_count = (ref first.forms).len();
+    if count != first_count {
+        str here_word = if count == 1 { "parameter"; } else { "parameters"; };
+        return format "{start} `{c_name}` is declared twice with other types: here it takes {count} {here_word}, in {there} {first_count}";
+    }
+    for (int i in 0..count) {
+        if !(ref here.forms[i]).equals(ref first.forms[i]) {
+            int number = i + 1;
+            return format "{start} `{c_name}` is declared twice with other types: here its parameter {number} is `{here.shown[i]}`, in {there} it is `{first.shown[i]}`";
+        }
+    }
+    if here.variadic != first.variadic {
+        str here_takes = if here.variadic { "takes more arguments after its parameters (`...`)"; } else { "takes no more arguments than its parameters"; };
+        str first_takes = if first.variadic { "it does (`...`)"; } else { "it does not"; };
+        return format "{start} `{c_name}` is declared twice with other types: here it {here_takes}, in {there} {first_takes}";
+    }
+    return new String("");
+}
+
+// Every C function and variable is one symbol of the program, which the linker finds
+// by its C name, whichever declaration names it: two declarations of one C name that
+// say other types would have one of them read what C gives in a way C does not give
+// it. Such a pair is an error at the later one, which names the first. Two that agree
+// are fine: two packages may both declare `strlen`. Only the declarations of this
+// target are here, with the C name this target uses.
+private void check_c_declarations(borrow Gen g, ref Module module) {
+    mut Map<String, CDeclared> seen = new Map<String, CDeclared>();
+    // The declarations an error is said at already: one is said once.
+    mut Map<int, bool> said = new Map<int, bool>();
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Extern block => {
+                for (int k in 0..(ref block.fns).len()) {
+                    ref FnDecl f = ref block.fns[k];
+                    String c_name = switch by f.c_name {
+                        some written => new String(ref written),
+                        none => new String(ref f.name),
+                    };
+                    CDeclared here = c_declared_function(ref g, ref module, ref f);
+                    compare_c_declaration(borrow g, ref module, borrow seen, borrow said, move c_name, move here);
+                }
+            }
+            ItemKind::Global v => {
+                switch by v.c_name {
+                    some c_name => {
+                        CDeclared here = c_declared_variable(ref g, ref module, ref v);
+                        compare_c_declaration(borrow g, ref module, borrow seen, borrow said, new String(ref c_name), move here);
+                    }
+                    none => {}
+                }
+            }
+            default => {}
+        }
+    }
+}
+
+private void compare_c_declaration(borrow Gen g, ref Module module, borrow Map<String, CDeclared> seen, borrow Map<int, bool> said, move String c_name, move CDeclared here) {
+    if !(ref seen).contains(ref c_name) {
+        (borrow seen).insert(move c_name, move here);
+        return;
+    }
+    ref CDeclared first = ref (ref seen).at(ref c_name);
+    // The message is at the declaration that is most the program's own: one of the
+    // package of the main file before one of another package, and that before one of
+    // the standard library; of two alike, at the later one.
+    if c_owner_rank(ref module, copy first.span.start) > c_owner_rank(ref module, copy here.span.start) {
+        String there = place_of(ref module, copy here.span.start);
+        String message = c_difference((ref c_name).as_str(), ref first, ref here, (ref there).as_str());
+        if (ref message).len() > 0 && !(ref said).contains(ref first.span.start) {
+            (borrow said).insert(copy first.span.start, true);
+            (borrow g.diags).push(problem(ref message, copy first.span));
+        }
+        return;
+    }
+    String there = place_of(ref module, copy first.span.start);
+    String message = c_difference((ref c_name).as_str(), ref here, ref first, (ref there).as_str());
+    if (ref message).len() > 0 && !(ref said).contains(ref here.span.start) {
+        (borrow said).insert(copy here.span.start, true);
+        (borrow g.diags).push(problem(ref message, copy here.span));
+    }
+}
+
+// How much a place belongs to the program itself: 2 in the package of the main file,
+// 1 in another package, 0 in the standard library.
+private int c_owner_rank(ref Module module, copy int position) {
+    mut int file = 0;
+    for (int i in 0..(ref module.file_starts).len()) {
+        if module.file_starts[i] <= position {
+            file = copy i;
+        }
+    }
+    if file >= (ref module.file_packages).len() || (ref module.file_packages).len() == 0 {
+        return 2;
+    }
+    int package = copy module.file_packages[file];
+    if package < 0 {
+        return 0;
+    }
+    if package == module.file_packages[0] {
+        return 2;
+    }
+    return 1;
+}
+
 // Declares a C function, as the declaration in the unit `unit` says. Several units
 // may declare the same C function: each unit that calls it gets one declaration.
 private void glue_declare_extern(borrow Gen g, ref Module module, ref FnDecl f, ref str c_name, copy int unit) {
@@ -5537,6 +5744,15 @@ private void glue_function(borrow Gen g, ref Module module, ref Instance instanc
         some body => {
             g.self_ty = deep instance.self_ty;
             g.subst = deep instance.map;
+            // The body of a method with a body in an interface was checked once, with
+            // `Self` a generic parameter: here it is the type the method is for.
+            bool has_self = switch by instance.self_ty {
+                Ty::Unknown => false,
+                default => true,
+            };
+            if has_self && map_index(ref g.subst, "Self") < 0 {
+                map_set(borrow g.subst, "Self", deep instance.self_ty);
+            }
             GenSig sig = signature_of(ref module, ref instance);
             String ret_ll = ll(borrow g, ref module, ref sig.ret, copy f.ret.ty.span);
             int home = instance_home(ref g, ref module, ref instance);
@@ -11338,6 +11554,7 @@ public Generated generate_later(ref Module module, move TypeInfo info, ref List<
         new Cell<Map<String, Layout>>(new Map<String, Layout>()), new Cell<Map<String, int>>(new Map<String, int>()),
         new Map<String, Instance>(), 0, new List<bool>(), false, new Map<String, Span>(), move later, new List<Span>(), new Map<String, String>());
     collect(borrow g, ref module);
+    check_c_declarations(borrow g, ref module);
     gen_module(borrow g, ref module);
     if (ref g.diags).len() > 0 {
         // By where they are; the same message at the same place is said once.

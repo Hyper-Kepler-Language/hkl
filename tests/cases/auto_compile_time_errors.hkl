@@ -1,0 +1,13 @@
+// An enum is not made with `new`; `type.is_enum` belongs in an `auto` method, and
+// `type` alone is no value.
+
+enum Mode {
+    Off = 0,
+    On = 1,
+}
+
+void main() {
+    Mode m = new Mode();
+    bool b = type.is_enum;
+    bool c = type;
+}

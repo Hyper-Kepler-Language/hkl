@@ -2517,15 +2517,152 @@ private int carried_at(ref AnnotationReader reader, ref str name) {
     return -1;
 }
 
-// Whether a condition, through `&&`, asks for an annotation that is not carried: then
-// it never holds.
-private bool lacks(ref AnnotationReader reader, ref Expr cond) {
+// A value that a condition in what `auto` writes is made of, when it is known while
+// the program is compiled: a literal, or the value of an annotation that is carried.
+private enum Known {
+    bool Bool,
+    uint64 Int,
+    String Str,
+    char Char,
+    // Not known, or not a value of these kinds.
+    Unknown,
+}
+
+private Known known_value(ref AnnotationReader reader, ref Expr expr) {
+    switch by expr.kind {
+        ExprKind::Bool value => { return Known::Bool(copy value); }
+        ExprKind::Int value => { return Known::Int(copy value); }
+        ExprKind::Str value => { return Known::Str(new String(ref value)); }
+        ExprKind::Char value => { return Known::Char(copy value); }
+        // A number of an annotation is a literal with the type of its parameter.
+        ExprKind::Cast (value, ty) => { return known_value(ref reader, ref value); }
+        ExprKind::Field (receiver, param) => {
+            switch by receiver.kind {
+                ExprKind::Field (subject, of) => {
+                    if is_subject(ref reader, ref subject) && of != "name" && of != "value" {
+                        int at = carried_at(ref reader, ref of);
+                        if at >= 0 {
+                            for (int i in 0..(ref reader.carried[at].values).len()) {
+                                if reader.carried[at].values[i].name == param {
+                                    return known_value(ref reader, ref reader.carried[at].values[i].value);
+                                }
+                            }
+                        }
+                    }
+                }
+                default => {}
+            }
+            return Known::Unknown;
+        }
+        default => {}
+    }
+    int decided_here = decided(ref reader, ref expr);
+    if decided_here >= 0 {
+        return Known::Bool(decided_here == 1);
+    }
+    return Known::Unknown;
+}
+
+// Whether two known values are equal: 1 or 0, or -1 when that is not known.
+private int known_equal(ref Known left, ref Known right) {
+    switch by left {
+        Known::Bool a => {
+            switch by right {
+                Known::Bool b => { return if a == b { 1; } else { 0; }; }
+                default => {}
+            }
+        }
+        Known::Int a => {
+            switch by right {
+                Known::Int b => { return if a == b { 1; } else { 0; }; }
+                default => {}
+            }
+        }
+        Known::Str a => {
+            switch by right {
+                Known::Str b => { return if (ref a).equals(ref b) { 1; } else { 0; }; }
+                default => {}
+            }
+        }
+        Known::Char a => {
+            switch by right {
+                Known::Char b => { return if a == b { 1; } else { 0; }; }
+                default => {}
+            }
+        }
+        default => {}
+    }
+    return -1;
+}
+
+// Whether a condition never holds, through `&&`: it is known to be false, or one of
+// the conditions joined with `&&` is. `x() && field has json` for a field without
+// `@json` runs `x()`, but the body of an `if` with it never runs.
+private bool never_holds(ref AnnotationReader reader, ref Expr cond) {
+    if decided(ref reader, ref cond) == 0 {
+        return true;
+    }
     switch by cond.kind {
-        ExprKind::Has (subject, name) => { return is_subject(ref reader, ref subject) && carried_at(ref reader, ref name) < 0; }
-        ExprKind::Binary (op, left, right) => { return op == BinOp::And && (lacks(ref reader, ref left) || lacks(ref reader, ref right)); }
+        ExprKind::Binary (op, left, right) => { return op == BinOp::And && (never_holds(ref reader, ref left) || never_holds(ref reader, ref right)); }
         default => {}
     }
     return false;
+}
+
+// Whether a condition holds, when that is known while the program is compiled: 1 if
+// it does, 0 if not, -1 if it is not known. It is known when it is made of `has` of
+// the subject, the values of the annotations the subject carries, literals, `!`,
+// `&&`, `||`, `==` and `!=`. A read of an annotation that is not carried is known
+// nowhere, but `&&` after a `has` that is false, as in `field has json &&
+// field.json.skip`, is false whatever follows.
+private int decided(ref AnnotationReader reader, ref Expr cond) {
+    switch by cond.kind {
+        ExprKind::Bool value => { return if value { 1; } else { 0; }; }
+        ExprKind::Has (subject, name) => {
+            if is_subject(ref reader, ref subject) {
+                return if carried_at(ref reader, ref name) >= 0 { 1; } else { 0; };
+            }
+        }
+        ExprKind::Field (receiver, param) => {
+            switch by known_value(ref reader, ref cond) {
+                Known::Bool value => { return if value { 1; } else { 0; }; }
+                default => {}
+            }
+        }
+        ExprKind::Unary (op, inner) => {
+            if op == UnOp::Not {
+                int found = decided(ref reader, ref inner);
+                if found >= 0 {
+                    return 1 - found;
+                }
+            }
+        }
+        ExprKind::Binary (op, left, right) => {
+            if op == BinOp::And || op == BinOp::Or {
+                int a = decided(ref reader, ref left);
+                int b = decided(ref reader, ref right);
+                // `a && b` is false where `a` is, and is `b` where `a` holds; `||` the
+                // other way round. Where `a` is not known, it runs, and so is not
+                // left out, whatever `b` is.
+                int stops = if op == BinOp::And { 0; } else { 1; };
+                if a == stops {
+                    return copy stops;
+                }
+                if a == 1 - stops {
+                    return copy b;
+                }
+            } else if op == BinOp::Eq || op == BinOp::Ne {
+                Known a = known_value(ref reader, ref left);
+                Known b = known_value(ref reader, ref right);
+                int same = known_equal(ref a, ref b);
+                if same >= 0 {
+                    return if op == BinOp::Eq { copy same; } else { 1 - same; };
+                }
+            }
+        }
+        default => {}
+    }
+    return -1;
 }
 
 // Gives an expression and everything in it one place: that of the read it stands for.
@@ -2543,22 +2680,59 @@ extend Placer with ExprVisitor {
 extend AnnotationReader with ExprVisitor {
     bool visit(borrow self, borrow Expr expr) {
         Span span = copy expr.span;
-        // `a && b` where `a` never holds: `b` is not run, and is left out.
-        while true {
-            mut bool cut = false;
-            switch by expr.kind {
-                ExprKind::Binary (op, left, right) => { cut = op == BinOp::And && lacks(ref self, ref left); }
-                default => {}
+        // A condition that is known while the program is compiled is its value: in
+        // `a && b` where `a` never holds, and `a || b` where it always does, `b` is not
+        // run, and is left out.
+        bool logical = switch by expr.kind {
+            ExprKind::Binary (op, left, right) => op == BinOp::And || op == BinOp::Or || op == BinOp::Eq || op == BinOp::Ne,
+            ExprKind::Unary (op, inner) => op == UnOp::Not,
+            default => false,
+        };
+        if logical {
+            int known = decided(ref self, ref expr);
+            if known >= 0 {
+                expr.kind = ExprKind::Bool(known == 1);
+                return true;
             }
-            if !cut {
-                break;
-            }
-            mut ExprKind kept = ExprKind::None;
+        }
+        // An `if` whose condition is known is the branch that is taken; the other one
+        // is left out, and so it is not checked for this field or type.
+        mut int taken = -1;
+        switch by expr.kind {
+            ExprKind::If (cond, then, otherwise) => { taken = decided(ref self, ref cond); }
+            default => {}
+        }
+        // A condition that is not known as a whole but never holds still runs; the
+        // body of the `if` is left out.
+        if taken < 0 {
             switch by borrow expr.kind {
-                ExprKind::Binary (op, left, right) => { kept = replace(borrow left.kind, ExprKind::None); }
+                ExprKind::If (cond, then, otherwise) => {
+                    if never_holds(ref self, ref cond) {
+                        then.stmts = new List<Stmt>();
+                    }
+                }
                 default => {}
             }
-            expr.kind = move kept;
+        }
+        if taken >= 0 {
+            mut ExprKind branch = ExprKind::Nested(new Block(new List<Stmt>(), copy span));
+            switch by borrow expr.kind {
+                ExprKind::If (cond, then, otherwise) => {
+                    if taken == 1 {
+                        branch = ExprKind::Nested(replace(borrow then, new Block(new List<Stmt>(), copy span)));
+                    } else {
+                        switch by borrow otherwise {
+                            some other => { branch = replace(borrow other.kind, ExprKind::None); }
+                            none => {}
+                        }
+                    }
+                }
+                default => {}
+            }
+            expr.kind = move branch;
+            // What is left is gone through as any code: it may hold more of these.
+            walk_expr(borrow self, borrow expr);
+            return true;
         }
         // 1: a `has`, 2: a read of a value.
         mut int what = 0;
@@ -2566,11 +2740,6 @@ extend AnnotationReader with ExprVisitor {
         mut String wanted = new String("");
         mut String param = new String("");
         switch by borrow expr.kind {
-            ExprKind::If (cond, then, otherwise) => {
-                if lacks(ref self, ref cond) {
-                    then.stmts = new List<Stmt>();
-                }
-            }
             ExprKind::Has (subject, name) => {
                 if is_subject(ref self, ref subject) {
                     what = 1;
@@ -2766,8 +2935,38 @@ extend Namer with ExprVisitor {
     }
 }
 
+// Puts in `true` or `false` for `type.is_enum`: whether the type an `auto` method is
+// written for is an enum. A condition made of it is then known, as one made of `has`.
+private type EnumAsker {
+    bool is_enum;
+}
+
+extend EnumAsker with ExprVisitor {
+    bool visit(borrow self, borrow Expr expr) {
+        mut bool asked = false;
+        switch by expr.kind {
+            ExprKind::Field (receiver, name) => {
+                if name == "is_enum" {
+                    switch by receiver.kind {
+                        ExprKind::Path segments => { asked = (ref segments).len() == 1 && segments[0].name == "type"; }
+                        default => {}
+                    }
+                }
+            }
+            default => {}
+        }
+        if asked {
+            expr.kind = ExprKind::Bool(copy self.is_enum);
+            return true;
+        }
+        return false;
+    }
+}
+
 // Turns the body of an `auto` method into the body for one type.
 private void instantiate(borrow Block body, ref Shape shape, ref str type_name, copy Span at, borrow List<Written> written, borrow List<Diag> diags) {
+    mut EnumAsker asker = new EnumAsker(copy shape.is_enum);
+    walk_block(borrow asker, borrow body);
     // The annotations of the type, read as `type has json` and `type.json.name`.
     mut AnnotationReader reader = new AnnotationReader(new String("type"), deep shape.annotations, new List<Diag>());
     walk_block(borrow reader, borrow body);
