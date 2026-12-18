@@ -2642,7 +2642,7 @@ public int build_command(ref str file, ref str exe, ref BuildSetup setup) {
 }
 
 // `run`: compiles the program, runs it, and gives its exit code.
-public int run_command(ref str file, ref BuildSetup setup) {
+public int run_command(ref str file, ref List<String> program_args, ref BuildSetup setup) {
     if has_target() {
         eprintln("`run` builds a program for this machine and starts it: leave out `--target`, or use `build`");
         return 2;
@@ -2655,6 +2655,9 @@ public int run_command(ref str file, ref BuildSetup setup) {
     hand_over_sanitizer_settings(copy setup.sanitizer);
     mut List<String> words = new List<String>();
     (borrow words).push(new String(ref exe));
+    for (int i in 0..(ref program_args).len()) {
+        (borrow words).push(new String(ref program_args[i]));
+    }
     int code = run_words(ref words, "");
     remove_file(ref exe);
     // The exit code is passed on as it is. On Windows a program that crashed ends

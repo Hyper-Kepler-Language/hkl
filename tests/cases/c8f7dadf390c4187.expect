@@ -1,6 +1,21 @@
 check: 0
 tests/cases/c8f7dadf390c4187.hkl: ok, 10 declarations
 --- messages
+tests/cases/c8f7dadf390c4187.hkl:11:35: warning: the `int!MyError` this call gives is not used, so an error it gives is lost: pass it on with `?` or look at it with `switch by`
+    |
+ 11 | report(20); report(6); report(7); chain(50); chain(5); chain(-1); show(99);
+    |                                   ^^^^^^^^^
+
+tests/cases/c8f7dadf390c4187.hkl:11:46: warning: the `int!MyError` this call gives is not used, so an error it gives is lost: pass it on with `?` or look at it with `switch by`
+    |
+ 11 | report(20); report(6); report(7); chain(50); chain(5); chain(-1); show(99);
+    |                                              ^^^^^^^^
+
+tests/cases/c8f7dadf390c4187.hkl:11:56: warning: the `int!MyError` this call gives is not used, so an error it gives is lost: pass it on with `?` or look at it with `switch by`
+    |
+ 11 | report(20); report(6); report(7); chain(50); chain(5); chain(-1); show(99);
+    |                                                        ^^^^^^^^^
+
 --- run: 0
 5
 100

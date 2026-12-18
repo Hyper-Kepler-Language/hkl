@@ -1044,6 +1044,30 @@ private int method_rival(ref Checker c, ref Module module, ref str key, ref str 
     return 0;
 }
 
+// The interface, other than `written`, that gives the type a body for the function
+// `name` the type does not write itself; an empty text if there is none.
+private String body_rival(ref Checker c, ref Module module, ref str key, ref str name, ref Ty recv, ref str written) {
+    for (int i in 0..(ref c.impl_keys).len()) {
+        if c.impl_keys[i] != key || !implements(ref c, ref module, ref recv, ref c.impl_interfaces[i]) {
+            continue;
+        }
+        mut List<String> seen = new List<String>();
+        MethodAt found = interface_method(ref c, ref module, ref c.impl_interfaces[i], ref name, borrow seen);
+        if found.item < 0 {
+            continue;
+        }
+        ref InterfaceDecl decl = interface_at(ref module, copy found.item);
+        bool has_body = switch by decl.methods[found.index].body {
+            some body => true,
+            none => false,
+        };
+        if has_body && !(ref decl.name).equals(ref written) {
+            return new String(ref decl.name);
+        }
+    }
+    return new String("");
+}
+
 private bool has_impl(ref Checker c, ref str key, ref str interface_name) {
     String both = format "{key} {interface_name}";
     return (ref c.impls).contains(ref both);
@@ -5581,6 +5605,20 @@ private Ty call_path(borrow Checker c, ref Module module, ref List<PathSegment> 
     Ty named_type = Ty::Named(new String(ref name), move named_args);
     int id = if args_written { method_for(ref c, ref module, ref name, ref member, ref named_type); } else { method_named(ref c, ref module, ref name, ref member); };
     if id == 0 {
+        // A function an interface of the type gives a body for: `Thing::name()`.
+        if !args_written {
+            switch by body_function(borrow c, ref module, ref name, ref member) {
+                some found => {
+                    mut Sig sig = move found;
+                    Ty self_ty = Ty::Named(new String(ref name), new List<Ty>());
+                    if sig.has_self {
+                        (borrow sig.params).insert(0, with_mode(copy sig.self_mode, deep self_ty));
+                    }
+                    return call(borrow c, ref module, ref sig, no_types(), ref args, ref format "`{name}::{member}`", copy span);
+                }
+                none => {}
+            }
+        }
         if method_named(ref c, ref module, ref name, ref member) > 0 {
             fail(borrow c, ref format "`{named_type}` has no function named `{member}`", copy span);
         }
@@ -5608,6 +5646,35 @@ private Ty call_path(borrow Checker c, ref Module module, ref List<PathSegment> 
         }
     }
     return call(borrow c, ref module, ref sig, move map, ref args, ref format "`{name}::{member}`", copy span);
+}
+
+// The signature of the function `member` that an interface the type `name` (without
+// generic parameters) implements gives a body for.
+private Sig? body_function(borrow Checker c, ref Module module, ref str name, ref str member) {
+    Ty recv = Ty::Named(new String(ref name), new List<Ty>());
+    String key = key_of(ref recv);
+    mut List<String> implemented = new List<String>();
+    for (int i in 0..(ref c.impl_keys).len()) {
+        if c.impl_keys[i] == key && implements(ref c, ref module, ref recv, ref c.impl_interfaces[i]) {
+            (borrow implemented).push(new String(ref c.impl_interfaces[i]));
+        }
+    }
+    List<int> order = sorted_names(ref implemented);
+    for (int i in 0..(ref order).len()) {
+        mut List<String> seen = new List<String>();
+        MethodAt found = interface_method(ref c, ref module, ref implemented[order[i]], ref member, borrow seen);
+        if found.item < 0 {
+            continue;
+        }
+        bool has_body = switch by interface_at(ref module, copy found.item).methods[found.index].body {
+            some body => true,
+            none => false,
+        };
+        if has_body {
+            return interface_sig(ref c, ref module, copy found, ref recv);
+        }
+    }
+    return none;
 }
 
 // Whether a type is written `Self`.
@@ -9766,6 +9833,17 @@ private Method find_method(borrow Checker c, ref Module module, ref Ty given, re
             mut List<String> seen = new List<String>();
             MethodAt found = interface_method(ref c, ref module, ref bounds[i], ref name, borrow seen);
             if found.item >= 0 {
+                // Two bounds that each declare the function leave it unclear which is meant.
+                for (int k in i + 1..(ref bounds).len()) {
+                    mut List<String> other_seen = new List<String>();
+                    MethodAt other = interface_method(ref c, ref module, ref bounds[k], ref name, borrow other_seen);
+                    if other.item >= 0 && other.item != found.item {
+                        String first_name = new String(ref interface_at(ref module, copy found.item).name);
+                        String other_name = new String(ref interface_at(ref module, copy other.item).name);
+                        fail(borrow c, ref format "`{name}` is a function of both `{first_name}` and `{other_name}`, the bounds of `{param}`, so it is not clear which is meant", copy span);
+                        break;
+                    }
+                }
                 return Method::Found(interface_sig(ref c, ref module, copy found, ref recv), method_interface_map(ref c, ref module, copy found.item, ref recv));
             }
         }
@@ -9851,6 +9929,14 @@ private Method find_method(borrow Checker c, ref Module module, ref Ty given, re
             String first_interface = interface_name_of(extend_at(ref module, copy c.fn_ats[id - 1].item));
             String other_interface = interface_name_of(extend_at(ref module, copy c.fn_ats[rival - 1].item));
             fail(borrow c, ref format "`{recv}` has a function `{name}` of `{first_interface}` and one of `{other_interface}`, so it is not clear which is meant: call it in a generic function whose parameter has one of these interfaces as its bound", copy span);
+        } else {
+            // One written in a block, the other a body an interface of the type gives.
+            String written_interface = interface_name_of(extend_at(ref module, copy c.fn_ats[id - 1].item));
+            String body_interface = body_rival(ref c, ref module, ref key, ref name, ref recv, ref written_interface);
+            if (ref body_interface).len() > 0 {
+                String first = if (ref written_interface).len() > 0 { format "of `{written_interface}`"; } else { new String("of its own"); };
+                fail(borrow c, ref format "`{recv}` has a function `{name}` {first} and one of `{body_interface}`, so it is not clear which is meant: call it in a generic function whose parameter has one of these interfaces as its bound", copy span);
+            }
         }
         String hidden = method_hidden(ref c, ref module, copy id, ref format "the method `{name}` of `{key}`");
         if (ref hidden).len() > 0 {

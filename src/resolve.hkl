@@ -529,6 +529,59 @@ private void collect(borrow Resolver r, ref Module module) {
                     (borrow r.fns).push(fn_info(ref method));
                     (borrow r.methods[slot]).push(new MethodInfo(new String(ref method.name), (ref r.fns).len() - 1));
                 }
+                // A function the interface gives a body for, and the block does not write,
+                // is a function of the type like any other: `Thing::name()`.
+                switch by decl.implements {
+                    some interface_type => { body_methods(borrow r, ref module, ref key, ref interface_type, ref decl.methods, borrow inherent); }
+                    none => {}
+                }
+            }
+            default => {}
+        }
+    }
+}
+
+// The functions the interface of `extend ... with Interface` gives a body for that the
+// block does not write: the type `key` has them.
+private void body_methods(borrow Resolver r, ref Module module, ref String key, ref Type interface_type, ref List<FnDecl> written, borrow List<List<String>> inherent) {
+    mut String wanted = new String("");
+    switch by interface_type.kind {
+        TypeKind::Path path => { wanted = new String(ref path.segments[0]); }
+        default => {}
+    }
+    for (int i in 0..(ref module.items).len()) {
+        switch by module.items[i].kind {
+            ItemKind::Interface decl => {
+                if !(ref decl.name).equals(ref wanted) {
+                    continue;
+                }
+                for (int k in 0..(ref decl.methods).len()) {
+                    ref FnDecl method = ref decl.methods[k];
+                    bool has_body = switch by method.body {
+                        some body => true,
+                        none => false,
+                    };
+                    if !has_body {
+                        continue;
+                    }
+                    mut bool is_written = false;
+                    for (int w in 0..(ref written).len()) {
+                        if (ref written[w].name).equals(ref method.name) {
+                            is_written = true;
+                        }
+                    }
+                    if is_written {
+                        continue;
+                    }
+                    if !(ref r.method_keys).contains(ref key) {
+                        (borrow r.method_keys).insert(new String(ref key), (ref r.methods).len());
+                        (borrow r.methods).push(new List<MethodInfo>());
+                        (borrow inherent).push(new List<String>());
+                    }
+                    int slot = method_slot(ref r, ref key);
+                    (borrow r.fns).push(fn_info(ref method));
+                    (borrow r.methods[slot]).push(new MethodInfo(new String(ref method.name), (ref r.fns).len() - 1));
+                }
             }
             default => {}
         }

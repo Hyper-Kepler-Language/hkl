@@ -2760,18 +2760,16 @@ private MethodRef? find_method(ref Program p, ref Ty receiver, ref str name, ref
         return none;
     }
     mut int found = -1;
+    mut int first = -1;
     for (int i in 0..(ref p.method_lists[list]).len()) {
         ref MethodRef method = ref p.method_lists[list][i];
         if !(ref method.name).equals(ref name) || !fits_pattern(ref method.pattern, ref recv) {
             continue;
         }
-        if found < 0 {
-            found = copy i;
+        if first < 0 {
+            first = copy i;
         }
-        if (ref through).len() == 0 {
-            break;
-        }
-        if (ref method.through).equals(ref through) {
+        if (ref through).len() == 0 || (ref method.through).equals(ref through) {
             found = copy i;
             break;
         }
@@ -2779,10 +2777,29 @@ private MethodRef? find_method(ref Program p, ref Ty receiver, ref str name, ref
     if found >= 0 {
         return deep p.method_lists[list][found];
     }
-    // A method whose body is written in an interface the type implements.
+    // The interface asked for writes no block with the method: the body it gives is
+    // the one, never a function of the same name of another interface of the type.
+    if (ref through).len() > 0 {
+        switch by interface_body(ref p, copy list, ref recv, ref name, ref through) {
+            some method => { return method; }
+            none => {}
+        }
+    }
+    if first >= 0 {
+        return deep p.method_lists[list][first];
+    }
+    return interface_body(ref p, copy list, ref recv, ref name, "");
+}
+
+// A method whose body is written in an interface the type implements: the interface
+// `only`, or any if it is empty.
+private MethodRef? interface_body(ref Program p, copy int list, ref Ty recv, ref str name, ref str only) {
     for (int i in 0..(ref p.method_lists[list]).len()) {
         ref MethodRef method = ref p.method_lists[list][i];
         if (ref method.through).len() == 0 || !fits_pattern(ref method.pattern, ref recv) {
+            continue;
+        }
+        if (ref only).len() > 0 && !(ref method.through).equals(ref only) {
             continue;
         }
         int item = index_in(ref p.interfaces, ref method.through);

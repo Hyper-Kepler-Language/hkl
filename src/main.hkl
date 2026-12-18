@@ -145,8 +145,13 @@ int! main(copy str[] args) {
     // The same for `--sanitize`.
     mut Sanitizer sanitizer = Sanitizer::None;
     mut bool wants_sanitizer = false;
+    // `hklc run main.hkl -- one two`: what follows `--` goes to the program.
+    mut List<String> program_args = new List<String>();
+    mut bool has_program_args = false;
     for (int i in 1..(ref args).len()) {
-        if wants_sanitizer {
+        if has_program_args {
+            (borrow program_args).push(new String(ref args[i]));
+        } else if wants_sanitizer {
             wants_sanitizer = false;
             switch by sanitizer_named(ref args[i]) {
                 some named => { sanitizer = copy named; }
@@ -163,6 +168,8 @@ int! main(copy str[] args) {
                 eprintln(ref format "`--target {given}` names no system this knows: the text has to say `windows`, `linux` or `macos`, as in `x86_64-linux-gnu`");
                 return 2;
             }
+        } else if args[i] == "--" {
+            has_program_args = true;
         } else if args[i] == "--target" {
             wants_target = true;
         } else if args[i] == "--all-targets" {
@@ -188,6 +195,10 @@ int! main(copy str[] args) {
         } else {
             (borrow words).push(new String(ref args[i]));
         }
+    }
+    if has_program_args && !((ref words).len() == 2 && (ref words[0]).equals("run")) {
+        eprintln("what follows `--` goes to the program that `run` starts: `hklc run <file.hkl> -- <arguments>`");
+        return 2;
     }
     if wants_target {
         eprintln("`--target` needs the system to build for after it, as in `--target x86_64-linux-gnu`");
@@ -235,7 +246,7 @@ int! main(copy str[] args) {
         return build_command(ref words[1], ref words[3], ref setup);
     }
     if (ref words).len() == 2 && (ref words[0]).equals("run") {
-        return run_command(ref words[1], ref setup);
+        return run_command(ref words[1], ref program_args, ref setup);
     }
     if (ref words).len() == 2 && (ref words[0]).equals("test") {
         return test_command(ref words[1], ref setup);
@@ -286,7 +297,7 @@ int! main(copy str[] args) {
         eprintln("       hklc emit-llvm <file.hkl>");
         eprintln("       hklc build <file.hkl> [-o <exe>]   (also --release, --debug, --shared-libc, --keep-llvm, --no-cache, --verbose)");
         eprintln("       hklc build <file.hkl> [-o <library>] [--header]   (a package with library = \"static\" or \"dynamic\" in hkl.toml)");
-        eprintln("       hklc run <file.hkl>");
+        eprintln("       hklc run <file.hkl> [-- <arguments for the program>]");
         eprintln("       hklc test [<file.hkl> or <directory>]   (the files whose names end in _test.hkl)");
         eprintln("       hklc doc <std, file.hkl or directory> [-o <directory>]   (the reference, from the comments)");
         eprintln("       hklc bind <header.h> [--link <library>] [--name <package>] [-o <directory>] [-I <dir>] [-D <macro>] [--include-all] [--check]");

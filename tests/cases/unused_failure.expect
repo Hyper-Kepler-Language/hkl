@@ -1,0 +1,20 @@
+check: 0
+tests/cases/unused_failure.hkl: ok, 5 declarations
+--- messages
+tests/cases/unused_failure.hkl:13:9: warning: the `void!` this call gives is not used, so an error it gives is lost: pass it on with `?` or look at it with `switch by`
+    |
+ 13 |         risky();
+    |         ^^^^^^^
+
+tests/cases/unused_failure.hkl:18:5: warning: the `void!` this call gives is not used, so an error it gives is lost: pass it on with `?` or look at it with `switch by`
+    |
+ 18 |     risky();
+    |     ^^^^^^^
+
+tests/cases/unused_failure.hkl:19:5: warning: the `int!` this call gives is not used, so an error it gives is lost: pass it on with `?` or look at it with `switch by`
+    |
+ 19 |     value();
+    |     ^^^^^^^
+
+--- run: 0
+--- messages

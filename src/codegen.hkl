@@ -2925,6 +2925,7 @@ private Instance? find_method_of(borrow Gen g, ref Module module, ref Ty receive
     }
     int list = gen_index(ref g.method_at, ref key);
     mut int found = -1;
+    mut int first = -1;
     if list >= 0 {
         // Of blocks for different generic arguments (`Box<Apple>`, `Box<Pear>`), the
         // one written for the receiver's; of two interfaces, the one asked for.
@@ -2932,10 +2933,11 @@ private Instance? find_method_of(borrow Gen g, ref Module module, ref Ty receive
             if !(ref g.method_lists[list][i].name).equals(ref name) || !fits_pattern(ref g.method_lists[list][i].pattern, ref recv) {
                 continue;
             }
-            if found < 0 {
-                found = copy i;
+            if first < 0 {
+                first = copy i;
             }
             if (ref through).len() == 0 {
+                found = copy i;
                 break;
             }
             if (ref gen_block_interface(ref module, copy g.method_lists[list][i].item)).equals(ref through) {
@@ -2943,6 +2945,18 @@ private Instance? find_method_of(borrow Gen g, ref Module module, ref Ty receive
                 break;
             }
         }
+    }
+    // The interface asked for writes no block of its own with the method: the body
+    // the interface gives is the one, never a function of the same name that another
+    // interface of the type has (`add` of `Add` for a bound `Gather` that has `add`).
+    if found < 0 && (ref through).len() > 0 {
+        switch by interface_body(borrow g, ref module, ref recv, ref key, ref name, ref through, ref given, copy span) {
+            some instance => { return instance; }
+            none => {}
+        }
+    }
+    if found < 0 {
+        found = copy first;
     }
     if found >= 0 {
         GenMethod method = deep g.method_lists[list][found];
@@ -2981,32 +2995,64 @@ private Instance? find_method_of(borrow Gen g, ref Module module, ref Ty receive
     }
     (borrow implemented).sort();
     for (int i in 0..(ref implemented).len()) {
-        int item = gen_index(ref g.interfaces, ref implemented[i]);
-        if item < 0 {
+        switch by body_instance(borrow g, ref module, ref recv, ref key, ref name, ref implemented[i], ref given, copy span) {
+            some instance => { return instance; }
+            none => {}
+        }
+    }
+    return none;
+}
+
+// The method `name` whose body the interface `interface_name` gives, if the type
+// `recv` implements that interface.
+private Instance? interface_body(borrow Gen g, ref Module module, ref Ty recv, ref str key, ref str name, ref str interface_name, ref TyMap given, copy Span span) {
+    for (int i in 0..(ref g.impl_types).len()) {
+        if g.impl_types[i] == key && (ref g.impl_interfaces[i]).equals(ref interface_name) && impl_fits(ref module, copy g.impl_items[i], ref recv) {
+            return body_instance(borrow g, ref module, ref recv, ref key, ref name, ref interface_name, ref given, copy span);
+        }
+    }
+    return none;
+}
+
+// The instance of the body that the interface `interface_name` gives the method
+// `name`, for the type `recv`; none if the interface gives it none.
+private Instance? body_instance(borrow Gen g, ref Module module, ref Ty recv, ref str key, ref str name, ref str interface_name, ref TyMap given, copy Span span) {
+    int item = gen_index(ref g.interfaces, ref interface_name);
+    if item < 0 {
+        return none;
+    }
+    ref InterfaceDecl decl = gen_interface_at(ref module, copy item);
+    for (int k in 0..(ref decl.methods).len()) {
+        bool has_body = switch by decl.methods[k].body {
+            some body => true,
+            none => false,
+        };
+        if !has_body || !(ref decl.methods[k].name).equals(ref name) {
             continue;
         }
-        ref InterfaceDecl decl = gen_interface_at(ref module, copy item);
-        for (int k in 0..(ref decl.methods).len()) {
-            bool has_body = switch by decl.methods[k].body {
-                some body => true,
-                none => false,
-            };
-            if !has_body || !(ref decl.methods[k].name).equals(ref name) {
-                continue;
-            }
-            List<String> own = type_param_names(ref decl.methods[k].generics);
-            // The interface's own parameters, as the type implements it: `Seq<int>`
-            // for a `List<int>` with `extend<T> List<T> with Seq<T>`.
-            mut TyMap map = gen_interface_map(borrow g, ref module, ref recv, ref key, ref implemented[i]);
-            for (int n in 0..(ref given.names).len()) {
-                map_set(borrow map, ref given.names[n], deep given.types[n]);
-            }
-            String mangled = mangle(ref recv);
-            String tail = suffix(borrow g, ref own, ref map, copy span);
-            Instance instance = instance_of(new FnRef(copy item, copy k, false), ref format "hkl_m_{mangled}_{name}{tail}", deep recv, move map);
-            request(borrow g, deep instance);
-            return instance;
+        List<String> own = type_param_names(ref decl.methods[k].generics);
+        // The interface's own parameters, as the type implements it: `Seq<int>`
+        // for a `List<int>` with `extend<T> List<T> with Seq<T>`.
+        mut TyMap map = gen_interface_map(borrow g, ref module, ref recv, ref key, ref interface_name);
+        for (int n in 0..(ref given.names).len()) {
+            map_set(borrow map, ref given.names[n], deep given.types[n]);
         }
+        String mangled = mangle(ref recv);
+        String tail = suffix(borrow g, ref own, ref map, copy span);
+        // A function of the same name written in a block of the type has the plain name.
+        mut String of = new String("");
+        int list = gen_index(ref g.method_at, ref key);
+        if list >= 0 {
+            for (int m in 0..(ref g.method_lists[list]).len()) {
+                if (ref g.method_lists[list][m].name).equals(ref name) {
+                    of = format "__of_{interface_name}";
+                    break;
+                }
+            }
+        }
+        Instance instance = instance_of(new FnRef(copy item, copy k, false), ref format "hkl_m_{mangled}_{name}{of}{tail}", deep recv, move map);
+        request(borrow g, deep instance);
+        return instance;
     }
     return none;
 }
@@ -5944,6 +5990,22 @@ private bool stmt_is_failable(ref Ty ty) {
     };
 }
 
+// How many `?` are around a type: 2 for an `int??`.
+private int failable_depth(ref Ty ty) {
+    return switch by strip(ref ty) {
+        Ty::Failable inner => failable_depth(ref inner) + 1,
+        default => 0,
+    };
+}
+
+// How many `!` are around a type: 2 for an `(int!E)!E`.
+private int errorable_depth(ref Ty ty) {
+    return switch by strip(ref ty) {
+        Ty::Errorable (value, wrong) => errorable_depth(ref value) + 1,
+        default => 0,
+    };
+}
+
 private bool stmt_is_errorable(ref Ty ty) {
     return switch by ty {
         Ty::Errorable (value, wrong) => true,
@@ -7106,7 +7168,8 @@ private String coerce(borrow Gen g, ref Module module, move Val value, ref Ty to
         Ty::Failable inner => {
             String ll_type = ll(borrow g, ref module, ref to, copy span);
             Val held = deref(borrow g, ref module, move current);
-            if stmt_is_failable(ref held.ty) {
+            // An `int?` where an `int??` is wanted is wrapped like any other value.
+            if stmt_is_failable(ref held.ty) && failable_depth(ref held.ty) >= failable_depth(ref to) {
                 return operand(borrow g, ref module, ref held, copy span);
             }
             if is_none_lit(ref held.ty) {
@@ -7123,7 +7186,7 @@ private String coerce(borrow Gen g, ref Module module, move Val value, ref Ty to
                 return def(borrow g, ref format "insertvalue {ll_type} zeroinitializer, i1 true, 0");
             }
             Val held = deref(borrow g, ref module, move current);
-            if stmt_is_errorable(ref held.ty) {
+            if stmt_is_errorable(ref held.ty) && errorable_depth(ref held.ty) >= errorable_depth(ref to) {
                 return operand(borrow g, ref module, ref held, copy span);
             }
             // A value of the error type itself is the error, also where it would fit

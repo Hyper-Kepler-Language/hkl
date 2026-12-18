@@ -994,7 +994,8 @@ public bool assignable(ref Ty expected, ref Ty actual) {
         Ty::Failable inner => {
             switch by a {
                 Ty::NoneLit => { return true; }
-                Ty::Failable other => { return same_inside(ref inner, ref other); }
+                // An `int?` where an `int??` is wanted is wrapped, as any `T` for a `T?`.
+                Ty::Failable other => { return same_inside(ref inner, ref other) || assignable(ref inner, ref a); }
                 default => { return assignable(ref inner, ref a); }
             }
         }
