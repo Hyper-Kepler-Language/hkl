@@ -1,0 +1,15 @@
+check: 0
+tests/cases/optional_nested.hkl: ok, 7 declarations
+--- messages
+--- run: 0
+some some
+some none
+some some
+none
+false false
+flat 4
+flat none
+2
+risky 5
+maybe some
+--- messages

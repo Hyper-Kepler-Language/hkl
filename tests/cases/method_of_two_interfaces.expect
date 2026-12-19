@@ -1,0 +1,13 @@
+check: 1
+--- messages
+tests/cases/method_of_two_interfaces.hkl:13:5: error: `add` is a function of both `Gather` and `Combine`, the bounds of `T`, so it is not clear which is meant
+    |
+ 13 |     (borrow a).add(move b);
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+
+tests/cases/method_of_two_interfaces.hkl:18:5: error: `int` has a function `add` of `Add` and one of `Gather`, so it is not clear which is meant: call it in a generic function whose parameter has one of these interfaces as its bound
+    |
+ 18 |     (borrow count).add(9);
+    |     ^^^^^^^^^^^^^^^^^^^^^
+
+2 errors

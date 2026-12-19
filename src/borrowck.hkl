@@ -943,6 +943,33 @@ private bool is_whole_variable(ref Expr expr) {
     };
 }
 
+// A call whose `T!E` is not used: the error would be lost without a word. `x?;`
+// passes it on and `switch by` looks at it.
+private void unused_failure(borrow Borrows c, ref Module module, ref TypeInfo info, ref Expr value) {
+    bool is_call = switch by value.kind {
+        ExprKind::Call (callee, args) => true,
+        ExprKind::MethodCall (receiver, name, generics, args) => true,
+        default => false,
+    };
+    if !is_call || !(ref info.types).contains(ref value.span) {
+        return;
+    }
+    ref Ty ty = strip((ref info.types).at(ref value.span));
+    switch by ty {
+        Ty::Errorable (held, wrong) => {
+            String message = format "the `{ty}` this call gives is not used, so an error it gives is lost: pass it on with `?` or look at it with `switch by`";
+            int start = copy value.span.start;
+            String key = format "{start} {message}";
+            if (ref c.reported).contains(ref key) {
+                return;
+            }
+            (borrow c.reported).insert(move key, true);
+            (borrow c.diags).push(warning(ref message, copy value.span));
+        }
+        default => {}
+    }
+}
+
 private void fail(borrow Borrows c, ref str message, copy Span span) {
     int start = copy span.start;
     String key = format "{start} {message}";
@@ -4133,6 +4160,7 @@ private List<Loan> check_block(borrow Borrows c, ref Module module, ref TypeInfo
                 } else {
                     c.discard = true;
                     loans = check_expr(borrow c, ref module, ref info, ref value, false);
+                    unused_failure(borrow c, ref module, ref info, ref value);
                 }
             }
         }

@@ -1,0 +1,46 @@
+// A method called on a value of a generic parameter is the one of the bound that
+// declares it: here the body `Gather` gives, never `add` of `Add` that `int` has too.
+import std::io;
+import std::string;
+
+interface Gather {
+    void add(borrow self, move Self one) { self = move one; }
+}
+extend int with Gather {}
+
+void put<T: Gather>(borrow T place, move T one) {
+    (borrow place).add(move one);
+}
+
+// `+` is still `add` of `Add`.
+T sum<T: Add>(copy T a, copy T b) {
+    return a + b;
+}
+
+compile int gathered() {
+    mut int count = 0;
+    put(borrow count, 9);
+    return count;
+}
+const int at_compile = gathered();
+
+// A function the interface gives a body for is a function of the type.
+interface Named {
+    str name() { return "a name"; }
+    int doubled(ref self) { return 2; }
+}
+type Thing { int x; }
+extend Thing with Named {}
+
+int main() {
+    mut int count = 0;
+    put(borrow count, 9);
+    int total = sum(copy count, 1);
+    println(ref format "{count} {total} {at_compile}");
+    Thing thing = new Thing(1);
+    str called = Thing::name();
+    int twice = Thing::doubled(ref thing);
+    int also = (ref thing).doubled();
+    println(ref format "{called} {twice} {also}");
+    return 0;
+}

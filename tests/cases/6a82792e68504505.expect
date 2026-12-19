@@ -1,6 +1,11 @@
 check: 0
 tests/cases/6a82792e68504505.hkl: ok, 6 declarations
 --- messages
+tests/cases/6a82792e68504505.hkl:18:9: warning: the `void!` this call gives is not used, so an error it gives is lost: pass it on with `?` or look at it with `switch by`
+    |
+ 18 |         (ref out).send(format "item {i}");
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
 --- run: 0
 3000
 6

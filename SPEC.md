@@ -1562,11 +1562,20 @@ function<int(copy int)> square = function int(copy int x) { return x * x; };
   function that returns `int!int32`, `return code;` with an `int32 code` is the
   error, while `return 5;` and `return count;` with an `int count` are values.
 - `none` is the empty value of a `T?`.
+- Optionals nest: an `int??` is an `int?` or nothing. A value that is itself a `T?`
+  where a `T??` is wanted is wrapped like any `T` where a `T?` is wanted, so
+  `int?? outer = inner;` with an `int? inner` that is `none` is `some none`, not
+  `none`. The `none` written out where an `int??` is wanted is the outer `none`. The
+  same holds where a generic `U?` gets an optional for `U`, and for `T?!E` and
+  `(T!E)?`.
 - A function returning `T!E` may `return` a `T` or an `E`: `return Error::NotFound;`.
 - `Error` is a built-in enum: `OutOfMemory`, `NotFound`, `PermissionDenied`,
   `InvalidArgument`, `Io`, `Cancelled`, `Closed`, `AlreadyExists`, `TimedOut`,
   `ConnectionRefused`, `ConnectionLost`, `AddressInUse`, `InvalidData`, `Unsupported`.
 - Postfix `?` on an expression propagates the failure to the caller.
+- A call whose `T!E` is not used, as in `risky();`, loses the error without a word,
+  so it is a warning: "the `void!` this call gives is not used, so an error it gives
+  is lost: pass it on with `?` or look at it with `switch by`".
 - `switch by` looks inside instead of passing the failure on. A `T?` has the cases `some`
   and `none`; a `T!` has `ok` and `error`. A name after the case stands for the value it
   carries. Both cases must be handled, or a `default` given.
@@ -2489,6 +2498,17 @@ extend<K> Box<K> { int doubled(ref self) { return self.value * 2; } }
   which is meant, and that is an error: "`Twice` has a function `name` of `Named`
   and one of `Titled`, so it is not clear which is meant: call it in a generic
   function whose parameter has one of these interfaces as its bound".
+  - The same holds when one of the two is a body the interface gives: with
+    `interface Gather { void add(borrow self, move Self one) { ... } }` and
+    `extend int with Gather {}`, `(borrow count).add(9)` on an `int` is that error,
+    as `int` has `add` of `Add` too, and in a function with `T: Gather` the call is
+    the body of `Gather`, never `add` of `Add`.
+  - Two bounds of one parameter that each declare a function of the name leave it
+    unclear as well: "`add` is a function of both `Gather` and `Combine`, the bounds
+    of `T`, so it is not clear which is meant".
+- A function the interface gives a body for, and the `extend` block does not write,
+  is a function of the type like the others: with `interface Named { str name() {
+  return "a name"; } }` and `extend Thing with Named {}`, `Thing::name()` calls it.
 - A `for` loop walks a generic parameter by position when an interface of its bounds
   has `int len(ref self)` and `ref T at(ref self, copy int index)`
   (`for (T x in ref c)`), and takes values out of it when one has
@@ -2921,7 +2941,7 @@ The standard library:
 
 | Module | What it has |
 |---|---|
-| `std::io` | `print`, `println`, `print_int`, `print_float`, `print_char`, `flush`, `eprint`, `eprintln`; `read_line`, `read_bytes`, `input_as_bytes`, `output_as_bytes`, `set_unicode`; the interfaces `Reader` and `Writer`; `standard_input`, `standard_output`, `standard_error`; `BufferedReader<R>` and `BufferedWriter<W>`; see "Readers and writers" |
+| `std::io` | `print`, `println`, `print_int`, `print_float`, `print_char`, `flush`, `eprint`, `eprintln`; `read_line`, `read_bytes`, `input_as_bytes`, `output_as_bytes`, `set_unicode`; the interfaces `Reader` and `Writer`; `standard_input`, `standard_output`, `standard_error`, each with `is_terminal`; `BufferedReader<R>` and `BufferedWriter<W>`; see "Readers and writers" |
 | `std::bytes` | `Bytes`, a buffer of bytes with a reading place, and `ByteOrder`: numbers of a fixed size written and read in either byte order; `bits_of_int`, `int_of_bits`, `bits_of_float32`, `float32_of_bits`, `bits_of_float`, `float_of_bits`; see "Readers and writers" |
 | `std::container` | the interfaces of all containers: `Container`, `Sequence<T>`, `Contiguous<T>`, `Growable<T>`, `Lookup<K>`, `Associative<K, V>`, `Iterator<T>` with the steps and ends of a chain (`map`, `filter`, `enumerate`, `zip`, `take`, `skip`, `chain`, `fold`, `any`, `all`, `find`, `count`, `collect`); `smallest`, `largest`, `total`; `View<T>`, `each`, `copied`; see "Containers" |
 | `std::list` | `List<T>` with `List::of([...])`; `Drain<T>`, which takes its elements out; `each()`, which looks at them |
@@ -4064,6 +4084,9 @@ the program, the pipes of a program that was started, and a `Bytes` in memory.
   the two outputs of the program as values. The input hands out each byte once,
   whether through the reader, `read_line` or `read_bytes`; what is written to the
   output goes the same way as what `print` writes, in order.
+- `is_terminal(ref self)` of each of the three says whether it is a terminal, where a
+  person types or reads (a console on Windows), rather than a file, a pipe or `NUL`:
+  `(ref standard_output()).is_terminal()` tells whether colors belong in the output.
 - A console shows text as Unicode on every system. A console of Windows takes bytes in
   a code page of its own, which is seldom UTF-8, so there what a program writes to a
   console (the output and the error output, whoever writes: `print`, `eprint`, the
@@ -5789,6 +5812,8 @@ The target:
 The compiler generates LLVM IR and has clang turn it into a program:
 `hklc build file.hkl [-o program]`. `hklc run file.hkl` builds and runs.
 
+- `hklc run file.hkl -- one two` hands what follows `--` to the program, as its
+  arguments after its own name. `--` is only for `run`.
 - `hklc run` ends with the exit code of the program. On Windows a program that
   crashed ends with the code of the exception, and `hklc run` says which one, as in
   "the program crashed with the exception 0XC0000005"; elsewhere a program ended by a

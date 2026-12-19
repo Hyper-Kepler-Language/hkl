@@ -1,0 +1,20 @@
+// `int` has `add` of `Add` and the body of `add` that `Gather` gives: a call on an
+// `int` does not tell which is meant, and two bounds that both declare it neither.
+interface Gather {
+    void add(borrow self, move Self one) { self = move one; }
+}
+extend int with Gather {}
+
+interface Combine {
+    void add(borrow self, move Self one) { }
+}
+
+void both<T: Gather + Combine>(borrow T a, move T b) {
+    (borrow a).add(move b);
+}
+
+int main() {
+    mut int count = 0;
+    (borrow count).add(9);
+    return 0;
+}

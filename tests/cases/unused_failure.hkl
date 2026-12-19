@@ -1,0 +1,23 @@
+// A call whose `T!E` is not used loses the error without a word: a warning says so.
+// `?` and `switch by` use it.
+void! risky() { return Error::NotFound; }
+int! value() { return 1; }
+
+void! passes_on() {
+    risky()?;
+    return;
+}
+
+void last_in_block(copy bool go) {
+    if go {
+        risky();
+    }
+}
+
+int main() {
+    risky();
+    value();
+    switch by passes_on() { ok => {}, error e => {} }
+    last_in_block(false);
+    return 0;
+}

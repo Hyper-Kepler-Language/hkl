@@ -2120,7 +2120,7 @@ private bool dependency_free(ref Manifest manifest, ref str name, ref str toml) 
 // What `hklc build` leaves beside the files of a package, on every system: the
 // program, what the debugger reads, and the IR that `--keep-llvm` keeps. Libraries are
 // not here: a package may hold those of others.
-private const str new_gitignore = "# What `hklc build` makes.\nbuild/\n/main\n*.exe\n*.pdb\n*.ilk\n*.ll\n";
+private const str new_gitignore = "# What `hklc build` makes.\nbuild/\n/main\n*.exe\n*.pdb\n*.ilk\n*.dSYM/\n*.ll\n";
 
 // Writes a file of a new package and says so.
 private bool write_new(ref str path, ref str text) {

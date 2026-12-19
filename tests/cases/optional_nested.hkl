@@ -1,0 +1,57 @@
+// Optionals nest: an `int?` where an `int??` is wanted is wrapped, so a `none` in
+// it is `some none`; and the same for `T?!E` and `(T!E)?`.
+import std::io;
+import std::string;
+import std::list;
+
+U? some_of<U>(move U value) { return move value; }
+int?? wrap(copy int? inner) { return inner; }
+
+str show(ref int?? value) {
+    return switch by value {
+        some some x => "some some",
+        some none => "some none",
+        none => "none",
+    };
+}
+
+int? flat(copy int?? value) {
+    int? inner = value?;
+    return inner;
+}
+
+int?! risky(copy bool fail) {
+    if fail { return Error::NotFound; }
+    int? x = 5;
+    return x;
+}
+
+(int!)? maybe_risky(copy bool have) {
+    if !have { return none; }
+    int! r = 7;
+    return r;
+}
+
+int main() {
+    int? inner = 3;
+    int?? outer = some_of(move inner);
+    int? nothing = none;
+    int?? a = wrap(copy nothing);
+    int?? b = wrap(4);
+    int?? c = none;
+    println(show(ref outer));
+    println(show(ref a));
+    println(show(ref b));
+    println(show(ref c));
+    println(ref format "{a == c} {outer == b}");
+    switch by flat(copy b) { some x => println(ref format "flat {x}"), none => println("flat none") }
+    switch by flat(copy c) { some x => println(ref format "flat {x}"), none => println("flat none") }
+    mut List<int?> items = new List<int?>();
+    (borrow items).push(1);
+    (borrow items).push(none);
+    println(ref format "{(ref items).len()}");
+    heap<int?> boxed = heap 9;
+    switch by risky(false) { ok some x => println(ref format "risky {x}"), ok none => println("risky none"), error e => println("risky error") }
+    switch by maybe_risky(true) { some r => println("maybe some"), none => println("maybe none") }
+    return 0;
+}
